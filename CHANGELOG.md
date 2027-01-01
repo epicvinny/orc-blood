@@ -18,6 +18,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `Mesh.blade_edge` keeps narrow ribbons of foliage visible at a distance, including their shadows and motion.
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
+- `orc see PLAY --around` follows an actor from ten sides as sheets or a film. Look closer with `--near`, alone with `--studio`, under the skin with `--bones`, or next to a recording with `--beside`.
+
 - A tool can read all posed actors and what they carry at a step without painting it. See mode 3 of `orc_inspect`.
 
 - `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.

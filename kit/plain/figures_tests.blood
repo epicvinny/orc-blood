@@ -822,6 +822,17 @@ test "small figures in the same moment share a pose and still stand each in its 
     }
 }
 
+test "the studio keeps just the chosen actor and the camera" {
+    let q = kit.Picture.new()
+    q.camera = kit.camera(kit.vec3(0.0, 1.0, 5.0), kit.vec3(0.0, 1.0, 0.0), 42.0)
+    let a = post(1.8, kit.vec3(3.0, 0.0, 0.0))
+    q.actor(post(1.8, kit.vec3(1.0, 0.0, 0.0)))
+    q.actor(a)
+    let p = studio_picture(q, 1)
+    assert q.actors.len() == 2 && p.actors.len() == 1 && p.actors[0] == a
+    assert p.camera.at == q.camera.at && p.grow_range == 0.0
+}
+
 test "a small figure that looks somewhere keeps a pose of its own" {
     let s = a_stage(1)
     let far = kit.vec3(0.0, 0.0, -300.0)
