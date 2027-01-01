@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["packages/*", "kit", "kit/plain", "figure", "carve", "net"]
+    members: ["packages/*", "kit", "kit/plain", "figure", "carve", "net", "serve"]
 }

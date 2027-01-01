@@ -1,0 +1,310 @@
+/// Carries the bytes of a `net.Zone`, sixty steps a second. One thread: the same that reads also decides and writes.
+namespace serve
+
+@derive(Copy)
+pub struct Setup {
+    /// On 127.0.0.1, and nowhere else. 0: any free one; the first line says which.
+    pub port: u16 = 0
+    /// Plain UDP beside it, for programs on this computer: without secrecy, so never for a line that leaves it.
+    pub udp: bool = false
+    pub seats: u32 = 16
+    /// 0: out of chance. Nobody who plays is told it.
+    pub seed: u64 = 0
+    /// Ends by itself after so many seconds, 0 for never.
+    pub seconds: u32 = 0
+    /// A line of measurements each second.
+    pub tells: bool = true
+    /// As if every line were like that, one way: for trying a game on a bad one without leaving the computer.
+    pub like: net.Like = net.Like {}
+}
+
+const SECOND: u64 = 1000000000
+const STEPS: u64 = 60
+/// A late step is made good at once, but never more than so many: after a longer stop the clock begins anew.
+const MADE_GOOD: u64 = 4
+/// Messages of one line in a step that are read. A page sends one.
+const SHARE: u32 = 6
+/// Messages in a step from whoever has no seat yet. Everything above is thrown away unread.
+const STRANGERS: u32 = 64
+/// Read at a time. Between two looks the clock is asked, so a flood can't hold up a step for long.
+const MOST_DATAGRAMS: u32 = 256
+/// Steps that a connection has to say what it wants, and that it is kept without a seat.
+const GREETS_FOR: u64 = 180
+
+struct Link {
+    live: bool = false
+    /// The connection of a page, -1 for plain UDP.
+    fd: i32 = -1
+    peer: std.sys.SocketAddr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0 }, port: 0 }
+    greeted: bool = false
+    inbox: std.bytes.Bytes
+    /// What the connection didn't take yet. As long as there is something, nothing newer is written: an old view is of no use to anybody.
+    left: std.bytes.Bytes
+    share: u32 = 0
+    since: u64 = 0
+    /// The pretended lines, there and back. Without one nothing goes through them.
+    up: net.Line
+    down: net.Line
+}
+pub struct Server<W> {
+    pub zone: net.Zone<W>
+    setup: Setup
+    listener: i32
+    udp: i32 = -1
+    links: Vec<Link> = []
+    by_peer: Map<u64, u32>
+    strangers: u32 = 0
+    secret: Vec<u8>
+    step: u64 = 0
+    box: std.bytes.Bytes
+    out: std.bytes.Bytes
+    work: Times
+    late: Times
+    up: u64 = 0
+    down: u64 = 0
+    skipped: u64 = 0
+    refused: u64 = 0
+}
+
+fn say(text: str) needs { std.sys.Stdio } { let _ = try { std.sys.Stdio.write_out(std.bytes.of_str("$text\n"))? } catch { _ => () } }
+fn closes(fd: i32) needs { std.sys.Net } { let f = std.os.from_raw(fd) ; std.sys.Net.close_quiet(move f) }
+fn peer_number(a: std.sys.SocketAddr) -> u64 { match a { .V4 { ip, port } => (ip.bits().to_u64() << 16) | port.to_u64(), .V6 { .. } => 0 } }
+
+/// Serves until `setup.seconds` are over. The first line of its output is `{"ready":PORT,"udp":PORT}`.
+pub fn run<W: net.World + std.Storable>(setup: Setup) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.os.Errno } {
+    let chance = std.sys.Random.bytes(40)?
+    let seed: u64 = 0
+    for k in 32..40u64 { seed = (seed << 8) | chance[k].to_u64() }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(setup.port), std.sys.ListenOptions {})?
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let udp = std.sys.Net.socket(.V4, .Datagram)?
+    errdefer std.sys.Net.close_quiet(move udp)
+    std.sys.Net.bind(udp, std.sys.SocketAddr.localhost(0))?
+    std.sys.Net.set_nonblocking(udp, true)?
+    let (port, udp_port) = (std.sys.Net.local_port(listener)?, std.sys.Net.local_port(udp)?)
+    let s = Server {
+        zone: net.zone<W>(if setup.seed == 0 { seed } else { setup.seed }, setup.seats), setup, listener: std.os.into_raw(move listener), udp: std.os.into_raw(move udp), by_peer: Map.new(),
+        secret: chance[0..32].to_vec(), box: std.bytes.Bytes.with_capacity(4096), out: std.bytes.Bytes.with_capacity(2048), work: times(), late: times(),
+    }
+    say("{\"ready\":$port,\"udp\":${if setup.udp { udp_port } else { 0 }}}")
+    s.goes_on()
+    for k in 0..s.links.len() { if s.links[k].live { s.drops(k) } }
+    closes(s.listener)
+    closes(s.udp)
+}
+/// Step after step. Each has its moment, counted from the beginning, so that rounding and lateness never add up.
+fn Server.goes_on<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let (began, n) = (std.sys.Clock.now(), 0u64)
+    while s.setup.seconds == 0 || s.step < s.setup.seconds.to_u64() * STEPS {
+        n += 1
+        let due = began + n * SECOND / STEPS
+        while true {
+            let now = std.sys.Clock.now()
+            if now >= due { break }
+            s.hears()
+            // a nap is up to a millisecond longer than asked for; what is left is waited for awake
+            let left = due.saturating_sub(std.sys.Clock.now())
+            if left > 1200000 { std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(left - 1100000, 2000000).to_i64() }) }
+        }
+        let from = std.sys.Clock.now()
+        if from > due + MADE_GOOD * SECOND / STEPS { let lost = (from - due) * STEPS / SECOND ; n += lost ; s.skipped += lost }
+        s.late.add((from - due) / 1000)
+        s.hears()
+        s.zone.step()
+        s.tells()
+        s.step += 1
+        s.strangers = 0
+        for l in mut s.links { l.share = 0 }
+        s.work.add((std.sys.Clock.now() - from) / 1000)
+        if s.step % STEPS == 0 { s.sweeps() ; if s.setup.tells { s.measures() } }
+    }
+}
+fn Server.measures<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Stdio } {
+    let c = s.zone.counts
+    let players = s.zone.players()
+    say("{\"step\":${s.step},\"players\":$players,\"work\":${s.work.json()},\"late\":${s.late.json()},\"up\":${s.up},\"down\":${s.down},\"orders\":${c.orders},\"dropped\":${c.dropped},\"guessed\":${c.guessed},\"bad\":${c.bad},\"exact\":${c.exact},\"whole\":${c.whole},\"refused\":${s.refused},\"skipped\":${s.skipped}}")
+    s.work.clear()
+    s.late.clear()
+    s.up = 0
+    s.down = 0
+}
+
+fn Setup.pretends(s: Setup) -> bool { s.like != (net.Like {}) }
+/// What has come to the end of a pretended line by now.
+fn Server.arrives<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Net, std.sys.Random, std.sys.Clock } {
+    let now = std.sys.Clock.now() / 1000
+    for k in 0..s.links.len() {
+        while s.links[k].live && s.links[k].up.next(now) is .Some(bytes) { s.answers(k, s.decides(k, bytes)) }
+        while s.links[k].live && s.links[k].down.next(now) is .Some(bytes) { s.out.clear() ; s.out.push_bytes(bytes) ; s.writes(k) }
+    }
+}
+/// Everything that lies there to be read.
+fn Server.hears<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Net, std.sys.Random, std.sys.Clock } {
+    if s.setup.udp { s.hears_datagrams() }
+    s.lets_in()
+    for k in 0..s.links.len() { if s.links[k].live && s.links[k].fd >= 0 { s.hears_page(k) } }
+    if s.setup.pretends() { s.arrives() }
+}
+/// One message of a line that has one.
+fn Server.message<W: net.World + std.Storable>(mut s: Server<W>, k: u64, bytes: [u8]) needs { std.sys.Net, std.sys.Random, std.sys.Clock } {
+    s.up += bytes.len()
+    if s.setup.pretends() { s.links[k].up.send(std.sys.Clock.now() / 1000, bytes) ; return }
+    s.answers(k, s.decides(k, bytes))
+}
+fn Server.answers<W: net.World + std.Storable>(mut s: Server<W>, k: u64, heard: net.Heard) needs { std.sys.Net } { if heard is .No(why) { net.says_no(why, mut s.out) ; s.writes(k) } }
+/// What the zone says to it. A key for whoever knocks comes out of the system's chance.
+fn Server.decides<W: net.World + std.Storable>(mut s: Server<W>, k: u64, bytes: [u8]) -> net.Heard needs { std.sys.Random } {
+    let key = net.Key {}
+    if net.answer_in(bytes).is_some() {
+        let c = std.sys.Random.bytes(16) ?? []
+        // without chance there are no keys, and without keys nobody comes in
+        if c.len() != 16 { return .Bad }
+        for i in 0..8u64 { key.a = (key.a << 8) | c[i].to_u64() ; key.b = (key.b << 8) | c[i + 8].to_u64() }
+    }
+    s.zone.hear(k.to_u32(), bytes, key)
+}
+
+fn Server.hears_datagrams<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Net, std.sys.Random, std.sys.Clock } {
+    for _ in 0..MOST_DATAGRAMS {
+        s.box.clear()
+        let u = std.os.from_raw(s.udp)
+        // 0: nothing there. 1: one came. 2: an error of somebody else's, as when a page is gone; the next one may be good
+        let (how, peer) = try { let d = std.sys.Net.recv_from(u, mut s.box, 2048)? ; (1u32, d.addr) } catch { std.sys.IoError { kind, .. } => (if kind is .WouldBlock { 0u32 } else { 2 }, std.sys.SocketAddr.localhost(0)) }
+        let _ = std.os.into_raw(move u)
+        if how == 0 { return }
+        if how == 2 { continue }
+        let bytes = s.box.view_of().to_vec()
+        let number = peer_number(peer)
+        if s.by_peer.lookup(number) is .Some(k) {
+            s.links[k.to_u64()].share += 1
+            if s.links[k.to_u64()].share > SHARE { s.refused += 1 ; continue }
+            s.message(k.to_u64(), bytes)
+            continue
+        }
+        s.strangers += 1
+        if s.strangers > STRANGERS { s.refused += 1 ; continue }
+        // who doesn't even knock gets no answer, so nobody can make us send more than was sent to us
+        let .Some(answer) = net.answer_in(bytes) else { s.refused += 1 ; continue }
+        if answer == 0 || (answer != s.riddle_for(number, 0) && answer != s.riddle_for(number, 1)) {
+            net.riddle(s.riddle_for(number, 0), mut s.out)
+            s.sends_to(peer)
+            continue
+        }
+        let .Some(k) = s.link() else { net.says_no(.Full, mut s.out) ; s.sends_to(peer) ; continue }
+        s.links[k].peer = peer
+        s.links[k].greeted = true
+        s.by_peer.insert(number, k.to_u32())
+        s.message(k, bytes)
+    }
+}
+/// A number for an address that only we can know, good for half a minute to a whole one.
+fn Server.riddle_for<W: net.World + std.Storable>(s: Server<W>, peer: u64, ago: u64) -> u64 {
+    let b = std.bytes.Bytes.with_capacity(16)
+    b.push_u64_le(peer)
+    b.push_u64_le((s.step / (30 * STEPS)).saturating_sub(ago))
+    let sum = std.crypto.hmac_sha256(s.secret, b)
+    let n: u64 = 0
+    for k in 0..8u64 { n = (n << 8) | sum[k].to_u64() }
+    std.num.max(n, 1)
+}
+
+fn Server.fresh<W: net.World + std.Storable>(s: Server<W>, k: u64) -> Link {
+    Link { live: true, since: s.step, inbox: std.bytes.Bytes.new(), left: std.bytes.Bytes.new(), up: net.line(s.step * 4096 + k, "up", s.setup.like), down: net.line(s.step * 4096 + k, "down", s.setup.like) }
+}
+/// A free line. There are a few more than seats, so that whoever is told "full" can be told.
+fn Server.link<W: net.World + std.Storable>(mut s: Server<W>) -> Option<u64> {
+    for k in 0..s.links.len() { if !s.links[k].live { s.links[k] = s.fresh(k) ; return .Some(k) } }
+    if s.links.len() >= s.setup.seats.to_u64() + 16 { return .None }
+    s.links.push(s.fresh(s.links.len()))
+    .Some(s.links.len() - 1)
+}
+fn Server.drops<W: net.World + std.Storable>(mut s: Server<W>, k: u64) needs { std.sys.Net } {
+    s.zone.lost(k.to_u32())
+    if s.links[k].fd >= 0 { closes(s.links[k].fd) } else { let _ = s.by_peer.remove(peer_number(s.links[k].peer)) }
+    s.links[k].live = false
+    s.links[k].fd = -1
+}
+/// Lines that belong to nobody any more.
+fn Server.sweeps<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Net } {
+    for k in 0..s.links.len() { if s.links[k].live && s.zone.body_of(k.to_u32()).is_none() && s.step > s.links[k].since + GREETS_FOR { s.drops(k) } }
+}
+
+fn Server.lets_in<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Net } {
+    for _ in 0..8u32 {
+        let l = std.os.from_raw(s.listener)
+        let fd = try { let f = std.sys.Net.accept_nonblocking(l)? ; std.os.into_raw(move f) } catch { std.sys.IoError { .. } => -1i32 }
+        let _ = std.os.into_raw(move l)
+        if fd < 0 { return }
+        let .Some(k) = s.link() else { closes(fd) ; s.refused += 1 ; continue }
+        s.links[k].fd = fd
+    }
+}
+fn Server.hears_page<W: net.World + std.Storable>(mut s: Server<W>, k: u64) needs { std.sys.Net, std.sys.Random, std.sys.Clock } {
+    // what isn't read waits in the connection, and whoever floods it only fills that
+    if s.links[k].inbox.len() < 8192 {
+        let f = std.os.from_raw(s.links[k].fd)
+        let gone = try { std.sys.Net.recv_upto(f, mut s.links[k].inbox, 8192)? == 0 } catch { std.sys.IoError { kind, .. } => !(kind is .WouldBlock) }
+        let _ = std.os.into_raw(move f)
+        if gone { s.drops(k) ; return }
+    }
+    if s.links[k].inbox.is_empty() { return }
+    if !s.links[k].greeted {
+        match asked(s.links[k].inbox) {
+            .More => return,
+            .No { answer } => { s.links[k].left.push_str(answer) ; let _ = s.flushes(k) ; s.refused += 1 ; s.drops(k) ; return },
+            .Yes { answer, used } => { s.links[k].left.push_str(answer) ; s.links[k].inbox.consume(used) ; s.links[k].greeted = true ; if !s.flushes(k) { s.drops(k) ; return } },
+        }
+    }
+    while s.links[k].share < SHARE {
+        let long = s.links[k].inbox.len()
+        let (at, n, used, kind) = match frame(mut s.links[k].inbox.slice_mut(0, long), net.MOST_BYTES) {
+            .More => return,
+            .Message { at, long, used } => (at, long, used, 2u32),
+            .Ping { at, long, used } => (at, long, used, 9u32),
+            .Nothing { used } => (0u64, 0u64, used, 0u32),
+            .Close | .Bad => { s.drops(k) ; return },
+        }
+        s.links[k].share += 1
+        s.box.clear()
+        s.box.push_bytes(s.links[k].inbox.view_of()[at..at + n])
+        s.links[k].inbox.consume(used)
+        let bytes = s.box.view_of().to_vec()
+        if kind == 2 { s.message(k, bytes) ; if !s.links[k].live { return } }
+        if kind == 9 && s.links[k].left.is_empty() { push_frame(mut s.links[k].left, 10, bytes) ; if !s.flushes(k) { s.drops(k) ; return } }
+    }
+}
+
+/// To everybody what the step brought.
+fn Server.tells<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Net, std.sys.Clock } {
+    for k in 0..s.links.len() {
+        if !s.links[k].live || !s.links[k].greeted || !s.zone.say(k.to_u32(), mut s.out) { continue }
+        if s.setup.pretends() { s.links[k].down.send(std.sys.Clock.now() / 1000, s.out) } else { s.writes(k) }
+    }
+}
+/// What is in `out`, over this line.
+fn Server.writes<W: net.World + std.Storable>(mut s: Server<W>, k: u64) needs { std.sys.Net } {
+    if s.links[k].fd < 0 { s.sends_to(s.links[k].peer) ; return }
+    if !s.flushes(k) { s.drops(k) ; return }
+    if !s.links[k].left.is_empty() { return }
+    push_frame(mut s.links[k].left, 2, s.out)
+    s.down += s.out.len()
+    if !s.flushes(k) { s.drops(k) }
+}
+fn Server.sends_to<W: net.World + std.Storable>(mut s: Server<W>, peer: std.sys.SocketAddr) needs { std.sys.Net } {
+    let u = std.os.from_raw(s.udp)
+    // a full buffer loses it, as a line may
+    let n = try { std.sys.Net.send_to(u, peer, s.out)? } catch { std.sys.IoError { .. } => 0u64 }
+    let _ = std.os.into_raw(move u)
+    s.down += n
+}
+/// `false`: the connection is gone.
+fn Server.flushes<W: net.World + std.Storable>(mut s: Server<W>, k: u64) -> bool needs { std.sys.Net } {
+    if s.links[k].left.is_empty() { return true }
+    let f = std.os.from_raw(s.links[k].fd)
+    let n: Option<u64> = try { .Some(std.sys.Net.send_from(f, s.links[k].left, 0)?) } catch { std.sys.IoError { kind, .. } => if kind is .WouldBlock { .Some(0) } else { .None } }
+    let _ = std.os.into_raw(move f)
+    let .Some(n) = n else { return false }
+    s.links[k].left.consume(n)
+    true
+}
