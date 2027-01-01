@@ -3,8 +3,9 @@
 /// all show the same.
 namespace figure
 
-/// A clip at a moment. `once`: it stays at its end; else it repeats, whatever the body says.
-pub struct Cue { pub clip: str, pub at: f64, pub share: f32 = 1.0, pub once: bool = false }
+/// A clip at a moment. `once`: it stays at its end; else it repeats, whatever the body says. `still`: it stands at this moment, so on a joint it doesn't go by
+/// itself at the end of the clip.
+pub struct Cue { pub clip: str, pub at: f64, pub share: f32 = 1.0, pub once: bool = false, pub still: bool = false }
 /// Clips on a joint and all that hangs on it. Their shares may add up to less than 1: the rest is what the body does. So a clip comes by a share that
 /// grows, and goes by `shows`, how much of all of them there is, 0 to 1. A cue that plays once goes by itself in the last `fade` seconds of its clip,
 /// and if that is short, it also comes faster than its share, so that it is seen in full.
@@ -26,7 +27,8 @@ pub fn Figure.act(mut f: Figure, b: Body, a: Act) {
     if !a.floors.is_empty() { f.grounded(b, a, b.feet()) }
     f.reaching(b, a.reaches)
 }
-fn Figure.clips_of(mut f: Figure, b: Body, a: Act) {
+/// `later`: whoever asks turns the joints that look at something, when all else is in its place.
+fn Figure.clips_of(mut f: Figure, b: Body, a: Act, later: bool = false) {
     f.mix.clear(b.model)
     for q in a.cues { f.cue(b, q, part(q.share)) }
     // what hangs further out is laid on later
@@ -47,7 +49,7 @@ fn Figure.clips_of(mut f: Figure, b: Body, a: Act) {
         for at in slots { f.pose.morphs[at] = x }
     }
     f.aims.clear()
-    if !a.floors.is_empty() { f.lay_out(b, true) ; return }
+    if later || !a.floors.is_empty() { f.lay_out(b, true) ; return }
     for g in a.gazes {
         let .Some(joint) = b.model.find_node(g.joint) else { continue }
         let much = part(g.much)
@@ -66,7 +68,7 @@ priv fn Figure.cue(mut f: Figure, b: Body, q: Cue, share: f32) {
     let .Some(i) = b.model.find_clip(q.clip) else { return }
     // for ever is the end of a clip that stays there, and nothing for one that repeats
     let at: f64 = if q.at > 0.0 { if q.at.is_finite() { q.at } else { b.model.clips[i].length } } else { 0.0 }
-    let _ = f.mix.add_as(b.model, i, at, share, !q.once)
+    let _ = f.mix.add_as(b.model, i, at, share, !q.once && !q.still)
 }
 /// The part of each cue, all together 1, and how much of the whole shows now.
 fn Over.seen(o: Over, b: Body) -> (Vec<f32>, f32) {
@@ -85,7 +87,7 @@ fn Over.seen(o: Over, b: Body) -> (Vec<f32>, f32) {
 /// How far a clip that plays once has come, and how much of it hasn't gone yet: nothing before its time and after its end. One that repeats comes by its
 /// share alone.
 priv fn Cue.there(q: Cue, long: f64, fade: f64) -> (f32, f32) {
-    if !q.once { return (0.0, 1.0) }
+    if q.still || !q.once { return (0.0, 1.0) }
     if !(q.at >= 0.0 && q.at < long) { return (0.0, 0.0) }
     let takes: f64 = std.num.min(sound(fade), long * 0.4)
     if takes <= 0.0 { return (1.0, 1.0) }

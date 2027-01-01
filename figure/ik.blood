@@ -15,8 +15,8 @@ priv const MOST: f32 = 0.9995
 fn bend(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, pole: Option<model.Vec3>, natural: model.Vec3) -> Option<LimbTurn> {
     solve_limb(root, mid, tip, to, pole, natural, true)
 }
-fn bend_leg(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, natural: model.Vec3) -> Option<LimbTurn> {
-    solve_limb(root, mid, tip, to, .None, natural, false)
+fn bend_leg(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, natural: model.Vec3, pole: Option<model.Vec3> = .None) -> Option<LimbTurn> {
+    solve_limb(root, mid, tip, to, pole, natural, false)
 }
 priv fn solve_limb(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, pole: Option<model.Vec3>, natural: model.Vec3, soft: bool) -> Option<LimbTurn> {
     let (up, low) = (mid.minus(root), tip.minus(mid))

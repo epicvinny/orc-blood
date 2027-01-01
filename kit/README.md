@@ -242,6 +242,19 @@ For a slide down a slope use `gravity.on_plane(normal)`. It takes away the part 
 
 Give ice a tenth of the usual grip with `floor.of(kit.Surface { tag: 1, grip: 0.1 })`. The walker takes ten times as long to get up to speed and to stop. Grip defaults to 1. Negative or non-finite grip counts as 0. In the air only `hero.steer.air_grip` counts.
 
+Somebody with weight speeds up, brakes and turns round each in their own time. Four numbers of `steer` take the place of `grip`, all 0 and off at first:
+
+```blood
+// a person who runs 4 m/s: there after 0.36 s, stops in 0.2 s and 0.4 m, runs the other way after 0.3 s
+hero.steer.speed = 4.0
+hero.steer.push = 11.0
+hero.steer.brake = 20.0
+hero.steer.against = 20.0
+hero.steer.swerve = 5.0
+```
+
+`push` speeds up, in m/s². `brake` counts when nothing is wanted or `speed` has become less. `against` counts from the moment the wish points against the way until the new one is run. `swerve` turns the way he goes to the way he wants without costing speed: with 5 two thirds of a turn are done after a fifth of a second, with 10 after a tenth. With any of them he also keeps his speed in the air while nothing is wanted. `hero.steer.ahead(want, 0.3)` gives how far he will have gone in 0.3 seconds if he goes on wanting this, and how fast he is then, over open, level ground.
+
 The game decides what `tag` and `bounce` mean. Both start at zero. For low rocks that stop feet but let arrows through, give those rocks tag 2 and build a second list once when laying out the level.
 
 ```blood
@@ -844,6 +857,29 @@ p.lamp_on(g.man, "hand.L", kit.Lamp { at: kit.vec3(0.0, -0.2, 0.0), color: kit.r
 - To put a hand at a place, use `g.fox.reach("upperarm.L", "hand.L", place)`. Give the joint where the limb starts and the joint at its end. It bends near the middle and stretches softly when the place is too far. With `g.fox.bend("upperarm.L", way)` choose which way the elbow points in the actor's axes (ahead is -z). Zero lets the clip decide.
 - To hold a tool in two hands, attach it with `p.held` and use `g.fox.reach_on("upperarm.L", "hand.L", "hand.R", kit.vec3(0.0, 0.0, -0.3))` in the step. The offset is in metres along the same axes as the thing in the right hand. The other hand follows after clips, looks and reaches in the world. The joint it follows must be outside its own arm. The reach stays until `g.fox.stop_reach("upperarm.L")`. Use the joint names from your file.
 - **Faces and blendshapes (morph targets):** `g.fox.shape("Smile", 1.0)` sets a target by its name (`orc model` lists `shapes:`; `0.0` is rest, `1.0` full, clamped to `-4..4`), and `g.fox.clear_shape("Smile")` hands it back to the clips or rest from the next step on. Set for the first time, it starts at full weight from that step on (for a soft fade-in, pass a growing number each step); later changes glide smoothly between steps, and `jump_to` leaves shapes alone. Up to 64 active shapes at once (`Actor.odd()` stops more or non-finite weights), and the graphics card draws the 8 strongest targets on each mesh.
+
+### Somebody on two legs, with weight
+`play` and `stride` show a clip, and the clip was made for going straight on at one speed. `with_legs` gives an actor feet that find their own steps: a foot that is down stays where it is to the millimetre, and where it comes down next is planned from where he will be then. So starts, stops, bows, turning on the spot, going aside and backwards, stairs and hills need no clip of their own. It takes a figure on two legs with a clip for standing, a walk and a run.
+```blood
+// in `start`: `long`, `left` and the speed of each clip from `orc model`, or as `orc make` tells them
+man: kit.actor("guard.glb", 1.8, place).with_legs(kit.Legs { rest: "Idle", air: "Air", aloft: 0.5, gaits: [
+    kit.Gait { clip: "Walk", speed: 1.8, long: 1.0, down: 0.56 }
+    kit.Gait { clip: "Run", speed: 4.4, long: 0.7, down: 0.30, apart: 0.10, lean: 0.15 }
+] })
+
+// in EVERY `step`, in place of `play`, `stride` and `step`, after the walker: what he was told, and which way he looks
+g.hero.step(want, i.pressed(JUMP), i.holds(JUMP), level.view_of())
+g.man.treads(g.hero, want, if want.length() > 0.1 { want } else { kit.Vec3 {} }, level)
+for f in g.man.footfalls() { s.play(.Step, 0.4 * f.hard, 1.0) }
+```
+- **Give the walker weight first,** see "Ground and cover". Feet follow what the walker does; one that is at full speed within a step gives feet that hop after it.
+- **On a hill** that is no solid, `g.man.treads_on(g.hero, want, way, level, land)` with the same ground as `step_on`. No `ground` and no `slope`.
+- **Somebody who looks elsewhere than he goes,** a guard with his shield up: give `treads` the way he looks. His hips turn towards where he goes as far as his back lets them, his chest stays, and backwards he walks backwards.
+- **How he stands:** `g.man.stance(0.3, 0.3, 0.1)` is 30 cm between his feet, the left one 30 cm ahead, and 10 cm low in his knees. He steps into it.
+- **A blow** is an `act` in the same step, before `treads`: then the clip has all of him, and after it he finds his feet again. What only arms and chest do, `play_on("chest", "Wave")` lays over his going, and `stay_on("chest", "Guard", 0.6)` holds them as the clip has it at that second.
+- **In the air** `air` shows from its begin, where his feet leave the ground, over its middle, where he is highest, to its end, where he reaches for the ground: by how fast he rises or falls, so one clip does for every height. `leaps` are two more for who leaps out of a run, with the left knee ahead and with the right one. His feet are down in the step in which he lands, and the faster he fell the deeper he goes into his knees.
+- **How he goes** is in the numbers of `Gait`. `down` is the part of a round for which a foot stands: some 0.6 in a walk, 0.25 to 0.35 in a run, below a half both are in the air at times. `rounds` are his rounds a second at that speed, where the clip's own don't suit. `apart` is how far his two feet go beside each other, `behind` how much further behind him than ahead they stand. `lean` and `low` are how far he leans ahead and how much deeper he is in his knees than the clip has him. `follow` and `turn` in `Legs` say how soon body and front follow the walker, `lean` and `give` there how much he answers a push.
+- Each of them costs some 0.03 ms of processor time a picture, so it is for those who are near: the hero and a few others. For a crowd see below.
 
 ### Thousands of walkers
 

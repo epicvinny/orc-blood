@@ -1,0 +1,163 @@
+namespace figure
+
+priv const AHEAD: model.Vec3 = model.Vec3 { z: 1.0 }
+/// A joint of the walker below by its name.
+priv const HIPS: u64 = 0
+priv const HEAD: u64 = 2
+priv const LEFT: u64 = 3
+priv const RIGHT: u64 = 7
+/// Somebody of sticks, 1.8 m tall, who looks along +z: hips, back, head, and two legs of thigh, shin, foot and toes. In "Go" he lifts the left knee in the second half of
+/// the round and the right one in the first, in "Stand" none.
+priv fn sticks() -> model.Model {
+    let names = ["hips", "back", "head", "thigh.L", "shin.L", "foot.L", "toes.L", "thigh.R", "shin.R", "foot.R", "toes.R"]
+    let ups: [Option<u64>; 11] = [.None, .Some(0), .Some(1), .Some(0), .Some(3), .Some(4), .Some(5), .Some(0), .Some(7), .Some(8), .Some(9)]
+    let at = [v3(0.0, 0.92, 0.0), v3(0.0, 1.1, 0.0), v3(0.0, 1.5, 0.0), v3(0.1, 0.9, 0.0), v3(0.1, 0.48, 0.02), v3(0.1, 0.08, -0.03), v3(0.1, 0.03, 0.10), v3(-0.1, 0.9, 0.0), v3(-0.1, 0.48, 0.02), v3(-0.1, 0.08, -0.03), v3(-0.1, 0.03, 0.10)]
+    let (nodes, inverse_bind, reach): (Vec<model.Node>, Vec<model.Affine>, Vec<model.Box3>) = ([], [], [])
+    for i in 0..11u64 {
+        nodes.push(model.Node { name: names[i].clone(), parent: ups[i], rest: model.Trs { move_by: if ups[i] is .Some(p) { at[i].minus(at[p]) } else { at[i] } }, mesh: .None, skin: .None, first_morph: 0, extras: "" })
+        inverse_bind.push(model.Trs { move_by: at[i].negated() }.to_affine())
+        reach.push(model.Box3 {})
+    }
+    nodes.push(model.Node { name: "hull", parent: .None, rest: model.Trs {}, mesh: .Some(0), skin: .Some(0), first_morph: 0, extras: "" })
+    // soles with a corner at the heel, two beside the ball and one at the tip, and the top of his head
+    let (verts, skin, indices): (Vec<f32>, Vec<u8>, Vec<u32>) = ([], [], [])
+    for (j, p) in [(2u8, v3(0.0, 1.8, 0.0)), (5, v3(0.1, 0.0, -0.08)), (5, v3(0.14, 0.0, 0.0)), (6, v3(0.06, 0.0, 0.11)), (6, v3(0.1, 0.0, 0.2)), (9, v3(-0.1, 0.0, -0.08)), (9, v3(-0.14, 0.0, 0.0)), (10, v3(-0.06, 0.0, 0.11)), (10, v3(-0.1, 0.0, 0.2))] {
+        for x in [p.x, p.y, p.z, 0.0f32, 1.0, 0.0, 0.0, 0.0] { verts.push(x) }
+        for b in [j, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0] { skin.push(b) }
+    }
+    for k in 1..8u32 { for i in [0u32, k, k + 1] { indices.push(i) } }
+    let hull = model.Mesh { name: "hull", verts, skin, indices: indices.clone(), tangents: [], uv1: [], colors: [], morphs: [], primitives: [model.Primitive { first_index: 0, index_count: indices.len(), first_vertex: 0, vertex_count: 9, material: .None, bounds: model.Box3 {} }] }
+    let still = model.Clip { name: "Stand", length: 1.0, loops: true, times: [0.0, 1.0], values: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], tracks: [model.Track { node: 2, path: .Turn, step: false, first_key: 0, keys: 2, first_value: 0 }], bounds: model.Box3 {} }
+    let (values, tracks): (Vec<f32>, Vec<model.Track>) = ([], [])
+    for (node, by, lifts) in [(LEFT, -0.7f32, 3u64), (LEFT + 1, 1.2, 3), (RIGHT, -0.7, 1), (RIGHT + 1, 1.2, 1)] {
+        tracks.push(model.Track { node, path: .Turn, step: false, first_key: 0, keys: 5, first_value: values.len() })
+        for k in 0..5u64 { let h = if k == lifts { by * 0.5 } else { 0.0 } ; for x in [h.sin(), 0.0f32, 0.0, h.cos()] { values.push(x) } }
+    }
+    let goes = model.Clip { name: "Go", length: 1.0, loops: true, times: [0.0, 0.25, 0.5, 0.75, 1.0], values, tracks, bounds: model.Box3 {} }
+    model.Model { nodes, meshes: [hull], skins: [model.Skin { joints: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], inverse_bind, reach }], clips: [still, goes], materials: [], textures: [], images: [], morph_count: 0 }
+}
+struct Him { b: Body, f: Figure, feet: Feet, w: Walks }
+priv fn him(move b: Body) -> Option<Him> {
+    let (f, feet) = (Figure.new(b), b.feet())
+    let .Some(w) = b.walks(feet, AHEAD) else { return .None }
+    w.learns(b, feet, [("Go", 1.0)])
+    .Some(Him { b, f, feet, w })
+}
+priv fn Him.treads(mut h: Him, t: Treads) { h.f.treading(h.b, Act { cues: [Cue { clip: "Stand", at: 0.0 }] }, h.feet, h.w, t) }
+/// The ground under the ball of a foot, and how high its heel is.
+priv fn Him.ball(h: Him, leg: u64) -> model.Vec3 { h.f.place(Joint { node: leg + 3 }).point(v3(0.0, -0.03, 0.0)) }
+priv fn Him.heel(h: Him, leg: u64) -> f32 { h.f.place(Joint { node: leg + 2 }).point(v3(0.0, -0.08, -0.05)).y }
+priv fn stands(at: model.Vec3, beat: f32 = 0.5) -> Tread { Tread { at, turn: model.Quat {}, beat, flat: 1.0 } }
+priv fn both(left: Tread, right: Tread) -> Treads { Treads { left, right, gaits: [("Go", 1.0)] } }
+/// How far the knee is ahead of the line from hip to ankle.
+priv fn Him.knee(h: Him, leg: u64) -> f32 {
+    let (a, k, b) = (spot(h.f.place(Joint { node: leg })), spot(h.f.place(Joint { node: leg + 1 })), spot(h.f.place(Joint { node: leg + 2 })))
+    k.minus(a).slide(b.minus(a).normalized()).dot(AHEAD)
+}
+
+test "a foot stands where it was planned, flat, and the knee bends ahead" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    for (x, z) in [(0.1f32, 0.1f32), (0.25, 0.3), (0.0, -0.1), (-0.15, 0.25), (0.3, -0.05)] {
+        h.treads(both(stands(v3(x, 0.0, z)), stands(v3(-0.1, 0.0, 0.1))))
+        assert h.ball(LEFT).minus(v3(x, 0.0, z)).length() < 0.0005
+        assert h.ball(RIGHT).minus(v3(-0.1, 0.0, 0.1)).length() < 0.0005
+        assert h.heel(LEFT) > -0.0005
+        assert h.knee(LEFT) >= -0.0001
+    }
+}
+test "wherever he stands, however large and turned he is, the plan is a place in the world" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    h.f.size = 1.5
+    h.f.at = v3(4.0, 2.0, -3.0)
+    h.f.turn = facing(v3(1.0, 0.0, 0.4))
+    let (ahead, left) = (v3(1.0, 0.0, 0.4).normalized(), v3(0.4, 0.0, -1.0).normalized())
+    let (one, two) = (h.f.at.plus(ahead.times(0.3)).plus(left.times(0.15)), h.f.at.plus(ahead.times(-0.1)).plus(left.times(-0.15)))
+    h.treads(both(Tread { turn: h.f.turn, ..stands(one) }, Tread { turn: h.f.turn, ..stands(two) }))
+    assert h.ball(LEFT).minus(one).length() < 0.001
+    assert h.ball(RIGHT).minus(two).length() < 0.001
+}
+test "on a slope the sole lies as the ground lies" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    let up = v3(0.0, 1.0, -0.35).normalized()
+    h.treads(both(Tread { up, ..stands(v3(0.1, 0.07, 0.2)) }, stands(v3(-0.1, 0.0, 0.1))))
+    assert h.ball(LEFT).minus(v3(0.1, 0.07, 0.2)).length() < 0.001
+    let toes = h.f.place(Joint { node: LEFT + 3 })
+    assert toes.point(up.times(-0.03)).y > h.ball(LEFT).y - 0.005
+    assert spot(toes).minus(h.ball(LEFT)).normalized().dot(up) > 0.999
+}
+test "when a leg gets too long the heel comes up first, and then the hips go down" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    h.treads(both(stands(v3(0.1, 0.0, 0.1)), stands(v3(-0.1, 0.0, 0.1))))
+    let high = spot(h.f.place(Joint { node: HIPS })).y
+    h.treads(both(stands(v3(0.1, 0.0, -0.3)), stands(v3(-0.1, 0.0, 0.1))))
+    assert h.ball(LEFT).minus(v3(0.1, 0.0, -0.3)).length() < 0.001
+    assert h.heel(LEFT) > 0.03
+    assert (spot(h.f.place(Joint { node: HIPS })).y - high).abs() < 0.001
+    // a deep step under one foot
+    h.treads(both(stands(v3(0.1, -0.22, 0.1)), stands(v3(-0.1, 0.0, 0.1))))
+    assert h.ball(LEFT).minus(v3(0.1, -0.22, 0.1)).length() < 0.001
+    assert h.ball(RIGHT).minus(v3(-0.1, 0.0, 0.1)).length() < 0.001
+    assert spot(h.f.place(Joint { node: HIPS })).y < high - 0.1
+}
+test "no leg is pulled out of its joints for a place that is out of reach" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    for to in [v3(0.1, 0.0, 3.0), v3(0.1, -4.0, 0.0), v3(5.0, 1.0, 0.0), v3(0.1, 0.9, 0.0)] {
+        for beat in [0.0f32, 0.5, 1.5] {
+            h.treads(both(stands(to, beat), stands(v3(-0.1, 0.0, 0.1))))
+            let (a, k, b) = (spot(h.f.place(Joint { node: LEFT })), spot(h.f.place(Joint { node: LEFT + 1 })), spot(h.f.place(Joint { node: LEFT + 2 })))
+            assert (k.minus(a).length() - 0.42048).abs() < 0.001
+            assert (b.minus(k).length() - 0.40311).abs() < 0.001
+        }
+    }
+}
+test "in the air a foot is as high as its gait has it, or as the plan asks for, and never in the ground" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    for k in 0..21u32 {
+        let beat = 1.0 + k.to_f32() * 0.05
+        h.treads(both(Tread { flat: 0.0, ..stands(v3(0.1, 0.0, 0.1), beat) }, stands(v3(-0.1, 0.0, 0.1))))
+        assert h.ball(LEFT).y > -0.001
+        assert h.heel(LEFT) > -0.001
+        // "Go" lifts the ankle by some 17 cm half way
+        if k == 10 { assert h.heel(LEFT) > 0.08 }
+        h.treads(Treads { lift: 0.3, ..both(stands(v3(0.1, 0.0, 0.1), beat), stands(v3(-0.1, 0.0, 0.1))) })
+        if k == 10 { assert h.ball(LEFT).y > 0.299 }
+    }
+}
+test "when a foot is down is read out of the clip" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    assert h.w.spans.len() == 1
+    let (left, right) = (h.w.spans[0].left, h.w.spans[0].right)
+    // the left one bends its knee in the second half of the round, the right one in the first; the toes leave the ground a little later and are back sooner
+    assert left.1 > 0.5
+    assert left.1 < 0.7
+    assert (right.1 - left.1).abs() < 0.02
+    let apart = std.f32.rem_euclid(left.0 - right.0, 1.0)
+    assert (apart - 0.5).abs() < 0.05
+}
+test "hips turn and the head stays, a lean takes the head along, and his feet know nothing of either" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    let plan = both(stands(v3(0.1, 0.0, 0.1)), stands(v3(-0.1, 0.0, 0.1)))
+    h.treads(Treads { twist: 0.5, ..plan.clone() })
+    let (hips, head) = (h.f.place(Joint { node: HIPS }), h.f.place(Joint { node: HEAD }))
+    assert hips.point(AHEAD).minus(spot(hips)).x > 0.45
+    assert head.point(AHEAD).minus(spot(head)).x.abs() < 0.001
+    assert h.ball(LEFT).minus(v3(0.1, 0.0, 0.1)).length() < 0.001
+    h.treads(Treads { lean: v3(0.0, 0.0, 0.3), ..plan.clone() })
+    assert spot(h.f.place(Joint { node: HEAD })).z > 0.08
+    assert h.ball(RIGHT).minus(v3(-0.1, 0.0, 0.1)).length() < 0.001
+}
+test "with much 0 the clips have his feet, and in between they are between" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    let plan = both(stands(v3(0.1, 0.0, 0.35)), stands(v3(-0.1, 0.0, 0.1)))
+    h.treads(Treads { much: 0.0, ..plan.clone() })
+    assert (h.ball(LEFT).z - 0.1).abs() < 0.001
+    h.treads(Treads { much: 0.5, ..plan.clone() })
+    assert h.ball(LEFT).z > 0.15
+    assert h.ball(LEFT).z < 0.30
+}
+test "a body without two legs side by side has no feet to plan" {
+    let b = of(sticks())?
+    // seen from his side one leg is behind the other
+    assert b.walks(b.feet(), v3(1.0, 0.0, 0.0)).is_none()
+    assert b.walks(Feet {}, AHEAD).is_none()
+}

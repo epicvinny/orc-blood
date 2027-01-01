@@ -204,9 +204,12 @@ pub fn Figure.planted(mut f: Figure, b: Body, a: Act, feet: Feet) {
 fn Figure.grounded(mut f: Figure, b: Body, a: Act, feet: Feet) {
     if !(f.sized() > 0.000001) { return }
     f.on_ground(b, feet, a.floors)
-    if a.gazes.is_empty() { return }
+    f.gazing(b, a.gazes)
+}
+fn Figure.gazing(mut f: Figure, b: Body, gazes: [Gaze]) {
+    if gazes.is_empty() || !(f.sized() > 0.000001) { return }
     let up = model.Vec3 { y: 1.0 }
-    for i in 0..f.places.len() { for g in a.gazes {
+    for i in 0..f.places.len() { for g in gazes {
         if !(g.much > 0.0) || b.model.find_node(g.joint) != .Some(i) { continue }
         let branch = b.model.branch(i)
         let at = spot_of(f.places[i])
