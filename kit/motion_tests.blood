@@ -86,7 +86,8 @@ test "staying on the last sample does not keep starting a cut" {
         if i < 2 { assert r.frame == 44 && r.part == i.to_f32() * 0.5 }
         else { assert r.frame == 45 && r.part == 0.0 && r.rate == 0.0 }
     }
-    assert p.step(s, motion_query(frames, 10), 0, false) is .Some(g) && g.jump && g.rate > 0.0
+    let go = motion_query(frames, 10)
+    assert p.step(s, go, 0, false, MotionWeights { change: 1000000.0 }) is .Some(g) && g.jump && g.rate > 0.0 && g.frame < 45
 }
 test "a missing or bad recording leaves the others alone" {
     let s = MotionSet {}

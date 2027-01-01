@@ -190,7 +190,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
-- A movement search at the end of a recording can hold the last sample without restarting the change on each step.
+- A movement search at rest can hold the last sample without restarting the change on each step. When asked to move or turn the player looks for another stride, even at a high cost of changing.
 
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 

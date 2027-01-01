@@ -224,7 +224,14 @@ pub fn MotionPlayer.step(mut p: MotionPlayer, s: MotionSet, q: MotionQuery, grou
                 part -= 1.0
                 next = if next == m.last { next - m.frame } else { next + 1 }
             }
-        } else { part = 0.0 }
+        } else {
+            // Holding a pose is a continuation only at rest. On a moving
+            // path a change price must never pin a stride to its last frame.
+            part = 0.0
+            for i in 1..4u64 {
+                if q.path[i].at.level().length() > 0.001 || q.path[i].front.far_from(AHEAD) > 0.001 { next = s.len() ; break }
+            }
+        }
     }
     let searched = changed || p.due(s, group)
     let pick = if searched { s.nearest(q, group, next, weights) } else { next }
