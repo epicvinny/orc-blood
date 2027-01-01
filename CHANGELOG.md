@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- A walker's `footing()` and `stands_as(foot, solids, land)` keep the ground and the timing of jumps across a correction.
+
 - `orc serve --server-port N` chooses the game's port beside the page's `--port`. The server only binds a datagram socket with `--udp`. A port given to the native server then holds for both protocols.
 
 - `net.Fields.restores()` and `net.Exact.restores()` tell a game when to put a view or a correction back into a body. `net.snapshot` lets tests compare the whole state of a player to the bit.

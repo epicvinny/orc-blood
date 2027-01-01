@@ -33,6 +33,7 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
    - `fn numbers(g: Self, mut n: kit.Numbers)` emits the same keys in the same order every step (`n.number`, `n.count`, `n.flag`, `n.word`, `n.place`). Non-finite numbers (`NaN`/infinity) become a problem report.
    - Include a restart action in `about()` so plays can test win, loss, and restart.
 5. **Step order:** move level solids first (keep the same list order every step so `Walker` rides platforms), then `hero.step(...)`, then `eye.step(...)`, then actors (`actor.step(...)`), then rules/win/loss.
+   When replacing a list of fixed solids, call `hero.relists(old, new)` on each walker. To restore a step, put back the place and velocity, then use `hero.stands_as(foot, solids, land)` with `foot` from `hero.footing()` and the same ordered list and ground.
 
 ## `kit` modules at a glance
 
