@@ -99,6 +99,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Rough leaves and layered ground keep their colour near a lamp. The broad reflection now follows the limit on diffuse light. Smooth highlights are unchanged.
+
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
 
 - Planted shapes can stream packed pictures. Their requests follow all compute and draw commands.
