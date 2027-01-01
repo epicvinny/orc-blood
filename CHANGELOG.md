@@ -11,6 +11,8 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+- Packed models and figures can bring in sharper pictures as they get nearer. Pass `?no-surfaces` to keep the small previews.
+
 - Run `orc pack` on a model, PNG or JPEG for a small preview and all the sizes in BC or ETC2 blocks. See [Pictures in blocks](docs/packed-pictures.md).
 
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.

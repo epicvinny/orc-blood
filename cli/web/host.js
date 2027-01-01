@@ -1,6 +1,8 @@
 // Plays the command stream of packages/render/commands.blood on the browser's WebGPU. It knows nothing about games. Each command is
 // little-endian 32-bit words: code, how many words follow, and those words; object numbers are the game's own, 0 is the
 // screen. A stream that makes no sense is refused with a reason and never guessed at.
+import { SurfacePool } from './surfaces.js';
+
 export const FORMATS = [null, 'rgba8unorm', 'rgba8unorm-srgb', 'rgba16float', 'depth32float', 'r8unorm', 'rg16float', 'r16float'];
 const FORMAT_BYTES = { rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, rgba16float: 8, depth32float: 4, r8unorm: 1, rg16float: 4, r16float: 2 };
 function mipBytes(width, height, layers, mips, format) {
@@ -20,6 +22,8 @@ export const COMPARE = ['always', 'less', 'greater', 'greater-equal', 'equal'];
 export const SHAPES = ['float32x2', 'float32x3', 'float32x4', 'uint32', 'uint8x4', 'unorm16x4', 'snorm16x2'];
 export const NAMES = [, 'buffer', 'free', 'write_buffer', 'texture', , 'write_texture', 'sampler', 'shader', 'layout', 'group', 'pipeline', 'pass', 'use_pipeline', 'use_group', 'vertices', 'indices', 'draw', 'draw_indexed', 'end_pass', 'view', 'write_from_result', 'drop_result'];
 const LEAST = [, 3, 1, 3, 7, , 7, 5, 2, 1, 2, 13, 3, 1, 2, 3, 2, 4, 5, 0, 4, 8, 1];      // the fewest words after each code
+NAMES[42] = 'surface';
+LEAST[42] = 32;
 const IN_PASS = (op) => op >= 13 && op <= 19;
 const LIFECYCLE = new Set([1, 2, 4, 7, 8, 9, 10, 11, 20, 21, 22]);
 /** The first line of a shader whose pipelines nobody has to wait for: they are made beside the game, and until all of them are there each is drawn with the
@@ -216,6 +220,7 @@ export class Host {
   }
   free(id) {
     const o = this.get(id);
+    if (this.surfaces?.groups.has(id)) this.surfaces.drop(this.surfaces.groups.get(id));
     o.buffer?.destroy();
     if (o.own) o.texture.destroy();
     this.objects.delete(id);
@@ -228,6 +233,7 @@ export class Host {
   }
   /** Frees all that a game made. The next one gives the same numbers again. */
   clear() {
+    this.surfaces?.clear();
     this.runId += 1;
     this.freeTimer();
     for (const id of [...this.objects.keys()]) this.free(id);
@@ -244,7 +250,7 @@ export class Host {
     this.oom = false;
   }
   /** Live GPU memory: `textureBytes` (model/sampled pictures), `screenBytes` (render targets: depth, shadows, glow, reflections), `bufferBytes`, and `peakWaitingBytes` (largest command-stream hand-over). */
-  memory() { return { textureBytes: this.textureBytes, screenBytes: this.screenBytes, bufferBytes: this.bufferBytes, textureCount: this.textureCount, bufferCount: this.bufferCount, peakWaitingBytes: this.peakWaitingBytes }; }
+  memory() { return { textureBytes: this.textureBytes + (this.surfaces?.bytes ?? 0), screenBytes: this.screenBytes, bufferBytes: this.bufferBytes, textureCount: this.textureCount, bufferCount: this.bufferCount, peakWaitingBytes: this.peakWaitingBytes }; }
   format(code) { return code === 0 ? this.screenFormat : FORMATS[code] ?? bad(`there is no texture format ${code}`); }
   layer(id, layer, mip = 0) {
     const o = this.get(id, 'texture');
@@ -384,6 +390,10 @@ export class Host {
             break;
           }
           case 22: this.results.delete(id); break;
+          case 42:
+            if (n !== 32) bad('a surface needs 32 words');
+            if (this.surfaceSettings) (this.surfaces ??= new SurfacePool(this, this.surfaceSettings)).ask(w.subarray(a, p));
+            break;
         }
       }
       op = 0;
@@ -397,6 +407,7 @@ export class Host {
       encoder.copyBufferToBuffer(timer.resolveBuffer, 0, timer.readBuffer, 0, passIndex * 2 * 8);
     }
     device.queue.submit([encoder.finish()]);
+    if (drawn.passes && this.surfaces) this.surfaces.tick();
     return drawn;
   }
   /** Runs one steady picture with GPU pass timestamp queries and returns validated total GPU milliseconds. */

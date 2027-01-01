@@ -359,6 +359,10 @@ priv fn Cast.put(mut c: Cast, a: kit.Actor, index: u64, between: f32, mut p: Pai
         shine(kit.vec3(at.x, at.y, at.z), kit.vec3(w.light[0], w.light[1], w.light[2]).stretched(tint).times(gain), w.reach * size * 0.5, mut c.shining)
     }
     let bounds = g.box_now()
+    if !p.sheets.is_empty() {
+        let high = if bounds is .Some(b) { projected(b, c.eye, c.ahead) } else { 1.0f32 }
+        for set in g.sets { if set is .Some(i) { p.want_sheet(i, high) } }
+    }
     let place = kit.vec3(g.figure.at.x, g.figure.at.y, g.figure.at.z)
     c.roles[r].guest[0].actors.push((place, index))
     c.roles[r].guest[0].boxes.push(bounds)

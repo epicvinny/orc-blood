@@ -164,6 +164,8 @@ struct Painter {
     seasons: bool = false
     own_light: OwnLight = OwnLight {}
     sets: Vec<PictureSet>
+    sheets: Vec<Sheet> = []
+    requests: std.bytes.Bytes
     adjusted: bool = false
     store: Store
     saved: Vec<Option<Saved>> = []
@@ -210,11 +212,11 @@ fn Painter.new(level: u32) -> Painter {
     let out = render.Commands.new()
     let light = sun_of(level, mut out)
     let seen: Option<lens.Occlusion> = if level > 0 { .Some(lens.Occlusion.new(LENS, mut out)) } else { .None }
-    Painter { out, level, light, seen, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
+    Painter { out, level, light, seen, requests: std.bytes.Bytes.new(), store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
 }
 
 /// The pictures of one material by their numbers, and the group that shows them.
-struct PictureSet { pictures: [u32; 4], group: u32, painted: bool = false }
+struct PictureSet { pictures: [u32; 4], group: u32, painted: bool = false, sheet: u64 = 0 }
 
 priv const PAINTED_SHADER: u32 = 120
 priv const PAINTED: u32 = 121
@@ -587,6 +589,7 @@ fn Painter.set_for(mut p: Painter, m: model.Model, material: u64, asker: u64, mu
     let wanted = pictures_of(m, material)
     for place in 0..4u64 {
         let .Some(i) = wanted[place] else { continue }
+        p.sheet(set, place, m.images[i].bytes)
         let way = if place == 1 { 1u64 } else if place == 2 { 2 } else { 0 }
         if tickets[i * 3 + way] is .None {
             let ticket = p.tickets.len()
@@ -884,6 +887,11 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     // each look draws only what it can see. The lamps' shadows, and all that was asked of the picture before, go by the full list
     let seen = seen_among(camera, blocks)
     p.thing_count = count_things(seen, whose, picture.things.len())
+    if !p.sheets.is_empty() {
+        p.measure_sheets(draws, seen, blocks, picture.camera)
+        p.measure_sheets(panes, seen, blocks, picture.camera)
+        p.send_sheets(height, picture.camera.lens, SURFACE_LAYOUT)
+    }
     if p.want_inspect {
         let inspected_actors = others.inspect_actors(picture.actors, picture.between, camera)
         p.inspect_json = p.build_inspect_json(picture, aspect, all_lights, light_order, lit_by.len(), slots, blocks, whose, whose_mesh, seen, inspected_actors)

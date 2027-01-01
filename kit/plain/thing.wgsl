@@ -305,7 +305,10 @@ fn light_at(p: Point) -> vec4f {
     let t = normalize(flat_right);
     let top = -(down * uv_across.x - across * uv_down.x) * sign(area);
     let b = cross(n, t);
-    n = normalize(t * bump.x + b * select(-1.0, 1.0, dot(b, top) > 0.0) * bump.y + n * max(bump.z, 0.05));
+    // BC5 and EAC have no blue channel. Keep the stored z of ordinary normals.
+    var up = bump.z;
+    if (up == -1.0) { up = sqrt(max(0.0, 1.0 - dot(bump.xy, bump.xy))); }
+    n = normalize(t * bump.x + b * select(-1.0, 1.0, dot(b, top) > 0.0) * bump.y + n * max(up, 0.05));
   }
   if (p.kind.x == BOX || p.kind.x == CYLINDER) { n = worn(p, n); }
   // what it is made of. Whatever brings normals of its own has said that already
