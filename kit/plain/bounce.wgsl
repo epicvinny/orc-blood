@@ -106,8 +106,21 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let base = max(textureLoad(lit, pixel, 0).rgb, vec3f(0.0));
   var close = vec4f(0.0);
   if (local.amount.x + local.amount.y > 0.0) { close = gather(pixel, place, n, far, surface.y); }
+  var finish = surface;
+  var normal = n;
+  var damp = 0.0;
+  if (local.amount.w > 0.0 && local.amount.z > 0.0 && surface.x > 0.0 && surface.y < 0.5 && n.y > 0.75) {
+    let box = local.boxes[u32(local.amount.w) - 1u];
+    let here = place - box.centre.xyz;
+    let edge = box.half_size.xz - abs(here.xz);
+    damp = box.half_size.w * smoothstep(0.0, 0.16, min(edge.x, edge.y))
+        * (1.0 - smoothstep(0.01, 0.04, abs(here.y - box.half_size.y))) * smoothstep(0.75, 0.96, n.y);
+    // Water fills small pits first. Retain a little unevenness in the reflection.
+    finish.x = mix(surface.x, min(surface.x, 0.17), damp);
+    normal = normalize(mix(n, vec3f(0.0, 1.0, 0.0), 0.94 * damp));
+  }
   var world = vec4f(0.0);
-  if (local.amount.x + local.amount.y > 0.0 || (local.amount.z > 0.0 && surface.x > 0.0 && surface.x < 0.72 && surface.y < 0.5)) { world = from_field(place, n); }
+  if (local.amount.x + local.amount.y > 0.0 || (local.amount.z > 0.0 && finish.x > 0.0 && finish.x < 0.72 && finish.y < 0.5)) { world = from_field(place, n); }
   // In deep shade a dark pixel tells us more about missing light than about the paint.
   let value = dot(base, vec3f(0.25, 0.65, 0.1));
   let dark = saturate(1.0 - 12.5 * value);
@@ -119,6 +132,7 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let roof = world.a * (0.24 + 0.38 * dark) * (0.65 + 0.35 * saturate(n.y));
   let blocked = min(0.76, (close.a * mix(1.66, 1.36, surface.y) + roof) * local.amount.y);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
-  let mirror = mirror_light(place, n, surface, far, world.rgb);
-  return vec4f(indirect + mirror.rgb, blocked + mirror.a * (1.0 - blocked)) * fade;
+  let mirror = mirror_light(place, normal, finish, far, world.rgb);
+  let paint = 1.0 - 0.34 * damp;
+  return vec4f(indirect * paint + mirror.rgb, 1.0 - (1.0 - blocked) * (1.0 - mirror.a) * paint) * fade;
 }

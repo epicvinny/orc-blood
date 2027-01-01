@@ -107,14 +107,25 @@ fn Painter.set_bounce(mut p: Painter, q: kit.Picture, extra: bool = false) {
     }
     let work = if p.image.on { light_work(p.image.choice.light, b.cinema) }
         else { light_work(p.level, b.cinema || p.bounce.cinema) }
+    // A one-based index lets the half-size pass find the floor without walking the boxes per pixel.
+    let floor = 0u64
+    for i in 0..b.blocks.len() {
+        let damp = b.blocks[i].damp
+        if damp == 0.0 { continue }
+        if floor != 0 || !(damp > 0.0 && damp <= 1.0) {
+            p.says("Give at most one box of indirect light a damp top, from 0 to 1.")
+            return
+        }
+        floor = i + 1
+    }
     let data = std.bytes.Bytes.with_capacity(32 + b.blocks.len() * 48)
-    let _ = put(mut data, [b.bounce.clamp(0.0, 2.0), b.corners.clamp(0.0, 2.0), b.mirrors.clamp(0.0, 2.0), 0.0,
+    let _ = put(mut data, [b.bounce.clamp(0.0, 2.0), b.corners.clamp(0.0, 2.0), b.mirrors.clamp(0.0, 2.0), floor.to_f32(),
         work.ways.to_f32(), work.steps.to_f32(), work.spacing, b.blocks.len().to_f32()])
     for i in 0..b.blocks.len() {
         let t = b.blocks[i]
         let (at, size, tint) = (t.at.minus(q.camera.at), t.size.times(0.5), t.color.light())
         if !(size.x > 0.0 && size.y > 0.0 && size.z > 0.0 && t.cover >= 0.0 && t.cover <= 1.0 &&
-            put(mut data, [at.x, at.y, at.z, t.cover, size.x, size.y, size.z, 0.0, tint.x, tint.y, tint.z, 0.0])) {
+            put(mut data, [at.x, at.y, at.z, t.cover, size.x, size.y, size.z, t.damp, tint.x, tint.y, tint.z, 0.0])) {
             p.says("Box $i of indirect light needs a finite place, positive finite sizes and cover from 0 to 1.")
             return
         }

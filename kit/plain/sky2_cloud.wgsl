@@ -17,6 +17,14 @@ fn fold(q: vec2f, h: f32) -> f32 {
   let pair = cell_air(q + vec2f(37.0, 17.0) * floor(h));
   return mix(pair.x, pair.y, smoothstep(0.0, 1.0, fract(h)));
 }
+// Two scales of rounded tops in each read. Integer frequencies keep
+// the same 256-cell period as the shadow, even in the finer creases.
+fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
+  let uv = q + vec2f(0.074 * ripple + 0.13 * h, 0.17 * h);
+  let broad = textureSampleLevel(folds, repeat_air, uv * (3.0 / 16.0), 0.0).ba;
+  let small = textureSampleLevel(folds, repeat_air, uv * (9.0 / 16.0) + 0.37, 0.0).ba;
+  return dot(vec4f(broad, small) - 0.58, weights);
+}
 @fragment fn fs(s: AirCell) -> @location(0) vec4f {
   let d = s.uv * 2.0 - 1.0;
   let way = normalize(vec3f(0.5 * (d.x + d.y), 1.0 - max(abs(d.x), abs(d.y)), 0.5 * (d.x - d.y)));
@@ -38,21 +46,53 @@ fn fold(q: vec2f, h: f32) -> f32 {
   let path = span / (max(way.y, 0.15) * f32(CLOUD_STEPS));
   let top = frame.horizon.rgb * 0.62 + frame.sky.rgb * 0.38;
   let warm = frame.sun_color.rgb * (0.65 + 0.45 * max(c, 0.0) * max(c, 0.0));
+  let fine = CLOUD_STEPS >= 10;
+  // A grazing ray crosses several small lobes between two samples.
+  // Average those scales towards their mean before they form stripes.
+  let stride = length(ray) * span / f32(CLOUD_STEPS);
+  let weight = 1.0 - smoothstep(vec4f(0.25), vec4f(0.80), stride * vec4f(3.0, 6.0, 9.0, 18.0));
+  let lobes = vec4f(0.49, 0.26, 0.17, 0.08) * weight;
+  // Small tufts on the underside can be sampled directly at the
+  // condensation plane. They pass the eye even at a grazing angle,
+  // where the steps through the volume would miss them.
+  var tuft = 0.0;
+  if (fine) {
+    let foot = centre - ray * (0.5 * span);
+    let fringe = textureSampleLevel(folds, repeat_air, foot * (11.0 / 16.0), 0.0).ba;
+    let close = smoothstep(0.17, 0.51, way.y);
+    tuft = dot(fringe - 0.58, vec2f(0.062, 0.038)) * close;
+  }
   var through_air = 1.0;
   var radiance = vec3f(0.0);
   for (var j = 0; j < CLOUD_STEPS; j++) {
     let h = (f32(j) + 0.5) / f32(CLOUD_STEPS);
     let q = centre + ray * (span * (h - 0.5));
     let side = 2.0 * h - 1.0;
-    let cover = deck(q) - frame.horizon.w - 0.18 * side * side;
-    if (cover < -0.16) { continue; }
-    let billow = fold(q * 7.0, h * 2.0) - 0.5;
-    let shape = cover + 0.19 * billow + 0.08 * (fold(q * 17.0, h * 5.0) - 0.5);
-    let density = smoothstep(-0.08, 0.13, shape);
+    let roof = select(0.18 * side * side, 0.045 + 0.34 * h * h, fine);
+    let cover = deck(q) - frame.horizon.w - roof;
+    if (cover < select(-0.16, -0.32, fine)) { continue; }
+    let billow = (fold(q * 7.0, h * select(2.0, 3.0, fine)) - 0.5) * select(1.0, weight.y, fine);
+    let ripple = (fold(q * 17.0, h * 5.0) - 0.5) * select(1.0, weight.w, fine);
+    var shape = cover + 0.19 * billow + 0.08 * ripple;
+    var density = smoothstep(-0.08, 0.13, shape);
+    if (fine) {
+      // The floor stays level at the condensation height. Only the
+      // crown grows into the dry air above it.
+      shape += 0.30 * billows(q, h, ripple, lobes) + tuft * (1.0 - h);
+      density = smoothstep(-0.034, 0.074, shape) * smoothstep(0.0, 0.13, h);
+    }
     if (density <= 0.0) { continue; }
     let ahead = deck(q + slope * (0.22 * (1.0 - h)));
     let shade = exp(-5.0 * max(ahead - frame.horizon.w + 0.09, 0.0) * (1.0 - h));
-    let light = top * (0.52 + 0.40 * h) + warm * shade * (0.48 + 0.50 * h + 0.18 * billow);
+    var light = top * (0.52 + 0.40 * h) + warm * shade * (0.48 + 0.50 * h + 0.18 * billow);
+    if (fine) {
+      // Light entering the side crosses a short lobe before the
+      // larger bank. Leave a cool foot under an unbroken ceiling.
+      let lip = billows(q + slope * 0.046, h + 0.10, ripple, lobes);
+      let depth = max(ahead - frame.horizon.w + 0.18 * lip + 0.04, 0.0);
+      let direct = exp(-10.0 * depth * (1.0 - h) - 3.0 * max(shape, 0.0));
+      light = top * (0.73 + 0.55 * h + 0.14 * billow) + warm * direct * (0.34 + 0.66 * h);
+    }
     let taken = through_air * (1.0 - exp(-density * path * 9.0));
     radiance += taken * light;
     through_air -= taken;
@@ -61,14 +101,19 @@ fn fold(q: vec2f, h: f32) -> f32 {
   // In overcast weather light also crosses a high sheet of thin cloud.
   // Its optical path grows at grazing angles. Keep the same attenuation
   // for what is seen through it, including the disc of the sun.
-  let sheet = 0.98 * smoothstep(0.58, 1.0, amount);
+  let sheet = select(0.98 * smoothstep(0.58, 1.0, amount),
+                     0.46 * amount + 0.52 * smoothstep(0.82, 1.0, amount), fine);
   // The high veil follows the broadest folds. Drifting in the same
   // coordinates keeps a thin overcast moving as slowly as its shadow.
   let thickness = cell_air(centre + 19.0).x - 0.5;
   let band = 1.0 - exp(-sheet * (1.0 + 0.54 * thickness) / max(way.y, 0.36));
   let grey = dot(top, vec3f(0.2126, 0.7152, 0.0722));
-  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * 0.053;
-  let sky_and_cloud = mix(radiance + through_air * sky, diffuse, band);
+  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * select(0.053, 0.094, fine);
+  // A high veil lies behind the towers. In rain the low sheet also
+  // obscures their feet.
+  let behind = radiance + through_air * mix(sky, diffuse, band);
+  let sheet_first = mix(radiance + through_air * sky, diffuse, band);
+  let sky_and_cloud = mix(sheet_first, behind, select(0.0, 1.0 - smoothstep(0.86, 1.0, amount), fine));
   let visible = smoothstep(0.015, 0.19, way.y) * smoothstep(0.0, 0.24, amount) * smoothstep(0.0, 80.0, base);
   // A distant ridge and the air behind it must meet at the same
   // horizon. A short view in rain extends this transition higher.
