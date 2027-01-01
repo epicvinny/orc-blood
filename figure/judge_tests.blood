@@ -1,0 +1,229 @@
+namespace figure
+
+/// A made-up person for the judge: 1.8 m, arms hanging with the thumbs ahead, a tube for every piece. `names`: as some program calls its joints, in this order.
+priv const OURS: [str; 17] = ["hips", "chest", "head", "arm.L.upper", "arm.L.lower", "arm.L.hand", "arm.R.upper", "arm.R.lower", "arm.R.hand", "leg.L.upper", "leg.L.lower", "leg.L.foot", "leg.R.upper", "leg.R.lower", "leg.R.foot", "cape", "doll"]
+priv const UPS: [i32; 16] = [-1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13, 1]
+priv fn p3(x: f32, y: f32, z: f32) -> model.Vec3 { model.Vec3 { x, y, z } }
+priv fn stand_of(k: u64) -> model.Vec3 {
+    [p3(0.0, 0.95, 0.0), p3(0.0, 1.20, 0.0), p3(0.0, 1.55, 0.0), p3(0.20, 1.42, 0.0), p3(0.22, 1.14, 0.0), p3(0.24, 0.88, 0.02), p3(-0.20, 1.42, 0.0), p3(-0.22, 1.14, 0.0), p3(-0.24, 0.88, 0.02)
+        p3(0.10, 0.90, 0.0), p3(0.10, 0.48, 0.0), p3(0.10, 0.07, -0.02), p3(-0.10, 0.90, 0.0), p3(-0.10, 0.48, 0.0), p3(-0.10, 0.07, -0.02), p3(0.0, 1.40, -0.16)][k]
+}
+/// To where the tube of a joint goes, and how thick it is.
+priv fn ends_of(k: u64) -> (model.Vec3, f32) {
+    [(p3(0.0, 1.20, 0.0), 0.14f32), (p3(0.0, 1.50, 0.0), 0.15f32), (p3(0.0, 1.80, 0.0), 0.09f32), (p3(0.22, 1.14, 0.0), 0.045f32), (p3(0.24, 0.88, 0.02), 0.04f32), (p3(0.25, 0.74, 0.03), 0.04f32), (p3(-0.22, 1.14, 0.0), 0.045f32), (p3(-0.24, 0.88, 0.02), 0.04f32), (p3(-0.25, 0.74, 0.03), 0.04f32)
+        (p3(0.10, 0.48, 0.0), 0.07f32), (p3(0.10, 0.07, -0.02), 0.05f32), (p3(0.10, 0.04, 0.16), 0.04f32), (p3(-0.10, 0.48, 0.0), 0.07f32), (p3(-0.10, 0.07, -0.02), 0.05f32), (p3(-0.10, 0.04, 0.16), 0.04f32), (p3(0.0, 0.60, -0.22), 0.05f32)][k]
+}
+priv fn doll(names: [str; 17], move clips: Vec<model.Clip>) -> model.Model {
+    let (nodes, inverse_bind, reach): (Vec<model.Node>, Vec<model.Affine>, Vec<model.Box3>) = ([], [], [])
+    let (verts, skin, indices): (Vec<f32>, Vec<u8>, Vec<u32>) = ([], [], [])
+    for k in 0..16u64 {
+        let (at, up) = (stand_of(k), UPS[k])
+        let from = if up < 0 { p3(0.0, 0.0, 0.0) } else { stand_of(up.to_u64()) }
+        nodes.push(model.Node { name: names[k].clone(), parent: if up < 0 { .None } else { .Some(up.to_u64()) }, rest: model.Trs { move_by: at.minus(from) }, mesh: .None, skin: .None, first_morph: 0, extras: "" })
+        inverse_bind.push(model.Trs { move_by: at.negated() }.to_affine())
+        reach.push(model.Box3 {})
+        let (to, thick) = ends_of(k)
+        let along = to.minus(at).normalized()
+        let side = along.cross(if along.y.abs() > 0.7 { p3(0.0, 0.0, 1.0) } else { p3(0.0, 1.0, 0.0) }).normalized()
+        let (other, first) = (along.cross(side), (verts.len() / model.VERT_FLOATS).to_u32())
+        for ring in 0..9u64 { for w in 0..12u64 {
+            let turn = w.to_f32() / 12.0 * std.f32.TAU
+            let p = at.lerp(to, ring.to_f32() / 8.0).plus(side.times(turn.cos() * thick)).plus(other.times(turn.sin() * thick))
+            for x in [p.x, p.y, p.z, 0.0, 1.0, 0.0, 0.0, 0.0] { verts.push(x) }
+            for b in [k.to_u8(), 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0] { skin.push(b) }
+            if ring > 0 { let (a, n) = (first + (ring * 12 + w).to_u32(), first + (ring * 12 + (w + 1) % 12).to_u32()) ; for i in [a - 12, n - 12, n, a - 12, n, a] { indices.push(i) } }
+        } }
+    }
+    nodes.push(model.Node { name: names[16].clone(), parent: .None, rest: model.Trs {}, mesh: .Some(0), skin: .Some(0), first_morph: 0, extras: "" })
+    let (many, all) = (indices.len(), verts.len() / model.VERT_FLOATS)
+    let hull = model.Mesh { name: "doll", verts, skin, indices, tangents: [], uv1: [], colors: [], morphs: [], primitives: [model.Primitive { first_index: 0, index_count: many, first_vertex: 0, vertex_count: all, material: .None, bounds: model.Box3 {} }] }
+    model.Model { nodes, meshes: [hull], skins: [model.Skin { joints: [k for k in 0..16u64], inverse_bind, reach }], clips, materials: [], textures: [], images: [], morph_count: 0 }
+}
+/// Degrees about one axis.
+priv fn by(x: f32, y: f32, z: f32, degrees: f32) -> model.Quat { let h = degrees * 0.00872664626 ; model.Quat { x: x * h.sin(), y: y * h.sin(), z: z * h.sin(), w: h.cos() } }
+priv fn bow(d: f32) -> model.Quat { by(1.0, 0.0, 0.0, d) }
+priv fn round(d: f32) -> model.Quat { by(0.0, 1.0, 0.0, d) }
+priv fn tip(d: f32) -> model.Quat { by(0.0, 0.0, 1.0, d) }
+
+/// A clip of turns: for a joint when it is turned how, as its parent sees it; `sinks`: how much lower the hips are. Thirty moments a second, as every clip is that the engine loads.
+priv fn moved(name: str, seconds: f32, parts: [(u64, Vec<(f32, model.Quat)>)], sinks: f32 = 0.0) -> model.Clip {
+    let steps = (seconds * 30.0 + 0.5).to_u64()
+    let (times, values, tracks): (Vec<f32>, Vec<f32>, Vec<model.Track>) = ([k.to_f32() / 30.0 for k in 0..=steps], [], [])
+    for (node, keys) in parts {
+        tracks.push(model.Track { node, path: .Turn, step: false, first_key: 0, keys: steps + 1, first_value: values.len() })
+        for t in times {
+            let k = 0u64
+            while k + 2 < keys.len() && keys[k + 1].0 <= t { k += 1 }
+            let q = if keys.len() == 1 { keys[0].1 } else { keys[k].1.slerp(keys[k + 1].1, std.f32.clamp((t - keys[k].0) / (keys[k + 1].0 - keys[k].0), 0.0, 1.0)) }
+            for x in [q.x, q.y, q.z, q.w] { values.push(x) }
+        }
+    }
+    if sinks != 0.0 {
+        tracks.push(model.Track { node: 0, path: .Move, step: false, first_key: 0, keys: steps + 1, first_value: values.len() })
+        for _ in times { let p = stand_of(0) ; for x in [p.x, p.y - sinks, p.z] { values.push(x) } }
+    }
+    model.Clip { name: name.clone(), length: seconds.to_f64(), loops: false, times, values, tracks, bounds: model.Box3 {} }
+}
+/// What is wrong when this joint is held so for a while: each as rule and joint.
+priv fn held_so(parts: [(u64, model.Quat)]) -> Vec<str> fails { Trouble } {
+    let keys: Vec<(u64, Vec<(f32, model.Quat)>)> = [(k, [(0.0f32, q)]) for (k, q) in parts]
+    wrongs(of(doll(OURS, [moved("Held", 0.5, keys)]))?.judged([], 0.0, "", []))
+}
+priv fn wrongs(r: Judged) -> Vec<str> { [ "${f.rule} ${f.joint}" for f in r.faults] }
+priv fn has(all: [str], one: str) -> bool { all.any { x => x == one } }
+
+test "a person is known by the names of hands, feet and head, whatever program gave them" {
+    for names in [OURS
+        ["mixamorig:Hips", "mixamorig:Spine", "mixamorig:Head", "mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand", "mixamorig:RightArm", "mixamorig:RightForeArm", "mixamorig:RightHand", "mixamorig:LeftUpLeg", "mixamorig:LeftLeg", "mixamorig:LeftFoot", "mixamorig:RightUpLeg", "mixamorig:RightLeg", "mixamorig:RightFoot", "cape", "doll"]
+        ["pelvis", "spine_03", "head", "upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r", "thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r", "cape_01", "doll"]
+        ["Bip01 Pelvis", "Bip01 Spine2", "Bip01 Head", "Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand", "Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand", "Bip01 L Thigh", "Bip01 L Calf", "Bip01 L Foot", "Bip01 R Thigh", "Bip01 R Calf", "Bip01 R Foot", "Cape", "doll"]] {
+        let .Some(p) = of(doll(names, []))?.person(FRONT) else { assert false ; return }
+        assert p.pieces.len() == 15 && p.pieces[p.chest].node == 1 && p.pieces[p.head].node == 2 && p.pieces[0].node == 0
+        let (.Some(left), .Some(right), .Some(shin)) = (p.piece(.Hand, 1.0), p.piece(.Arm, -1.0), p.piece(.Shin, 1.0)) else { assert false ; return }
+        assert p.pieces[left].node == 5 && p.pieces[right].node == 6 && p.pieces[shin].node == 10
+        // a cape leads to no limb
+        assert p.of[15] == NOWHERE && p.of[5] == left
+    }
+    assert words_of("mixamorig:LeftForeArm") == ["left", "fore", "arm"] && words_of("upperarm_twist_01_l") == ["upperarm", "twist", "l"] && words_of("B-Hand.L") == ["b", "hand", "l"]
+}
+test "an animal is no person, and nothing is said of it" {
+    let names = OURS
+    names[5] = "paw.L"
+    names[8] = "paw.R"
+    let r = of(doll(names, [moved("Walk", 0.5, [(4, [(0.0, bow(60.0))])])]))?.judged([], 0.0, "", [])
+    assert !r.person && r.faults.is_empty() && r.looked.is_empty()
+}
+
+test "who only stands there, and who waves, does nothing wrong" {
+    assert held_so([])?.is_empty()
+    // an elbow shut well, arms up, folded, over the head and across, a deep knee, a bow with the head up
+    assert held_so([(4, bow(-120.0))])?.is_empty()
+    assert held_so([(3, tip(95.0)), (4, bow(-80.0))])?.is_empty()
+    assert held_so([(3, bow(-170.0)), (6, bow(-95.0))])?.is_empty()
+    assert held_so([(3, round(-40.0).times(bow(-85.0)))])?.is_empty()
+    assert held_so([(9, bow(-90.0)), (10, bow(110.0))])?.is_empty()
+    assert held_so([(1, bow(50.0)), (2, bow(-35.0))])?.is_empty()
+    assert held_so([(1, round(40.0)), (2, round(-55.0))])?.is_empty()
+}
+test "a joint that goes where none of people's goes is named, with the second and how far" {
+    for (joint, turn, name) in [
+        // elbows and knees the wrong way, and to the side
+        (4u64, bow(40.0), "bend arm.L.lower"), (7, bow(40.0), "bend arm.R.lower"), (4, tip(35.0), "aside arm.L.lower"), (10, bow(-35.0), "bend leg.L.lower"), (13, tip(30.0), "aside leg.R.lower"), (10, bow(170.0), "bend leg.L.lower")
+        // a hand bent to its back, to its little finger, and wrung
+        (5, tip(95.0), "bend arm.L.hand"), (8, bow(55.0), "aside arm.R.hand"), (5, round(125.0), "twist arm.L.hand"), (8, round(125.0), "twist arm.R.hand")
+        // an arm far behind, and one that is turned about itself
+        (3, bow(95.0), "lift arm.L.upper"), (6, round(125.0), "twist arm.R.upper"), (3, round(-125.0), "twist arm.L.upper")
+        // a leg behind, out to the side, and turned; a foot; the back and the neck
+        (9, bow(50.0), "bend leg.L.upper"), (12, tip(-75.0), "aside leg.R.upper"), (9, round(80.0), "twist leg.L.upper"), (11, bow(-80.0), "bend leg.L.foot")
+        (1, round(75.0), "twist chest"), (1, bow(-60.0), "bend chest"), (1, tip(60.0), "aside chest"), (2, round(90.0), "twist head"), (2, bow(75.0), "bend head")
+    ] { assert has(held_so([(joint, turn)])?, name) }
+    let r = of(doll(OURS, [moved("Wave", 1.0, [(4, [(0.0, bow(0.0)), (0.5, bow(40.0)), (1.0, bow(0.0))])])]))?.judged([], 0.0, "", [])
+    assert r.faults.len() == 1
+    let f = r.faults[0].clone()
+    assert f.clip == "Wave" && (f.second - 0.5).abs() < 0.02 && f.from < 0.35 && f.to > 0.65 && (f.much + 35.6).abs() < 1.0 && f.over > 1.5
+    assert f.what == "the left elbow is bent the wrong way by 35 degrees, and people reach 5" && !f.fix.is_empty()
+}
+test "a joint that is too fast is named, and so is one that turns over at once" {
+    let fast = of(doll(OURS, [moved("Spin", 0.5, [(2, [(0.0, round(-50.0)), (0.1, round(-50.0)), (0.1667, round(50.0)), (0.5, round(50.0))])])]))?.judged([], 0.0, "", [])
+    assert wrongs(fast) == ["fast head"] && (fast.faults[0].much - 1500.0).abs() < 20.0
+    let jump = of(doll(OURS, [moved("Nod", 0.5, [(9, [(0.0, bow(-10.0)), (0.2, bow(-10.0)), (0.2333, bow(-60.0)), (0.5, bow(-60.0))])])]))?.judged([], 0.0, "", [])
+    assert wrongs(jump) == ["jump leg.L.upper"]
+}
+test "a hand in the belly, a shin in the other, and a body beside its feet" {
+    assert has(held_so([(3, bow(25.0).times(round(-65.0))), (4, bow(-95.0))])?, "into arm.L.hand") && has(held_so([(3, tip(-25.0))])?, "into arm.L.lower")
+    assert has(held_so([(9, tip(-14.0)), (12, tip(14.0))])?, "into leg.L.lower")
+    // both legs far behind it, and the soles flat
+    let lean: [(u64, Vec<(f32, model.Quat)>); 4] = [(9, [(0.0, bow(30.0))]), (12, [(0.0, bow(30.0))]), (11, [(0.0, bow(-30.0))]), (14, [(0.0, bow(-30.0))])]
+    let r = of(doll(OURS, [moved("Lean", 0.5, [(1, [(0.0, bow(25.0))])]), moved("Slant", 0.5, lean, 0.111)]))?.judged([], 0.0, "", [])
+    assert wrongs(r) == ["balance hips"] && r.faults[0].clip == "Slant" && r.faults[0].what.contains(" cm beside its feet")
+}
+
+/// A blade of 80 cm along -y, flat in x, as somebody has it who points at the ground.
+priv fn blade() -> model.Model {
+    let (verts, indices): (Vec<f32>, Vec<u32>) = ([], [0, 1, 2, 1, 3, 2])
+    for (y, z) in [(0.0f32, -0.02f32), (0.0, 0.02), (-0.8, -0.02), (-0.8, 0.02)] { for x in [0.0f32, y, z, 1.0, 0.0, 0.0, 0.0, 0.0] { verts.push(x) } }
+    let mesh = model.Mesh { name: "blade", verts, skin: [], indices, tangents: [], uv1: [], colors: [], morphs: [], primitives: [model.Primitive { first_index: 0, index_count: 6, first_vertex: 0, vertex_count: 4, material: .None, bounds: model.Box3 {} }] }
+    model.Model { nodes: [model.Node { name: "blade", parent: .None, rest: model.Trs {}, mesh: .Some(0), skin: .None, first_morph: 0, extras: "" }], meshes: [mesh], skins: [], clips: [], materials: [], textures: [], images: [], morph_count: 0 }
+}
+/// In the right fist, its edge to where the arm swings down: `edge` of the kit, whose ahead is -z.
+priv fn armed(edge: model.Vec3, turn: model.Quat) -> Load { Load { name: "blade", on: "arm.R.hand", at: p3(0.0, -0.06, -0.01), turn, edge, clips: [], thing: .Some(blade()) } }
+/// From over the head down before him. `hips` and `chest`: how far they turn for it, and by how many seconds each goes ahead of the arm; `to`: where the arm ends.
+priv fn chop(name: str, turns: (f32, f32), leads: (f32, f32), ends: model.Quat, legs: Vec<(u64, Vec<(f32, model.Quat)>)>) -> model.Clip {
+    let parts: Vec<(u64, Vec<(f32, model.Quat)>)> = [(6, [(0.0, bow(-60.0)), (0.3, bow(-165.0)), (0.42, ends), (0.9, ends)]), (7, [(0.0, bow(-50.0)), (0.3, bow(-50.0)), (0.42, bow(-8.0)), (0.9, bow(-8.0))])
+        (0, [(0.0, round(0.0)), (0.3 - leads.0, round(-turns.0)), (0.42 - leads.0, round(turns.0 * 0.4)), (0.9, round(turns.0 * 0.4))]), (1, [(0.0, round(0.0)), (0.3 - leads.1, round(-turns.1)), (0.42 - leads.1, round(turns.1 * 0.4)), (0.9, round(turns.1 * 0.4))])]
+    for l in legs { parts.push(l.clone()) }
+    moved(name, 0.9, parts)
+}
+priv const DOWN: model.Vec3 = model.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+
+test "a blow that is one is measured, and has nothing wrong with it" {
+    let r = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), bow(-62.0), [])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
+    assert r.faults.is_empty() && r.blows.len() == 1
+    let b = r.blows[0].clone()
+    assert b.clip == "Chop" && b.load == "blade" && b.second > 0.3 && b.second < 0.43 && b.speed > 9.0 && b.ahead > 0.8 && b.beside.abs() < 35.0 && b.off < 20.0 && b.stretched > 0.9 && b.hips < b.chest && b.chest < b.second
+    // the same by name, and not at all where it goes round and round
+    let all = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), bow(-62.0), [])]))?
+    assert all.judged([armed(DOWN, model.Quat {})], 0.0, "Chop", []).blows.len() == 1 && all.judged([armed(DOWN, model.Quat {})], 0.0, "Other", []).looked.is_empty() && all.judged([armed(DOWN, model.Quat {})], 0.0, "", ["Chop"]).blows.is_empty()
+    // without an edge it is no weapon
+    assert all.judged([armed(model.Vec3 {}, model.Quat {})], 0.0, "", []).blows.is_empty()
+}
+test "what is wrong with a blow is named: its edge, its body, its order, its feet, and where it goes" {
+    let flat = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), bow(-62.0), [])]))?.judged([armed(p3(1.0, 0.0, 0.0), model.Quat {})], 0.0, "", [])
+    assert wrongs(flat) == ["edge arm.R.hand"]
+    let still = of(doll(OURS, [chop("Chop", (0.0, 0.0), (0.0, 0.0), bow(-62.0), [])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
+    assert wrongs(still) == ["drive chest"]
+    let late = of(doll(OURS, [chop("Chop", (14.0, 14.0), (-0.14, -0.14), bow(-62.0), [])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
+    assert has(wrongs(late), "order chest")
+    let turned = of(doll(OURS, [chop("Chop", (14.0, 40.0), (0.0, 0.14), bow(-62.0), [])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
+    assert has(wrongs(turned), "order hips")
+    let hops = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), bow(-62.0), [(9, [(0.0, bow(-50.0))]), (10, [(0.0, bow(40.0))])])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
+    assert has(wrongs(hops), "feet hips")
+    // out to its right side, where nobody stands
+    let beside = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), round(-95.0).times(bow(-62.0)), [])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
+    assert has(wrongs(beside), "beside arm.R.hand")
+    // a blade that lies back along the arm hits nothing, and goes through who holds it
+    let home = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), bow(-62.0), [])]))?.judged([armed(DOWN, bow(150.0))], 0.0, "", [])
+    assert has(wrongs(home), "reach arm.R.hand")
+}
+test "a weapon that goes into its own body is named with the piece it meets and how deep, and one that only hangs there is not" {
+    let b = of(doll(OURS, [moved("Stand", 0.5, [(3, [(0.0, tip(0.0))])])]))?
+    // from the fist across the thighs
+    let across = b.judged([Load { turn: tip(-80.0), ..armed(DOWN, model.Quat {}) }], 0.0, "", [])
+    assert has(wrongs(across), "into leg.R.upper") || has(wrongs(across), "into leg.L.upper")
+    assert across.faults[0].what.contains("the blade goes ") && across.faults[0].what.contains(" cm into the ")
+    let beside = b.judged([Load { on: "hips", at: p3(0.22, -0.05, 0.05), ..armed(DOWN, model.Quat {}) }], 0.0, "", [])
+    assert beside.faults.is_empty()
+    // where it isn't carried it goes into nobody
+    assert b.judged([Load { turn: tip(-80.0), clips: ["Other"], ..armed(DOWN, model.Quat {}) }], 0.0, "", []).faults.is_empty()
+    // twice as tall in the game as in its file, a thing of the same metres is half as long against it
+    let (.Some(one), .Some(two)) = (b.judge([armed(DOWN, model.Quat {})], 0.0), b.judge([armed(DOWN, model.Quat {})], 3.6)) else { assert false ; return }
+    assert (one.borne[0].tip.length() - 2.0 * two.borne[0].tip.length()).abs() < 0.01
+}
+test "a sword that goes through the shield is named, and one that is stowed meets nobody in the other hand" {
+    let b = of(doll(OURS, [moved("Stand", 0.5, [(3, [(0.0, tip(0.0))])])]))?
+    // both blades reach across to the other side, before the thighs
+    let (sword, shield) = (Load { at: p3(0.0, -0.06, -0.20), turn: tip(-75.0), ..armed(DOWN, model.Quat {}) }, Load { name: "board", on: "arm.L.hand", at: p3(0.0, -0.06, -0.20), turn: tip(75.0), ..armed(model.Vec3 {}, model.Quat {}) })
+    let both = b.judged([sword, shield], 0.0, "", [])
+    assert both.faults.len() == 1 && both.faults[0].what == "the blade goes through the board" && both.faults[0].joint == "arm.R.hand"
+    let stowed = b.judged([Load { at: p3(0.0, -0.06, -0.20), turn: tip(-75.0), ..armed(DOWN, model.Quat {}) }, Load { name: "board", on: "hips", at: p3(-0.22, -0.14, -0.20), turn: tip(75.0), ..armed(model.Vec3 {}, model.Quat {}) }], 0.0, "", [])
+    assert stowed.faults.is_empty()
+}
+test "a piece is as thick as its skin, and a crest is no disc" {
+    let (round, crest): (Vec<model.Vec3>, Vec<model.Vec3>) = ([], [])
+    for h in 0..40u64 { for w in 0..48u64 {
+        let t = w.to_f32() / 48.0 * std.f32.TAU
+        round.push(p3(0.10 * t.sin(), h.to_f32() * 0.01, 0.06 * t.cos()))
+        crest.push(p3(0.004 * t.sin(), h.to_f32() * 0.01, 0.20 * t.cos()))
+    } }
+    let (.Some(a), .Some(b)) = (bulk(round, false, 0.012), bulk(crest, false, 0.012)) else { assert false ; return }
+    assert (a.depth(p3(0.0, 0.2, 0.0)) - 0.06).abs() < 0.004 && (a.depth(p3(0.09, 0.2, 0.0)) - 0.01).abs() < 0.004 && a.depth(p3(0.0, 0.2, 0.08)) < -0.01 && a.depth(p3(0.12, 0.2, 0.0)) < -0.01
+    assert a.depth(p3(0.0, 0.5, 0.0)) < -0.05 && a.depth(p3(0.0, -0.1, 0.0)) < -0.05
+    assert b.depth(p3(0.05, 0.2, 0.05)) < -0.01 && b.depth(p3(0.0, 0.2, 0.10)) < 0.03 && b.depth(p3(0.06, 0.2, 0.0)) < -0.03
+    assert bulk([p3(0.0, 0.0, 0.0)], false, 0.01).is_none() && !a.skin().is_empty()
+}
+test "what a picture shows is what was judged" {
+    let b = of(doll(OURS, [moved("Wave", 0.5, [(4, [(0.0, bow(40.0))])])]))?
+    let s = b.shown([armed(DOWN, model.Quat {})], 0.0, "Wave", [0.0, 0.5])
+    assert s.len() == 2 && s[0].marks.len() == 1 && s[0].held.len() == 6 && !s[0].body.is_empty() && s[0].bones.len() == 40
+    assert b.shown([], 0.0, "Other", [0.0]).is_empty()
+}
