@@ -278,7 +278,7 @@ pub fn Actor.step(mut a: Actor, place: Vec3, way: Vec3) {
 pub fn Actor.halt(mut a: Actor) {
     if !a.hanging.chains.is_empty() { a.hanging.held = true }
     if std.mem.replace(mut a.playing, .None) is .Some(p) {
-        if !p.held { for c in mut p.cuts { c.ago += STEP } }
+        p.age()
         p.was = p.at
         p.held = true
         p.was_twist = p.twist
@@ -502,7 +502,7 @@ pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.
     note(mut a.clips, clip)
     let speed = paced(rate).to_f64()
     let time = if at.is_finite() { at.max(0.0) } else { 0.0 }
-    let long = if seconds.is_finite() { seconds.clamp(0.1, 0.2) } else { 0.16 }
+    let long = if seconds.is_finite() { seconds.clamp(0.15, 0.35) } else { 0.16 }
     let p = std.mem.replace(mut a.playing, .None)
     if p is .Some(now) {
         now.keep(clip, time, jump, speed, long)

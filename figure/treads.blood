@@ -51,7 +51,7 @@ fn turning(a: model.Affine) -> model.Quat {
     let s = (1.0 + c0 - a0 - b0).sqrt() * 2.0
     model.Quat { x: (f.x + x.z) / s, y: (f.y + u.z) / s, z: 0.25 * s, w: (x.y - u.x) / s }
 }
-priv fn about(axis: model.Vec3, angle: f32) -> model.Quat { let h = angle * 0.5 ; model.Quat { x: axis.x * h.sin(), y: axis.y * h.sin(), z: axis.z * h.sin(), w: h.cos() } }
+fn about(axis: model.Vec3, angle: f32) -> model.Quat { let h = angle * 0.5 ; model.Quat { x: axis.x * h.sin(), y: axis.y * h.sin(), z: axis.z * h.sin(), w: h.cos() } }
 priv fn soft(from: f32, to: f32, x: f32) -> f32 { let t = part((x - from) / (to - from)) ; t * t * (3.0 - 2.0 * t) }
 
 /// Which way is its left, for a figure that looks along `front`.
@@ -388,7 +388,7 @@ priv fn Figure.stands_on(mut f: Figure, b: Body, feet: Feet, s: Sole, x: Shown, 
     } else { to }
     let leads = goes.minus(hip)
     let pole = if is_way(leads) { about(leads.normalized(), g.out).turned(knee_way(leads, g.front)) } else { g.front }
-    if bend_leg(hip, knee, ankle, goes, f.fronts(), .Some(pole)) is .Some(turn) {
+    if bend_leg(hip, knee, ankle, goes, f.fronts(), .Some(pole), much) is .Some(turn) {
         f.fold(b, l.hip, k, turn, 1.0)
         // the foot as the gaits have it, turned to where it stands; its toes stay on the ground when the heel comes up
         let from = spot_of(x.ankle)

@@ -15,10 +15,10 @@ priv const MOST: f32 = 0.9995
 fn bend(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, pole: Option<model.Vec3>, natural: model.Vec3) -> Option<LimbTurn> {
     solve_limb(root, mid, tip, to, pole, natural, true)
 }
-fn bend_leg(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, natural: model.Vec3, pole: Option<model.Vec3> = .None) -> Option<LimbTurn> {
-    solve_limb(root, mid, tip, to, pole, natural, false)
+fn bend_leg(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, natural: model.Vec3, pole: Option<model.Vec3> = .None, aim: f32 = 1.0) -> Option<LimbTurn> {
+    solve_limb(root, mid, tip, to, pole, natural, false, aim)
 }
-priv fn solve_limb(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, pole: Option<model.Vec3>, natural: model.Vec3, soft: bool) -> Option<LimbTurn> {
+priv fn solve_limb(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model.Vec3, pole: Option<model.Vec3>, natural: model.Vec3, soft: bool, aim: f32 = 1.0) -> Option<LimbTurn> {
     let (up, low) = (mid.minus(root), tip.minus(mid))
     if !is_way(up) || !is_way(low) { return .None }
     let (a, b) = (up.length(), low.length())
@@ -30,7 +30,16 @@ priv fn solve_limb(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, to: model
 
     // to where it bends now; a straight limb hardly tells that, so a little of its natural way is always in it
     let bent = across(up.over(a).plus(across(natural, was, natural).times(0.02)), was, natural)
-    let out = if pole is .Some(p) { across(p, way, natural) } else {
+    let out = if pole is .Some(p) {
+        let target = across(p, way, natural)
+        if aim >= 1.0 { target } else {
+            // The foot already follows a path. Turn the knee about that path,
+            // from the recording's bend to the plan's, without moving the foot.
+            let from = swing(was, way, natural).turned(bent)
+            let angle = std.f32.atan2(way.dot(from.cross(target)), from.dot(target))
+            about(way, angle * aim).turned(from)
+        }
+    } else {
         let turn = 1.0 - way.dot(was)
         let own = part((turn - 0.25) / 0.75)
         let carried = model.arc(was, way).turned(bent)

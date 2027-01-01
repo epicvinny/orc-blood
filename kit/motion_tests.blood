@@ -73,6 +73,21 @@ test "a stretch never hides an exact match at a turn or near the end" {
         assert s.nearest(q, 0, 138 + i, MotionWeights {}) == 138 + i
     }
 }
+test "staying on the last sample does not keep starting a cut" {
+    let (s, p) = (MotionSet {}, MotionPlayer {})
+    let frames = straight(AHEAD)
+    frames[45].right.x += 1.0
+    assert s.add(0, 0, frames)
+    let q = motion_query(frames, 45)
+    for i in 0..18u64 {
+        let .Some(r) = p.step(s, q, 0, false) else { assert false ; return }
+        assert r.jump == (i == 0)
+        // Only the way through the penultimate frame can reach the end.
+        if i < 2 { assert r.frame == 44 && r.part == i.to_f32() * 0.5 }
+        else { assert r.frame == 45 && r.part == 0.0 && r.rate == 0.0 }
+    }
+    assert p.step(s, motion_query(frames, 10), 0, false) is .Some(g) && g.jump && g.rate > 0.0
+}
 test "a missing or bad recording leaves the others alone" {
     let s = MotionSet {}
     let frames = straight(AHEAD)

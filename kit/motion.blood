@@ -218,17 +218,19 @@ pub fn MotionPlayer.step(mut p: MotionPlayer, s: MotionSet, q: MotionQuery, grou
     let (next, part) = (s.len(), p.part + 0.5 * p.rate)
     if p.playing && p.row < s.len() && s.rows[p.row].group == group {
         let m = s.rows[p.row]
+        next = p.row
         if p.row < m.last || m.looped {
-            next = p.row
             if part >= 1.0 {
                 part -= 1.0
                 next = if next == m.last { next - m.frame } else { next + 1 }
             }
-        }
+        } else { part = 0.0 }
     }
     let searched = changed || p.due(s, group)
     let pick = if searched { s.nearest(q, group, next, weights) } else { next }
     if pick == s.len() { p.playing = false ; return .None }
+    // Searching again at the last frame can return that very frame. It
+    // stays still. Starting a fresh cut here would restart the fade forever.
     let jump = pick != next
     let m = s.rows[pick]
     if searched {
@@ -238,6 +240,7 @@ pub fn MotionPlayer.step(mut p: MotionPlayer, s: MotionSet, q: MotionQuery, grou
         let turn = if have > 0.15 && a.length() > 0.15 { turn_between(yaw_of(b), yaw_of(a)) } else { 0.0 }
         p.twist = turn.clamp(-std.f32.PI / 6.0, std.f32.PI / 6.0)
     }
+    if !m.looped && pick == m.last { p.rate = 0.0 ; part = 0.0 }
     p.part = if jump { 0.0 } else { part }
     p.row = pick
     p.left = if searched { 5 } else { p.left - 1 }

@@ -13,6 +13,8 @@ For those who change the engine: whoever changes something that a game notices w
 - River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
 ### Breaks
 
+- `Actor.cut_to` now takes 0.15 to 0.35 seconds to settle, formerly 0.1 to 0.2. The default is still 0.16. Check short changes in play, including the knees when a recording takes over and the elbow when reaching. Calls and the time of the incoming clip stay the same.
+
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 
 ### New
@@ -187,6 +189,8 @@ For those who change the engine: whoever changes something that a game notices w
 - `.High(much)` in a `.GoWith` of `orc make` says how high the feet go: 1 as they do by themselves, 2 for a runner who throws his heels up to his seat, 0.6 for somebody who shuffles. No knee folds further than people's do, however high.
 
 ### Mended
+
+- A movement search at the end of a recording can hold the last sample without restarting the change on each step.
 
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 
