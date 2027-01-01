@@ -304,3 +304,139 @@ test "the first frame, a camera move and a resize keep solid groups even without
     }
     assert p.clusters.extra.is_empty()
 }
+
+priv fn a_tree(at: kit.Vec3) -> kit.Cluster {
+    kit.Cluster { thing: kit.Thing { shape: .Own(0), at, size: kit.vec3(2.0, 2.0, 2.0) }, assembly: .Some(0) }
+}
+priv fn two_boughs() -> Vec<kit.Assembly> {
+    let bough = kit.Piece { shape: 1, middle: .Some((2, 0.02)), at: kit.vec3(0.0, 3.0, 0.0), bend: 0.25, open: 0.4, sway: 0.05 }
+    [kit.Assembly { within: 10.0, pieces: [bough, kit.Piece { at: kit.vec3(0.0, 5.0, 0.0), casts: false, until: 2.0, ..bough }] }]
+}
+
+test "a whole with pieces sends them once and keeps its own row as short as any other" {
+    let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
+    p.clusters.built = two_boughs()
+    p.out.clear()
+    p.plant([a_tree(kit.UP), a_tree(kit.AHEAD), kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.UP } }])
+    assert p.wrong.is_empty()
+    let writes = of(read(p.out.bytes()), 3)
+    assert writes[0][2] == 3 * 144
+    // six places in the table, then one list of two rows and its two pieces of six rows each
+    assert writes[1][2] == (6 + 2 + 12) * 16
+    assert writes[0][3 + 31] >> 16 == 6 && writes[0][3 + 72 + 31] >> 16 == 0
+    let list = 3u64 + 6 * 4
+    assert writes[1][list] == 8 && writes[1][list + 1] == 2 && std.f32.from_bits(writes[1][list + 2]) == 10.0 && writes[1][list + 3] == 0
+    let first = list + 8
+    assert std.f32.from_bits(writes[1][first + 1]) == 3.0 && std.f32.from_bits(writes[1][first + 9]) == 0.4
+    assert writes[1][first + 16] == 2 && writes[1][first + 17] == 4 && writes[1][first + 19] == 1
+    assert writes[1][first + 24 + 19] == 0
+}
+
+test "the lists of pieces have room for every whole that one eye can have near" {
+    let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
+    p.clusters.built = two_boughs()
+    let wood: Vec<kit.Cluster> = []
+    for i in 0..9 { wood.push(a_tree(kit.vec3(i.to_f32() * 4.0, 0.0, 0.0))) }
+    for i in 0..30 { wood.push(a_tree(kit.vec3(i.to_f32() * 200.0, 0.0, 900.0))) }
+    // a copy twice as large comes apart within 20 m: at most the nine that stand in a row
+    let (first, second, any) = piece_reach(wood, p.clusters.built)
+    assert first[0] == 20.0 && second[0] == 20.0 && any[0] == 20.0
+    assert most_near(wood, any)[0] == 9
+    p.plant(wood)
+    assert p.wrong.is_empty()
+    let rooms: [u32; 3] = [0; 3]
+    for b in p.clusters.bins { if !b.shadow { rooms[(b.mesh - BUILT_IN).to_u64()] = b.first } }
+    // 39 wholes, and two pieces of each of the nine in either of their shapes
+    assert rooms[1] - rooms[0] >= 39 && rooms[2] - rooms[1] >= 18
+}
+
+test "a fine shape of a piece gets room only as far off as anybody sees it, and a full list hands on" {
+    let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
+    let fine = kit.Piece { shape: 1, middle: .Some((2, 0.001)), at: kit.vec3(1.0, 3.0, 0.0) }
+    p.clusters.built = [kit.Assembly { within: 10.0, pieces: [fine] }]
+    let wood: Vec<kit.Cluster> = []
+    for i in 0..12 { wood.push(a_tree(kit.vec3(i.to_f32() * 5.0, 0.0, 0.0))) }
+    let (first, second, _) = piece_reach(wood, p.clusters.built)
+    // a millimetre at twice the size, and a metre and two to the side
+    assert (first[0] - (0.002 * SEEN_FROM + 3.0)).abs() < 0.001 && second[0] == 20.0
+    assert most_near(wood, first)[0] < most_near(wood, second)[0]
+    assert CULL_WGSL.contains("if (i >= (bin.w >> 3u)) { atomicSub(&draws[bin.y + layer].copies, 1u); return false; }")
+    assert CULL_APART_WGSL.contains("if (!took) { emit(mesh.z, 0u, item); }")
+}
+
+test "pieces throw their shadow into the sharp square of the sun alone, and the whole its second shape into the others" {
+    let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh(), kit.plane_mesh()])
+    p.shadows = .High
+    p.clusters.built = two_boughs()
+    p.plant([kit.Cluster { middle: .Some((3, 0.1)), ..a_tree(kit.UP) }])
+    assert p.wrong.is_empty()
+    let sharp: Vec<u32> = []
+    let wide: Vec<u32> = []
+    for b in p.clusters.bins { if b.shadow { if b.near { sharp.push(b.mesh - BUILT_IN) } else { wide.push(b.mesh - BUILT_IN) } } }
+    // of both boughs the cheaper shape
+    assert sharp.len() == 1 && sharp[0] == 2
+    assert wide.len() == 1 && wide[0] == 3
+}
+
+test "a distant copy may be its picture from the start, if it throws no shadow" {
+    for casts in [false, true] {
+        let p = ready([kit.box_mesh(), kit.plane_mesh()])
+        for _ in p.maps.len()..p.counts.len() { p.maps.push(.None) }
+        p.maps[(BUILT_IN + 1).to_u64()] = .Some(.Foliage(0))
+        p.out.clear()
+        p.plant([kit.Cluster { thing: kit.Thing { shape: .Own(1), at: kit.AHEAD, casts }, crown: 8.0 }])
+        if casts { assert !p.wrong.is_empty() } else { assert p.wrong == "" }
+        if casts { continue }
+        // one list alone, and the card takes the picture at any distance
+        assert p.clusters.bins.len() == 1 && p.clusters.bins[0].mesh == BUILT_IN + 1
+        let row = of(read(p.out.bytes()), 3)[0]
+        assert row[3 + 28] == row[3 + 30] && std.f32.from_bits(row[3 + 33]) < 0.00001
+    }
+}
+
+test "no list of pieces is drawn while the eye is far from every whole" {
+    let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
+    p.clusters.built = two_boughs()
+    p.plant([a_tree(kit.Vec3 {}), a_tree(kit.vec3(0.0, 0.0, 300.0))])
+    let drawn = [0u64; 3]
+    let eyes = [kit.vec3(5.0, 1.0, 0.0), kit.vec3(0.0, 1.0, 150.0), kit.vec3(0.0, 1.0, 290.0)]
+    for i in 0..3u64 {
+        p.clusters.here = p.clusters.near(eyes[i])
+        for b in p.clusters.bins { if !b.shadow && b.wants.asked(p.clusters.here) { drawn[i] += 1 } }
+    }
+    assert drawn[0] == 3 && drawn[1] == 1 && drawn[2] == 3
+}
+
+test "the ball round a whole holds all of its pieces" {
+    let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
+    p.clusters.built = two_boughs()
+    p.out.clear()
+    p.plant([a_tree(kit.Vec3 {})])
+    let row = of(read(p.out.bytes()), 3)[0]
+    let radius = std.f32.from_bits(row[3 + 23])
+    // the upper bough stands 10 m up, its farthest corner is 0.87 m from there
+    assert radius > 10.5 && radius < 14.0
+}
+
+test "a wrong piece or a fading whole with pieces stops before anything is planted" {
+    let good = two_boughs()[0].pieces[0]
+    for bad in [kit.Piece { shape: 9, ..good }, kit.Piece { middle: .Some((9, 0.1)), ..good }, kit.Piece { open: 1.4, ..good },
+        kit.Piece { size: 0.0, ..good }, kit.Piece { far: .Some((2, 0.01)), ..good }, kit.Piece { bend: -0.1, ..good }] {
+        let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
+        p.clusters.built = [kit.Assembly { within: 10.0, pieces: [bad] }]
+        p.plant([a_tree(kit.UP)])
+        assert !p.wrong.is_empty() && p.clusters.count == 0
+    }
+    for c in [kit.Cluster { fade: .Some((4.0f32, 9.0f32)), ..a_tree(kit.UP) }, kit.Cluster { assembly: .Some(3), ..a_tree(kit.UP) }] {
+        let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
+        p.clusters.built = two_boughs()
+        p.plant([c])
+        assert !p.wrong.is_empty() && p.clusters.count == 0
+    }
+}
+
+test "only a game with assemblies carries the text that takes them apart" {
+    assert !cull_text(false).contains("fn apart(")
+    let text = cull_text(true)
+    assert text.contains("fn apart(") && text.contains("apart(list, item, metres, seen, casts);") && text.contains("fn swayed(")
+}
