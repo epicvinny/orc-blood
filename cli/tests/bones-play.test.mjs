@@ -19,7 +19,7 @@ test('only an explicit check keeps counts, and fewer faults in one play cannot p
   const file = path.join(dir, 'plays/bones-kept.json');
   const play = (name, n) => {
     const r = findings(name, result, new Map());
-    r.faults = Array.from({ length: n }, (_, i) => ({ ...r.faults[0], joint: 'joint' + i, over: 1 + i }));
+    r.faults = Array.from({ length: n }, (_, i) => ({ ...r.faults[0], joint: 'joint' + i, over: 11 - i, score: i / 60 }));
     return [`plays/${name}.play`, r];
   };
   const run = (a, b, keep = false) => checkBones(dir, [play('up', a), play('down', b)], keep);

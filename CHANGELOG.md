@@ -14,6 +14,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc bones --play` and `orc check` rank faults by the time, size of the error and height on screen at each bad step. Earlier games give every figure the same weight until `orc upgrade`.
+
 - `orc check` shows ten movement faults and keeps the full list in `.orc/check/bones.json`. After review, `orc check --accept-bones` sets the count each play may have. Without a kept count it may have none.
 
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.

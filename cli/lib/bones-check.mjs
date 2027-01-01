@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { noLink, stopped } from './say.mjs';
-import { line } from './bones-play.mjs';
+import { byScreen, line } from './bones-play.mjs';
 
 const kept = 'plays/bones-kept.json', report = '.orc/check/bones.json';
 
@@ -43,7 +43,7 @@ export function checkBones(game, plays, accept = false) {
     allowed.push(...result.allowed);
     unchecked.push(...result.unchecked.map((s) => `${name} ${s}`));
   }
-  faults.sort((a, b) => b.over - a.over || a.step - b.step);
+  faults.sort(byScreen);
   const summary = `${checked} poses, ${faults.length} faults, ${allowed.length} exceptions, ${unchecked.length} unchecked. Full list in ${report}.`;
   const top = faults.slice(0, 10);
   write(game, report, { before, now, faults, allowed, unchecked });

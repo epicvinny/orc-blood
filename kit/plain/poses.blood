@@ -33,7 +33,7 @@ priv fn pose_numbers(mut out: std.bytes.Bytes, numbers: [f32]) {
 
 fn Stage.poses<G: kit.Game>(mut s: Stage<G>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
-    out.push_u32_le(1)
+    out.push_u32_le(2)
     if G.figures().is_empty() { out.push_u32_le(0) ; out.push_u32_le(0) ; return out }
     let p = s.run.picture(1.0, s.measured())
     s.order.shows(places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps))
@@ -41,7 +41,7 @@ fn Stage.poses<G: kit.Game>(mut s: Stage<G>) -> std.bytes.Bytes {
     if !s.order.lacks.is_empty() { return std.bytes.Bytes.new() }
     s.cast[0].names(p, mut s.painter)
     if !p.crowds.is_empty() { s.cast[0].march(mut p, mut s.painter, true) }
-    s.cast[0].poses_of(p, s.files, mut out, s.beside)
+    s.cast[0].poses_of(p, s.files, mut out, s.beside, s.aspect)
     out
 }
 
@@ -126,7 +126,17 @@ fn Stage.reasons<G: kit.Game>(s: Stage<G>) -> std.bytes.Bytes {
     out
 }
 
-fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.Bytes, beside: str = "") {
+// Approximate the size a standing figure has on the screen. No depth buffer is needed to read a play.
+fn screen_share(eye: kit.Camera, at: kit.Vec3, tall: f32, aspect: f32) -> f32 {
+    let middle = at.plus(kit.UP.times(0.5 * tall))
+    let .Some((x, y)) = eye.shows(middle, aspect) else { return 0.0 }
+    let far = middle.minus(eye.at).dot(eye.placed(aspect).ahead)
+    let size = tall / (2.0 * far * (eye.lens * 0.5).tan())
+    if x.abs() > 1.0 + 0.5 * size / aspect || y.abs() > 1.0 + size { return 0.0 }
+    size.clamp(0.0, 1.0)
+}
+
+fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.Bytes, beside: str = "", aspect: f32 = 1.7777778) {
     c.wind = p.wind
     c.eye = p.camera.at
     c.ahead = p.camera.ahead
@@ -141,7 +151,8 @@ fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.B
         let .Some(r) = c.stand_up(a, 1.0) else { out.push_u32_le(0) ; continue }
         let g = c.roles[r].guest[0]
         out.push_u32_le(g.body.model.nodes.len().to_u32())
-        pose_numbers(mut out, [s.at.x, s.at.y, s.at.z, s.yaw, g.figure.size, g.low, g.tall])
+        let share = screen_share(p.camera, s.at, g.tall * g.figure.size, aspect)
+        pose_numbers(mut out, [s.at.x, s.at.y, s.at.z, s.yaw, g.figure.size, g.low, g.tall, share])
         pose_numbers(mut out, g.figure.stands().m)
         if s.legs is .Some(l) {
             out.push_u32_le(1)
