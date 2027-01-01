@@ -375,7 +375,7 @@ let here = g.waves.at(g.man.at)
 | `mirrors`, `land`, `net` | Reflection strength, share of the reflection taken by land in the picture, and strength of the sun's moving pattern on the bed. Each runs from 0 to 1. |
 | `gusts`, `rain` | Patches of wind and rings from rain, each from 0 to 1. Draw falling rain separately. |
 
-For a spring or pool use slow cuts and a deep, wide bed. For a fall lower successive cuts and narrow them. In `kit.river_of` a `RiverCell` gives the height over the cut, depth, speed downstream and to the right, foam and local wave height (`over`, `deep`, `along`, `aside`, `white`, `uneven`). A negative speed makes an eddy. End at sea level for a mouth without a step.
+For a spring or pool use slow cuts and a deep, wide bed. For a fall lower successive cuts and narrow them. A cut normally lies square to the line between the previous and next centres. Where one bank widens suddenly, give `RiverCut.down` the horizontal direction downstream, square to the measured cut. Keep neighbouring cuts from crossing. In `kit.river_of` a `RiverCell` gives the height over the cut, depth, speed downstream and to the right, foam and local wave height (`over`, `deep`, `along`, `aside`, `white`, `uneven`). A negative speed makes an eddy. End at sea level for a mouth without a step.
 
 In a game using temporal reconstruction, `p.display.water = .Some(3)` chooses Cinema for the sheet and reflections. Use 0, 1 or 2 for low, medium or high. Map sizes follow the opening level, so changing detail while walking needs no new maps. Neither the picture size nor this choice changes what floats.
 

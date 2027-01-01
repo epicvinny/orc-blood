@@ -2242,20 +2242,26 @@ fn heave(far: f32, side: f32) -> f32 {
   return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old);
 }
 
+// The game may have dry cells beside a bend. Fade according to the river's bed as well as the visible ground.
+fn coverage(r: Ribbon) -> f32 {
+  return smoothstep(0.0, water.absorbs.w, r.lies.w) * (1.0 - smoothstep(0.55, 1.0, r.lies.z));
+}
 @fragment fn fs(r: Ribbon) -> @location(0) vec4f {
   let far = max(length(r.place), 0.0001);
   let view = -r.place / far;
   let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
   let along = pixel / max(view.y, 0.05);
-  let speed = r.runs.x;
+  let speed = length(r.runs.xy);
   // The water carries its pattern with it. Because it runs faster in one place than in the other, the pattern would be drawn out for ever: so there are
   // two of it, each begins anew when the other is at its height (Vlachos, "Water Flow in Portal 2", 2010)
-  let round_ = 1.3 + 1.2 / (1.0 + speed);
+  // Keep one period across the stream. A period that varies with the current folds the pattern more
+  // each second, and a back eddy can make it infinite. The signed flow still carries both pictures.
+  let round_ = 1.6;
   let here = water.rest.w / round_ + 0.35 * sin(r.down.z * 0.21 + r.down.w * 0.47);
   let a = fract(here); let b = fract(here + 0.5);
   let second = abs(2.0 * a - 1.0);
   let spot = r.down.zw;
-  let gone = vec2f(speed, r.runs.y) * round_;
+  let gone = r.runs.xy * round_;
   let first_at = spot - gone * (a - 0.5) + floor(here) * vec2f(3.7, 1.3);
   let second_at = spot - gone * (b - 0.5) + floor(here + 0.5) * vec2f(2.9, 4.1) + 7.0;
   // fast water is drawn out along its way
@@ -2281,11 +2287,14 @@ fn heave(far: f32, side: f32) -> f32 {
 
   // white where it breaks, in threads that the water carries along
   let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z)), ring.w);
-  let web = mix(mix(m.w, textureSampleLevel(lace, repeated, mix(first_at, second_at, round(second)) / vec2f(3.1 * long, 3.1), 0.0).r, 0.5), 0.5, smoothstep(0.1, 0.9, along));
+  let scale = vec2f(3.1 * long, 3.1);
+  let first_web = textureSampleGrad(lace, repeated, first_at / scale, dx / scale, dy / scale).r;
+  let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
+  let web = mix(mix(m.w, mix(first_web, second_web, second), 0.5), 0.5, smoothstep(0.1, 0.9, along));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
   var light = water_light(Point(r.place, n, lost, white, web, 0.25 * m.z, r.lies.w, smoothstep(0.35, 1.8, speed)), r.at.xy);
   // and the sea lies under its end
-  light.a *= (1.0 - smoothstep(0.55, 1.0, r.lies.z)) * step(-1.0, ring.w);
+  light.a *= coverage(r) * step(-1.0, ring.w);
   return light;
 }
 "#
@@ -3845,6 +3854,8 @@ struct Sheet {
   return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w));
 }
 
+// The sheet itself has no edge. Only the ground and boats cut it off.
+fn coverage(s: Sheet) -> f32 { return 1.0; }
 @fragment fn fs(s: Sheet) -> @location(0) vec4f {
   let far = max(length(s.place), 0.0001);
   let view = -s.place / far;
@@ -4438,7 +4449,7 @@ fn still_true(across: f32) -> f32 {
   let far = length(s.place);
   let down = max(-s.place.y / max(far, 0.0001), 0.012);
   // at the shore, where more of the ground is seen than of the water, and in a boat the ground keeps its own
-  if ((there / here - 1.0) * far * down < water.absorbs.w * 0.5 || stirred(s.place.xz).w < -1.0) { discard; }
+  if (coverage(s) < 0.5 || (there / here - 1.0) * far * down < water.absorbs.w * 0.5 || stirred(s.place.xz).w < -1.0) { discard; }
   if (water.more.z < 0.5 || s.old.w <= 0.0) { return vec4f(0.0); }
   // the water leaves no depth of its own, so the depth is that of the ground behind it
   var deep = 0.0;

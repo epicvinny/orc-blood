@@ -18,7 +18,7 @@ fn still_true(across: f32) -> f32 {
   let far = length(s.place);
   let down = max(-s.place.y / max(far, 0.0001), 0.012);
   // at the shore, where more of the ground is seen than of the water, and in a boat the ground keeps its own
-  if ((there / here - 1.0) * far * down < water.absorbs.w * 0.5 || stirred(s.place.xz).w < -1.0) { discard; }
+  if (coverage(s) < 0.5 || (there / here - 1.0) * far * down < water.absorbs.w * 0.5 || stirred(s.place.xz).w < -1.0) { discard; }
   if (water.more.z < 0.5 || s.old.w <= 0.0) { return vec4f(0.0); }
   // the water leaves no depth of its own, so the depth is that of the ground behind it
   var deep = 0.0;

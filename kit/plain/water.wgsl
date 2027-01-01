@@ -25,6 +25,8 @@ struct Sheet {
   return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w));
 }
 
+// The sheet itself has no edge. Only the ground and boats cut it off.
+fn coverage(s: Sheet) -> f32 { return 1.0; }
 @fragment fn fs(s: Sheet) -> @location(0) vec4f {
   let far = max(length(s.place), 0.0001);
   let view = -s.place / far;

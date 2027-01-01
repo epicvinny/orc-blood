@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Set `RiverCut.down` where a survey gives the direction of the current across a fall or through a bend, even when the middle of the bed moves sideways.
+
 - Water reports the wetness of a bank and its deep colour. A game can set the time between breakers, their run up a beach, the wet strip, the soft edge and the tint of the bed.
 
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
@@ -44,6 +46,8 @@ For those who change the engine: whoever changes something that a game notices w
 - `.High(much)` in a `.GoWith` of `orc make` says how high the feet go: 1 as they do by themselves, 2 for a runner who throws his heels up to his seat, 0.6 for somebody who shuffles.
 
 ### Mended
+
+- Foam follows back eddies without a jump. Dry river cells leave the ground and its motion visible.
 
 - A running step throws a fan of drops that fall under gravity. Old wakes leave the picture after four seconds even in still water.
 
