@@ -151,6 +151,21 @@ test "the light setting follows the displayed picture through changes of scale" 
     }
 }
 
+test "a wall can return light with both contact shade and reflections off" {
+    let p = Painter.new(2)
+    p.needs_bounce()
+    p.prepare([])
+    let q = a_picture()
+    q.indirect = .Some(kit.Indirect { corners: 0.0, mirrors: 0.0, blocks: [test_ground()] })
+    let sent = painted(mut p, q, 641, 361)
+    assert !p.old_corners() && frame_has(sent, FIELD_REACH)
+    let data = [c.words.clone() for c in sent if c.code == 3 && c.words[0] == FIELD_DATA]
+    assert data.len() == 1
+    assert std.f32.from_bits(data[0][3]) == 1.0
+    assert data[0][4] == 0 && data[0][5] == 0
+    assert p.wrong.is_empty()
+}
+
 test "contact shade alone needs no boxes, reflection field or second draw of the ground" {
     let p = Painter.new(0)
     p.needs_bounce()

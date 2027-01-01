@@ -59,7 +59,7 @@ fn reflected(place: vec3f, n: vec3f, view: vec3f, rough: f32, far: f32) -> vec4f
   return vec4f(0.0);
 }
 
-fn mirror_light(place: vec3f, normal: vec3f, surface: vec4f, far: f32, world: vec4f) -> vec4f {
+fn mirror_light(place: vec3f, normal: vec3f, surface: vec4f, far: f32, world: vec3f) -> vec4f {
   let rough = surface.x;
   // Zero marks forms without a material, such as distant crowds.
   if (rough <= 0.0 || rough >= 0.72 || surface.y > 0.5 || local.amount.z <= 0.0) { return vec4f(0.0); }
@@ -69,6 +69,6 @@ fn mirror_light(place: vec3f, normal: vec3f, surface: vec4f, far: f32, world: ve
   let reflected_light = reflected(place, normal, view, rough, far);
   let fresnel = 0.055 + 0.945 * pow(1.0 - facing, 5.0);
   let amount = min(0.7, fresnel * local.amount.z) * (1.0 - smoothstep(0.08, 0.72, rough));
-  let fallback = world.rgb * (1.0 - reflected_light.a);
+  let fallback = world * (1.0 - reflected_light.a);
   return vec4f(reflected_light.rgb * reflected_light.a + fallback, reflected_light.a) * amount;
 }

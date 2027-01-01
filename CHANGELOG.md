@@ -50,6 +50,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
 - Wet ground now darkens along the waterline even when the bank faces a bright sky.
 
 - Waves slow down all the way to the shore, including when it lies between two points of the ground.
