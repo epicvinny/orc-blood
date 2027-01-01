@@ -265,7 +265,11 @@ export class Host {
   layer(id, layer, mip = 0) {
     const o = this.get(id, 'texture');
     if (!o.texture || layer >= o.texture.depthOrArrayLayers || mip >= o.texture.mipLevelCount) bad(`texture ${id} has no layer ${layer} of size ${mip}`);
-    return o.texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
+    // A pass often draws into the same layer every frame. Keep its view with
+    // the texture, so a resize can reuse the number without finding an old view.
+    if (o.own && o.texture.depthOrArrayLayers === 1 && o.texture.mipLevelCount === 1) return o.view;
+    const views = o.layers ??= [];
+    return views[layer * o.texture.mipLevelCount + mip] ??= o.texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
   }
   shader(id, code) {
     if (this.older) code = this.older.olderShader(code);
