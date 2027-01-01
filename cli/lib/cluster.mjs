@@ -12,6 +12,30 @@ const normal = (a, b, c) => cross(minus(b, a), minus(c, a));
 const length = (a) => Math.sqrt(dot(a, a));
 const distance = (a, b) => length(minus(a, b));
 
+// When both fans project with the same winding, they cover the same
+// polygon. Within that projection their separation is bounded by the
+// thickness of a slab containing the old one-ring. A fold, a split fan
+// or a flat triangle falls back to the length of the collapsing edge.
+function thickness(points, fan, from, to, edge) {
+  if (fan.faces.length !== fan.adjacent.size) return edge;
+  const axis = [0, 0, 0], normals = [];
+  for (const face of fan.faces) {
+    const n = normal(points[face[0]], points[face[1]], points[face[2]]);
+    normals.push(n);
+    for (let j = 0; j < 3; j++) axis[j] += n[j];
+    if (!face.includes(to)) normals.push(normal(...face.map((i) => points[i === from ? to : i])));
+  }
+  const size = length(axis);
+  if (!size || normals.some((n) => dot(n, axis) <= 1e-8 * size * length(n))) return edge;
+  let low = 0, high = 0;
+  for (const i of fan.adjacent) {
+    const h = dot(minus(points[i], points[from]), axis) / size;
+    low = Math.min(low, h);
+    high = Math.max(high, h);
+  }
+  return Math.min(edge, high - low + edge * 1e-7);
+}
+
 function simplify(points, faces) {
   const wanted = Math.max(32, Math.ceil(faces.length / 2));
   let error = 0;
@@ -55,8 +79,8 @@ function simplify(points, faces) {
       }
     }
     candidates.sort((a, b) => a.price - b.price || a.from - b.from || a.to - b.to);
-    // Disjoint one-rings make the largest step a bound on the displacement
-    // in this round. The sum bounds all rounds, even on a perfectly flat sheet.
+    // The largest change bounds the disjoint one-rings in this round.
+    // Sum across rounds because the same point may be touched again.
     const busy = new Set(), move = new Map();
     let step = 0;
     for (const { from, to, d } of candidates) {
@@ -78,7 +102,7 @@ function simplify(points, faces) {
       for (const u of [around, next]) for (const i of u.adjacent) busy.add(i);
       const q = costs.get(to), r = costs.get(from);
       for (let i = 0; i < q.length; i++) q[i] += r[i];
-      step = Math.max(step, d);
+      step = Math.max(step, thickness(points, around, from, to, d));
       if (faces.length - 2 * move.size <= wanted) break;
     }
     if (!move.size) break;

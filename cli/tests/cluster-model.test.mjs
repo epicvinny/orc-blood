@@ -49,3 +49,12 @@ test('an open patch too small to pair stays exactly as given', () => {
   assert.deepEqual(boundary(nodes[0].faces), boundary(faces));
   assert.throws(() => hierarchy(points, []), /triangles/);
 });
+
+test('on a flat sheet an interior edge can move without moving the surface', () => {
+  const { points, faces } = grid(32);
+  const nodes = hierarchy(points.map(([x,,z]) => [x, 0, z]), faces);
+  const roots = nodes.filter((n) => n.parent < 0);
+  assert.ok(roots.reduce((sum, n) => sum + n.faces.length, 0) < 0.65 * faces.length);
+  assert.ok(roots.every((n) => n.error < 0.0001));
+  assert.deepEqual(boundary(roots.flatMap((n) => n.faces)), boundary(faces));
+});

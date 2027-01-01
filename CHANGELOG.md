@@ -14,6 +14,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - A planted shape can also be a solid model. Planted copies share the frame's depth ranges and use their roots to recover last frame's wind. A turning crown leaves its motion invalid.
 - `Game.clusters()` lets the card choose groups of a packed mesh and select planted shapes for the main camera and sun. An upright tree can use 64 views with normals and depth. Hosts need commands 32 through 34.
+- The error of a simplified group uses the thickness of a patch where its projection stays unbroken. Flat surfaces can now use fewer triangles up close.
 - `orc model FILE.glb --clusters NEW.glb` adds cheaper groups with shared borders to one solid mesh.
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.
 - `orc speed --size` accepts wide screens up to 5120 pixels across, with the same limit on the total number of pixels. `orc speed --prices --whole` times a whole picture on the card and samples the game's step and draw without going through each shader and item.
