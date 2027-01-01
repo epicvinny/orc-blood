@@ -61,6 +61,8 @@ test "directional visibility starts with the first box and shares the probe pass
     assert frame_has(first, FIELD) && frame_has(first, FIELD_REACH)
     assert !frame_has(first, BOUNCE_HALF)
     assert of(first, 12).len() == of(screen, 12).len() + 1
+    // The host uses timer 5 for compute. All three light passes must stay separate from it.
+    assert [c.words[1] for c in first if c.code == 12 && c.words[1] == 7].len() == 3
     let again = painted(mut p, q, 1280, 720)
     assert !frame_has(again, FIELD) && !frame_has(again, FIELD_REACH)
     assert frame_has(again, BOUNCE_HALF)
@@ -103,7 +105,7 @@ test "indirect light shares only the surface and depth, and preserves other requ
         assert frame_has(first, FRAME_DEPTH) && frame_has(first, NORMAL_ROUGH)
         assert frame_has(first, HISTORY) == more && frame_has(first, MOTION) == more && frame_has(first, PYRAMID) == more
         assert p.seen.is_none()
-        assert (first.any { c => c.code == 12 && c.words[1] == 5 && c.words[2] == BOUNCE_HALF })
+        assert (first.any { c => c.code == 12 && c.words[1] == BOUNCE_TIMER && c.words[2] == BOUNCE_HALF })
         let next = painted(mut p, q, 35, 19)
         assert !frame_has(next, NORMAL_ROUGH) && !frame_has(next, BOUNCE_HALF)
         assert p.wrong.is_empty()

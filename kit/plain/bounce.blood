@@ -13,6 +13,8 @@ priv const BOUNCE_ON: u32 = 98407
 priv const FIELD_REACH: u32 = 98408
 priv const BOUNCE_SHADER: u32 = 98410
 priv const BOUNCE_PASS: u32 = 98420
+/// The host counts compute work on timer 5 and the lamp grid has 6.
+priv const BOUNCE_TIMER: u32 = 7
 priv const BOUNCE_BLOCKS: u64 = 48
 
 struct Bounce {
@@ -131,8 +133,8 @@ fn Painter.paint_bounce(mut p: Painter, q: kit.Picture) {
         let group = if i == 0 { p.light.group() } else if i == 1 { BOUNCE_GROUP } else { BOUNCE_ON }
         let clear: Option<[f32; 4]> = if i == 2 { .None } else { .Some([0.0, 0.0, 0.0, 0.0]) }
         if i == 0 {
-            p.out.pass(5, [render.ColorTarget { texture: FIELD, clear }, render.ColorTarget { texture: FIELD_REACH, clear }], .None)
-        } else { p.out.pass(5, [render.ColorTarget { texture: target, clear }], .None) }
+            p.out.pass(BOUNCE_TIMER, [render.ColorTarget { texture: FIELD, clear }, render.ColorTarget { texture: FIELD_REACH, clear }], .None)
+        } else { p.out.pass(BOUNCE_TIMER, [render.ColorTarget { texture: target, clear }], .None) }
         let clustered = i == 1 && p.bounce.grid.on
         p.out.use_pipeline(if clustered { NEAR_PASS } else { BOUNCE_PASS + i })
         if clustered { p.out.use_group(3, GRID_GROUP) }
