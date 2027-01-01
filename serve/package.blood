@@ -1,0 +1,7 @@
+/// The native program that serves a game for many: sockets, the clock of its steps, limits for strangers and measurements. What is decided is decided in `net` and in the game's own
+/// rules. It listens on this computer alone. See net/README.md.
+Package {
+    name: "serve"
+    caps: [.Net, .Clock, .Random, .Stdio, .Env]
+    deps: [Dep { name: "net" }, Dep { name: "kit" }]
+}

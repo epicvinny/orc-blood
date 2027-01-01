@@ -11,6 +11,7 @@ import { Keeper } from './saves.js';
 import { Stats, createStatsPanel, formatStatsText, readWeights } from './stats.js';
 import { above, lowOf, under } from './typing.js';
 import { asking } from './voice.js';
+import { Wire, serverIn } from './wire.js';
 import { Words } from './words.js';
 import { Falls, uploadedAnew } from './again.js';
 import { isLink, makeLink, readLink } from './link.js';
@@ -567,6 +568,7 @@ function live(o, cover, again = false) {
     sign.remove();
     statsPanel?.remove();
     delete window.orcStats;
+    delete window.orcWire;
     clearTimeout(rest);
     for (const w of workers) w.terminate();
     workers = [];
@@ -692,14 +694,14 @@ function live(o, cover, again = false) {
     });
     return stats.snapshot();
   };
-  const measure = (between) => {
+  const measure = (between, finished) => {
     // A pause says nothing about this computer: a hidden page, or one that stood still because the computer slept or the
     // window was dragged.
     if (between >= PAUSE) { pauses += 1; work = 0; }
     if (!waiting) {
       const from = performance.now(), before = pauses, done = () => { waiting = false; };
       waiting = true;
-      host.device.queue.onSubmittedWorkDone().then(() => { if (before === pauses) work = performance.now() - from; }, () => {}).then(done);
+      (finished ?? host.device.queue.onSubmittedWorkDone()).then(() => { if (before === pauses) work = performance.now() - from; }, () => {}).then(done);
     }
     const valid = between > 0 && between < PAUSE && !paused && !document.hidden;
     if (valid) {
@@ -760,6 +762,9 @@ function live(o, cover, again = false) {
     work = 0;
     return true;
   };
+  // The others, for a game that is played with others and a page that knows its server.
+  const server = game.online && !game.scene ? serverIn(document) : null, wire = server && new Wire(server);
+  if (wire) { life.signal.addEventListener('abort', () => wire.close()); window.orcWire = () => ({ ...wire.stats(), numbers: game.told() }); }
   const frame = (now) => {
     if (!here()) return;
     try {
@@ -783,7 +788,9 @@ function live(o, cover, again = false) {
           bound.look[1] += thumbs.look()[1];
           thumbs.stepped();
         }
+        wire?.before(game);
         game.step({ held, ...bound, wheel });
+        wire?.after(game);
         sound?.hear(game.heard, game.steps, () => game.camera());
         taps.clear();
         look.fill(0);
@@ -795,18 +802,22 @@ function live(o, cover, again = false) {
       background();
       const why = game.problem();
       if (why) throw Error(why);
-      const samplePanel = !!statsPanel && stats.due(now);
+      const elapsed = wire ? wire.picture(now) : between;
+      const samplePanel = elapsed !== null && !!statsPanel && stats.due(now);
       // Sample waitingBytes right before draw() clears the stream, only at panel cadence so ordinary frames do zero extra WASM calls.
       const preDrawWaiting = samplePanel && !game.i.dead ? game.waits() : undefined;
       const drawFrom = performance.now();
-      const drawn = paint(owed);
+      const drawn = elapsed === null ? null : paint(owed);
       const drawMs = performance.now() - drawFrom;
       keeper?.keep(game, now);
       keeper?.leave();
       sound?.look(() => game.camera());
-      const valid = measure(between);
+      if (elapsed === null) { requestAnimationFrame(frame); return; }
+      const finished = wire && host.device.queue.onSubmittedWorkDone();
+      wire?.painted(finished);
+      const valid = measure(elapsed, finished);
       const lv = ref?.level ?? level;
-      stats.recordFrame({ between, valid, work, stepMs, drawMs, drawn, level: lv });
+      stats.recordFrame({ between: elapsed, valid, work, stepMs, drawMs, drawn, level: lv });
       if (samplePanel) {
         stats.updateMemory({ gpu: host.memory(), wasmBytes: game.memory(), waitingBytes: preDrawWaiting, loadedFiles: game.loadedFiles, lights: !game.i.dead ? (game.drawStats()?.lights ?? null) : null, level: lv });
         statsPanel.textContent = formatStatsText(stats.snapshot(), lv);

@@ -1,0 +1,77 @@
+/// A small game for the tests of this package: people who walk in a yard, strike straight ahead, and can be pushed.
+namespace net
+
+@derive(Copy, Eq, Show)
+pub struct Body { at: kit.Vec3 = kit.Vec3 {}, speed: kit.Vec3 = kit.Vec3 {}, yaw: f32 = 0.0, life: u32 = 100, since: u32 = 0, strikes: bool = false, struck_at: u32 = 0, was: u32 = 0, back: u32 = 0 }
+const GO: u32 = 0
+const STRIKE: u32 = 1
+const STRIKE_LANDS: u32 = 12
+const STRIKE_LONG: u32 = 30
+
+pub struct Yard { all: Vec<Body>, here: Vec<bool>, blows: Vec<u32>, past: Past<kit.Vec3>, step: u32 = 0, decides: bool, pushes: bool = true }
+impl World for Yard {
+    fn rules() -> str { "yard 1" }
+    fn bodies() -> u32 { 256 }
+    fn begin(_seed: u64, decides: bool) -> Self { Yard { all: Vec.filled<Body>(256, Body {}), here: Vec.filled<bool>(256, false), blows: [], past: past<kit.Vec3>(256, kit.Vec3 {}), decides } }
+    fn enter(mut w: Self, who: u32) {
+        let at = kit.vec3((who % 16).to_f32() * 2.0, 0.0, (who / 16).to_f32() * 2.0)
+        w.all[who.to_u64()] = Body { at }
+        w.here[who.to_u64()] = true
+        w.past.fill(who, at)
+    }
+    fn leave(mut w: Self, who: u32) { w.here[who.to_u64()] = false }
+    fn rest(mut w: Self, who: u32, away: bool) { w.here[who.to_u64()] = !away }
+    fn here(w: Self, who: u32) -> bool { w.here[who.to_u64()] }
+    fn at(w: Self, who: u32) -> kit.Vec3 { w.all[who.to_u64()].at }
+    fn act(mut w: Self, who: u32, o: Order) {
+        let b = w.all[who.to_u64()]
+        b.yaw = o.yaw()
+        b.back = o.back
+        let pressed = o.holds(STRIKE) && b.was >> STRIKE & 1 == 0
+        b.was = o.held
+        if b.strikes { b.since += 1 ; if b.since >= STRIKE_LONG { b.strikes = false ; b.since = 0 } }
+        else if pressed { b.strikes = true ; b.since = 1 }
+        if b.strikes && b.since == STRIKE_LANDS { w.blows.push(who) }
+        let want = if o.holds(GO) && !b.strikes { kit.way_of(b.yaw, 0.0).times(4.4) } else { kit.Vec3 {} }
+        b.speed = b.speed.towards(want, 34.0 * kit.STEP)
+        b.at = b.at.plus(b.speed.times(kit.STEP))
+        w.all[who.to_u64()] = b
+    }
+    fn turn(mut w: Self) {
+        w.step += 1
+        for who in w.blows {
+            let me = w.all[who.to_u64()]
+            for n in 0..256u32 {
+                if n == who || !w.here[n.to_u64()] { continue }
+                // the state at the end of the last step is one step back
+                let there = if me.back == 0 { w.all[n.to_u64()].at } else { w.past.at(n, me.back - 1) }
+                let gap = there.minus(me.at)
+                if gap.length() > 2.0 || gap.unit_or(kit.UP).dot(kit.way_of(me.yaw, 0.0)) < 0.8 { continue }
+                w.all[n.to_u64()].life = w.all[n.to_u64()].life.saturating_sub(10)
+                w.all[n.to_u64()].struck_at = w.step
+                if w.pushes { w.all[n.to_u64()].speed = kit.way_of(me.yaw, 0.0).times(5.0) }
+            }
+        }
+        w.blows.clear()
+        w.past.turn()
+        for n in 0..256u32 { w.past.keep(n, w.all[n.to_u64()].at) }
+    }
+    fn forget(mut w: Self) { w.blows.clear() }
+    fn seen(mut w: Self, who: u32, mut f: Fields) {
+        let b = w.all[who.to_u64()]
+        f.place(mut b.at.x, -500.0, 500.0, 0.01) ; f.place(mut b.at.y, -50.0, 50.0, 0.01) ; f.place(mut b.at.z, -500.0, 500.0, 0.01)
+        f.turn(mut b.yaw, 10) ; f.count(mut b.life, 100) ; f.flag(mut b.strikes) ; f.runs(mut b.since, 60) ; f.count(mut b.struck_at, std.u32.MAX)
+        w.all[who.to_u64()] = b
+    }
+    fn own(mut w: Self, who: u32, mut e: Exact) {
+        let b = w.all[who.to_u64()]
+        e.place(mut b.at) ; e.place(mut b.speed) ; e.number(mut b.yaw) ; e.count(mut b.life) ; e.count(mut b.since) ; e.flag(mut b.strikes) ; e.count(mut b.struck_at) ; e.count(mut b.was)
+        w.all[who.to_u64()] = b
+    }
+}
+/// Somebody who walks about and looks round, different for each player and the same every time.
+pub fn strolls(n: u64, step: u32) -> Order {
+    let t = step.to_f32() * kit.STEP
+    let go = (step / 97 + n.to_u32()) % 4 != 0
+    order(if go { 1 } else { 0 }, n.to_f32() * 1.7 + (t * 0.7 + n.to_f32()).sin() * 2.0, 0.0)
+}

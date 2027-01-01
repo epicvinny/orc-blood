@@ -1,0 +1,117 @@
+/// Bodies over the line: one function for both ways, differences, and what lies between two pictures.
+namespace net
+
+@derive(Copy, Eq, Show)
+priv struct Troll { at: kit.Vec3 = kit.Vec3 {}, yaw: f32 = 0.0, health: u32 = 100, since: u32 = 0, guards: bool = false }
+priv fn told(mut t: Troll, mut f: Fields) {
+    f.place(mut t.at.x, -1000.0, 1000.0, 0.01) ; f.place(mut t.at.y, -100.0, 400.0, 0.01) ; f.place(mut t.at.z, -1000.0, 1000.0, 0.01)
+    f.turn(mut t.yaw, 10) ; f.count(mut t.health, 100) ; f.runs(mut t.since, 600) ; f.flag(mut t.guards)
+}
+priv fn row_of(t: Troll) -> Row { let (f, c) = (Fields.writing(), t) ; told(mut c, mut f) ; f.written() }
+priv fn forms() -> Forms { let (f, c) = (Fields.learning(), Troll {}) ; told(mut c, mut f) ; f.learned() }
+priv fn back(s: Shown) -> Troll { let (f, t) = (Fields.reading(s), Troll {}) ; told(mut t, mut f) ; t }
+
+test "only incoming numbers are put back into a body" {
+    assert !Fields.learning().restores()
+    assert !Fields.writing().restores()
+    assert Fields.reading(Shown {}).restores()
+    let e = Exact {}
+    assert !e.restores()
+    assert e.back().restores()
+}
+test "one bit of speed matters even at the same place" {
+    let (a, b) = (World.begin<Yard>(1, true), World.begin<Yard>(1, false))
+    a.enter(0)
+    b.enter(0)
+    a.all[0].speed.x = 1.0
+    b.all[0].speed.x = std.f32.from_bits(1.0f32.to_bits() + 1)
+    assert snapshot(mut a, 0) != snapshot(mut b, 0)
+    carries(mut a, mut b, 0)
+    assert snapshot(mut a, 0) == snapshot(mut b, 0)
+}
+
+test "a body comes back as it was told, to its grain" {
+    let t = Troll { at: kit.vec3(12.344, -3.0, 999.999), yaw: -1.0, health: 37, since: 12, guards: true }
+    let b = back(row_of(t).shown())
+    assert (b.at.x - 12.34).abs() < 0.0002 && (b.at.y + 3.0).abs() < 0.0002 && (b.at.z - 1000.0).abs() < 0.0002
+    assert (b.yaw + 1.0).abs() < 0.0062 && b.health == 37 && b.since == 12 && b.guards
+}
+test "out of bounds and no number at all stay inside" {
+    let b = back(row_of(Troll { at: kit.vec3(5000.0, std.f32.NAN, -5000.0), yaw: std.f32.INFINITY, health: 9999, since: 9999 }).shown())
+    assert b.at.x == 1000.0 && b.at.y == -100.0 && b.at.z == -1000.0 && b.yaw == 0.0 && b.health == 100 && b.since == 600
+}
+test "only what changed costs, and a running count doesn't" {
+    let f = forms()
+    let was = row_of(Troll { at: kit.vec3(1.0, 2.0, 3.0), since: 5 })
+    let now = row_of(Troll { at: kit.vec3(1.0, 2.0, 3.0), since: 9 })
+    assert f.expected(now, was, 4) && !f.expected(now, was, 3)
+    let b = Bits.new()
+    b.row(now, was, 4, f)
+    assert b.len() == 7
+    let moved = row_of(Troll { at: kit.vec3(1.07, 2.0, 3.0), since: 9, yaw: -0.01 })
+    b.clear()
+    b.row(moved, was, 4, f)
+    assert b.len() == 17
+    let r = read_bits(b.bytes())
+    assert r.row(was, 4, f) == .Some(moved)
+}
+test "0 stays 0, and what runs stops at its end" {
+    let f = forms()
+    let stands = row_of(Troll {})
+    assert f.expected(stands, stands, 30)
+    assert f.expected(row_of(Troll { since: 600 }), row_of(Troll { since: 590 }), 30)
+}
+test "any two bodies, there and back" {
+    let (r, f) = (kit.dice(3, "bodies"), forms())
+    for _ in 0..300u32 {
+        let pair: Vec<Row> = []
+        for _ in 0..2u32 { pair.push(row_of(Troll { at: kit.vec3(r.range_f32(-1000.0, 1000.0), r.range_f32(-100.0, 400.0), r.range_f32(-1000.0, 1000.0)), yaw: r.range_f32(-7.0, 7.0), health: r.below(101).to_u32(), since: r.below(601).to_u32(), guards: r.below(2) == 1 })) }
+        let b = Bits.new()
+        b.row(pair[1], pair[0], 7, f)
+        let back = read_bits(b.bytes())
+        assert back.row(pair[0], 7, f) == .Some(pair[1])
+        assert back.whole()
+    }
+}
+test "a row out of bounds is refused" {
+    let f = forms()
+    let b = Bits.new()
+    b.near(-1)
+    let below = read_bits(b.bytes())
+    assert below.row(Row {}, 0, f).is_none()
+    b.clear()
+    b.near(200001)
+    let above = read_bits(b.bytes())
+    assert above.row(Row {}, 0, f).is_none()
+}
+test "between two pictures places glide, turns go the short way, and counts jump" {
+    let f = forms()
+    let a = row_of(Troll { at: kit.vec3(1.0, 0.0, 0.0), yaw: 3.1, health: 80 })
+    let b = row_of(Troll { at: kit.vec3(2.0, 0.0, 0.0), yaw: -3.1, health: 60 })
+    let half = back(f.between(a, b, 0.5))
+    assert (half.at.x - 1.5).abs() < 0.0002 && half.yaw.abs() > 3.13 && half.health == 80
+    assert back(f.between(a, b, 1.0)).health == 60
+}
+test "past the last picture a body goes on as it went, and its counts run on" {
+    let f = forms()
+    let a = row_of(Troll { at: kit.vec3(1.0, 0.0, 0.0), since: 3 })
+    let b = row_of(Troll { at: kit.vec3(1.2, 0.0, 0.0), since: 5 })
+    let on = back(f.beyond(a, b, 2.0, 1.0))
+    assert (on.at.x - 1.3).abs() < 0.0003 && on.since == 6
+}
+test "a body's own state comes back to the bit" {
+    let e = Exact {}
+    let (x, at, n, m, on) = (0.1f32, kit.vec3(-0.0, 1.0e-30, 3.3), 7u32, -4i32, true)
+    e.number(mut x) ; e.place(mut at) ; e.count(mut n) ; e.whole(mut m) ; e.flag(mut on)
+    let b = Bits.new()
+    b.exact(e, Exact {}, e.n)
+    let r = read_bits(b.bytes())
+    let back = r.exact(Exact {}, e.n).back()
+    let (x2, at2, n2, m2, on2) = (0.0f32, kit.Vec3 {}, 0u32, 0i32, false)
+    back.number(mut x2) ; back.place(mut at2) ; back.count(mut n2) ; back.whole(mut m2) ; back.flag(mut on2)
+    assert r.whole() && x2.to_bits() == x.to_bits() && at2.x.to_bits() == at.x.to_bits() && at2.y == at.y && at2.z == at.z && n2 == 7 && m2 == -4 && on2
+    // the same once more is a bit for each number
+    b.clear()
+    b.exact(e, e, e.n)
+    assert b.len() == e.n
+}
