@@ -4,8 +4,13 @@
   let pixel = vec2i(at.xy);
   let z = metres(pixel);
   if (z >= 85.0) { return vec4f(0.0); }
-  let n = unpack_normal(textureLoad(form, pixel, 0).zw);
+  let surface = textureLoad(form, pixel, 0);
+  let n = unpack_normal(surface.zw);
   let place = ray_at(pixel) * z;
+  // Nearby cutouts can face either way. Share contact across their
+  // different normals only when both depths agree.
+  let radius = 0.018 + 0.006 * z;
+  let thin = 0.45 * surface.y;
   let q = (at.xy - 1.5) / f32(light_step());
   let last = vec2i(textureDimensions(lit)) - 1;
   var sum = vec4f(0.0);
@@ -17,9 +22,9 @@
     let depth = metres(p);
     let normal = unpack_normal(textureLoad(form, p, 0).zw);
     let plane = abs(dot(n, ray_at(p) * depth - place));
-    let away = max(plane, abs(depth - z) * 0.14) / (0.018 + 0.006 * z);
+    let away = max(plane, abs(depth - z) * 0.14) / radius;
     let axis = 0.86 - 0.72 * abs(fract(q) - vec2f(o));
-    let w = axis.x * axis.y * saturate(1.4 * dot(normal, n)) * saturate(1.0 - away * away);
+    let w = axis.x * axis.y * max(thin, saturate(1.4 * dot(normal, n))) * saturate(1.0 - away * away);
     sum += textureLoad(lit, tap, 0) * w;
     weight += w;
   }

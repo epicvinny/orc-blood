@@ -34,6 +34,7 @@ priv const WATER_SHEET: u32 = 80035
 const SHEET_TRAVEL: u32 = WATER + 50
 const RIVER_TRAVEL: u32 = WATER + 52
 const WATER_DIVE: u32 = WATER + 55
+const WATER_UNDERSIDE: u32 = WATER + 56
 /// Rings and wakes, and the squares that are drawn into them.
 priv const WATER_STIRS: u32 = WATER + 18
 priv const WATER_RINGS: u32 = WATER + 19
@@ -355,7 +356,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     let maps_at = water_work(p.water.level)
     p.water.learn(w, maps_at.white_side)
     let tall = p.water.waves.tall()
-    let view: Option<(f32, f32, f32)> = if high > 0.0 { water_view(c, aspect, high, 0.3 + tall) } else { .None }
+    let view: Option<(f32, f32, f32)> = if high > 0.0 && G.sea_visible(c, aspect) { water_view(c, aspect, high, 0.3 + tall) } else { .None }
     let rivers = p.rivers_seen(c, aspect)
     // A swimmer can be above the sea but under a river. Use the local
     // wave at the eye, including the actual drawn time between steps.
@@ -372,6 +373,8 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         p.shader(WATER + 54, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$WATER_DIVE_WGSL")
         p.out.pipeline(WATER_DIVE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
             targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+        p.out.pipeline(WATER_UNDERSIDE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
+            targets: [.Rgba16Float], depth: .Some(.Less), depth_write: false, cull: 0, blend: 1 })
     }
     let (first, round, near) = view ?? (0.0f32, 1.0f32, 100.0f32)
     p.fit_water()
@@ -475,7 +478,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     p.out.use_group(1, p.light.group())
     p.out.use_group(2, WATER_GROUP)
     if surface.is_some() {
-        p.out.use_pipeline(WATER_DIVE)
+        p.out.use_pipeline(if diving { WATER_DIVE } else { WATER_UNDERSIDE })
         p.out.draw(3, 1, 0, 0)
         if diving { p.out.end_pass() ; return }
     }

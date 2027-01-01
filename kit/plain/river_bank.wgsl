@@ -22,6 +22,7 @@ struct Bank {
   let delta = ground - b.place;
   let under = dot(delta.xz, b.slope) - delta.y;
   let reach = water.stones.w;
+  if (under <= 0.0 || under >= reach + water.absorbs.w) { discard; }
   let grain = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 5.0, 0.0).b;
   let wet = smoothstep(0.0, 0.58, under / max(reach, 0.001) - grain * 0.28);
   let edge = 1.0 - smoothstep(reach, reach + water.absorbs.w, under);

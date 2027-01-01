@@ -119,6 +119,8 @@ test "temporal resolves the smaller picture to the same screen and swaps with hi
         }
         assert sky
         assert p.wide == 5120 && p.high == 1440
+        let share = p.inner.0.to_f32() / 5120.0
+        assert of(a, 3).any { w => w[0] == FRAME && std.f32.from_bits(w[3 + 1312 / 4 + 3]) == share }
         assert (p.inner.0.to_f32() - 51.2 * kit.level(n).scale.to_f32()).abs() < 1.01
         assert p.image.next == 1
         let b = painted(mut p, q, 5120, 1440)
@@ -132,7 +134,22 @@ test "temporal resolves the smaller picture to the same screen and swaps with hi
         assert !frame_has(c, EYE_LIGHT) && !frame_has(c, EYE_LIGHT + 1)
         assert of(c, 11).is_empty()
         assert p.inner == (5120u32, 1440u32)
+        assert of(c, 3).any { w => w[0] == FRAME && std.f32.from_bits(w[3 + 1312 / 4 + 3]) == 1.0 }
     }
+}
+
+test "a temporal cutout samples the same mip for colour and depth, not for a shadow" {
+    let p = Painter.new(2)
+    let depth = foliage_form()
+    assert !p.form_text(depth, false, true).contains("textureSampleBias")
+    p.start_image(3)
+    for code in [p.form_text(depth, false, true), screen_samples(map_light(true))] {
+        assert code.contains("textureSampleBias(color_picture, pictures, p.uv, log2(")
+    }
+    let tile = screen_samples(map_light(false))
+    assert tile.contains("dpdx(p.within) * select(1.0, frame.beams.w")
+    assert tile.contains("dpdy(p.within) * select(1.0, frame.beams.w")
+    assert !foliage_shadow().contains("textureSampleBias")
 }
 
 test "one upload cannot change scale, sustained pressure can" {
@@ -145,6 +162,36 @@ test "one upload cannot change scale, sustained pressure can" {
     assert b.share == 50
     for _ in 0..200u32 { b.record(6.0) }
     assert b.share > 50 && b.share <= 59
+}
+
+test "named cinema changes only the inner scale after two slow pictures and heals slowly" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.choose_image(kit.Display {})
+    assert p.image.choice == kit.level(3)
+    p.took(8.3, 9.7)
+    p.took(8.3, 0.0)
+    assert p.image.budget.share == 80
+    p.took(8.3, 9.8)
+    p.choose_image(kit.Display {})
+    let wanted = kit.level(3)
+    wanted.scale = 75
+    assert p.image.choice == wanted
+    for _ in 0..100u32 { p.took(9.0, 9.0) }
+    p.choose_image(kit.Display {})
+    wanted.scale = 67
+    assert p.image.choice == wanted
+    for _ in 0..119u32 { p.took(4.1, 4.0) }
+    assert p.image.budget.share == 67
+    for _ in 0..20u32 { p.took(4.1, 4.0) }
+    assert p.image.budget.share == 68
+    p.choose_image(kit.Display { scale: .Some(90) })
+    assert p.image.choice.scale == 90
+    p.choose_image(kit.Display { preset: .Some(1) })
+    assert p.image.choice == kit.level(1)
+    for _ in 0..2000u32 { p.took(4.1, 4.0) }
+    p.choose_image(kit.Display {})
+    assert p.image.choice == kit.level(3)
 }
 
 test "a new inside scale keeps the screen history, a cut or new screen starts afresh" {
@@ -195,6 +242,23 @@ test "a pair of late pictures counts even if the mean is low, an isolated one ex
     assert b.share == 79
     b.record(4.0)
     assert b.share == 80
+}
+
+test "paired glow samples keep the tent at every offset, including odd sizes" {
+    let values = [0.8f32, 0.05, 2.2, 0.25]
+    for pixel in 0..37u32 {
+        let f = pixel.to_f32() / 37.0
+        let sum = 0.0f32
+        for i in 0..3u64 {
+            let tap = values[i] * (1.0 - f) + values[i + 1] * f
+            sum += tap * (if i == 1 { 0.5 } else { 0.25 })
+        }
+        let right = 1.0 + 2.0 * f
+        let lo = values[1] + (values[0] - values[1]) * (1.0 - f) / (4.0 - right)
+        let hi = values[2] + (values[3] - values[2]) * f / right
+        assert (sum - (lo + (hi - lo) * right * 0.25)).abs() < 0.000001
+    }
+    assert GROW_WGSL.contains("let right = 1.0 + 2.0 * f;")
 }
 
 test "changing a row keeps all targets and changing level keeps screen storage and pipelines" {

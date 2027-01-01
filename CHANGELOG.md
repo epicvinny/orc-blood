@@ -8,14 +8,15 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
-- `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
-- Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
-- River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
 ### Breaks
 
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 
 ### New
+
+- `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
+
+- The ten views of `orc see PLAY --around` leave out words, bars and signs. Give `--words` to see them again.
 
 - The play judge has a regression test for the directions in which fingers close on either hand and a toe bends.
 
@@ -24,6 +25,18 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc bones --play NAME` checks every actor after posing. For each deliberate exception give a bound and a reason in `plays/bones.json`. See the figures chapter of the kit guide.
 
 - The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
+- Games can skip the sea and its wave maps behind solid ground with `Game.sea_visible`. Rivers keep flowing there.
+- The wet edge follows individual stones on a beach. Only nearby surfaces are shaded for light returning from below.
+
+- `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
+- Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
+- River foam gathers under a ledge and follows the current beyond a rapid. Raised waves catch patches of sky between reflected banks and the bed keeps its own tint in shallow water.
+- Narrow gaps between boards and overlapping leaves keep more of their contact shade. Cinema still samples every direction in the three nearest rings.
+- Glow uses four samples per step back up the pyramid, keeping the same soft spread even on odd sizes.
+
+- A live temporal game at `?level=cinema` follows the card's timestamps within the cinema row. Show the automatic percentage with `Picture.measured_scale` or see the actual one in `?stats`. Explicit scales and tools keep their fixed sizes.
+
+- Temporal pictures use a cubic history filter, keep fine lines across short changes in coverage and sample surfaces at the size shown. No game changes needed.
 
 - The blade shader avoids a name reserved by the graphics card.
 
@@ -203,6 +216,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Rivets, edges and other curves smaller than a pixel sparkled in the sun. They now get as dull as all their sides together would look.
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 
 - Mapped ground and leaves that face up keep more of the sky when a nearby branch hides the sun. The branch still blocks the direct light.

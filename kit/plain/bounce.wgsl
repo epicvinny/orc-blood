@@ -51,7 +51,10 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
     let axis = vec2f(cos(a), sin(a));
     var mask = 0u;
     var contact = 0.0;
-    for (var j = 1u; j <= steps; j++) {
+    // Keep the close ring complete. Four diametrically paired spokes
+    // suffice on the outer ring where the weight is already falling.
+    let last = steps - select(0u, i & 1u, ways == 8u && steps == 4u);
+    for (var j = 1u; j <= last; j++) {
       let s = f32(j) / f32(steps);
       let p = pixel + vec2i(round(axis * (1.0 + s * s * s * radius)));
       if (any(p < vec2i(0)) || any(p >= vec2i(frame.size.xy))) { break; }
@@ -77,8 +80,8 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       let weight = f32(fresh) * (1.0 - smoothstep(0.03, 3.24, r2));
       covered += weight;
       let other = textureLoad(form, p, 0);
-      let raised = smoothstep(0.025, 0.12, dot(delta, n));
-      contact = max(contact, raised * (1.0 - 0.58 * other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
+      let raised = smoothstep(0.009, 0.078, dot(delta, n));
+      contact = max(contact, raised * (1.0 - 0.36 * other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
       if (local.amount.x > 0.0) {
         let facing = saturate(-dot(towards, unpack_normal(other.zw)));
         let colour = textureSampleLevel(lit, soft_, (vec2f(p) + 0.5) * frame.size.zw, 0.0).rgb;
@@ -90,8 +93,10 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   // Opposing silhouettes close the gap between feet or stones. On an open side
   // the direction sum is large, so the same samples leave the ground in the light.
   let closed = max(0.0, sides.z - length(sides.xy)) / f32(ways);
-  let floor_weight = smoothstep(0.52, 0.92, n.y) * (1.0 - leaf);
-  let shade = 0.46 * floor_weight * smoothstep(0.015, 0.36, closed);
+  // Between boards or leaves the joint can face in any direction.
+  // Keep a weaker contact there and let a lone silhouette cancel out.
+  let strength = mix(0.21 + 0.25 * smoothstep(0.52, 0.92, n.y), 0.23, leaf);
+  let shade = strength * smoothstep(0.015, 0.36, closed);
   let share = 1.0 / (16.0 * f32(ways));
   return vec4f(light * share, saturate(covered * share + shade));
 }

@@ -29,7 +29,13 @@ fn crisp(uv: vec2f, c: vec3f) -> vec3f {
   let low = min(min(l, r), min(t, b));
   let high = max(max(l, r), max(t, b));
   let edge = c - 0.25 * (l + r + t + b);
-  return clamp(c + film.screen.w * edge, min(c, low), max(c, high));
+  // Restore more of the slope when fewer samples reached the lens.
+  // A silhouette already has contrast. Do not paint a rim along it.
+  let range = dot(high - low, vec3f(0.25, 0.5, 0.25));
+  let contrast = range / (0.025 + dot(high, vec3f(0.25, 0.5, 0.25)));
+  let gain = film.screen.w * (1.0 + 5.5 * clamp(1.0 - frame.size.x * film.screen.x, 0.0, 0.33)
+                              * (1.0 - smoothstep(0.55, 1.0, contrast)));
+  return clamp(c + gain * edge, min(c, low), max(c, high));
 }
 fn lens_light(uv: vec2f) -> vec3f {
   let c = textureSampleLevel(light, smooth_, uv, 0.0);
