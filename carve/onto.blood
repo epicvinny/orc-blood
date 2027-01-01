@@ -255,6 +255,7 @@ pub fn moved_onto<F: Moves + std.Copy>(f: F, rest_bytes: [u8]) -> std.bytes.Byte
 
     let (tracks, sk_map, rig_opt): (Vec<Track>, Vec<u64>, Option<Rig>) = ([], [], .None)
     if f.figure() is .Some(fig) {
+        empty_handed(fig)?
         let (r, m) = rig_onto(fig, sk)?
         tracks = all_moved(r, fig.moves.view_of())?
         rig_opt = .Some(r)
@@ -262,6 +263,9 @@ pub fn moved_onto<F: Moves + std.Copy>(f: F, rest_bytes: [u8]) -> std.bytes.Byte
     }
     moves_told(f, sk, clips, tracks, sk_map, rig_opt)?
 }
+
+/// What is held isn't written into a file from elsewhere, and a figure that says so may not think that it is.
+priv fn empty_handed(c: Figure) fails { Error } { if c.holds.len() > 0 { fail beyond("it holds something, and only orc make writes that into its file: tell orc bones with --holds") } }
 
 /// All its movements as numbers for skeleton.mjs, joint by joint in the world. `sk_map`: which joint of the file each joint of the rig is.
 priv fn moves_told<F: Moves + std.Copy>(f: F, sk: Skeleton, clips: Vec<Clip>, tracks: Vec<Track>, sk_map: Vec<u64>, rig_opt: Option<Rig>) -> std.bytes.Bytes fails { Error } {
@@ -451,6 +455,7 @@ pub fn moved_still<F: Moves + std.Copy>(f: F, skin: [u8]) -> std.bytes.Bytes fai
     b.push_u32_le((-floor * size).to_bits())
     // whoever has only said how it stands gets it drawn that way, to read the points from
     let fig = f.figure() ?? Figure { lines: [], moves: [] }
+    empty_handed(fig)?
     if fig.lines.len() == 0 { b.push_u32_le(0u32) ; return b }
 
     // rig wants a thickness; the real one is measured
