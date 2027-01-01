@@ -8,6 +8,7 @@ pub struct Link {
     /// Length in metres, including the figure's scale.
     pub long: f32
     priv along_joint: model.Vec3
+    priv leaf: bool = false
 }
 
 /// A fork ends a chain. At the end take the reach of the skin below the joint.
@@ -16,8 +17,10 @@ pub fn Figure.link(f: Figure, b: Body, joint: Joint, previous: f32 = 0.0) -> Opt
     let i = joint.node
     if i >= f.places.len() || f.mark != b.mark { return .None }
     let child: Option<Joint> = .None
+    let leaf = true
     for k in i + 1..b.model.nodes.len() {
         if b.model.nodes[k].parent is .Some(p) && p == i {
+            leaf = false
             if child.is_some() { child = .None ; break }
             child = .Some(Joint { node: k })
         }
@@ -39,7 +42,7 @@ pub fn Figure.link(f: Figure, b: Body, joint: Joint, previous: f32 = 0.0) -> Opt
         }
     }
     let length = reach * along(f.places[i], down).length() * f.sized()
-    .Some(Link { joint: i, next: child, long: if length > 0.001 { length } else { previous.max(0.1) }, along_joint: down })
+    .Some(Link { joint: i, next: child, long: if length > 0.001 { length } else { previous.max(0.1) }, along_joint: down, leaf })
 }
 
 /// Two centres and a radius, in the figure's axes before it stands in the world.
@@ -54,19 +57,34 @@ pub fn Figure.capsule(f: Figure, a: Joint, b: Joint, radius: f32) -> Option<Caps
 /// A wide flap must stay outside even if its middle could fit between two limbs.
 /// Drop the width axis. Seen from the pin, the outside tangent to the projected
 /// capsule is the farther of the two tangents to its round ends.
-priv fn clearance(pin: model.Vec3, down: model.Vec3, out: model.Vec3, stops: [Capsule]) -> f32 {
-    let angle: f32 = -1.55
+priv fn clearance(pin: model.Vec3, down: model.Vec3, out: model.Vec3, stops: [Capsule], reach: f32 = 1.0, free: f32 = -1.55) -> f32 {
+    let angle = free
     for s in stops {
-        for p in [s.a, s.b] {
-            let v = p.minus(pin)
-            let (x, y) = (v.dot(out), v.dot(down))
+        // Only the part within reach can push a link. Clip the projected
+        // segment to a disc, even when both of its ends lie outside.
+        let a = s.a.minus(pin)
+        let d = s.b.minus(s.a)
+        let (u, v) = (a.dot(out), a.dot(down))
+        let (du, dv) = (d.dot(out), d.dot(down))
+        let square = (du * du + dv * dv).max(0.0000001)
+        let mid = -(u * du + v * dv) / square
+        let near = mid.clamp(0.0, 1.0)
+        let (nx, ny) = (u + near * du, v + near * dv)
+        let gap = nx * nx + ny * ny
+        let touch = reach + s.radius
+        let limit = touch + s.radius
+        if gap >= limit * limit { continue }
+        let weight = if gap <= touch * touch { 1.0f32 } else { (limit * limit - gap) / (limit * limit - touch * touch) }
+        let offset = ((limit * limit - gap) / square + (mid - near) * (mid - near)).sqrt()
+        for t in [(mid - offset).max(0.0), (mid + offset).min(1.0)] {
+            let (x, y) = (u + t * du, v + t * dv)
             if y <= 0.0 && x <= 0.0 { continue }
             let far = (x * x + y * y).sqrt()
             if far < 0.000001 { continue }
             // A raised limb can carry the flap higher than its pin. Forgetting
             // it at that instant lets the cloth fall right through the limb.
             let to = std.f32.atan2(x, y) + std.f32.asin((s.radius / far).min(1.0))
-            angle = angle.max(to)
+            angle = angle.max(free + (to - free) * weight)
         }
     }
     angle
@@ -114,7 +132,8 @@ pub fn Figure.hang(mut f: Figure, b: Body, link: Link, pull: model.Vec3, most: f
             let side = straight.cross(out)
             // When upside down fold to the outside, never take a shortcut through the body.
             let slope = std.f32.atan2(aim.dot(out), aim.dot(straight).max(0.08))
-            let angle = slope.max(clearance(pin, straight, out, stops)).min(most)
+            let reach = link.long / f.sized().max(0.000001)
+            let angle = clearance(pin, straight, out, stops, reach, slope).min(most)
             if slide > 0.0 && angle > 0.0 {
                 let normal = out.times(angle.cos()).minus(straight.times(angle.sin()))
                 let shift = (ride(pin, normal, stops) / angle.sin().max(0.2)).min(slide / f.sized().max(0.000001))
@@ -136,7 +155,9 @@ pub fn Figure.hang(mut f: Figure, b: Body, link: Link, pull: model.Vec3, most: f
         if free < 1.0 { aim = above_floor(aim, up, free.clamp(-1.0, 1.0), out) }
     }
     let turn = within(swing(straight, aim, FRONT), most.clamp(0.0, std.f32.PI))
-    f.turns_branch(b, i, swing(now, turn.turned(straight), FRONT))
+    let change = swing(now, turn.turned(straight), FRONT)
+    if link.leaf { f.places[i] = about_place(change, pin, pin).times(f.places[i]) }
+    else { f.turns_branch(b, i, change) }
 }
 
 test "a wide flap clears the round end of a slanting capsule and lies on the ground" {
@@ -144,6 +165,11 @@ test "a wide flap clears the round end of a slanting capsule and lies on the gro
     let stop = Capsule { a: model.Vec3 { z: -0.15 }, b: model.Vec3 { y: -0.5, x: 0.1 }, radius: 0.25 }
     let angle = clearance(model.Vec3 {}, down, FRONT, [stop])
     assert (angle - std.f32.PI / 6.0).abs() < 0.001
+    let pin = model.Vec3 {}
+    let distant = Capsule { a: model.Vec3 { y: -0.65 }, b: model.Vec3 { y: -0.6, z: 0.5 }, radius: 0.09 }
+    assert clearance(pin, down, FRONT, [distant], 0.25, 0.2) == 0.2
+    let across = Capsule { a: model.Vec3 { y: -0.21, z: -1.0 }, b: model.Vec3 { y: -0.21, z: 1.0 }, radius: 0.06 }
+    assert clearance(pin, down, FRONT, [across], 0.25, 0.2) > 0.9
     let lifted = Capsule { a: stop.a, b: model.Vec3 { y: 0.16, z: 0.2 }, radius: 0.1 }
     assert clearance(model.Vec3 {}, down, FRONT, [lifted]) > 2.0
     assert (ride(model.Vec3 {}, down.negated(), [lifted]) - 0.26).abs() < 0.001

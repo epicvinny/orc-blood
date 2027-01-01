@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- A short hanging link no longer swings up when only the far end of a limb moves beyond its reach.
+
 - Start with `MotionSet.new()`, `MotionPlayer.new()` and `MotionWalk.new()` so a game needs no private fields.
 - `kit.MotionWalk` follows the walker and its planned feet through a recording, including across the seam of a stride.
 - A `kit.MotionPlayer` can find the next pose in a shared set of recordings by the path, feet and hips.
