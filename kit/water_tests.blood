@@ -115,6 +115,11 @@ test "over shallow ground the waves get lower, and on dry ground there are none"
     assert land.kind == .Dry
     assert (land.depth + 2.5).abs() < 0.001
 }
+test "a wave slows all the way to a shore between two grid points" {
+    let b = basin(vec3(0.0, 0.0, -1.0), 2.0, 3, 2, 0.0, { _, z => 0.1 * z })
+    assert (b.under(2.0, -1.0).shore - 2.0 / (9.81f32 * 0.1).sqrt()).abs() < 0.001
+    assert (b.under(2.0, 1.0).shore + 1.0 / 1.6).abs() < 0.001
+}
 test "the grid knows how long a wave runs to the shore" {
     let b = beach()
     // over a slope of one in ten it is the integral of 1 over the root of 9.81 times the depth: twice the root of 10 times the way over 9.81
@@ -151,7 +156,8 @@ priv fn waves_within(move b: Basin, time: f32) -> Waves { let w = Waves { basin:
 priv fn crest_of(w: Waves) -> f32 {
     let (best, at) = (-9.0f32, 0.0f32)
     let s = w.surf()
-    for i in 0..120u32 {
+    // Follow it right up to the waterline. The last two metres can take a few seconds.
+    for i in 0..=140u32 {
         let z = -14.0 + i.to_f32() * 0.1
         let h = s.at(w.basin.under(0.0, z).shore, 0.0, z)
         if h > best { best = h ; at = z }
