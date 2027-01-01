@@ -29,8 +29,10 @@ pub struct MotionWeights {
     pub change: f32 = 1.0
 }
 
+/// `open`: a search may start here. The last moments of a one-way recording are played to their end
+/// but never chosen, so the next recording is taken before it would begin at its tail.
 @derive(Copy)
-priv struct Moment { query: MotionQuery, clip: u64, frame: u64, group: u32, last: u64, looped: bool }
+priv struct Moment { query: MotionQuery, clip: u64, frame: u64, group: u32, last: u64, looped: bool, open: bool }
 
 /// Neighbours in time often head the same way. A box round their furthest destinations lets
 /// a search miss a whole stretch without guessing which one would have won.
@@ -97,14 +99,16 @@ priv fn motion_scale(sum: f32, square: f32, count: f32) -> f32 {
 }
 
 /// Include the ends for looking ahead and back. They never borrow a sample from another recording.
-/// Returns false without changing the set if there are fewer than two samples or a bad number.
-pub fn MotionSet.add(mut s: MotionSet, clip: u64, group: u32, frames: [MotionFrame], looped: bool = false) -> bool {
+/// `exclude`: seconds at the end of a recording that is not looped which the search never starts from
+/// (they are still played). Returns false without changing the set if there are fewer than two samples or a bad number.
+pub fn MotionSet.add(mut s: MotionSet, clip: u64, group: u32, frames: [MotionFrame], looped: bool = false, exclude: f32 = 0.0) -> bool {
     if frames.len() < 2 { return false }
     for f in frames {
         if !(f.root.is_finite() && f.yaw.is_finite() && f.left.is_finite() && f.right.is_finite() && f.hips.is_finite()) { return false }
     }
     let padded: Vec<MotionFrame> = []
     let count = if looped { frames.len() - 1 } else { frames.len() }
+    let shut: u64 = if looped || !(exclude > 0.0) { 0 } else { std.num.min((exclude * 30.0).ceil().to_u64(), count - 1) }
     if looped {
         // The end repeats the first pose a stride further on. Carry the travel across the seam in both directions.
         let shift = frames[count].root.minus(frames[0].root)
@@ -124,7 +128,7 @@ pub fn MotionSet.add(mut s: MotionSet, clip: u64, group: u32, frames: [MotionFra
             s.sums[j] = s.sums[j].plus(xs[j])
             s.squares[j] = s.squares[j].plus(xs[j].stretched(xs[j]))
         }
-        s.rows.push(Moment { query, clip, frame: i, group, last, looped })
+        s.rows.push(Moment { query, clip, frame: i, group, last, looped, open: i + shut < count })
     }
     let i = last + 1 - count
     let end = if looped { last + 1 } else { last }
@@ -205,6 +209,7 @@ fn MotionSet.nearest(s: MotionSet, q: MotionQuery, group: u32, stay: u64, w: Mot
         let far = q.path[3]
         if path_cost(far, b.closest(far), k[0], k[1]) >= best { continue }
         for i in b.first..b.until {
+            if !s.rows[i].open { continue }
             let cost = motion_price(q, s.rows[i].query, k, best)
             if cost < best { best = cost ; pick = i }
         }

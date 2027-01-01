@@ -82,3 +82,33 @@ test "a missing or bad recording leaves the others alone" {
     assert !s.add(0, 0, [])
     assert s.len() == 46
 }
+test "the last moments of a one-way recording are played but never entered" {
+    // A recording that slows to a standstill and holds it for its last third.
+    let slow: Vec<MotionFrame> = []
+    for i in 0..46u64 {
+        let root = AHEAD.times(if i < 37 { (37 - i).to_f32() * 0.1 } else { 0.0 })
+        slow.push(MotionFrame { root, yaw: 0.0, left: root.plus(RIGHT.times(-0.1)), right: root.plus(RIGHT.times(0.1)), hips: root.plus(UP) })
+    }
+    let (open, shut) = (MotionSet {}, MotionSet {})
+    assert open.add(1, 0, straight(AHEAD.times(4.0)), false, 0.0)
+    assert open.add(2, 0, slow, false, 0.0)
+    assert shut.add(1, 0, straight(AHEAD.times(4.0)), false, 0.3)
+    assert shut.add(2, 0, slow, false, 0.3)
+    let q = motion_query(slow, 44)
+    let (pa, pb) = (MotionPlayer {}, MotionPlayer {})
+    let .Some(a) = pa.step(open, q, 0, true) else { assert false ; return }
+    assert a.clip == 2 && a.frame >= 37 && a.frame <= 45
+    let .Some(b) = pb.step(shut, q, 0, true) else { assert false ; return }
+    assert b.clip == 1
+    // Once inside the shut tail the player goes on to the end and then leaves it.
+    let p = MotionPlayer {}
+    let .Some(first) = p.step(shut, motion_query(slow, 20), 0, true) else { assert false ; return }
+    assert first.clip == 2
+    let last = first.frame
+    for i in 0..((45 - last) * 2 + 2) {
+        let .Some(r) = p.step(shut, q, 0, false) else { assert false ; return }
+        if i < (45 - last) * 2 { assert r.clip == 2 && r.jump == false }
+    }
+    let .Some(far) = p.step(shut, q, 0, false) else { assert false ; return }
+    assert far.clip == 1
+}
