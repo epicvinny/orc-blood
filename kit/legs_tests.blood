@@ -22,7 +22,7 @@ fn Pair.goes(mut p: Pair, want: Vec3, way: Vec3, steps: u32) -> u64 {
     for _ in 0..steps { p.step(want, way, false) ; n += p.a.footfalls().len() }
     n
 }
-fn Pair.legs(p: Pair) -> SeenLegs { if p.a.seen(1.0).legs is .Some(l) { l } else { Strider { legs: strides() }.seen(1.0, 1.8, 0.0) } }
+fn Pair.legs(p: Pair) -> SeenLegs { if p.a.seen(1.0).legs is .Some(l) { l } else { Strider { legs: strides() }.seen(1.0, 1.8, 0.0, 0.0) } }
 test "a foot that is down stays exactly where it is, whatever he does" {
     let p = pair()
     let (falls, was) = (0u64, p.legs())
@@ -83,8 +83,8 @@ test "on a stair every foot stands on a step, with room for its toes" {
     for _ in 0..150u32 {
         p.step(AHEAD, AHEAD, false)
         // the hips go up evenly and not by steps
-        assert (p.a.at.y - last).abs() < 0.07
-        last = p.a.at.y
+        assert (p.a.place().y - last).abs() < 0.07
+        last = p.a.place().y
         for f in p.a.footfalls() {
             if f.at.z > -4.3 || f.at.z < -7.9 { continue }
             on += 1
@@ -171,12 +171,63 @@ test "a lift carries his feet along with him, and that is no step" {
     }
     assert (p.legs().left.at.x - was.left.at.x - 0.39).abs() < 0.01
 }
-test "an act has all of him, and then he goes on" {
+test "who is shoved steps after it, and his feet don't slide" {
     let p = pair()
+    let was = p.legs()
+    p.w.at.x += 0.3
+    p.step(Vec3 {}, AHEAD, false)
+    // the body comes after softly
+    assert p.a.place().x < 0.1
+    assert p.legs().left.at == was.left.at || p.legs().right.at == was.right.at
+    assert p.goes(Vec3 {}, AHEAD, 90) >= 2
+    assert (p.a.place().x - 0.3).abs() < 0.01
+}
+test "an act has all of him where the walker is, and then his feet go on from how he stands" {
+    let p = pair()
+    let _ = p.goes(AHEAD, AHEAD, 60)
+    p.a.stance(0.3, 0.4, 0.1)
     for k in 0..40u32 { p.w.step(AHEAD, false, false, plate()) ; p.a.act("Blow", k) ; p.a.treads(p.w, AHEAD, AHEAD, plate()) }
-    assert p.legs().shows == 0.0
+    let l = p.legs()
+    assert l.shows == 0.0
+    assert p.a.place().far_from(p.w.at) < 0.01
+    assert (l.right.at.z - l.left.at.z - 0.4).abs() < 0.001
+    assert l.left.beat < 1.0 && l.right.beat < 1.0
     let _ = p.goes(AHEAD, AHEAD, 40)
     assert p.legs().shows == 1.0
+}
+test "afoot, a clip has all of him but his feet, and those step where he is carried" {
+    let (p, falls) = (pair(), 0u64)
+    let was = p.legs()
+    for k in 0..50u32 {
+        p.w.step(AHEAD, false, false, plate())
+        p.a.act("Blow", k)
+        p.a.afoot()
+        p.a.treads(p.w, AHEAD, AHEAD, plate())
+        falls += p.a.footfalls().len()
+    }
+    let (s, l) = (p.a.seen(1.0), p.legs())
+    assert s.clips.len() == 1 && s.clips[0].clip == "Blow"
+    assert l.shows == 1.0 && l.much == 1.0
+    assert falls >= 2
+    assert l.left.at.z < was.left.at.z - 1.0
+    // how he leans and how deep he goes is the clip's
+    assert l.lean.length() == 0.0 && l.low == 0.0
+    // without the word the clip gets his feet, too, and that takes as long as a clip takes to come
+    for k in 50..53u32 { p.w.step(Vec3 {}, false, false, plate()) ; p.a.act("Blow", k) ; p.a.treads(p.w, Vec3 {}, AHEAD, plate()) }
+    assert p.legs().shows > 0.5 && p.legs().shows < 1.0
+    for k in 53..70u32 { p.w.step(Vec3 {}, false, false, plate()) ; p.a.act("Blow", k) ; p.a.treads(p.w, Vec3 {}, AHEAD, plate()) }
+    assert p.legs().shows == 0.0
+}
+test "who is halted is the same at every moment between two steps, and then goes on" {
+    let p = pair()
+    let _ = p.goes(AHEAD, RIGHT, 50)
+    p.a.halt()
+    let (x, y) = (p.a.seen(0.0), p.a.seen(1.0))
+    assert x.at == y.at && x.yaw == y.yaw
+    for i in 0..x.clips.len() { assert x.clips[i].at == y.clips[i].at ; assert x.clips[i].share == y.clips[i].share }
+    let (.Some(a), .Some(b)) = (x.legs, y.legs) else { assert false ; return }
+    assert a.left.at == b.left.at && a.right.at == b.right.at && a.left.beat == b.left.beat && a.lean == b.lean && a.low == b.low && a.twist == b.twist
+    assert p.goes(AHEAD, RIGHT, 30) >= 1
 }
 test "how he stands can change, and he steps into it" {
     let p = pair()

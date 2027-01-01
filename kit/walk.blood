@@ -153,6 +153,8 @@ pub struct Walker {
     pub stands_on: Option<u64> = .None
     /// Whether it touched something that isn't ground in this step.
     pub bumped: bool = false
+    /// How far what it stands on took it along in this step: a lift, a boat, a wheel.
+    pub rides: Vec3 = Vec3 {}
     /// The surface underfoot, including ground made of triangles.
     pub ground_surface: Surface = Surface {}
     priv standing_static: bool = false
@@ -185,6 +187,7 @@ pub fn Walker.step_on<G: Ground>(mut w: Walker, want: Vec3, pressed: bool, held:
     if w.stands_on is .Some(i) {
         if !w.standing_static && i < solids.len() { glide(land, mut s, .None, radius, carried(w.at, w.ground, solids[i]).minus(w.at), solids, .Some(i)) }
     }
+    w.rides = s.middle.minus(UP.times(radius)).minus(w.at)
     w.steer.velocity = s.velocity
     // Only this step. Changing ground must never change the walker's own grip.
     let own = w.steer

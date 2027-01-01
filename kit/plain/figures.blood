@@ -287,7 +287,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
     c.roles[r].guest[0].figure.front = m3(a.front)
     c.roles[r].guest[0].figure.turn = figure.facing(model.Vec3 { x: way.x, y: 0.0, z: way.z }).times(figure.facing(m3(a.front)).inverse())
     c.roles[r].guest[0].stance = .None
-    if s.legs is .Some(l) { if l.shows > 0.0 { c.roles[r].guest[0].learns(l, figure.facing(m3(a.front)).turned(model.Vec3 { z: 1.0 })) } }
+    if s.legs is .Some(l) { if l.shows > 0.0 || c.roles[r].guest[0].walks.is_none() { c.roles[r].guest[0].learns(l, figure.facing(m3(a.front)).turned(model.Vec3 { z: 1.0 })) } }
     let print = a.footprint(between)
     let straight = if print is .Some(f) { f.much <= 0.0 || kit.turn_between(f.yaw, s.yaw).abs() < TURNED } else { true }
     // not every number is one: only a clear yes makes it small
@@ -305,7 +305,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
         gazes: [figure.Gaze { joint: l.joint.clone(), tip: l.tip.clone(), most: if l.tip.is_some() { std.f32.PI } else { 1.2 }, to: m3(l.to), much: l.much } for l in s.looks]
         morphs: [figure.Morph { name: m.name.clone(), weight: m.weight } for m in s.morphs]
     }
-    if s.legs is .Some(l) { if l.shows > 0.0 && c.roles[r].guest[0].treads(act, l, m3(a.front)) { return .Some(r) } }
+    if s.legs is .Some(l) { if c.roles[r].guest[0].treads(act, l, m3(a.front)) { return .Some(r) } }
     c.roles[r].guest[0].pose(act, print)
     .Some(r)
 }
