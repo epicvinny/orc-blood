@@ -97,6 +97,25 @@ fn Painter.fit_shadows(mut p: Painter, mut throws: Vec<sun.Throw>, q: kit.Pictur
     p.out.write_buffer(SUN, 224, b.view_of())
 }
 
+/// A tall tree can stand well outside a small square even while its bounding ball
+/// covers the whole square. Project the box, including its full sway, on each axis.
+priv fn half_span(b: Block, way: render.Vec3) -> f32 {
+    r3(b.halves[0]).dot(way).abs() + r3(b.halves[1]).dot(way).abs() + r3(b.halves[2]).dot(way).abs()
+}
+
+fn in_sun_square(k: sun.Cascade, b: Block) -> bool {
+    let from = r3(b.middle).sub(k.middle)
+    // Leave room for the last digits of the camera-relative positions on the card.
+    let slack = 0.001 + 0.0001 * (from.x.abs() + from.y.abs() + from.z.abs() + k.radius)
+    if from.dot(k.right).abs() > k.radius + slack + half_span(b, k.right) { return false }
+    if from.dot(k.up).abs() > k.radius + slack + half_span(b, k.up) { return false }
+    // A caster behind the eye may still shade the ground in front of it.
+    let along = from.dot(k.sun)
+    let reach = half_span(b, k.sun) + slack
+    // Both ends of the depth range in sun.Cascade.put.
+    !(along < -2.0 * k.radius - reach || along > 420.0 + reach)
+}
+
 /// Search only things that cast. A blade never spends three draws on a shadow smaller than a texel.
 /// Moving and still trees use the same cutout and wind as in the view from the eye.
 fn shadow_casters(t: sun.Throw, q: kit.Picture, casting: [Draw], blocks: [Block], whose: [u64]) -> Vec<bool> {
@@ -106,7 +125,7 @@ fn shadow_casters(t: sun.Throw, q: kit.Picture, casting: [Draw], blocks: [Block]
             let i = n.to_u64()
             let range = q.things[whose[i]].shadow_range
             if (range == .Ridge) != (t.map == RIDGE) || (range == .Near && t.map != 0) { continue }
-            seen[i] = may_shade(t.from, blocks[i], q.camera.at)
+            seen[i] = in_sun_square(t.from, blocks[i])
         }
     }
     seen

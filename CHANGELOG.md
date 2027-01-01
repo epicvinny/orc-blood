@@ -77,6 +77,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 - Water follows the selected detail for waves, reflections and shadows. The sea and rivers now receive the same outdoor shadows as the ground.
 
+- Movement beyond a lamp's reach no longer redraws shadows at the corners of its maps.
+- Outdoor sun maps skip tall things whose full reach, including wind, lies outside the light's view.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
 - A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
 - Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
