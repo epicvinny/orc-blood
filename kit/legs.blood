@@ -568,8 +568,8 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
             // who walks has one of them on the ground, but nobody is held back by one that is far behind him
             if left > 0.12 && (part >= g.down || strained && (other || g.down < 0.45 || strain > 1.04)) {
                 let to = s.place_for(f, steer, hero, body, yaw, want, way, left, size, solids, land)
-                // one that stands well already stays where it is
-                if going && s.pace > 1.0 || to.at.minus(f.at).level().length() > STEADY * size || turn_between(f.yaw, to.yaw).abs() > 0.2 || (f.out - to.out).abs() > SAME_WAY {
+                // one that stands well already stays where it is, as long as his leg reaches it
+                if strained || going && s.pace > 1.0 || to.at.minus(f.at).level().length() > STEADY * size || turn_between(f.yaw, to.yaw).abs() > 0.2 || (f.out - to.out).abs() > SAME_WAY {
                     f.to = to
                     // it left the ground within this step, and is on its way since
                     let since = ((part - g.down) / rounds).clamp(0.0, STEP)
@@ -630,7 +630,9 @@ priv fn Strider.hops<G: Ground>(mut s: Strider, place: Vec3, left: f32, hero: Ve
                 f.beat = 1.0
             } else {
                 f.swings(due + STEP, Vec3 {}, STEP)
-                f.beat += (1.9999 - f.beat) * (STEP / (due + STEP)).min(1.0)
+                // one that was nearly down goes up again for the longer way
+                let most = 2.0 - 0.5 * (due / 0.15).min(1.0)
+                f.beat = if f.beat > most { (f.beat - 0.08).max(most) } else { f.beat + (1.9999 - f.beat) * (STEP / (due + STEP)).min(1.0) }
             }
         } else { f.beat += (0.5 - f.beat).clamp(-4.0 * STEP, 4.0 * STEP) }
         s.feet[i] = f

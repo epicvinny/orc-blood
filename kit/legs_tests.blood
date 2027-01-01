@@ -249,6 +249,27 @@ test "carried aside he has his feet where that ends, one after the other, and th
         assert p.goes(Vec3 {}, AHEAD, 60) == 0
     }
 }
+test "carried away as he runs, the foot that was nearly down goes up again and doesn't drag over the ground" {
+    for begins in 60..90u32 {
+        let p = pair()
+        let _ = p.goes(AHEAD, AHEAD, begins)
+        let (from, back) = (p.w.at, AHEAD.times(-1.0))
+        for k in 1..24u32 {
+            let t = k.to_f32() / 24.0
+            let now = from.plus(back.times(2.9 * t * t * t * (10.0 - 15.0 * t + 6.0 * t * t)))
+            p.w.steer.velocity = now.minus(p.w.at).times(1.0 / STEP)
+            p.w.at = now
+            p.a.act("Dodge", k)
+            p.a.afoot()
+            p.a.bound_for(from.plus(back.times(2.9)), (24.0 - k.to_f32()) * STEP)
+            let was = p.legs()
+            p.a.treads(p.w, back, AHEAD, plate())
+            let now = p.legs()
+            // in the middle of it no foot is fast and as good as on the ground
+            if k > 8 && k < 16 { for (x, y) in [(was.left, now.left), (was.right, now.right)] { if x.at.minus(y.at).length() > 0.10 { assert (y.beat - 1.5).abs() < 0.42 } } }
+        }
+    }
+}
 /// A step in which he waits in a clip, on feet of his own.
 fn Pair.waits(mut p: Pair, clip: str, jumps: bool) {
     p.w.step(Vec3 {}, jumps, true, p.land)
