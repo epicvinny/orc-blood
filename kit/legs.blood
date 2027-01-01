@@ -128,6 +128,8 @@ struct Strider {
     speed: Vec3 = Vec3 {}, push: Vec3 = Vec3 {}, spin: f32 = 0.0, climbs: f32 = 0.0, rises: f32 = 0.0
     /// How much of him does something with a time of its own, and where that will have brought him in how many seconds.
     acts: f32 = 0.0, bound: Option<(Vec3, f32)> = .None
+    /// And at which part of his round he goes on after it.
+    after: Option<f32> = .None
     /// How hard the walker pulls the body along, how much of his speed it keeps, and how hard it is turned to the way he looks.
     pulls: f32 = 7.0, keeps: f32 = KEEPS, pulls_round: f32 = 9.5
     /// The push of the last moments, and how much of it slowed him down.
@@ -178,7 +180,7 @@ priv const LETS_GO: f32 = 0.14
 priv const LANDS_FIRST: f32 = 0.09
 priv const LANDS_LAST: f32 = 0.05
 /// The foot that leaves the ground last goes off with so much of his speed.
-priv const TORN: f32 = 0.6
+priv const TORN: f32 = 0.3
 /// A foot comes down against the push, by so many metres for each metre a second, each second, and not further than that.
 priv const AGAINST: f32 = 0.030
 priv const AGAINST_MOST: f32 = 0.30
@@ -193,9 +195,11 @@ priv const SKIMS: f32 = 0.18
 priv const REACHES: f32 = 0.56
 /// And as he turns round no further than that on the side where he goes next.
 priv const HOLDS_BACK: f32 = 0.12
-/// How high the hips are while he goes, and how far it is from there to the ball of a foot that is up on its toes. Further it can't stay down.
+/// How high the hips are while he goes, and how far it is at most from there to the ball of a foot that stands. One that points along his way helps with its own length,
+/// up on its toes behind him and on its heel before him; one across it doesn't.
 priv const HIPS: f32 = 0.84
-priv const LEG: f32 = 0.98
+priv const LEG: f32 = 0.96
+priv const LEG_ACROSS: f32 = 0.86
 /// On a hill he goes deeper in his knees and sets his feet further up, by so many metres for each metre that it rises on a metre, and leans up it, by so many radians.
 priv const HILL_LOW: f32 = 0.24
 priv const HILL_AHEAD: f32 = 0.20
@@ -506,6 +510,7 @@ priv fn Foot.comes_down(mut f: Foot, beat: f32) {
 /// The feet of one step on the ground.
 priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body: Vec3, yaw: f32, want: Vec3, way: f32, size: f32, solids: [Solid], land: G) {
     if s.bound is .Some((place, left)) { s.bound = .None ; s.hops(place, left, hero, body, way + s.twist_to, size, solids, land) ; return }
+    if s.after is .Some(round) { s.after = .None ; s.round = round }
     let (fast, g, hips) = (steer.velocity.level().length(), s.legs.paces(s.pace, size), yaw + s.twist)
     let runs = part_of(0.5 - g.down, 0.0, 0.15)
     let rounds = g.rounds * (1.0 + (HURRIES * s.brakes).min(0.6))
@@ -558,8 +563,10 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
             if twist.abs() > TWISTED { f.yaw += twist - TWISTED * (if twist > 0.0 { 1.0f32 } else { -1.0f32 }) }
             let (left, other) = ((1.0 - part) / rounds, s.feet[1 - i].beat < 1.0)
             // It lifts before the next step would stretch the leg. One that has just come down bears the turn for a while.
-            let strained = part > 0.06 && (twist.abs() > 0.8 && f.beat > 0.5 || s.stretched(f, body, size))
-            if left > 0.12 && (part >= g.down || strained && (other || g.down < 0.45)) {
+            let strain = s.strain(f.at, f.yaw, body.plus(s.speed.times(STEP)), size)
+            let strained = part > 0.06 && (twist.abs() > 0.8 && f.beat > 0.5 || strain > 1.0)
+            // who walks has one of them on the ground, but nobody is held back by one that is far behind him
+            if left > 0.12 && (part >= g.down || strained && (other || g.down < 0.45 || strain > 1.04)) {
                 let to = s.place_for(f, steer, hero, body, yaw, want, way, left, size, solids, land)
                 // one that stands well already stays where it is
                 if going && s.pace > 1.0 || to.at.minus(f.at).level().length() > STEADY * size || turn_between(f.yaw, to.yaw).abs() > 0.2 || (f.out - to.out).abs() > SAME_WAY {
@@ -579,13 +586,20 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
     }
 }
 
-/// So many metres his hips have to go down for his leg to reach from over `body` to `at`.
-priv fn Strider.lacks(s: Strider, at: Vec3, body: Vec3, size: f32) -> f32 {
-    let (far, leg) = (at.minus(body).level().length(), LEG * size)
-    (body.y + HIPS * size - s.low * (1.0 - s.acts) - at.y - (leg * leg - far * far).max(0.0).sqrt()).clamp(0.0, LACKS * size)
+/// How long a leg is from over `body` to the ball of a foot at `at` that points to `yaw`.
+priv fn leg_to(at: Vec3, yaw: f32, body: Vec3, size: f32) -> f32 { mid(LEG_ACROSS, LEG, part_of(body.minus(at).level().unit_or(Vec3 {}).dot(way_of(yaw, 0.0)).abs(), 0.2, 0.8)) * size }
+/// How high his hips are over the ground at `at`.
+priv fn Strider.hips_over(s: Strider, at: Vec3, body: Vec3, size: f32) -> f32 { body.y + HIPS * size - s.low * (1.0 - s.acts) - at.y }
+/// So many metres his hips have to go down for his leg to reach from over `body` to there.
+priv fn Strider.lacks(s: Strider, at: Vec3, yaw: f32, body: Vec3, size: f32) -> f32 {
+    let (far, leg) = (at.minus(body).level().length(), leg_to(at, yaw, body, size))
+    (s.hips_over(at, body, size) - (leg * leg - far * far).max(0.0).sqrt()).clamp(0.0, LACKS * size)
 }
-/// Whether the next step would take him further from a foot than his leg is long.
-priv fn Strider.stretched(s: Strider, f: Foot, body: Vec3, size: f32) -> bool { f.at.minus(body.plus(s.speed.times(STEP)).plus(UP.times(HIPS * size - s.low * (1.0 - s.acts)))).length() > LEG * size }
+/// How much of his leg it takes to reach there from over `body`. More than 1 is further than that.
+priv fn Strider.strain(s: Strider, at: Vec3, yaw: f32, body: Vec3, size: f32) -> f32 {
+    let (far, high) = (at.minus(body).level().length(), s.hips_over(at, body, size))
+    (far * far + high * high).sqrt() / leg_to(at, yaw, body, size)
+}
 /// The feet of a step in which something carries him to `place`, where he is in `left` seconds: the one on that side leaves the ground at once, the other when its leg
 /// would be stretched, and they come down where he will stand, one before he is there and one after.
 priv fn Strider.hops<G: Ground>(mut s: Strider, place: Vec3, left: f32, hero: Vec3, body: Vec3, yaw: f32, size: f32, solids: [Solid], land: G) {
@@ -605,7 +619,7 @@ priv fn Strider.hops<G: Ground>(mut s: Strider, place: Vec3, left: f32, hero: Ve
         if !stands && due <= 0.5 * STEP {
             f.comes_down(0.0)
             s.fell.push(Footfall { at: f.at, left: f.side > 0.0, hard: 0.9 })
-        } else if !stands || due > 0.10 && at.minus(f.at).level().length() > STEADY * size && (i == leads || s.stretched(f, body, size)) {
+        } else if !stands || due > 0.10 && at.minus(f.at).level().length() > STEADY * size && (i == leads || s.strain(f.at, f.yaw, body.plus(s.speed.times(STEP)), size) > 1.0) {
             f.to = Landing { at, yaw, up, out: f.toes(s.legs), body: end }
             f.due = due
             if stands {
@@ -618,15 +632,16 @@ priv fn Strider.hops<G: Ground>(mut s: Strider, place: Vec3, left: f32, hero: Ve
                 f.swings(due + STEP, Vec3 {}, STEP)
                 f.beat += (1.9999 - f.beat) * (STEP / (due + STEP)).min(1.0)
             }
-        }
+        } else { f.beat += (0.5 - f.beat).clamp(-4.0 * STEP, 4.0 * STEP) }
         s.feet[i] = f
     }
-    // whatever he does next finds them in step: his round is where the foot that comes down last has it
+    // His clips go on evenly meanwhile. But whatever he does next finds his feet in step: the round is where the foot that comes down last has it then.
     let last: u64 = if s.feet[1].beat < 1.0 || s.feet[0].beat >= 1.0 && s.feet[0].beat < s.feet[1].beat { 0 } else { 1 }
     let f = s.feet[last]
     s.goes = f.beat >= 1.0
-    if s.goes { s.round = whole_turns(f.lifted + (f.beat - 1.0) * (1.0 - f.lifted) - (if last == 1 { 0.5f32 } else { 0.0f32 })) }
+    s.after = .Some(if s.goes { whole_turns(f.lifted + (f.beat - 1.0) * (1.0 - f.lifted) - (if last == 1 { 0.5f32 } else { 0.0f32 })) } else { s.round })
     s.was_round = s.round
+    s.round += s.legs.paces(s.pace, size).rounds * STEP
 }
 
 /// How he leans and how deep he is in his knees, by how hard his body is pushed.
@@ -838,8 +853,8 @@ priv fn Strider.goes_after<G: Ground>(mut s: Strider, mut a: Actor, w: Walker, w
         let f = s.feet[i]
         // backwards the painter has it all the other way round
         let beat = if s.ahead >= 0.0 { f.beat } else if f.beat < 1.0 { 1.0 - f.beat } else { 3.0 - f.beat }
-        let comes = s.lacks(f.to.at, vec3(f.to.body.x, f.to.at.y, f.to.body.z), size) * soft(1.72, 2.0, beat)
-        s.feet[i].sinks = if beat < 1.0 { s.lacks(f.at, a.at, size) * (1.0 - soft(0.72, 1.05, beat)) } else { (f.sinks - LACKS * size * STEP / LETS_GO).max(comes) }
+        let comes = s.lacks(f.to.at, f.to.yaw, vec3(f.to.body.x, f.to.at.y, f.to.body.z), size) * soft(1.72, 2.0, beat)
+        s.feet[i].sinks = if beat < 1.0 { s.lacks(f.at, f.yaw, a.at, size) * (1.0 - soft(0.72, 1.05, beat)) } else { (f.sinks - LACKS * size * STEP / LETS_GO).max(comes) }
     }
     s.leans(hips, size)
 }
