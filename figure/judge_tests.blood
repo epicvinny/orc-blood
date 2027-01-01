@@ -160,12 +160,21 @@ test "a blow that is one is measured, and has nothing wrong with it" {
     let r = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), bow(-62.0), [])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
     assert r.faults.is_empty() && r.blows.len() == 1
     let b = r.blows[0].clone()
-    assert b.clip == "Chop" && b.load == "blade" && b.second > 0.3 && b.second < 0.43 && b.speed > 9.0 && b.ahead > 0.8 && b.beside.abs() < 35.0 && b.off < 20.0 && b.stretched > 0.9 && b.hips < b.chest && b.chest < b.second
+    assert b.clip == "Chop" && b.load == "blade" && b.second > 0.3 && b.second < 0.43 && b.speed > 9.0 && b.ahead > 0.6 && b.beside.abs() < 35.0 && b.off < 20.0 && b.stretched > 0.9 && b.hips < b.chest && b.chest < b.second
     // the same by name, and not at all where it goes round and round
     let all = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), bow(-62.0), [])]))?
     assert all.judged([armed(DOWN, model.Quat {})], 0.0, "Chop", []).blows.len() == 1 && all.judged([armed(DOWN, model.Quat {})], 0.0, "Other", []).looked.is_empty() && all.judged([armed(DOWN, model.Quat {})], 0.0, "", ["Chop"]).blows.is_empty()
     // without an edge it is no weapon
     assert all.judged([armed(model.Vec3 {}, model.Quat {})], 0.0, "", []).blows.is_empty()
+}
+test "what the hips give to a blow counts for when it hits, and who only turns round strikes nobody" {
+    let out: Vec<(f32, model.Quat)> = [(0.0, bow(-85.0))]
+    let spun = of(doll(OURS, [moved("Spin", 0.6, [(0, [(0.0, round(0.0)), (0.2, round(0.0)), (0.4, round(150.0)), (0.6, round(150.0))]), (6, out.clone())])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
+    assert spun.blows.is_empty()
+    // the arm is fastest early and the hips late, and both together where the hips are
+    let arm: Vec<(f32, model.Quat)> = [(0.0, round(60.0).times(bow(-85.0))), (0.1, round(60.0).times(bow(-85.0))), (0.2, round(0.0).times(bow(-85.0))), (0.35, round(-50.0).times(bow(-85.0))), (0.6, round(-50.0).times(bow(-85.0)))]
+    let both = of(doll(OURS, [moved("Sweep", 0.6, [(0, [(0.0, round(0.0)), (0.2, round(0.0)), (0.35, round(-70.0)), (0.6, round(-70.0))]), (6, arm)])]))?.judged([armed(DOWN, model.Quat {})], 0.0, "", [])
+    assert both.blows.len() == 1 && both.blows[0].second > 0.2 && both.blows[0].second < 0.36
 }
 test "what is wrong with a blow is named: its edge, its body, its order, its feet, and where it goes" {
     let flat = of(doll(OURS, [chop("Chop", (14.0, 14.0), (0.06, 0.03), bow(-62.0), [])]))?.judged([armed(p3(1.0, 0.0, 0.0), model.Quat {})], 0.0, "", [])

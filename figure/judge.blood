@@ -340,17 +340,20 @@ priv fn Judge.stands_well(j: Judge, m: Moments, mut worst: Vec<(Found, f32, f32,
 priv fn Judge.blow(j: Judge, m: Moments, w: u64, clip: str, load: str, mut worst: Vec<(Found, f32, f32, f32)>) -> Option<Blow> {
     let (n, chest) = (m.times.len(), j.who.chest)
     if n < 6 { return .None }
-    // against the chest, for a body that turns on the spot strikes nobody
-    let speed: Vec<f32> = [0.0]
+    // A body that turns on the spot strikes nobody: so it is a blow by how fast the point goes against the chest. But when it hits is told by all of its speed, for what hips and
+    // chest give to a blow is a part of it. Only where the whole body goes is left out.
+    let (speed, swung): (Vec<f32>, f32) = ([0.0], 0.0)
     for k in 1..n - 1 {
+        let (a, b) = (m.tips[k - 1][w].0, m.tips[k + 1][w].0)
         let (c, d) = (m.all[k - 1][chest], m.all[k + 1][chest])
         let dt = std.f32.max(m.times[k + 1] - m.times[k - 1], 0.001)
-        speed.push(d.axes.seen(m.tips[k + 1][w].0.minus(d.at)).minus(c.axes.seen(m.tips[k - 1][w].0.minus(c.at))).length() / dt)
+        swung = std.f32.max(swung, d.axes.seen(b.minus(d.at)).minus(c.axes.seen(a.minus(c.at))).length() / dt)
+        speed.push(b.minus(m.all[k + 1][0].at).minus(a.minus(m.all[k - 1][0].at)).length() / dt)
     }
     speed.push(0.0)
     let hit = 1u64
     for k in 1..n - 1 { if speed[k] > speed[hit] { hit = k } }
-    if speed[hit] < STRIKES * j.tall { return .None }
+    if swung < STRIKES * j.tall { return .None }
     let now = m.all[hit]
     let (t, (tip, grip, edge), own) = (m.times[hit], m.tips[hit][w], j.who.stands)
     let went = m.tips[hit + 1][w].0.minus(m.tips[hit - 1][w].0).over(std.f32.max(m.times[hit + 1] - m.times[hit - 1], 0.001))
