@@ -80,6 +80,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- On uneven ground the hips take the landing a little at a time. They no longer take the full weight of the old stance when a foot begins to lift.
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
 - A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
 - A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.
