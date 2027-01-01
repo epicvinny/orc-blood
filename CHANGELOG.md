@@ -13,6 +13,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- The movement reader takes joint keys from BVH and glTF 2.0, including binary files and stepped keys.
+
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
 
