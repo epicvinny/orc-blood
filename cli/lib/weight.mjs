@@ -7,7 +7,8 @@ import { assetsOf } from './project.mjs';
 export const LEVEL_SIDES = { low: 512, medium: 1024, high: 2048 };
 // Initial estimates (not yet measured on hardware; MB = 1,000,000 bytes).
 // Chosen so the starters and existing games up to ~385 MB on high stay quiet; aligned in one place for GPU texture budgets.
-export const HEAVY = { low: 250e6, medium: 450e6, high: 750e6 };
+// Cinema uses the same decoded sizes as high, with room for more files.
+export const HEAVY = { low: 250e6, medium: 450e6, high: 750e6, cinema: 1000e6 };
 
 const MAX_DIM = 65536;
 const MAX_COUNT = 1e8;

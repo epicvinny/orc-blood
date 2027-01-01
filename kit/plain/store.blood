@@ -3,7 +3,7 @@
 namespace plain
 
 fn texture_budget(level: u32) -> u64 {
-    if level == 0 { 250000000 } else if level == 1 { 450000000 } else { 750000000 }
+    if level == 0 { 250000000 } else if level == 1 { 450000000 } else if level == 3 { 1000000000 } else { 750000000 }
 }
 
 struct Room {
