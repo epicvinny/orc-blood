@@ -14,6 +14,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc speed --start` opens the live page twice. It times the first picture and first smooth second. Use `--json` for individual files, memory, worker and pipeline times.
+
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
 
 - The ten views of `orc see PLAY --around` leave out words, bars and signs. Give `--words` to see them again.
