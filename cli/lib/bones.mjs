@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { plainly } from './apart.mjs';
 import { drawn } from './bones-picture.mjs';
+import { contacts } from './bones-contacts.mjs';
 import { readGlb } from './glb.mjs';
 import { inLine } from './line.mjs';
 import { move, remove } from './move.mjs';
@@ -16,11 +17,11 @@ import { Stage } from './stage.mjs';
 import { HOME, PARTS, wrong } from './tools.mjs';
 import { Instance } from '../web/game.js';
 
-export const help = `orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.glb on JOINT at X,Y,Z .."] [--tall 1.8] [--out STRIP.png] [--json]
+export const help = `orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.glb on JOINT at X,Y,Z .."] [--allow-speed "CLIP on JOINT up to DEGREES because WHY"] [--plant "..."] [--grip "..."] [--tall 1.8] [--out STRIP.png] [--json]
   Looks at every clip of a figure that is built like a person, 60 moments a second, and says what people can't do and what no fighter would, the worst first: clip,
   second, joint, by how much, and what to change.
     joints    an elbow or a knee that bends the wrong way or sideways, a shoulder, wrist, hip, back or neck turned further than people turn it, an arm that is wrung,
-              a joint faster than in the hardest throw, one that turns over at once
+              a joint faster than in the hardest throw, one that turns over at once, peak angular jerk for comparing clips
     itself    a hand, a forearm, a shin, or what it carries, that goes into its own body: how deep, and where;
               and a sword in one hand that goes through the shield in the other
     blows     where the point of a weapon is fastest: whether that is before it and within reach, whether the edge leads, whether hips and chest drive the arm in that
@@ -30,8 +31,13 @@ export const help = `orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.
   For any other file: --holds "sword.glb on arm.R.hand at 0.03,-0.07,-0.03 turn 0,90,0 edge 0,-1,0 in Cut,Guard", once for each thing. at and turn are those of p.held:
   metres, -z ahead, and degrees about x, then y, then z. edge: the side that cuts, in the thing's own axes; without one it is no weapon. in: in which clips, else in all.
   A weapon that is a part of the figure needs no file, only its joint: --holds "on haft edge 0,-1,0". With --holds what the file says itself doesn't count. --tall: how many metres high the game shows it, if the file isn't in metres.
+  --allow-speed "Spin on hips up to 980 because the dancer turns on ice" allows that many degrees a second for one joint in one clip. The report keeps the
+  speed and the reason. A faster turn, a sudden jump or any other fault still fails.
+  --plant "Step on leg.L.foot from 0.2 to 0.5" checks how far the joint slides over the ground in those seconds, in the clip alone.
+  --grip "Chop on haft from 0 to 1 with hand.L at 0,0,0 and hand.R at 0,-0.3,0" checks both wrists against places on a joint as it turns, in metres as for --holds.
+  Both allow a hundredth of the figure's height. Repeat for other intervals. For gaits with a moving ground use orc model.
   The strip shows the clips with the most wrong, up to four, or the one of --clip: skeleton, volumes and what it carries at 12 moments from its right and from
-  ahead, red where something is wrong. --quick leaves it out.
+  ahead, paths of hands and weapon points in gold, red where something is wrong. --quick leaves it out.
   Limits are means of healthy adults and 15 degrees more; figure/able.blood names where they are from. It knows hands, feet and head by the names of their joints. An
   animal or a machine it doesn't judge. Feet that slide, torn skin and seams orc model finds.`;
 
@@ -69,8 +75,28 @@ const metres = (x, tall) => (tall > 0.5 && tall < 4 ? `${Number(x.toFixed(2))} m
 /** A blow in one line. The step is what a game counts: sixty a second. */
 export const blowLine = (b, tall) => `${b.clip}: the ${b.load} is fastest at ${at(b.second)} s (step ${Math.round(b.second * 60)}): ${metres(b.speed, tall)} a second, ${metres(b.ahead, tall)} ahead and ${Math.round(Math.abs(b.beside))} degrees to its ${b.beside >= 0 ? 'left' : 'right'}, ${metres(b.high, tall)} high, arm and weapon stretched to ${Math.round(b.stretched * 100)}%, ${b.thrust ? 'a thrust, its point' : 'the edge'} ${Math.round(b.off)} degrees beside its way; hips turn fastest at ${at(b.hips)} s, the chest at ${at(b.chest)} s`;
 
+/** An exception belongs to a particular performance. A changed clip can outgrow it. */
+export function speeds(said, clips, joints, found) {
+  const limits = [], allowed = [], faults = [];
+  for (const text of said) {
+    const m = /^(.+?) on (.+?) up to (\d+(?:\.\d+)?) because (.+)$/.exec(text.trim());
+    if (!m || !Number.isFinite(Number(m[3])) || Number(m[3]) <= 0 || !m[4].trim()) throw stopped('--allow-speed needs a clip, a joint, degrees a second and a reason', 'For example: --allow-speed "Spin on hips up to 980 because the dancer turns on ice"');
+    const [, clip, joint, speed, why] = m;
+    if (!clips.includes(clip)) throw stopped(`--allow-speed names no clip being judged: ${clip}`, `Choose from: ${clips.join(', ')}`);
+    if (!joints.includes(joint)) throw stopped(`--allow-speed names no joint of the figure: ${joint}`, `Choose from: ${joints.join(', ')}`);
+    if (limits.some((l) => l.clip === clip && l.joint === joint)) throw stopped(`two speed limits for ${joint} in ${clip}`, 'Give just one --allow-speed for this joint and clip.');
+    limits.push({ clip, joint, speed: Number(speed), why });
+  }
+  for (const f of found) {
+    const limit = f.rule === 'fast' && limits.find((l) => l.clip === f.clip && l.joint === f.joint);
+    if (limit && f.much <= limit.speed) allowed.push({ ...f, limit: limit.speed, why: limit.why });
+    else faults.push(f);
+  }
+  return { faults, allowed };
+}
+
 export async function bones(argv) {
-  const { named, plain } = options(argv, { clip: true, quick: false, holds: 'many', tall: true, out: true });
+  const { named, plain } = options(argv, { clip: true, quick: false, holds: 'many', 'allow-speed': 'many', plant: 'many', grip: 'many', tall: true, out: true });
   if (plain.length !== 1) throw stopped('it needs one file', 'For example: orc bones assets/knight.glb');
   let game = null;
   try { game = findGame(); } catch { /* it may lie anywhere */ }
@@ -95,6 +121,7 @@ export async function bones(argv) {
   const name = (h) => (h.model ? path.basename(h.model).replace(/\.glb$/i, '') : h.on), things = holds.map((h) => (h.model === '' ? Buffer.alloc(0) : fs.readFileSync(find(/\.glb$/i.test(h.model) ? h.model : `${h.model}.glb`, path.dirname(file)))));
   // what goes round and round strikes nobody: by its name, and where its maker knew it, by that
   const order = { clip: named.clip ?? '', tall, rounds: clips.filter((c) => isRound({ name: c })), loads: holds.map((h, i) => ({ name: plainly(name(h)), on: h.on, at: h.at, turn: turned(h.turn), edge: h.edge, clips: h.clips, bytes: things[i].length })) };
+  order.contacts = contacts(named.plant ?? [], named.grip ?? [], named.clip === undefined ? clips : [named.clip], joints);
   const module = await inLine(path.join(HOME, 'viewer'), 'orc bones', async () => (await viewer('figure')).module);
   const ask = (what, order, ...before) => {
     const i = new Instance(module), lay = (data) => { const where = i.alloc(Math.max(4, data.length)); i.bytes(where, data.length).set(data); return where; };
@@ -104,13 +131,17 @@ export async function bones(argv) {
   const found = JSON.parse(new TextDecoder().decode(ask('orc_bones', order)));
   if (found.what) return { verdict: 'fail', file: plain[0], problems: [{ where: plain[0], what: found.what, fix: found.fix }], lines: [] };
   if (!found.person) return { verdict: 'void', file: plain[0], problems: [{ where: plain[0], what: 'nothing tells which of its joints are a person\'s: two hands, two feet and a head are looked for by their names', fix: 'An animal or a machine it can\'t judge: orc model looks at its feet and its skin. For a person call the joints so that hand, foot and head stand in their names.' }], lines: [] };
-  const { faults, blows, looked, loose, cut_short: cutShort } = found, lines = [], unchecked = [], about = (h) => `${name(h)}${h.model ? ` on ${h.on}` : ''}${h.clips.length ? ` in ${h.clips.join(', ')}` : ''}`;
+  const { blows, looked, loose, cut_short: cutShort } = found, lines = [], unchecked = [], about = (h) => `${name(h)}${h.model ? ` on ${h.on}` : ''}${h.clips.length ? ` in ${h.clips.join(', ')}` : ''}`;
+  const { faults, allowed } = speeds(named['allow-speed'] ?? [], looked, joints, found.faults);
   lines.push(`${plain[0]}: ${looked.length === 1 ? `the clip ${looked[0]}` : `${looked.length} clips`}, 60 moments a second${holds.length ? `. It carries: ${holds.map(about).join('; ')}` : ''}`);
+  const peak = found.jerks.reduce((best, j) => !best || j.degrees_per_second_cubed > best.degrees_per_second_cubed ? j : best, null);
+  if (peak) lines.push(`peak angular jerk at 30 samples a second: ${plainly(peak.clip)}, ${at(peak.second)} s, ${plainly(peak.joint)}, ${Math.round(peak.degrees_per_second_cubed)} degrees per second cubed (for comparison)`);
   if (blows.length) lines.push('blows:', ...blows.map((b) => `  ${blowLine(b, found.tall)}`));
   // a blow that is too slow to be seen as one would pass in silence
   const calm = looked.filter((c) => !isRound({ name: c }) && !blows.some((b) => b.clip === c) && holds.some((h) => h.edge.some(Boolean) && (!h.clips.length || h.clips.includes(c))));
-  if (calm.length) lines.push(`no blow in: ${calm.join(', ')}. The point of a weapon strikes from 4 heights a second on`);
-  const clean = looked.filter((c) => !faults.some((f) => f.clip === c));
+  if (calm.length) lines.push(`no blow in: ${calm.join(', ')}. The point of a weapon strikes from 4 heights a second on, and in a thrust from 2.5`);
+  for (const f of allowed) lines.push(`allowed in ${f.clip} at ${at(f.second)} s: ${f.joint} turns ${at(f.much)} degrees a second (usual limit ${f.most}, allowed ${f.limit}) because ${plainly(f.why)}`);
+  const clean = looked.filter((c) => !found.faults.some((f) => f.clip === c));
   if (clean.length) lines.push(`nothing wrong in: ${clean.join(', ')}`);
   let strip = null;
   if (!named.quick && looked.length) {
@@ -137,9 +168,10 @@ export async function bones(argv) {
   }
   const problems = faults.slice(0, MOST_SAID).map((f) => ({ where: `${plainly(f.clip, 64)}, ${at(f.second)} s, ${plainly(f.joint, 64)}`, what: `${f.what}${f.to - f.from > 0.04 ? ` (from ${at(f.from)} to ${at(f.to)} s)` : ''}`, fix: f.fix }));
   if (faults.length > MOST_SAID) lines.push(`${faults.length - MOST_SAID} more are wrong, all in --json`);
-  unchecked.push('feet that slide, torn skin and seams: orc model FILE.glb');
+  if (order.contacts.length) lines.push(`checked ${order.contacts.length} contacts in the clip's own space`);
+  unchecked.push('sliding outside named contacts, torn skin and seams: orc model FILE.glb');
   if (!holds.length) unchecked.push('what it holds in its hands: the file says nothing of it. --holds, or holds in its carve.Figure: orc help bones');
   if (loose.length) unchecked.push(`what hangs loose on it, and a weapon may go through that: ${loose.slice(0, 8).join(', ')}${loose.length > 8 ? `, and ${loose.length - 8} more` : ''}`);
   for (const c of cutShort) unchecked.push(`the clip ${c} after its first 20 seconds`);
-  return { verdict: faults.length ? 'fail' : 'pass', file: plain[0], ...(strip && { strip }), tall: found.tall, clips: looked, blows, faults, problems, unchecked, lines };
+  return { verdict: faults.length ? 'fail' : 'pass', file: plain[0], ...(strip && { strip }), tall: found.tall, clips: looked, blows, jerks: found.jerks, faults, ...(order.contacts.length && { contacts: order.contacts }), ...(allowed.length && { allowed }), problems, unchecked, lines };
 }
