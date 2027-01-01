@@ -17,6 +17,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `Mesh.first_tile` lets the nearest layer of a tiled surface follow the colours painted at the corners.
 
 - `Mesh.blade_edge` keeps narrow ribbons of foliage visible at a distance, including their shadows and motion.
+- `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 
 - `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
 
