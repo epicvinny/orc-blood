@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Glow uses four samples per step back up the pyramid, keeping the same soft spread even on odd sizes.
+
 - A live temporal game at `?level=cinema` follows the card's timestamps within the cinema row. Show the automatic percentage with `Picture.measured_scale` or see the actual one in `?stats`. Explicit scales and tools keep their fixed sizes.
 
 - Temporal pictures use a cubic history filter, keep fine lines across short changes in coverage and sample surfaces at the size shown. No game changes needed.

@@ -244,6 +244,23 @@ test "a pair of late pictures counts even if the mean is low, an isolated one ex
     assert b.share == 80
 }
 
+test "paired glow samples keep the tent at every offset, including odd sizes" {
+    let values = [0.8f32, 0.05, 2.2, 0.25]
+    for pixel in 0..37u32 {
+        let f = pixel.to_f32() / 37.0
+        let sum = 0.0f32
+        for i in 0..3u64 {
+            let tap = values[i] * (1.0 - f) + values[i + 1] * f
+            sum += tap * (if i == 1 { 0.5 } else { 0.25 })
+        }
+        let right = 1.0 + 2.0 * f
+        let lo = values[1] + (values[0] - values[1]) * (1.0 - f) / (4.0 - right)
+        let hi = values[2] + (values[3] - values[2]) * f / right
+        assert (sum - (lo + (hi - lo) * right * 0.25)).abs() < 0.000001
+    }
+    assert GROW_WGSL.contains("let right = 1.0 + 2.0 * f;")
+}
+
 test "changing a row keeps all targets and changing level keeps screen storage and pipelines" {
     let p = Painter.new(2)
     p.start_image(3)
