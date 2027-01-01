@@ -479,7 +479,7 @@ pub fn Actor.seen(a: Actor, between: f32) -> Seen {
         floors: a.floors.clone()
         slopes: a.slopes.clone()
         morphs: [SeenMorph { name: m.name.clone(), weight: mid(m.was, m.now, k) } for m in a.morphs]
-        legs: if a.strider is .Some(s) { .Some(s.seen(k, a.tall, a.going(k), a.treading(k))) } else { .None }
+        legs: if a.strider is .Some(s) { .Some(s.seen(k, a.tall, a.going(k), a.acting(k), a.treading(k))) } else { .None }
     }
 }
 priv fn mid(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
@@ -490,9 +490,9 @@ fn Actor.going(a: Actor, k: f32) -> f32 {
     much
 }
 /// How much of it is a movement with a time of its own, and neither going nor waiting on its feet.
-fn Actor.acting(a: Actor) -> f32 {
+fn Actor.acting(a: Actor, k: f32) -> f32 {
     let much = 0.0f32
-    for o in a.body.all { if !(o.goes || o.afoot && o.still.is_some()) { much += o.share } }
+    for o in a.body.all { if !(o.goes || o.afoot && (o.still.is_some() || !o.once)) { much += mid(o.was_share, o.share, k) } }
     much
 }
 fn Actor.treading(a: Actor, k: f32) -> f32 {

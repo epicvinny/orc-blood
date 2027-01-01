@@ -416,7 +416,7 @@ priv fn reach_of(from: Vec3, way: Vec3, most: f32, radius: f32) -> Vec3 {
 /// Cheap even for a turned block: the sum of its two horizontal half sizes covers any turn.
 /// Only rule out a sure miss. Leave odd numbers to the exact tests.
 @inline
-priv fn outside(s: Solid, from: Vec3, reach: Vec3) -> bool {
+fn outside(s: Solid, from: Vec3, reach: Vec3) -> bool {
     let (wide, high) = match s.form {
         .Ball { radius } => (radius.abs(), radius.abs())
         .Capsule { radius, half } => (radius.abs(), radius.abs() + half.abs())

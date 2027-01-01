@@ -365,7 +365,7 @@ priv fn Guest.treads(mut g: Guest, act: figure.Act, l: kit.SeenLegs, front: mode
     g.figure.treading(g.body, act, feet, w, figure.Treads { left: tread_of(l.left, own), right: tread_of(l.right, own), gaits: l.gaits.clone(), much: l.much, aloft: l.aloft, lift: l.lift, lean: m3(l.lean), low: l.low, twist: l.twist })
     true
 }
-priv fn tread_of(f: kit.SeenFoot, own: model.Quat) -> figure.Tread { figure.Tread { at: m3(f.at), up: m3(f.up), beat: f.beat, flat: f.flat, turn: figure.facing(m3(kit.way_of(f.yaw, 0.0))).times(own) } }
+priv fn tread_of(f: kit.SeenFoot, own: model.Quat) -> figure.Tread { figure.Tread { at: m3(f.at), up: m3(f.up), beat: f.beat, flat: f.flat, sinks: .Some(f.sinks), turn: figure.facing(m3(kit.way_of(f.yaw, 0.0))).times(own) } }
 priv fn cues_of(clips: [kit.SeenClip]) -> Vec<figure.Cue> { [figure.Cue { clip: q.clip.clone(), at: q.at, share: q.share, once: q.once, still: q.still } for q in clips] }
 priv fn Guest.pose(mut g: Guest, act: figure.Act, print: Option<kit.Print>) {
     if print.is_none() && act.floors.is_empty() { g.figure.act(g.body, act) ; return }
