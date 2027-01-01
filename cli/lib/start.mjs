@@ -130,7 +130,8 @@ function listen() {
   window.opening = () => ({
     first: first(), paint: performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
     card, rows, frames, wasm: game?.memory(), gpu: host?.memory(),
-    files: performance.getEntriesByType('resource').map((r) => ({ file: new URL(r.name).pathname.slice(1), at: r.startTime, ms: r.duration, bytes: r.decodedBodySize, transfer: r.transferSize })),
+    // A worker script can report a response before its start on the page's clock.
+    files: performance.getEntriesByType('resource').map((r) => ({ file: new URL(r.name).pathname.slice(1), at: r.startTime, ms: r.duration < 0 ? null : r.duration, bytes: r.decodedBodySize, transfer: r.transferSize })),
   });
 }
 

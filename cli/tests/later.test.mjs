@@ -42,6 +42,34 @@ function stage(beside) {
 }
 const soon = () => new Promise((ok) => { setImmediate(ok); });
 
+test('loading starts independent pipelines together and keeps the order of file streams', async () => {
+  const s = stage(false), loading = s.host.loading(() => true, assert.fail);
+  loading.send(words(shader(51, 'one'), shader(52, 'two'), pipeline(61, 51), pipeline(62, 52)));
+  const ready = loading.end();
+  loading.send(words(pipeline(63, 51)));
+  await soon();
+  assert.equal(s.waits.length, 2);
+  s.waits[1].ok();
+  await soon();
+  assert.equal(s.host.objects.has(63), false);
+  s.waits[0].ok();
+  await ready;
+  assert.equal(s.waits.length, 2);
+  assert.deepEqual(s.draw(61, 62, 63), ['beside', 'beside', 'beside']);
+});
+
+test('a stopped page does not upload files after compilation', async () => {
+  const s = stage(false);
+  let here = true;
+  const loading = s.host.loading(() => here, assert.fail);
+  loading.send(words(shader(51, 'one'), pipeline(61, 51)));
+  await soon();
+  here = false;
+  s.waits[0].ok();
+  await soon();
+  assert.equal(s.host.objects.has(61), false);
+});
+
 test('the game goes on with the usual pipelines until all are there, then they change together', async () => {
   const s = stage(true);
   assert.equal(s.waits.length, 2);

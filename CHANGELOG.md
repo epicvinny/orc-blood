@@ -15,6 +15,7 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - `orc speed --start` opens the live page twice. It times the first picture and first smooth second. Use `--json` for individual files, memory, worker and pipeline times.
+- The live page prepares its first render pipelines in parallel while files arrive. It still takes every file in order before play.
 
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
 
