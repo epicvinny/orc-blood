@@ -36,7 +36,7 @@ function thickness(points, fan, from, to, edge) {
   return Math.min(edge, high - low + edge * 1e-7);
 }
 
-function simplify(points, faces) {
+function simplify(points, faces, axis) {
   const wanted = Math.max(32, Math.ceil(faces.length / 2));
   let error = 0;
   const costs = new Map();
@@ -68,10 +68,11 @@ function simplify(points, faces) {
     for (const { i, k, count } of edges.values()) if (count !== 2) rim.add(i).add(k);
     const candidates = [];
     for (const { i, k } of edges.values()) {
-      if (rim.has(i) || rim.has(k)) continue;
+      if (rim.has(i) && rim.has(k)) continue;
       const d = distance(points[i], points[k]);
       if (!d) continue;
       for (const [from, to] of [[i, k], [k, i]]) {
+        if (rim.has(from)) continue;
         const [x, y, z] = points[to], q = costs.get(from);
         const price = x * (q[0] * x + 2 * (q[1] * y + q[2] * z + q[3])) +
           y * (q[4] * y + 2 * (q[5] * z + q[6])) + z * (q[7] * z + 2 * q[8]) + q[9];
@@ -95,7 +96,7 @@ function simplify(points, faces) {
         const [a, b, c] = face;
         const was = normal(points[a], points[b], points[c]);
         const now = normal(...face.map((i) => points[i === from ? to : i]));
-        if (dot(was, now) <= 0.01 * dot(was, was)) { valid = false; break; }
+        if (dot(was, now) <= 0.01 * dot(was, was) || (axis >= 0 && was[axis] * now[axis] <= 0)) { valid = false; break; }
       }
       if (!valid) continue;
       move.set(from, to);
@@ -134,16 +135,31 @@ export function hierarchy(points, triangles) {
     lo[j] = Math.min(lo[j], p[j]);
     hi[j] = Math.max(hi[j], p[j]);
   }
+  // Do not stretch a shallow rock or a fold of ground into a cube.
+  // Splitting thin layers by height would turn their borders into long strips.
+  const span = hi.map((v, i) => v - lo[i]);
+  const side = Math.max(...span) || 1;
+  // For a shallow sheet seen along its short axis, preserve the winding
+  // of every fan. All levels then cover the same projection. The distance
+  // between them cannot exceed the height range of the original patch.
+  let axis = span.indexOf(Math.min(...span));
+  if (span[axis] * 8 >= side) axis = -1;
   const keys = new Uint32Array(triangles.length);
+  let sign = 0;
   for (let i = 0; i < triangles.length; i++) {
     const [a, b, c] = triangles[i];
+    if (axis >= 0) {
+      const way = Math.sign(normal(points[a], points[b], points[c])[axis]);
+      if (!way || (sign && sign !== way)) axis = -1;
+      sign = way;
+    }
     for (let j = 0; j < 3; j++) {
       const centre = (points[a][j] + points[b][j] + points[c][j]) / 3;
-      keys[i] |= spread(Math.round(1023 * (centre - lo[j]) / (hi[j] - lo[j] || 1))) << j;
+      if (span[j] * 8 >= side) keys[i] |= spread(Math.round(1023 * (centre - lo[j]) / side)) << j;
     }
   }
   const order = Uint32Array.from(keys, (_, i) => i).sort((a, b) => keys[a] - keys[b]);
-  const nodes = [];
+  const nodes = [], heights = [];
   let level = [];
   for (let i = 0; i < triangles.length; i += 256) {
     const faces = Array.from(order.subarray(i, i + 256), (k) => triangles[k]);
@@ -151,6 +167,14 @@ export function hierarchy(points, triangles) {
     for (const face of faces) for (const k of face) for (let j = 0; j < 3; j++) at[j] += points[k][j] / (3 * faces.length);
     let radius = 0;
     for (const face of faces) for (const k of face) radius = Math.max(radius, distance(at, points[k]));
+    if (axis >= 0) {
+      let low = Infinity, high = -Infinity;
+      for (const face of faces) for (const k of face) {
+        low = Math.min(low, points[k][axis]);
+        high = Math.max(high, points[k][axis]);
+      }
+      heights.push([low, high]);
+    }
     level.push(nodes.length);
     nodes.push({ at, radius, faces, error: 0, parent: -1 });
   }
@@ -163,13 +187,21 @@ export function hierarchy(points, triangles) {
       // Open fans, disconnected cards and split normals can leave no legal
       // collapse. Stop that branch instead of copying it all the way up.
       if (joined.length > 2048) continue;
-      const coarse = simplify(points, joined);
+      const coarse = simplify(points, joined, axis);
       if (coarse.faces.length === joined.length) continue;
       const at = a.at.map((v, j) => (v + b.at[j]) * 0.5);
       const radius = Math.max(distance(at, a.at) + a.radius, distance(at, b.at) + b.radius);
       a.parent = b.parent = nodes.length;
       next.push(nodes.length);
-      nodes.push({ at, radius, faces: coarse.faces, error: Math.max(a.error, b.error) + coarse.error, parent: -1 });
+      const previous = Math.max(a.error, b.error);
+      let error = previous + coarse.error;
+      if (axis >= 0) {
+        const [x, y] = heights[level[i]], [u, v] = heights[level[i + 1]];
+        const low = Math.min(x, u), high = Math.max(y, v);
+        heights.push([low, high]);
+        error = Math.min(error, Math.max(previous, high - low) + side * 1e-9);
+      }
+      nodes.push({ at, radius, faces: coarse.faces, error, parent: -1 });
     }
     level = next;
   }

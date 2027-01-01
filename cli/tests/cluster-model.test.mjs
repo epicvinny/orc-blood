@@ -58,3 +58,21 @@ test('on a flat sheet an interior edge can move without moving the surface', () 
   assert.ok(roots.every((n) => n.error < 0.0001));
   assert.deepEqual(boundary(roots.flatMap((n) => n.faces)), boundary(faces));
 });
+
+test('the projection of a shallow sheet bounds the error across all its levels', () => {
+  const { points, faces } = grid(64);
+  for (const [i, axis] of [[0, 1], [1, 2], [2, 0]]) {
+    const rotated = points.map((p) => p.map((_, k) => p[(k + 3 - i) % 3]));
+    const nodes = hierarchy(rotated, faces);
+    const roots = nodes.filter((n) => n.parent < 0);
+    const cut = roots.flatMap((n) => n.faces);
+    assert.ok(cut.length < faces.length / 4);
+    assert.ok(roots.every((n) => n.error < 0.601));
+    assert.deepEqual(boundary(cut), boundary(faces));
+    const x = (axis + 1) % 3, y = (axis + 2) % 3;
+    for (const face of cut) {
+      const [a, b, c] = face.map((k) => rotated[k]);
+      assert.ok((b[x] - a[x]) * (c[y] - a[y]) > (b[y] - a[y]) * (c[x] - a[x]));
+    }
+  }
+});
