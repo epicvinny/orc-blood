@@ -25,6 +25,8 @@ pub trait Game {
     fn decals() -> bool { false }
     /// ... for other cameras on monitors (`Picture.screen`), ...
     fn monitors() -> bool { false }
+    /// ... for water that the wind moves (`Picture.water`), ...
+    fn waters() -> bool { false }
     /// ... and for colours and drops over the whole picture (`Picture.filter`).
     fn filters() -> bool { false }
     /// A new game. `level` is only for the picture: 0 low, 1 medium, 2 high.
@@ -511,6 +513,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
     if G.decals() { r.note(p.mend_decals()) } else if !p.decals.is_empty() { r.note(unsaid("has a mark", "decals")) ; p.decals.clear() }
     if G.monitors() { r.note(p.mend_screens()) } else if !p.screens.is_empty() { r.note(unsaid("has a monitor", "monitors")) ; p.screens.clear() }
     if !G.harms() && (p.things.any { t => t.harm.shows() }) { r.note(unsaid("has a thing with `harm`", "harms")) ; for t in mut p.things { t.harm = Harm {} } }
+    if G.waters() { r.note(p.mend_water()) } else if p.water.is_some() { r.note(unsaid("has `water`", "waters")) ; p.water = .None }
     if G.filters() { r.note(p.mend_filter()) } else if p.filter.is_some() { r.note(unsaid("has a filter", "filters")) ; p.filter = .None }
     r.camera = p.camera
     r.seen = r.steps + 1
