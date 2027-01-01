@@ -11,6 +11,8 @@ pub struct Soft {
     pub keep: f32 = 0.0
     /// For a wide flap, the way out from under it in the resting file.
     pub out: Vec3 = Vec3 {}
+    /// Metres the fastening may ride up when a capsule lifts the flap.
+    pub slide: f32 = 0.0
 }
 
 @derive(Eq)
@@ -62,6 +64,7 @@ fn Hanging.odd(h: Hanging) -> str {
     for i in 0..h.chains.len() {
         let c = h.chains[i].soft
         if !c.out.is_finite() { return "needs a finite way out in with_soft" }
+        if !(c.slide >= 0.0 && c.slide.is_finite()) { return "needs a non-negative finite slide in with_soft" }
         if c.joint.is_empty() { return "needs a joint name in with_soft" }
         for j in 0..i { if h.chains[j].soft.joint == c.joint { return "asks twice for the hanging joint \"${c.joint}\"" } }
         if !(c.damping >= 0.0 && c.damping <= 2.0 && c.air >= 0.0 && c.air <= 10.0 && c.keep >= 0.0 && c.keep <= 1.0 && c.most >= 0.0 && c.most <= std.f32.PI) {

@@ -22,6 +22,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `Actor.with_soft` lets chains swing with starts, turns, stops and wind, even between steps. Use `settle` on a camera cut.
 - Hanging links can rest against the ground and wide flaps can clear named limbs with `kit.Avoid`.
 - A raised limb keeps lifting a flap even as it passes the height of the attachment.
+- Set `Soft.slide` in metres to let the top of a fold ride up over a bent limb.
 
 - The movement reader takes joint keys from BVH and glTF 2.0, including binary files and stepped keys.
 - `orc retarget` fits captured movements to another body, keeps hands and feet within reach and gives the ground path separately.

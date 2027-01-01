@@ -351,8 +351,9 @@ priv fn Guest.hang(mut g: Guest, a: kit.Actor, between: f32, wind: kit.Wind, flo
         let joint = g.body.joint(c.soft.joint)
         let long: f32 = 0.0
         while g.figure.link(g.body, joint, long) is .Some(link) {
+            let slide = if long == 0.0 { c.soft.slide } else { 0.0f32 }
             long = link.long
-            g.figure.hang(g.body, link, m3(a.pull(c, long, between, wind)), c.soft.most, c.soft.keep, m3(c.soft.out), stops.view_of(), .Some(floor))
+            g.figure.hang(g.body, link, m3(a.pull(c, long, between, wind)), c.soft.most, c.soft.keep, m3(c.soft.out), stops.view_of(), .Some(floor), slide)
             let .Some(next) = link.next else { break }
             joint = next
         }

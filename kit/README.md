@@ -987,6 +987,8 @@ Call `step` or `treads` as usual. Each link hangs under gravity with a lag on st
 
 For a wide flap set `out` in the resting file's axes, e.g. `kit.vec3(0.0, 0.0, 1.0)` toward +z. Supply a second list to `with_soft` such as `[kit.Avoid { from: "upper", to: "lower", radius: 0.1 }]`. Each protects a capsule between two posed joints, in metres. Allow for thickness in the radius. A flap spans the capsules across its width, so give only the nearby limbs it covers. A cord with zero `out` ignores them. The tip of each link also tries to stay above the flat ground at the actor's feet. The turn limit still wins. These are joint limits, not tests against individual triangles.
 
+Where a limb would pass through the attachment itself, a loose fastening can ride up. Set `slide` to its travel in metres (default 0). Only the first joint can slide, against the direction of the first link. Use this for a broad fold that can gather above a bent limb.
+
 ### Somebody on two legs, with weight
 `play` and `stride` show a clip, and the clip was made for going straight on at one speed. `with_legs` gives an actor feet that find their own steps: a foot that is down stays where it is to the millimetre, and where it comes down next is planned from where he will be then. So starts, stops, bows, turning on the spot, going aside and backwards, stairs and hills need no clip of their own. It takes a figure on two legs with a clip for standing, a walk and a run.
 ```blood

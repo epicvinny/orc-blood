@@ -81,10 +81,21 @@ priv fn above_floor(way: model.Vec3, up: model.Vec3, free: f32, out: model.Vec3)
     side.times((1.0 - free * free).max(0.0).sqrt()).minus(up.times(free))
 }
 
+/// At a loose fastening the edge can ride up as a limb folds. The support
+/// of a capsule along the flap normal is the higher end plus its radius.
+priv fn ride(pin: model.Vec3, normal: model.Vec3, stops: [Capsule]) -> f32 {
+    let depth: f32 = 0.0
+    for s in stops {
+        let high = s.a.minus(pin).dot(normal).max(s.b.minus(pin).dot(normal))
+        depth = depth.max(high + s.radius)
+    }
+    depth
+}
+
 /// Pull in world axes with a share of the clip. A stop takes precedence over
 /// the recorded motion. A pin inside a stop can only turn as far as most.
 pub fn Figure.hang(mut f: Figure, b: Body, link: Link, pull: model.Vec3, most: f32, keep: f32,
-    outside: model.Vec3 = model.Vec3 {}, stops: [Capsule] = [], floor: Option<f32> = .None) {
+    outside: model.Vec3 = model.Vec3 {}, stops: [Capsule] = [], floor: Option<f32> = .None, slide: f32 = 0.0) {
     let i = link.joint
     if i >= f.places.len() || f.mark != b.mark || !is_way(pull) { return }
     let node = b.model.nodes[i]
@@ -104,6 +115,17 @@ pub fn Figure.hang(mut f: Figure, b: Body, link: Link, pull: model.Vec3, most: f
             // When upside down fold to the outside, never take a shortcut through the body.
             let slope = std.f32.atan2(aim.dot(out), aim.dot(straight).max(0.08))
             let angle = slope.max(clearance(pin, straight, out, stops)).min(most)
+            if slide > 0.0 && angle > 0.0 {
+                let normal = out.times(angle.cos()).minus(straight.times(angle.sin()))
+                let shift = (ride(pin, normal, stops) / angle.sin().max(0.2)).min(slide / f.sized().max(0.000001))
+                if shift > 0.00001 {
+                    let by = straight.times(-shift)
+                    let all = b.model.branch(i)
+                    let move_by = model.Trs { move_by: by }.to_affine()
+                    for n in i..all.len() { if all[n] { f.places[n] = move_by.times(f.places[n]) } }
+                    pin = pin.plus(by)
+                }
+            }
             let across = aim.dot(side).clamp(-0.38, 0.38)
             aim = straight.times(angle.cos()).plus(out.times(angle.sin())).plus(side.times(across)).normalized()
         }
@@ -124,6 +146,7 @@ test "a wide flap clears the round end of a slanting capsule and lies on the gro
     assert (angle - std.f32.PI / 6.0).abs() < 0.001
     let lifted = Capsule { a: stop.a, b: model.Vec3 { y: 0.16, z: 0.2 }, radius: 0.1 }
     assert clearance(model.Vec3 {}, down, FRONT, [lifted]) > 2.0
+    assert (ride(model.Vec3 {}, down.negated(), [lifted]) - 0.26).abs() < 0.001
     let way = above_floor(down, down.negated(), 0.2, FRONT)
     assert (way.y + 0.2).abs() < 0.001 && way.z > 0.97
     assert (way.length() - 1.0).abs() < 0.001
