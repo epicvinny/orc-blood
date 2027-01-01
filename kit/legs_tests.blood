@@ -1,6 +1,34 @@
 namespace kit
 
 fn strides() -> Legs { Legs { rest: "Idle", gaits: [Gait { clip: "Walk", speed: 2.0, long: 1.0, rounds: 1.06, down: 0.52, apart: 0.19 }, Gait { clip: "Run", speed: 4.0, long: 0.667, rounds: 1.47, down: 0.28, apart: 0.09, behind: 0.04 }] } }
+test "a recorded push can be left alone without losing the bend, the feet or a later lean" {
+    let (p, q) = (pair(), pair())
+    let l = strides()
+    l.push = 0.0
+    q.a = actor("man.glb", 1.8, Vec3 {}).with_legs(l)
+    q.goes(Vec3 {}, AHEAD, 10)
+    p.goes(AHEAD, AHEAD, 20)
+    q.goes(AHEAD, AHEAD, 20)
+    let .Some(full) = p.a.seen(1.0).legs else { assert false ; return }
+    let .Some(own) = q.a.seen(1.0).legs else { assert false ; return }
+    assert full.lean.dot(AHEAD) > 0.1 && own.lean.length() < 0.001
+    assert own.left.at == full.left.at && own.right.at == full.right.at
+    // At full speed, still facing ahead, swerve towards his right.
+    q.w.steer.speed = 5.6
+    q.goes(AHEAD, AHEAD, 54)
+    q.goes(vec3(0.45, 0.0, -0.89), AHEAD, 15)
+    let .Some(bend) = q.a.seen(1.0).legs else { assert false ; return }
+    assert bend.lean.x > 0.01
+    q.a.lean_by(0.4)
+    q.goes(Vec3 {}, AHEAD, 70)
+    let .Some(stop) = q.a.seen(1.0).legs else { assert false ; return }
+    assert stop.lean.dot(AHEAD) > 0.39
+    q.a.lean_by(0.0)
+    q.goes(Vec3 {}, AHEAD, 70)
+    let .Some(rest) = q.a.seen(1.0).legs else { assert false ; return }
+    assert rest.lean.length() < 0.001
+}
+
 fn plate() -> Vec<Solid> { [block(vec3(0.0, -0.5, 0.0), vec3(200.0, 1.0, 200.0))] }
 /// A walker with weight and somebody who goes after him over `land`.
 struct Pair { w: Walker, a: Actor, land: Vec<Solid> }

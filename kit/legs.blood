@@ -63,6 +63,8 @@ pub struct Legs {
     pub turn: f32 = 9.5
     /// How much he leans into speeding up, braking and bows, and how deep he goes into his knees then, and when he lands. 1 as people do, 0 not at all.
     pub lean: f32 = 1.0
+    /// How much of the forward push to add to the clip. Leaves the bend and the hill alone.
+    pub push: f32 = 1.0
     pub give: f32 = 1.0
     /// On a sudden change of course at a run, take the weight on the outside foot.
     pub pivots: bool = false
@@ -146,6 +148,7 @@ struct Strider {
     /// Where the walker was and how fast he went, and where his wish and his front pointed: how fast both turn.
     walker: Vec3 = Vec3 {}, went: Vec3 = Vec3 {}, wished: f32 = 0.0, faced: f32 = 0.0, bends: f32 = 0.0, turns: f32 = 0.0
     /// It leans this way, in radians, and is so many metres low in its knees. And how fast both change.
+    extra: f32 = 0.0
     lean: Vec3 = Vec3 {}, was_lean: Vec3 = Vec3 {}, sways: Vec3 = Vec3 {}
     low: f32 = 0.0, was_low: f32 = 0.0, sinks: f32 = 0.0
     /// So much of that is how he stands and goes, and no weight that his knees take.
@@ -273,7 +276,7 @@ fn Legs.odd(l: Legs) -> str {
         if !(g.down > 0.1 && g.down < 0.9 && g.apart.is_finite() && g.behind.is_finite() && g.lean.is_finite() && g.low.is_finite() && g.bob.is_finite() && g.turn >= 0.0 && g.turn <= 60.0) { return "has the gait \"${g.clip}\" whose `down` isn't between 0.1 and 0.9, or whose `apart`, `behind`, `lean`, `low`, `bob` or `turn` can't be" }
         last = g.speed
     }
-    if !(l.apart.is_finite() && l.ahead.is_finite() && l.low.is_finite() && l.further.is_finite() && l.out.is_finite() && l.follow > 0.0 && l.follow <= 60.0 && l.turn > 0.0 && l.turn <= 60.0 && l.lean.is_finite() && l.give.is_finite() && l.aloft.is_finite()) { return "has legs whose `follow` or `turn` isn't between 0 and 60, or with a number that is none" }
+    if !(l.apart.is_finite() && l.ahead.is_finite() && l.low.is_finite() && l.further.is_finite() && l.out.is_finite() && l.follow > 0.0 && l.follow <= 60.0 && l.turn > 0.0 && l.turn <= 60.0 && l.lean.is_finite() && l.push.is_finite() && l.give.is_finite() && l.aloft.is_finite()) { return "has legs whose `follow` or `turn` isn't between 0 and 60, or with a number that is none" }
     ""
 }
 
@@ -662,9 +665,9 @@ priv fn Strider.leans(mut s: Strider, yaw: f32, size: f32) {
     let (ahead, left, g) = (way_of(yaw, 0.0), left_of(yaw), s.legs.paces(s.pace, size))
     let (along, aside, hard) = (s.push.dot(ahead), s.push.dot(left), s.push.length())
     // people throw themselves ahead and hardly ever lean back; into a bow the more the faster they go
-    let much = if along > 0.0 { 1.10 * along / (along + 9.0) } else { 0.08 * along / (9.0 - along) }
+    let much = if along > 0.0 { s.legs.push * 1.10 * along / (along + 9.0) } else { 0.08 * along / (9.0 - along) }
     let into = 0.80 * aside / (aside.abs() + 9.0) * part_of(s.pace, 3.4, 5.6)
-    let to = ahead.times(much).plus(left.times(into)).times(s.legs.lean)
+    let to = ahead.times(much + s.extra).plus(left.times(into)).times(s.legs.lean)
     let hill = s.hill()
     if s.pace > 0.01 { to = to.plus(s.speed.times((g.lean + HILL_LEANS * hill * s.legs.lean) / s.pace)) }
     let (x, vx) = settles(s.lean.x, s.sways.x, to.x, 9.0)
@@ -705,6 +708,14 @@ pub fn Actor.stance(mut a: Actor, apart: f32, ahead: f32, low: f32, further: f32
     s.legs.apart = apart
     s.legs.ahead = ahead
     s.legs.low = low
+    a.strider = .Some(move s)
+}
+/// Before treads, how far to lean forward beyond the recording, in radians. Set it back to
+/// zero when no longer needed. The body takes and gives up this weight with the same spring
+/// as it takes a hill. The share of the push already in the clip is independent of either.
+pub fn Actor.lean_by(mut a: Actor, radians: f32) {
+    let .Some(s) = std.mem.replace(mut a.strider, .None) else { return }
+    s.extra = if radians.is_finite() { radians.clamp(-1.0, 1.0) } else { 0.0 }
     a.strider = .Some(move s)
 }
 /// After `act`, `play_once` or `stay` in the same step: the clip has all of him but his legs, and his feet go on finding their own steps. For whatever carries him so far as
