@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Games can opt into temporal scaling and film with four quality levels, live adjustment and separate controls for the parts of a picture.
+
 - Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.

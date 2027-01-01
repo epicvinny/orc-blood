@@ -110,3 +110,5 @@ When model and figure textures exceed the graphics budget, the least recently se
 If the current picture alone goes over budget, the largest textures lose detail first, down to 512 pixels on the long side. A page at default quality may retry once at low before play if the card runs out of memory. It never restarts in play or with an explicit level.
 
 For a new drawing pass, request only the main camera attachments it reads with `fn frame_targets() -> kit.FrameTargets { kit.FrameTargets { motion: true, history: true } }`. Other flags are `pyramid` and `normal_rough`. Keep a stable order of actors and things for reprojection. See the kit README for limits.
+
+- To opt into temporal scaling and film, implement `fn temporal() -> bool { true }`. Use level 3 (cinema) as well as 0–2, for example `orc see --level cinema`. For games without this method the original three levels and pacing stay. For a live automatic choice, draw can consult `p.measured`. Set `p.display.preset`, `scale` (42–100) or separate controls in draw. See `kit/levels.blood`. Focus in metres is for a title or conversation. Leave blur off unless wanted. Check a moving strip as well as a still.

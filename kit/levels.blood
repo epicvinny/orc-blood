@@ -1,0 +1,59 @@
+/// Picture quality. Rows use the same order everywhere, from the smallest budget to the largest.
+/// Times are milliseconds, sizes are percentages of each screen dimension.
+namespace kit
+
+@derive(Copy, Eq)
+pub struct Level {
+    pub min_scale: u32
+    pub scale: u32
+    pub budget: f32
+    pub memory_mb: u32
+    pub shadow: u32
+    pub light: u32
+    pub foliage: u32
+    pub textures: u32
+    pub water: u32
+    pub air: u32
+    pub geometry: u32
+    pub rays: u32
+    pub bloom: u32
+    pub sharp: f32
+    pub history: f32
+}
+
+pub const LEVELS: [Level; 4] = [
+    Level { min_scale: 42, scale: 50, budget: 16.6, memory_mb: 1000, shadow: 0, light: 0, foliage: 0, textures: 0, water: 0, air: 0, geometry: 0, rays: 0, bloom: 3, sharp: 0.20, history: 0.90 },
+    Level { min_scale: 50, scale: 59, budget: 8.3, memory_mb: 2000, shadow: 1, light: 1, foliage: 1, textures: 1, water: 1, air: 1, geometry: 1, rays: 0, bloom: 4, sharp: 0.18, history: 0.91 },
+    Level { min_scale: 60, scale: 67, budget: 6.0, memory_mb: 3000, shadow: 2, light: 2, foliage: 2, textures: 2, water: 2, air: 2, geometry: 2, rays: 0, bloom: 5, sharp: 0.17, history: 0.92 },
+    Level { min_scale: 67, scale: 80, budget: 8.3, memory_mb: 4000, shadow: 3, light: 3, foliage: 3, textures: 3, water: 3, air: 3, geometry: 3, rays: 0, bloom: 6, sharp: 0.14, history: 0.94 },
+]
+pub fn level(n: u32) -> Level { LEVELS[std.num.min(n, 3).to_u64()] }
+
+/// Only drawing reads these choices. An empty choice follows the host.
+@derive(Copy, Eq)
+pub struct Display {
+    pub preset: Option<u32> = .None
+    pub scale: Option<u32> = .None
+    pub shadow: Option<u32> = .None
+    pub light: Option<u32> = .None
+    pub foliage: Option<u32> = .None
+    pub textures: Option<u32> = .None
+    pub water: Option<u32> = .None
+    pub sharpen: bool = true
+    pub adapt: bool = true
+    pub blur: bool = false
+    /// Distance in metres. Leave at zero outside a title or conversation.
+    pub focus: f32 = 0.0
+}
+
+pub fn Display.chosen(d: Display, from: u32) -> Level {
+    let l = level(d.preset ?? from)
+    if d.scale is .Some(s) { l.scale = std.num.clamp(s, 42, 100) ; l.min_scale = l.scale }
+    l.shadow = std.num.min(d.shadow ?? l.shadow, 3)
+    l.light = std.num.min(d.light ?? l.light, 3)
+    l.foliage = std.num.min(d.foliage ?? l.foliage, 3)
+    l.textures = std.num.min(d.textures ?? l.textures, 3)
+    l.water = std.num.min(d.water ?? l.water, 3)
+    if !d.sharpen { l.sharp = 0.0 }
+    l
+}

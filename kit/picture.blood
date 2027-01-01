@@ -311,6 +311,9 @@ pub fn Picture.update_mesh(mut p: Picture, index: u32, mesh: Mesh, version: u64 
 }
 
 pub struct Picture {
+    /// Automatic quality in a live view. A play or a fixed level has none.
+    pub measured: Option<u32> = .None
+    pub display: Display = Display {}
     pub mesh_updates: Vec<MeshUpdate> = []
     pub see: Option<See> = .None
     pub camera: Camera = Camera { at: Vec3 { x: 0.0, y: 5.0, z: 10.0 } }
