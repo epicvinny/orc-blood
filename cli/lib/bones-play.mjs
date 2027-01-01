@@ -72,7 +72,7 @@ export async function bonesPlay(argv) {
   if (play.wrong.length) return { verdict: 'fail', problems: badLines(play), lines: [] };
   const table = exceptions(game);
   return inLine(game, 'orc bones', async () => {
-    const { module, problems } = await build(game);
+    const { module, problems } = await build(game, { quick: true });
     if (!module) return { verdict: 'fail', problems, lines: [] };
     const bones = await judgeModule(), start = performance.now();
     const ran = await runPlay(game, module, play, { name: play.name, bones, posesOnly: true });

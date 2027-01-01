@@ -31,6 +31,10 @@ Optional browser-host checks in Firefox and WebKit (Safari's engine) on Linux x8
 
 What Blood keeps of its builds there, 80 to 330 MB for each folder it works in, stays below 5 GB: after a build, `orc` removes first what belongs to deleted folders and then what was not used for longest. `ORC_CACHE_GB` sets another limit in GB, or `off`; one line in `~/.config/orc-blood/cache-gb` does the same for all your shells. Only what `orc` had made ever goes: Blood used without it keeps its cache elsewhere, and is left alone also if it works in this one. `orc doctor` says how much it is and what could go; `orc doctor --clean` removes that at once. Whatever goes comes back with the next build of its game, which is slower that once.
 
+A finished module lies in `builds/` there, under one sum of all that it is made from. So the same files in another folder or worktree, and a change that was taken back, need neither Blood nor the linker. Of several commands that ask for the same module at the same time one builds it and the others wait. 800 MB are kept, and what was not taken for longest goes first. `ORC_BUILDS` names another folder for them, so that several `ORC_HOME`s on one computer share it. `orc publish` always builds anew.
+
+Commands that only look or try (`see`, `play`, `sense`, `sound`, `marks`, `model`, `bones`) take a quick build as long as the full one isn't there. The linker optimizes the full one once more over all its parts, which after each changed line is most of the work. Without that a large game is built in 3 seconds instead of 20. It plays the same to the bit, a fifth slower. `check`, `open`, `serve`, `speed` and `publish` use the full one.
+
 Linux on x86-64, Macs with Apple silicon, and Windows on x86-64.
 
 On Windows `orc make`, `orc move` and a game's own unit tests need two things that `orc` doesn't bring: clang 16 or newer (`winget install LLVM.LLVM`) and "Desktop development with C++" from Visual Studio's installer. All else works without them. `lib/move.mjs` says what is different there with files that several programs use, and `tests/windows.mjs` what a test has to do differently.

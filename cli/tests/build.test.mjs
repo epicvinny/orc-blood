@@ -15,55 +15,60 @@ after(() => fs.rmSync(home, { recursive: true, force: true }));
 for (const f of fs.readdirSync(tools)) if (/^(blood-\d|llvm-|packages$)/.test(f)) link(path.join(tools, f), path.join(home, f));
 process.env.ORC_HOME = home;
 process.env.ORC_CACHE_GB = 'off';
-const { game } = await import('./kit.mjs'), { build, noteOf, sum } = await import('../lib/project.mjs'), { folderOf } = await import('../lib/tools.mjs');
-assert.ok(folderOf('blood').startsWith(home), 'these tests must never reach the real folder');
+const { game } = await import('./kit.mjs'), { build, sum } = await import('../lib/project.mjs'), { Game } = await import('../web/game.js'), { FOLDER } = await import('../lib/builds.mjs'), { folderOf } = await import('../lib/tools.mjs');
+assert.ok(folderOf('blood').startsWith(home) && FOLDER.startsWith(home), 'these tests must never reach the real folder');
 
 const OTHER = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);      // a module, but no game
-const its = game(), wasm = its.file('.orc/game.wasm'), web = its.read('game/web.blood').toString(), note = () => fs.readFileSync(noteOf(its.at), 'utf8');
+const its = game(), wasm = its.file('.orc/game.wasm'), web = its.read('game/web.blood').toString(), kept = () => fs.readdirSync(FOLDER).filter((f) => f.endsWith('.wasm')).sort();
 after(() => its.end());
 const good = await build(its.at);
 assert.deepEqual(good.problems, []);
 /** Whether the next build is made by Blood. Either way the same game must come out. */
-async function builds(more) {
-  const was = fs.statSync(wasm, { bigint: true, throwIfNoEntry: false })?.ino, r = await build(its.at, more);
+async function builds(more, at = its) {
+  const r = await build(at.at, more);
   assert.deepEqual(r.problems, []);
-  assert.ok(r.bytes.equals(good.bytes) && fs.readFileSync(wasm).equals(good.bytes), 'the same game');
-  return fs.statSync(wasm, { bigint: true }).ino !== was;
+  assert.ok(r.bytes.equals(good.bytes) && fs.readFileSync(at.file('.orc/game.wasm')).equals(good.bytes), 'the same game');
+  return !r.known;
 }
 
-test('the last build is taken only as orc itself left it', async () => {
+test('what was built is taken only as orc itself kept it', async () => {
   assert.equal(await builds(), false, 'nothing changed');
-  assert.deepEqual(JSON.parse(note()).wasm, sum(good.bytes));
-  const { inputs } = JSON.parse(note());
-  // another program there, also with notes beside it such as an earlier orc might have written
-  fs.writeFileSync(wasm, OTHER);
-  for (const f of ['.orc/game.wasm.from', '.orc/note']) fs.writeFileSync(its.file(f), `${inputs} ${sum(OTHER)}`);
-  assert.equal(await builds(), true, 'another program');
-  const cut = Buffer.from(good.bytes);
+  // whatever lies in the game's folder is not asked
+  for (const other of [OTHER, null]) { if (other) fs.writeFileSync(wasm, other); else fs.rmSync(wasm); assert.equal(await builds(), false, 'the right one comes back'); }
+  const [name] = kept(), file = path.join(FOLDER, name), cut = Buffer.from(good.bytes);
   cut[cut.length - 1] ^= 1;
-  fs.writeFileSync(wasm, cut);
-  assert.equal(await builds(), true, 'one byte');
-  fs.rmSync(wasm);
-  assert.equal(await builds(), true, 'none');
+  for (const wrong of [cut, OTHER, '']) { fs.writeFileSync(file, wrong); assert.equal(await builds(), true, 'another one under its name'); assert.deepEqual(kept(), [name]); }
   assert.equal(await builds({ anew: true }), true, 'when it is asked for, as orc publish does');
   assert.equal(await builds(), false);
 });
 
-test('a note that is none leads to a build', async () => {
-  const right = note(), at = noteOf(its.at), other = game();
+test('another folder with the same files has it at once, and with one letter more builds its own', async () => {
+  const other = game(), file = other.file('game/web.blood');
   try {
-    for (const text of ['', 'null', '{}', '{"inputs":1,"wasm":2}', right.slice(0, 50), right + ' '.repeat(300)]) {
-      fs.writeFileSync(at, text);
-      assert.equal(await builds(), true, JSON.stringify(text.slice(0, 60)));
-      assert.equal(note(), right);
-    }
-    // the note of one folder says nothing of another, even with the same files in it
-    assert.notEqual(noteOf(other.at), at);
-    fs.mkdirSync(other.file('.orc'), { recursive: true });
-    fs.copyFileSync(wasm, other.file('.orc/game.wasm'));
-    const was = fs.statSync(other.file('.orc/game.wasm'), { bigint: true }).ino;
-    assert.deepEqual((await build(other.at)).problems, []);
-    assert.notEqual(fs.statSync(other.file('.orc/game.wasm'), { bigint: true }).ino, was);
+    assert.equal(await builds({}, other), false);
+    fs.appendFileSync(file, '// more\n');
+    const was = kept().length, r = await build(other.at);
+    assert.deepEqual([r.problems, r.known, kept().length], [[], undefined, was + 1]);
+    // and back
+    fs.writeFileSync(file, web);
+    assert.equal(await builds({}, other), false);
+  } finally { other.end(); }
+});
+
+test('what is built for looking and trying is the same game, and the full one is taken where it is there', async () => {
+  const other = game(), file = other.file('game/web.blood'), plays = (r) => {
+    const g = new Game(r.module, { seed: 7 }), out = [];
+    for (let i = 0; i < 90; i++) { g.step({ held: i % 3, look: [0, 0], point: [0, 0], wheel: 0 }); out.push(g.numbersText(), sum(g.draw(640, 360, 1))); }
+    return out;
+  };
+  try {
+    assert.ok((await build(other.at, { quick: true })).bytes.equals(good.bytes), 'the full one is there');
+    fs.appendFileSync(file, `// ${process.pid} ${Date.now()}\n`);
+    const quick = await build(other.at, { quick: true }), again = await build(other.at, { quick: true }), full = await build(other.at);
+    assert.deepEqual([quick.problems, quick.known, again.known, full.known], [[], undefined, true, undefined]);
+    assert.ok(again.bytes.equals(quick.bytes) && !full.bytes.equals(quick.bytes));
+    assert.deepEqual(plays(quick), plays(full));
+    assert.ok((await build(other.at, { quick: true })).bytes.equals(full.bytes));
   } finally { other.end(); }
 });
 
@@ -73,12 +78,15 @@ test('links are never taken for the game', { skip: WINDOWS && 'files can\'t be l
   // the finished file
   fs.renameSync(wasm, path.join(apart, 'game.wasm'));
   fs.symlinkSync(path.join(apart, 'game.wasm'), wasm);
-  assert.equal(await builds(), true);
+  await builds();
   assert.ok(fs.lstatSync(wasm).isFile());
-  // the note
-  fs.renameSync(noteOf(its.at), path.join(apart, 'note'));
-  fs.symlinkSync(path.join(apart, 'note'), noteOf(its.at));
+  // what was kept of it
+  const own = path.join(FOLDER, kept()[0]);
+  fs.renameSync(own, path.join(apart, 'kept'));
+  fs.symlinkSync(path.join(apart, 'kept'), own);
   assert.equal(await builds(), true);
+  fs.rmSync(own);
+  await builds();
   // what the game is made of
   for (const f of ['workspace.blood', 'package.lock', 'game/web.blood']) {
     if (!fs.existsSync(its.file(f))) continue;
@@ -86,11 +94,7 @@ test('links are never taken for the game', { skip: WINDOWS && 'files can\'t be l
     fs.symlinkSync(path.join(apart, 'file'), its.file(f));
     try {
       // Blood itself refuses some of them. Where it doesn't, it has to build each time.
-      for (let i = 0; i < 2; i++) {
-        const was = fs.statSync(wasm, { bigint: true }).ino, r = await build(its.at);
-        if (r.problems.length) assert.match(JSON.stringify(r.problems), /symbolic link/, f);
-        else assert.notEqual(fs.statSync(wasm, { bigint: true }).ino, was, f);
-      }
+      for (let i = 0; i < 2; i++) { const r = await build(its.at); if (r.problems.length) assert.match(JSON.stringify(r.problems), /symbolic link/, f); else assert.ok(!r.known, f); }
     } finally { fs.rmSync(its.file(f)); fs.renameSync(path.join(apart, 'file'), its.file(f)); }
   }
   // the folder itself: nothing is written behind it
@@ -106,24 +110,23 @@ test('links are never taken for the game', { skip: WINDOWS && 'files can\'t be l
 
 test('a build that fails is not remembered', async () => {
   await builds();
-  const right = note();
+  const right = kept();
   try {
     fs.writeFileSync(its.file('game/web.blood'), `${web}\nthis is no Blood\n`);
-    assert.ok((await build(its.at)).problems.length);
-    assert.equal(note(), right);
+    for (let i = 0; i < 2; i++) assert.ok((await build(its.at)).problems.length);
+    assert.deepEqual(kept(), right);
     // it builds, and lacks what every game has
     fs.writeFileSync(its.file('game/web.blood'), web.replace('@export("orc_numbers")', '@export("orc_nombers")'));
     for (let i = 0; i < 2; i++) assert.match(JSON.stringify((await build(its.at)).problems), /orc_numbers/);
-    assert.equal(note(), right);
+    assert.deepEqual(kept(), right);
   } finally { fs.writeFileSync(its.file('game/web.blood'), web); }
-  assert.equal(await builds(), true);
+  assert.equal(await builds(), false);
 });
 
 test('other tools or settings build anew, and broken tools are told at once', { skip: WINDOWS && 'the tools are links' }, async () => {
   await builds();
   process.env.BLOOD_JOBS = process.env.BLOOD_JOBS === '1' ? '2' : '1';
-  assert.equal(await builds(), true, 'a setting');
-  assert.equal(await builds(), false);
+  assert.equal(await builds(), false, 'how many work on it changes nothing in it');
   // the same llvm, with one word more in its stamp, and then one that is another version
   const at = folderOf('llvm'), real = fs.realpathSync(at), stamp = JSON.parse(fs.readFileSync(path.join(real, '.orc.json'), 'utf8'));
   fs.rmSync(at);
@@ -137,9 +140,8 @@ test('other tools or settings build anew, and broken tools are told at once', { 
   } finally { fs.rmSync(at, { recursive: true }); fs.symlinkSync(real, at); }
 });
 
-test('without a place for notes it builds as ever', async () => {
-  const notes = path.join(home, 'builds');
-  fs.renameSync(notes, `${notes}-aside`);
-  fs.writeFileSync(notes, 'a file where the folder should be');
-  try { assert.equal(await builds(), true); assert.equal(await builds(), true); } finally { fs.rmSync(notes); fs.renameSync(`${notes}-aside`, notes); }
+test('without a place to keep anything it builds as ever', async () => {
+  fs.renameSync(FOLDER, `${FOLDER}-aside`);
+  fs.writeFileSync(FOLDER, 'a file where the folder should be');
+  try { assert.equal(await builds(), true); assert.equal(await builds(), true); } finally { fs.rmSync(FOLDER); fs.renameSync(`${FOLDER}-aside`, FOLDER); }
 });
