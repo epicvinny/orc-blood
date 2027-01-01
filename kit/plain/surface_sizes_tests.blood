@@ -7,7 +7,7 @@ test "ordinary pictures add no request, a packed sheet appends a replayable one"
     p.sheet(0, 0, [137u8, 80, 78, 71])
     assert p.sheets.is_empty()
     let empty: Vec<u8> = []
-    assert p.commands(mut empty) == 0
+    assert p.commands(mut empty, false) == 0
     let bytes: [u8; 69] = [0; 69]
     bytes[0] = 137
     for i in 0..8u64 { bytes[36 + i] = [24u8, 111, 114, 67, 84, 1, 1, 0][i] }
@@ -19,7 +19,7 @@ test "ordinary pictures add no request, a packed sheet appends a replayable one"
     p.want_sheet(0, 0.4)
     p.send_sheets(1080, 1.0, 8)
     let out: [u8; 136] = [0; 136]
-    assert p.commands(mut out) == 136
+    assert p.commands(mut out, false) == 136
     assert out[0] == 42 && out[4] == 32 && out[8] == 81
     assert out[21] >= 5 && out[24] == 10 && out[28] == 1
     assert out[52] == 11 && out[58] == 1
@@ -42,11 +42,36 @@ test "a packed material follows the current texture choice, with or without an a
     p.choose_image(kit.Display { textures: .Some(1) })
     p.send_sheets(1080, 1.0, 8)
     let bytes: [u8; 144] = [0; 144]
-    assert p.commands(mut bytes) == 144
+    assert p.commands(mut bytes, false) == 144
     assert bytes[4] == 34 && bytes[140] == 1
     p.coats.shared = true
     p.choose_image(kit.Display {})
     p.send_sheets(1080, 1.0, 8)
-    assert p.commands(mut bytes) == 144
+    assert p.commands(mut bytes, false) == 144
     assert bytes[140] == 7
+}
+
+test "compute commands keep their places before requests for planted pictures" {
+    let p = Painter.new(2)
+    p.out.clear()
+    p.sets.push(PictureSet { pictures: [10, 11, 12, 13], group: 81 })
+    p.attach_sheet(0)
+    let mesh = p.sets_of.len().to_u32()
+    p.sets_of.push(.Some(0))
+    p.clusters.bins.push(Bin { mesh, first: 0, args: 0, shadow: true, near: false })
+    p.planted_sheets()
+    assert p.sheets[0].high == 0.0
+    p.clusters.bins.push(Bin { mesh, first: 0, args: 0, shadow: false, near: false })
+    p.planted_sheets()
+    assert p.sheets[0].high == 1.0
+    p.extra(33, [4, 1, 1, 1])
+    p.out.free(6)
+    let small: [u8; 36] = [0; 36]
+    assert p.commands(mut small, true) == 36 && small[0] == 33 && small[24] == 2
+    p.send_sheets(810, 1.0, 8)
+    small[0] = 255
+    assert p.commands(mut small, true) == 172 && small[0] == 255
+    let full: [u8; 172] = [0; 172]
+    assert p.commands(mut full, true) == 172
+    assert full[0] == 33 && full[24] == 2 && full[36] == 42 && full[44] == 81
 }

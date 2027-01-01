@@ -53,6 +53,15 @@ fn Painter.measure_sheets(mut p: Painter, draws: [Draw], seen: [bool], blocks: [
     }
 }
 
+/// Only the card knows which planted copies it kept. Ask once per colour bin,
+/// using the view height, without walking the copies or waiting for a readback.
+fn Painter.planted_sheets(mut p: Painter) {
+    for b in p.clusters.bins {
+        if b.shadow { continue }
+        if p.sets_of[b.mesh.to_u64()] is .Some(set) { p.want_sheet(set, 1.0) }
+    }
+}
+
 /// Appended after all ordinary commands. Each group says its needs once even for a thousand copies.
 fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
     let focal = height.to_f32() / (2.0 * (lens * 0.5).tan()).max(0.01)
@@ -80,13 +89,18 @@ fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
     }
 }
 
-fn Painter.commands(p: Painter, mut out: [u8]) -> u32 {
+fn Painter.commands(p: Painter, mut out: [u8], planted: bool) -> u32 {
     let old = p.out.bytes()
-    if p.requests.is_empty() { return give(mut out, old) }
-    let n = old.len() + p.requests.len()
+    if !planted && p.requests.is_empty() { return give(mut out, old) }
+    let end = old.len() + (if planted { p.clusters.added } else { 0u64 })
+    let n = end + p.requests.len()
     if n <= out.len() {
-        let _ = std.slice.copy_bytes(mut out[..old.len()], old)
-        let _ = std.slice.copy_bytes(mut out[old.len()..n], p.requests.view_of())
+        if planted {
+            let _ = p.clusters.send(mut out[..end], old)
+        } else {
+            let _ = std.slice.copy_bytes(mut out[..end], old)
+        }
+        if n > end { let _ = std.slice.copy_bytes(mut out[end..n], p.requests.view_of()) }
     }
     n.to_u32()
 }

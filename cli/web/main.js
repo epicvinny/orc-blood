@@ -1162,7 +1162,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         if (timed) {
           const r = await host.runTimed(frozen.stream, opts);
           lastDrawn = r.drawn;
-          samples.push({ valid: r.valid, ms: r.ms, reason: r.reason ?? null, groups: r.groups });
+          samples.push({ valid: r.valid, ms: r.ms, ...(r.computeMs !== undefined && { computeMs: r.computeMs }), reason: r.reason ?? null, groups: r.groups });
         } else {
           lastDrawn = host.run(frozen.stream, opts);
         }

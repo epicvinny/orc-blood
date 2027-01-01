@@ -27,6 +27,11 @@ pub trait Game {
     fn mapped_meshes() -> bool { false }
     /// Finishes on the materials of models and figures. Bottom to top, up to three per material.
     fn surface_layers() -> Vec<SurfaceLayer> { [] }
+    /// Static copies chosen on the card. Asked once after start, before scene.
+    fn clusters() -> bool { false }
+    fn planted(g: Self) -> Vec<Cluster> { [] }
+    /// Allow packed solids to use the previous depth only in a scene with still occluders.
+    fn cluster_depth() -> bool { false }
     /// Whether shapes of its own change while it runs (`Picture.update_mesh`). As with `figures`, a game that doesn't say so has nothing of it to load. ...
     fn meshes_change() -> bool { false }
     /// ... The same for marks on whatever is there (`Picture.decal`), ...
