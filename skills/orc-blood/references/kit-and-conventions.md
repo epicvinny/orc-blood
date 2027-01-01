@@ -1,5 +1,7 @@
 # Kit API, coordinates, and engine conventions
 
+- **Local light.** Say `fn indirect() -> bool { true }` and set `p.indirect = .Some(kit.Indirect {})`. Adjust `bounce`, `mirrors` and `corners` from 0 to 2. With temporal reconstruction the light level follows `p.display`. Use `many_lamps: true` for up to 512 nearby lights with shadows on the ordinary slots. Supply up to 48 `kit.LightBlock` boxes in `blocks` for off-screen surfaces. See the kit's Looks section.
+
 For a game with saves, run `orc play` through a checkpoint. It tries the save and damaged copies in memory. Check a LOOK about changed values.
 
 
@@ -65,6 +67,7 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
 | `inspect.blood` | Turn a thing in the hand and look closer | `kit.Inspect`, `kit.inspect(weight, flat)`, `view.step(i.now, held, home)`, `view.seen(p.between, p.calm)` |
 | `mesh.blood` | Custom triangle meshes | `m.quad(a, b, c, d)`, `m.corner`, `m.painted`, `kit.ball_mesh(10)` |
 | `mesh.blood` | Pictures on own shapes | `fn mapped_meshes() -> bool { true }`, `m.mapping = .Some(.Foliage(model))` for two-sided cutouts or `.Some(.Layers(model, metres))` for four tiles. Use `m.mapped(at, normal, light, coordinates)` throughout. See kit/README.md for the two pictures and channels. |
+| `cluster.blood` | Static planting on the card | `fn clusters() -> bool { true }`, `fn planted(g: Self) -> Vec<kit.Cluster>` after start. Own shapes, growing error in metres, optional fade. Main camera and sun only. Outdoor shadows take `.All` or `.Near`. Use `crown` for 64 views of an upright tree. `orc model FILE.glb --clusters NEW.glb` adds detail levels for one solid model in the main camera. Only for fixed occluders, enable `cluster_depth()` to omit hidden groups while the camera stands still. |
 | `leaves.blood` | Real leaf foliage | `kit.leaves_on(body, leaf, seed)`, `kit.ivy_along(...)`, `kit.tuft(...)` |
 | `wind.blood` | Wind in gusts, for plants and for their sound | `p.wind = kit.Wind { strong: 0.6 }`, then `sway: 0.1` on grass from `kit.tuft`, 0.25 to 0.6 on a tree whose corners are marked (`Mesh.blown`, or the marks in a model: engine/kit/README.md, "Wind"; trees of `orc make` have them). Without a mark or `sway` nothing moves. `p.wind.at(ears, p.time)` for its sound. |
 | `heap.blood` | Boxes that fall, tip, stack and break apart, some hundred in one place | `let h = kit.heap(300)`, `h.add(..)`, `h.step()`: look up "Things that fall and stack" in engine/kit/README.md first. `h.hits` tells what struck what, for sound and dust. It knows only boxes, and it doesn't meet the walker or `kit.Solid` by itself |
