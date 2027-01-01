@@ -20,7 +20,13 @@ struct Bin { base: u32, mesh: u32, first: u32, args: u32, shadow: bool, near: bo
 /// its own copies without sending all the others again.
 struct Planting { base: u32, count: u32, reset: Vec<u8> }
 
+/// What a whole has to know of its assembly: the row of its list on the card, how near, and a ball round all pieces in its own axes.
+@derive(Copy)
+struct Apart { row: u32, within: f32, middle: kit.Vec3, radius: f32 }
+
 struct Clusters {
+    /// Put together near the eye, as the game gave them.
+    built: Vec<kit.Assembly> = []
     sampler: u32 = 0
     base: u32 = 0
     motion: bool = false
@@ -97,8 +103,100 @@ fn Painter.loaded_roots(mut p: Painter) {
     p.plant(waiting[0..ready])
 }
 
+/// A ball round a piece in the axes of its whole, or none if the card couldn't draw it. `leaves`: only mapped foliage, which can open.
+priv fn Painter.piece_ball(p: Painter, piece: kit.Piece, leaves: bool) -> Option<(kit.Vec3, f32)> {
+    let (middle, e) = piece.middle ?? (piece.shape, 1.0e30f32)
+    let (last, f) = piece.far ?? (middle, 1.0e30f32)
+    if (piece.far.is_some() && !piece.middle.is_some()) || !e.is_finite() || !f.is_finite() || e <= 0.0 || f < e { return .None }
+    if !piece.at.is_finite() || !(piece.size > 0.0 && piece.size.is_finite()) || !piece.turn.apply(kit.UP).is_finite() { return .None }
+    for (v, most) in [(piece.until, 1.0e6f32), (piece.bend, 1.0), (piece.sway, 100.0), (piece.open, 1.0)] { if !(v >= 0.0 && v <= most) { return .None } }
+    let (lo, hi) = (kit.vec3(1.0e30, 1.0e30, 1.0e30), kit.vec3(-1.0e30, -1.0e30, -1.0e30))
+    for mesh in [piece.shape, middle, last] {
+        let i = (mesh + BUILT_IN).to_u64()
+        if mesh >= p.own || p.counts[i] == 0 { return .None }
+        if leaves && !(i < p.maps.len() && p.maps[i] is .Some(.Foliage(_))) { return .None }
+        let (from, to) = p.boxes[i]
+        lo = kit.vec3(lo.x.min(from.x), lo.y.min(from.y), lo.z.min(from.z))
+        hi = kit.vec3(hi.x.max(to.x), hi.y.max(to.y), hi.z.max(to.z))
+    }
+    .Some((piece.at.plus(piece.turn.tidy().apply(lo.plus(hi).times(0.5 * piece.size))), hi.minus(lo).length() * 0.5 * piece.size))
+}
+
+/// No eye can have more wholes within reach of their pieces than this, for each assembly. Squares as wide as the longest reach: whatever is
+/// that near to an eye stands in its square or in one of the eight round it.
+priv fn most_near(all: [kit.Cluster], built: [kit.Assembly]) -> Vec<u32> {
+    let wide = 0.0f32
+    for c in all { if c.assembly is .Some(n) && n.to_u64() < built.len() { wide = wide.max(built[n.to_u64()].within * c.thing.size.y.abs()) } }
+    let (most, near) = (Vec.filled(built.len(), 0u32), Map.new<(i32, i32, u32), u32>())
+    if !(wide > 0.0) { return most }
+    for c in all {
+        let .Some(n) = c.assembly else { continue }
+        if n.to_u64() >= built.len() { continue }
+        let (x, z) = ((c.thing.at.x / wide).floor().to_i32(), (c.thing.at.z / wide).floor().to_i32())
+        for i in -1..=1i32 {
+            for j in -1..=1i32 {
+                let k = (x + i, z + j, n)
+                let count = (near.get(k) ?? 0) + 1
+                near.insert(k, count)
+                most[n.to_u64()] = std.num.max(most[n.to_u64()], count)
+            }
+        }
+    }
+    most
+}
+
+/// The rows of the assemblies behind the table of places, which has `first` rows itself. Makes room for the most wholes that can stand
+/// near one eye at once, so a list on the card never runs over. Empty when a piece is wrong.
+priv fn Painter.take_apart(mut p: Painter, all: [kit.Cluster], first: u32, mut rows: std.bytes.Bytes, mut seats: [u32]) -> Vec<Apart> {
+    let out: Vec<Apart> = []
+    let most = most_near(all, p.clusters.built)
+    let pieces = std.bytes.Bytes.new()
+    let next = first + p.clusters.built.len().to_u32()
+    for n in 0..p.clusters.built.len() {
+        let list = p.clusters.built[n].pieces.clone()
+        let within = p.clusters.built[n].within
+        let opens = all.any { c => c.assembly == .Some(n.to_u32()) && c.thing.opens }
+        let (lo, hi) = (kit.vec3(1.0e30, 1.0e30, 1.0e30), kit.vec3(-1.0e30, -1.0e30, -1.0e30))
+        let balls: Vec<(kit.Vec3, f32)> = []
+        for k in 0..list.len() {
+            let .Some((middle, radius)) = p.piece_ball(list[k], opens) else {
+                p.says("Check piece $k of assembly $n. Give it nonempty own shapes, growing errors, a finite place and size, and shares from 0 to 1. A whole that opens needs mapped foliage throughout.")
+                return []
+            }
+            lo = kit.vec3(lo.x.min(middle.x - radius), lo.y.min(middle.y - radius), lo.z.min(middle.z - radius))
+            hi = kit.vec3(hi.x.max(middle.x + radius), hi.y.max(middle.y + radius), hi.z.max(middle.z + radius))
+            balls.push((middle, radius))
+        }
+        if list.is_empty() || !(within > 0.0 && within.is_finite()) { p.says("Give assembly $n at least one piece, and the metres within which it stands.") ; return [] }
+        let centre = lo.plus(hi).times(0.5)
+        let round = 0.0f32
+        for (middle, radius) in balls { round = round.max(middle.far_from(centre) + radius) }
+        out.push(Apart { row: first + n.to_u32(), within, middle: centre, radius: round })
+        for v in [next + pieces.len().to_u32() / 16, list.len().to_u32(), within.to_bits(), 0] { rows.push_u32_le(v) }
+        for k in 0..list.len() {
+            let (piece, (middle, radius)) = (list[k], balls[k])
+            let (second, e) = piece.middle ?? (piece.shape, 1.0e30f32)
+            let (last, f) = piece.far ?? (second, 1.0e30f32)
+            let turn = piece.turn.tidy()
+            let _ = put(mut pieces, [piece.at.x, piece.at.y, piece.at.z, piece.size, turn.x, turn.y, turn.z, turn.w,
+                piece.bend, piece.open, piece.until, (piece.sway * 1000.0).floor(), middle.x, middle.y, middle.z, radius])
+            for v in [piece.shape * 2, second * 2, last * 2, if piece.casts { 1u32 } else { 0 }, e.to_bits(), f.to_bits(), 0, 0] { pieces.push_u32_le(v) }
+            let before = std.u32.MAX
+            for mesh in [piece.shape, second, last] {
+                if mesh == before { continue }
+                before = mesh
+                seats[mesh.to_u64() * 2] += most[n]
+                // the sun never asks for the finest
+                if piece.casts && (mesh != piece.shape || second == piece.shape) { seats[mesh.to_u64() * 2 + 1] += most[n] }
+            }
+        }
+    }
+    rows.push_bytes(pieces.view_of())
+    out
+}
+
 /// Bounds include all cheaper shapes and all positions between the full shape and its foot.
-priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes, mut seats: [u32]) -> bool {
+priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b: std.bytes.Bytes, mut seats: [u32]) -> bool {
     let t = c.thing
     let first = 0u32
     let model_shape = false
@@ -155,17 +253,33 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes
         // The sun sees branches, never a card which faces the eye.
         if shade > 0.0 && (c.crown == 0.0 || mesh != last) { seats[mesh.to_u64() * 2 + 1 + near] += 1 }
     }
+    let list = 0u32
+    if c.assembly is .Some(n) {
+        // A whole with pieces neither grows nor fades, and its pieces are own shapes.
+        if n.to_u64() >= built.len() || model_shape || c.fade.is_some() || c.grow.is_some() || near != 0 { return false }
+        let a = built[n.to_u64()]
+        list = a.row
+        let scale = t.size.x.abs().max(t.size.y.abs()).max(t.size.z.abs())
+        radius = radius.max(t.at.plus(t.turn.tidy().apply(a.middle.stretched(t.size))).minus(centre).length() + a.radius * scale + wind * 2.0)
+    }
     let branches = radius
     if c.crown > 0.0 {
         let mid = t.at.plus(kit.UP.times(c.crown * t.size.y.abs() * 0.5))
         radius = radius.max(mid.minus(centre).length() + c.crown * t.size.x.abs().max(t.size.y.abs()) * 1.2)
     }
     if !put(mut b, [centre.x, centre.y, centre.z, radius, start, end, shade, if c.occlusion { 1.0 } else { 0.0 }]) { return false }
-    for n in [first * 2, middle * 2, last * 2, near.to_u32()] { b.push_u32_le(n) }
+    for n in [first * 2, middle * 2, last * 2, near.to_u32() | (list << 16)] { b.push_u32_le(n) }
     p.clusters.occlude = p.clusters.occlude || c.occlusion
     // The rotating card needs a larger sphere. Keep the original for
     // the eye and sunlight whenever they draw the branches themselves.
     put(mut b, [e, f, if full > 0.0 { -from } else { c.crown }, if c.crown > 0.0 { -branches } else { full }])
+}
+
+/// Only a game with assemblies carries the text that takes them apart.
+fn cull_text(apart: bool) -> str {
+    if !apart { return "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL" }
+    let body = CULL_WGSL.replace("// whole or pieces", "let list = plants[i].pick.w >> 16u; if (list != 0u && metres < bitcast<f32>(offsets[list].z) * length(vec3f(item.x.y, item.y.y, item.z.y))) { apart(list, item, seen, casts); return; }")
+    "$FRAME_WGSL$WIND_WGSL$CULL_DEPTH_WGSL$body$CULL_APART_WGSL"
 }
 
 // A slanting spray can cover many texels across a single screen pixel.
@@ -205,9 +319,16 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     let split = p.shadows != .Usual && (all.any { c => c.thing.casts && c.thing.shadow_range == .Near })
     let seats = Vec.filled(if split { slots * 2 } else { slots }, 0u32)
     let b = std.bytes.Bytes.with_capacity(144 * all.len())
+    let rows = std.bytes.Bytes.new()
+    let built: Vec<Apart> = []
+    if (all.any { c => c.assembly.is_some() }) {
+        if seats.len() + p.clusters.built.len() > 65535 { p.says("Give fewer meshes or assemblies.") ; return }
+        built = p.take_apart(all, seats.len().to_u32(), mut rows, mut seats)
+        if built.is_empty() { return }
+    }
     for i in 0..all.len() {
-        if !p.plant_one(all[i], mut b, mut seats) {
-            p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Use grow only before fade and without crown. Only mapped foliage can open. Use All or Near for shadows.")
+        if !p.plant_one(all[i], built, mut b, mut seats) {
+            p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Use grow only before fade and without crown. Only mapped foliage can open. Use All or Near for shadows. A copy with an assembly can't fade or grow, and its assembly has to be there.")
             return
         }
     }
@@ -248,7 +369,8 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
             first += seats[i]
         }
     }
-    if first_set { p.out.shader(base + CULL_SHADER, "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL") }
+    offsets.push_bytes(rows.view_of())
+    if first_set { p.out.shader(base + CULL_SHADER, cull_text(!p.clusters.built.is_empty())) }
     p.out.buffer(base + CULL_INPUT, b.len(), render.STORAGE)
     p.out.write_buffer(base + CULL_INPUT, 0, b.view_of())
     p.out.buffer(base + CULL_OFFSETS, offsets.len(), render.STORAGE)

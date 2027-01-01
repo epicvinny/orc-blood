@@ -8,7 +8,7 @@ struct Plant {
   ball: vec4f,
   // First and last metre of fading, last metre of shadow, one for a static occlusion test.
   reach: vec4f,
-  // First, middle, last mesh and the offset for near-only casters.
+  // First, middle, last mesh. Below, the offset for near-only casters, and above it the row of an assembly (cull_apart.wgsl).
   pick: vec4u,
   error: vec4f,
 }
@@ -56,7 +56,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   if (seen && reach.w > 0.0 && hidden(at, r)) { seen = false; }
   let casts = metres < reach.z;
   if (!seen && !casts) { return; }
-  let choice = plants[i].pick;
+  let choice = plants[i].pick & vec4u(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffu);
   let mesh = select(select(choice.x, choice.y, pixel >= error.x), choice.z, pixel >= error.y);
   var item = plants[i].item;
   item.x.w = root.x;
@@ -71,6 +71,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     item.z.y *= fade;
     item.surface.w = f32((u32(f32(u32(item.surface.w) >> 7u) * fade) << 7u) | (u32(item.surface.w) & 127u));
   }
+  // whole or pieces
   if (casts) {
     var shadow = mesh;
     if (error.z > 0.0) {

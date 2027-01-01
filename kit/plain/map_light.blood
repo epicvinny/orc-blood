@@ -22,6 +22,39 @@ priv const SPRAY_LIGHT: str = r#"let blade = cross(across, down);
   let projected = dot(blade, flat_);
   leaf_share = saturate(projected * projected / max(dot(blade, blade), 1e-30));"#
 
+// A picture put together over time shows finer detail than one drawing of it. Leaves that tell of themselves are read a little
+// sharper than their size on the screen; the depth and the light must do the same.
+priv const LEAF_SHARP: str = "select(0.0, -0.7, told)";
+
+// Which side of a leaf one sees is told by its triangle. By its normal alone the rim of a round twig would count as a back.
+priv const LEAF_SIDE: str = "let face = cross(dpdx(PLACE), dpdy(PLACE)); if (TOLD && dot(p.normal, face) * dot(face, PLACE) > 0.0) { p.normal = -p.normal; }";
+
+// What the sky gives back from a leaf's wax, straight on and at most at a glancing angle. Needles and leaves turn every way, so on the
+// mean of a plant the glancing ones weigh most: with the edge of a smooth ball they would mirror twice as much sky as their own green.
+priv const LEAF_WAX: str = "vec2f(0.025, 0.09)";
+
+// What a corner tells of itself (Mesh.leaf): the share of the sky, how thin, and one. A mesh that says nothing is lit as one soft
+// spray, and a piece of an assembly has its own share of the sky, below zero where other things glow.
+priv const LEAF_SKY: str = r#"
+var<private> veil: f32 = 1.0;
+var<private> wax: vec2f = vec2f(0.04, 1.0);
+fn leaf_sky(shine: vec4f, piece: f32) -> vec3f {
+  let told = select(shine.z, shine.w, shine.w >= 1.0);
+  let whole = saturate(1.0 + min(piece, 0.0));
+  if (told < 2.0) { return vec3f(whole, 1.0, 0.0); }
+  return vec3f((1.0 - fract(told) / 0.998) * whole, floor(told - 2.0) / 15.0, 1.0);
+}
+"#
+
+// Light that reaches the depth of a plant has gone through other leaves: it is never quite gone, and green.
+// A leaf with two sides. The one away from the sun gets only what goes through. Deep in the plant little sky is left, and least
+// of all to shine back from the wax, or a grey veil would fill every gap.
+priv const LEAF_BACK: str = r#"let back = saturate(-dot(n, sun.to_sun.xyz));
+    let glare = pow(saturate(-dot(view, sun.to_sun.xyz)), 5.0);
+    let through = select(0.55 * back + 0.75 * glare, p.sky.y * (0.80 * back + 0.35 * glare), told);
+    c += s.albedo * vec3f(0.88, 1.0, 0.90) * sun.sun_light.rgb * (shade * select(s.occlusion, mix(1.0, more.r, 0.6), told) * through / PI);
+    if (told) { c += s.albedo * ambient_from(-s.normal) * (0.45 * p.sky.y * s.occlusion); }"#
+
 fn map_light(leaves: bool) -> str {
     // A whole spray can share one normal. Its broad reflection must follow the
     // same shoulder as the diffuse light or a lamp turns the whole spray white.
@@ -33,15 +66,25 @@ fn map_light(leaves: bool) -> str {
     if leaves {
         // The normal follows the whole spray, including on its underside. A leaf scatters the light
         // through its own pigment. Keep the reflection broad even where a blade is nearly edge on.
-        body = body.replace("// mask corner", "out.face = 2u;")
-            .replace(NORMAL_READ, "let data = textureSample(surface_picture, pictures, p.uv); let bump = vec3f((data.rg * 2.0 - 1.0) * 0.55, 1.0);")
+        body = body.replace("// mask varying", "@location(13) sky: vec3f,")
+            .replace("// mask corner", "out.face = 2u; out.sky = leaf_sky(shine, color.a);")
+            .replace("let light = light_at(p);", "${LEAF_SIDE.replace("PLACE", "p.place").replace("TOLD", "p.sky.z > 0.5")}\n  let light = light_at(p);")
+            .replace(COLOR_READ, "let told = p.sky.z > 0.5; let paint = textureSampleBias(color_picture, pictures, p.uv, $LEAF_SHARP);")
+            .replace(NORMAL_READ, "let data = textureSampleBias(surface_picture, pictures, p.uv, $LEAF_SHARP); let slopes = data.rg * 2.0 - 1.0; let bump = select(vec3f(slopes * 0.55, 1.0), vec3f(slopes, -1.0), told);")
+            .replace("s.occlusion = more.r * seen;", "s.occlusion = select(more.r * seen * p.sky.x, mix(0.10, 1.0, pow(more.r * p.sky.x, 0.60)) * mix(1.0, seen, 0.5), p.sky.z > 0.5);")
+            .replace("let ao = vec3f(s.occlusion);", "let ao = s.occlusion * select(vec3f(1.0), mix(vec3f(0.80, 1.06, 0.72), vec3f(1.0), s.occlusion), wax.y < 1.0);")
+            .replace("let f0 = mix(vec3f(0.04), s.albedo, s.metallic);\n  let f = f0 + (max(vec3f(1.0 - s.roughness), f0) - f0)", "let f0 = mix(vec3f(wax.x), s.albedo, s.metallic);\n  let f = f0 + (min(max(vec3f(1.0 - s.roughness), f0), vec3f(wax.y)) - f0)")
+            .replace("mirror * f * s.occlusion", "mirror * f * (s.occlusion * veil)")
+            .replace("shade = sun_shadow_by(p.place, flat_,", "shade = sun_shadow_by(p.place, select(flat_, -flat_, told && dot(flat_, sun.to_sun.xyz) < 0.0),")
+            .replace("mix(1.0, s.occlusion, 0.35), flat_", "select(mix(1.0, s.occlusion, 0.35), mix(1.0, more.r, 0.6), told), flat_")
             .replace("// mask test", "if (textureDimensions(color_picture).x < 2u || paint.a < 0.5) { return vec4f(0.0, 0.0, 0.0, -1.0); }")
             .replace("kind == LEAF", "true")
-            .replace("vec3f(1.5, 1.25, 0.35)", "vec3f(0.88, 1.0, 0.90)")
-            .replace("let shine_of_its_own", "s.normal = normalize(s.normal + view * max(0.32 - dot(s.normal, view), 0.0)); s.roughness = max(0.77, s.roughness); let shine_of_its_own")
+            .replace("let through = 0.55 * saturate(-dot(n, sun.to_sun.xyz)) + 0.75 * pow(saturate(-dot(view, sun.to_sun.xyz)), 5.0);", LEAF_BACK)
+            .replace("    c += s.albedo * vec3f(1.5, 1.25, 0.35) * sun.sun_light.rgb * (shade * s.occlusion * through / PI);\n", "")
+            .replace("let shine_of_its_own", "s.normal = normalize(s.normal + view * max(select(0.32, 0.05, told) - dot(s.normal, view), 0.0)); s.roughness = max(select(0.77, 0.40, told), s.roughness); if (told) { veil = s.occlusion; wax = $LEAF_WAX; } let shine_of_its_own")
             .replace("let flat_ = normalize(p.normal);", "let flat_ = normalize(p.normal);\n  $SPRAY_LIGHT")
             .replace("let lamps = s.albedo", "given *= leaf_share; glint *= leaf_share;\n  let lamps = s.albedo")
-        return "var<private> leaf_share: f32;\n$body"
+        return "var<private> leaf_share: f32;\n$LEAF_SKY$body"
     }
     // The facing flag needs the last input. Share two rows with the first tile.
     body = body.replace("// mask varying", "@location(13) layer: vec4f, @location(14) tint: vec4f,")
@@ -55,9 +98,9 @@ fn map_light(leaves: bool) -> str {
 
 fn foliage_form() -> str {
     // Take the slope before the optional opening discards any pixels.
-    let body = open_form().replace("// mask varying", "@location(2) uv: vec2f,")
-        .replace("// mask corner", "out.uv = uv; out.face = 2u;")
-        .replace("var p = incoming;", "var p = incoming; let alpha = textureSample(color_picture, pictures, p.uv).a;")
+    let body = open_form().replace("// mask varying", "@location(2) uv: vec2f, @location(5) @interpolate(flat) told: f32,")
+        .replace("// mask corner", "out.uv = uv; out.face = 2u; out.told = select(shine.z, shine.w, shine.w >= 1.0);")
+        .replace("var p = incoming;", "var p = incoming; let told = p.told >= 2.0; let alpha = textureSampleBias(color_picture, pictures, p.uv, $LEAF_SHARP).a;\n  ${LEAF_SIDE.replace("PLACE", "p.sight.xyz").replace("TOLD", "told")}")
         .replace("// mask test", "if (textureDimensions(color_picture).x < 2u || alpha < 0.5) { discard; }")
     "@group(1) @binding(0) var color_picture: texture_2d<f32>; @group(1) @binding(4) var pictures: sampler;$body"
 }

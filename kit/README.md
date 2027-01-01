@@ -1234,6 +1234,7 @@ Choose `.Splat`, `.Footprint`, `.Tread`, `.Scorch`, `.Crack` or `.Puddle`. Set `
 - `p.pushers.push((foot, 0.48f32))` parts marked blades within 48 cm of a foot. Give up to two world positions and positive radii in metres each picture. As the foot passes, the tips lift back up. The bend mark pins roots in place. The previous picture keeps its own feet for motion.
 - Set `m.first_tile = .Some(kit.rgb(0x808080))` on `Layers` if the first tile averages middle grey and should take the corner paint up close. Give the actual mean colour with all channels above zero. Each channel can gain up to 31.875 times its original light. The other three tiles keep their colours.
 - `light` is linear, as for `painted`. The thing's own colour tints both kinds. Use `rough: 1.0` for the roughness in the picture. Neither takes harm. Keep the mapping unchanged in `update_mesh`. Wind works as before.
+- On `.Foliage` a corner may tell more: `m.leaf(corner, open, thin)`. `open` is the share of the sky that it sees past its own plant, 0 to 1, and `thin` how much light goes through it, 0 for wood and about 0.2 for a needle. Call it for every corner or for none: the others count as open and thin. Such a mesh takes the whole slope of its picture on both sides, and its depth stays green and dark without the grey of the mirrored sky. Bake `open` where the plant is made: along some thirty ways from each leaf, how much green lies before the sky.
 
 **Planted shapes.** Give the graphics card copies of own meshes once, after start and before any scene. Leave them out of `draw`. Each frame the card finds which ones fit in the picture. Even a tree behind the eye can shade the ground.
 
@@ -1252,6 +1253,19 @@ For a sparse layer beyond the near blades, give a copy `grow: .Some((8.0, 14.0))
 Use plain, non-glowing, unharmed own shapes, fixed in size and geometry. A `.Model` with one solid part is also allowed, with no wind, opening or extra levels. Its file is requested from the start even if named in `.later`. A file that arrives after the first picture adds its own copies then. `orc check` fails if any are still missing after loading. Wind and mapped pictures work. Only mapped leaves can open. Main eye and sunlight only, no monitors, mirrors, lamp shadows or per-copy inspection. Up to 800,000 copies and 128 MiB of places on the card (80 bytes per copy per shape and again for casters). Requires compute and indexed indirect draws. Reported instances and triangles cover direct draws only.
 
 With outdoor shadows use `shadow_range: .Near` on blades that cast only in the first square. Other copies of that mesh may still cast further. The cached `.Ridge` map needs fixed ground, so leave its casters in the ordinary draw list.
+
+**A whole from pieces.** A tree that holds from half a metre has too many triangles for one mesh. Give its limbs as meshes of their own, each with up to three shapes, and say once where they sit:
+
+```blood
+fn assemblies(g: Self) -> Vec<kit.Assembly> {
+    [kit.Assembly { within: 24.0, pieces: [
+        kit.Piece { shape: 4, middle: .Some((5, 0.006)) },                                // the stem
+        kit.Piece { shape: 6, middle: .Some((7, 0.003)), far: .Some((8, 0.008)), at: kit.vec3(0.1, 2.0, 0.0), bend: 0.2, sway: 0.08, open: 0.6 },
+    ] }]
+}
+```
+
+A copy with `assembly: .Some(0)` comes apart nearer than `within` metres on the ground, twice as far if it is twice as large. Its own `shape`, `middle` and `far` take over beyond that, so let them show the same pieces. The card picks a shape for each piece by itself: the errors are metres of the piece at size 1 and grow with the copy. `at`, `turn` and `size` lie in the axes of the whole. `bend` says how far the piece goes along when the whole leans, as for `m.blown`, and `sway` how far its own tips go, in metres. `open` is the share of the sky that the rest of the whole leaves it, for a `.Foliage` mesh. With `until` a piece is gone beyond so many metres, and with `casts: false` it throws no shadow. A copy with an assembly cannot `fade` or `grow`, and one that `opens` needs `.Foliage` meshes throughout.
 
 For a distant upright tree, set `crown` to its local height and give the last mesh a `.Foliage` sheet. Bake 64 views in an eight by eight square in a quarter of a sheet (four species). Put the mesh flat on xy about the centre of the tree in units of one height. Give it coordinates in the top left tile of its quarter. The view index uses the octahedral map of the direction to the eye in local x, z, y order, with up at the centre. Red and green store the normal as for foliage, blue is distance towards the eye in heights times 192 plus 128, alpha is roughness. Give the mesh enough corners for this depth to change its shape. Its shadow still uses the middle mesh.
 

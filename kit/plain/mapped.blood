@@ -110,6 +110,16 @@ fn Painter.pack_mapped(mut p: Painter, m: kit.Mesh, slot: u64) -> std.bytes.Byte
             }
             extra = kit.vec3(edge.x, edge.z, 1.0)
         }
+        if k < m.leaves.len() {
+            let (open, thin) = m.leaves[k]
+            if width != 0.0 || !(open >= 0.0 && open <= 1.0 && thin >= 0.0 && thin <= 1.0) {
+                p.says("Shape $i, corner $k: leaf is for a Foliage mesh and takes two shares from 0 to 1.")
+                return std.bytes.Bytes.new()
+            }
+            // From 2 on, so that neither a leaf nor the edge of a blade without it can be taken for one (leaf_sky in map_light.blood).
+            let told = 2.0 + (thin * 15.0 + 0.5).floor() + (1.0 - open) * 0.998
+            if extra.z == 0.0 { extra.y = told } else { extra.z = told }
+        }
         for v in [at.x, at.y, color.x.clamp(0.0, 16.0), color.y.clamp(0.0, 16.0), color.z.clamp(0.0, 16.0), -1.0, mark, extra.x, extra.y, extra.z] { b.push_u32_le(v.to_bits()) }
     }
     b
