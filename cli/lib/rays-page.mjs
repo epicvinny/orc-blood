@@ -2,6 +2,7 @@
 // A photograph starts from the settled kit pass. Reuse its actual vertex shader, including
 // skinning and wind, and take the first hit before lighting, with all the original material inputs.
 const FRAME = 2, THINGS = 7, DEPTH = 50, LIGHT = 51, AROUND = 96;
+const HISTORY = 98001, IMAGE_SETUP = 98100;
 const { GPUTextureUsage: T, GPUBufferUsage: B } = globalThis;
 const fail = (why) => { throw Error('Cannot trace this picture. ' + why); };
 const LIMIT = 'Only submitted opaque meshes and cutouts and their matching shadow instances participate. Secondary hits use a smaller colour map, flat normals and vertex material. The sky and later passes stay with the kit.';
@@ -113,10 +114,42 @@ function collect(host, { pass: w, shadow, things }, indices, groups) {
         triangles += draw.list.length / 3 * draw.n;
         vertices += draw.count * draw.n;
       }
-      return { draws, triangles, extra: triangles - visible, vertices, textures, sun: groups.get(draws[0].groups[1]), main: bytes(0, i), tail: bytes(i, w.length) };
+      return { draws, triangles, extra: triangles - visible, vertices, textures, sun: groups.get(draws[0].groups[1]), main: bytes(0, i), ...photoPasses(bytes(i, w.length)) };
     }
   }
   fail('The kit light pass is incomplete.');
+}
+
+// Keep the lens and the current subpixel shift, but do not mix a moving picture into a still.
+// The kit saves raw history separately. The photo must never replace it, even for one frame.
+export function photoPasses(stream) {
+  const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length / 4);
+  let setup, screen, end = w.length;
+  for (let i = 0; i < w.length; i += w[i + 1] + 2) {
+    const a = i + 2;
+    if (w[i] === 3 && w[a] === IMAGE_SETUP) {
+      if (w[a + 1] !== 0 || w[a + 2] !== 48) fail('The kit image settings have changed.');
+      setup = a + 3;
+    }
+    if (w[i] !== 12 || w[a] !== 1) continue;
+    if (w[a + 2] === 0) screen = i;
+    if (w[a + 2] === HISTORY) end = i;
+  }
+  if (screen == null || end < screen && setup != null) fail('The kit finish has changed.');
+  if (setup == null) {
+    if (end === w.length) return { tail: stream };
+    // Without temporal scaling the history pass precedes the display transform.
+    let next = end;
+    while (next < w.length && w[next] !== 19) next += 2 + w[next + 1];
+    const tail = new Uint32Array(w.length - (next + 2 - end));
+    tail.set(w.subarray(0, end));
+    tail.set(w.subarray(next + 2), end);
+    return { tail: new Uint8Array(tail.buffer) };
+  }
+  const still = w.slice(0, end);
+  still[setup + 6] = 0;  // history weight
+  still[setup + 10] = 0; // motion blur
+  return { tail: new Uint8Array(still.buffer), restore: stream.subarray(0, screen * 4) };
 }
 
 export function casters(draws, things, shadow) {
@@ -390,17 +423,26 @@ async function trace(host, scene, resources, count, live) {
     using(d, pipeline, [boxes, faces, corners.createView(), atlas.createView(), sampler, host.get(AROUND, 'texture').view,
       ...hits, host.layer(DEPTH, 0), sky.createView(), means], 2)];
   let samples = 0;
-  while (samples < count && (!live || live(samples))) {
-    const draw = d.createCommandEncoder(), pass = begin(draw, [light.createView()]);
-    pass.setPipeline(pipeline);
-    groups.forEach((g, i) => pass.setBindGroup(i, g));
-    pass.draw(3);
-    pass.end();
-    d.queue.submit([draw.finish()]);
-    samples++;
-    if (live || samples === count) host.run(scene.tail);
-    await host.done();
-    if (live && live(samples)) await new Promise((done) => requestAnimationFrame(done));
+  try {
+    while (samples < count && (!live || live(samples))) {
+      const draw = d.createCommandEncoder(), pass = begin(draw, [light.createView()]);
+      pass.setPipeline(pipeline);
+      groups.forEach((g, i) => pass.setBindGroup(i, g));
+      pass.draw(3);
+      pass.end();
+      d.queue.submit([draw.finish()]);
+      samples++;
+      if (live || samples === count) host.run(scene.tail);
+      await host.done();
+      if (live && live(samples)) await new Promise((done) => requestAnimationFrame(done));
+    }
+  } finally {
+    // Replay the game's own resolve and meter, leaving the finished photo on the screen.
+    if (scene.restore && samples) {
+      host.run(scene.main);
+      host.run(scene.restore);
+      await host.done();
+    }
   }
   return { samples, triangles: scene.triangles, shadowTriangles: scene.extra, corners: scene.vertices, width, height, limit: LIMIT };
 }

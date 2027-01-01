@@ -134,7 +134,10 @@ fn path_light(start: vec3f, first: Surface, eye: vec3f, plane: vec4f) -> vec3f {
 
 @fragment fn gather(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let pixel = vec2i(at.xy);
-  let coord = at.xy * frame.size.zw * 2.0 - 1.0;
+  // The frame's axes stay still when the projection moves by a fraction of a pixel.
+  // Project the optical axis to recover that shift in clip space before unprojecting.
+  let centre = frame.matrix * vec4f(frame.ahead.xyz, 0.0);
+  let coord = at.xy * frame.size.zw * 2.0 - 1.0 - centre.xy * vec2f(1.0, -1.0);
   let way = frame.ahead.xyz + coord.x * frame.right.xyz - coord.y * frame.up.xyz;
   let depth_at = textureLoad(depth, pixel, 0);
   let p = way * (frame.matrix[3].z / max(depth_at, 1e-8));

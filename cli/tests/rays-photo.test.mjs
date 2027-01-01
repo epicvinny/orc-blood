@@ -5,8 +5,26 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { throwAway } from '../lib/cache.mjs';
-import { casters } from '../lib/rays-page.mjs';
+import { casters, photoPasses } from '../lib/rays-page.mjs';
 import { kitGame } from './kit-game.mjs';
+
+test('a still keeps the lens and restores the moving picture without feeding it back', () => {
+  const pass = (target) => [12, 11, 1, 3, target, 0, 0, 1, 0, 0, 0, 0, 0, 19, 0];
+  const image = [3, 15, 98100, 0, 48, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  const stream = (...words) => new Uint8Array(new Uint32Array([0, ...words]).buffer, 4);
+  const screen = pass(0), keep = pass(98001), scene = pass(51), resolve = pass(98101);
+  const frame = stream(...scene, ...image, ...resolve, ...screen, ...keep);
+  const before = frame.slice();
+  const { tail, restore } = photoPasses(frame);
+  assert.deepEqual(restore, stream(...scene, ...image, ...resolve));
+  assert.deepEqual(frame, before);
+  image[11] = image[15] = 0;
+  assert.deepEqual(tail, stream(...scene, ...image, ...resolve, ...screen));
+  const ordinary = stream(...scene, ...screen);
+  assert.equal(photoPasses(ordinary).tail, ordinary);
+  assert.deepEqual(photoPasses(stream(...scene, ...keep, ...screen)), { tail: ordinary });
+  assert.throws(() => photoPasses(stream(...image, ...keep, ...screen)), /finish/);
+});
 
 test('a shadow caster needs a known material and appears only once across cascades', () => {
   const draw = { slots: [[1000, 0], [7, 0]], key: 1001, first: 0, n: 1 };
@@ -24,7 +42,11 @@ test('a shadow caster needs a known material and appears only once across cascad
 test('a still traces the same paths twice and leaves game numbers alone', () => {
   const at = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-photo-'));
   try {
-    const cwd = kitGame(at, 'still');
+    const cwd = kitGame(at, 'still', (_, game) => {
+      const file = path.join(game, 'game/game.blood');
+      const source = fs.readFileSync(file, 'utf8');
+      fs.writeFileSync(file, source.replace('impl kit.Game for Play {', '$&\n    fn temporal() -> bool { true }'));
+    });
     function see(...args) {
       const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '../orc.mjs'), 'see', '--no-words',
         '--size', '160x96', '--level', 'low', '--json', ...args], { cwd, encoding: 'utf8' });

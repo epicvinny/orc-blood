@@ -22,6 +22,7 @@ For those who change the engine: whoever changes something that a game notices w
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 - `orc see --truth` gathers a still from the visible kit surfaces. In `orc open` add `?truth=64` to the address and use F8 to stop and gather or to play on.
 - Stills include extra shadow casters of a known mesh, use the slope of the triangle to start rays and take sunlight through leaves.
+- A still follows the camera's subpixel shift, gathers without motion blur and keeps the game's moving light history separate.
 - A painter can build a triangle tree once with `plain.ray_tree`, update bounds on the card and look for hits in a shader. Nothing in the usual picture asks for a tree.
 
 - Outdoor shadows keep lamp pages steady while the light flickers. High and Cinema can use the depth before the light to catch fine shadows close to a surface.
