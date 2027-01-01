@@ -44,9 +44,18 @@ test('a still keeps the lens and restores the moving picture without feeding it 
   image[11] = image[15] = 0;
   assert.deepEqual(tail, stream(...scene, ...image, ...resolve, ...screen));
   const ordinary = stream(...scene, ...screen);
-  assert.equal(photoPasses(ordinary).tail, ordinary);
+  assert.deepEqual(photoPasses(ordinary).tail, ordinary);
   assert.deepEqual(photoPasses(stream(...scene, ...keep, ...screen)), { tail: ordinary });
   assert.throws(() => photoPasses(stream(...image, ...keep, ...screen)), /finish/);
+});
+
+test('a still at a new size reuses the water group made by the first draw', () => {
+  const free = [2, 1, 80008], group = [10, 4, 80008, 80007, 1, 80000];
+  const pass = [12, 11, 1, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 14, 2, 2, 80008, 17, 4, 3, 1, 0, 0, 19, 0];
+  const stream = (...words) => new Uint8Array(new Uint32Array(words).buffer);
+  for (const first of [group, [...free, ...group]]) {
+    assert.deepEqual(photoPasses(stream(...first, ...pass)).tail, stream(...pass));
+  }
 });
 
 test('a shadow caster needs a known material and appears only once across cascades', () => {

@@ -24,6 +24,7 @@ For those who change the engine: whoever changes something that a game notices w
 - Stills include extra shadow casters of a known mesh, use the slope of the triangle to start rays and take sunlight through leaves.
 - A still follows the camera's subpixel shift, gathers without motion blur and keeps the game's moving light history separate.
 - Large stills gather in short passes. Their running averages no longer have to fit in a single storage binding.
+- A still can show water on the first picture after opening the game or changing the window size.
 - A painter can build a triangle tree once with `plain.ray_tree`, update bounds on the card and look for hits in a shader. Nothing in the usual picture asks for a tree.
 
 - Outdoor shadows keep lamp pages steady while the light flickers. High and Cinema can use the depth before the light to catch fine shadows close to a surface.

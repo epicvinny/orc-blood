@@ -122,8 +122,22 @@ function collect(host, { pass: w, shadow, things }, indices, groups) {
 
 // Keep the lens and the current subpixel shift, but do not mix a moving picture into a still.
 // The kit saves raw history separately. The photo must never replace it, even for one frame.
-export function photoPasses(stream) {
-  const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length / 4);
+export function photoPasses(frame) {
+  const source = new Uint32Array(frame.buffer, frame.byteOffset, frame.length / 4);
+  // The first picture at a size can make the water group after the opaque pass.
+  // All resources are already in place. Repeat only draws and the settings we change.
+  const commands = new Uint32Array(source.length);
+  let used = 0;
+  for (let i = 0; i < source.length;) {
+    const op = source[i], next = i + 2 + source[i + 1];
+    if ((op >= 12 && op <= 19) || (op === 3 && source[i + 2] === IMAGE_SETUP)) {
+      commands.set(source.subarray(i, next), used);
+      used += next - i;
+    }
+    i = next;
+  }
+  const w = commands.subarray(0, used);
+  const stream = new Uint8Array(w.buffer, 0, used * 4);
   let setup, screen, end = w.length;
   for (let i = 0; i < w.length; i += w[i + 1] + 2) {
     const a = i + 2;
