@@ -21,7 +21,7 @@ Checks prerequisites and installs pinned Blood 0.0.26, LLVM, Playwright, and hea
 ### `orc new NAME --from space|arena [--json]`
 Creates a game folder outside the `orc-blood` repo (`NAME` must be empty except dotfiles like `.git` or `.claude`, and what `npx skills add` places there). Copies `engine/` (kit, docs, `engine/art/sculpt.mjs`), starter `game/`, `assets/`, `plays/`, `CREDITS.md`, and `AGENTS.md`.
 
-### `orc check [--quick | --tests] [--save-shots] [--compare-shots DIR [--threshold N]] [--json]`
+### `orc check [--quick | --tests] [--anew] [--save-shots] [--compare-shots DIR [--threshold N]] [--json]`
 Checks types, folder rules, missing files, shaders, figure clip/joint string literals, sounds, unit tests, and every kept play in `plays/kept.json`. Kept plays may include `see [LABEL]` or `see at TIME [LABEL]` lines to render and check those replay moments in WebGPU. Emits a `LOOK` hint (without failing) when loaded `.glb` models exceed safe decoded GPU memory limits on any quality level.
 - `--quick`: types, folder rules, and clip/joint names in seconds (inner loop).
 - `--tests`: `--quick` plus native unit tests (for tuning numbers).

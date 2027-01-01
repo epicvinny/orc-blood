@@ -59,6 +59,16 @@ export class Instance {
       if (at && (at & 3) === 0 && at + 4 <= this.memoryBytes()) this.trapPtr = at;
     } catch { this.trapPtr = 0; }
   }
+  /** Another one that stands exactly where this one stands. A module without imports keeps nothing between two calls but its memory. */
+  twin(module) {
+    const its = this.e.memory.buffer, t = Object.create(Instance.prototype);
+    try {
+      t.e = new WebAssembly.Instance(module, {}).exports;
+      t.e.memory.grow((its.byteLength - t.e.memory.buffer.byteLength) / 65536);
+    } catch (e) { if (e instanceof RangeError) throw new GameError('not enough memory for a second game', memoryFix('trap'), 'trap', { memory: true, wasmBytes: its.byteLength }); throw e; }
+    new Uint8Array(t.e.memory.buffer).set(new Uint8Array(its));
+    return Object.assign(t, { room: this.room, out: this.out, trapPtr: this.trapPtr });
+  }
   has(name) { return typeof this.e[name] === 'function'; }
   /** Current WASM linear memory size in bytes, read without calling into the module. */
   memoryBytes() { try { return this.e.memory?.buffer?.byteLength ?? 0; } catch { return 0; } }
@@ -73,7 +83,7 @@ export class Instance {
         this.dead = new GameError(`the game ran out of memory inside ${name} (${Math.round(wasmBytes / 1e6)} MB wasm)`, memoryFix('trap'), 'trap', { memory: true, wasmBytes });
         throw this.dead;
       }
-      this.dead = new GameError(`the game stopped inside ${name}: ${why || e.message}`, 'Look for it in the code that runs then: `orc blood guide traps` lists what stops a program. A unit test (`test "..." { }` in game/) names the line.', 'trap');
+      this.dead = new GameError(`the game stopped inside ${name}: ${why || e.message}`, '`orc play` of a play that comes there names the line, the functions on the way, and what each was called with.', 'trap');
       throw this.dead;
     }
   }
@@ -370,20 +380,9 @@ export class Game {
     if (abi !== ABI) throw new GameError(`the game was made for version ${abi} of the contract, and this orc knows ${ABI}`, 'Use the engine copy and the orc of the same version.');
     this.about = this.readAbout();
     this.scene = null;
-    if (scene !== null && scene !== undefined && scene !== '') {
-      const scenes = this.about.scenes ?? [];
-      if (!scenes.includes(scene)) {
-        throw new GameError(`this game has no scene called ${JSON.stringify(scene)}`, scenes.length ? `It has: ${scenes.join(', ')}.` : 'This game defines no scenes. Add fn scenes() and fn scene(mut g, name) to impl kit.Game.');
-      }
-      if (!this.i.has('orc_scene')) {
-        throw new GameError('this game does not export orc_scene', 'Add the export orc_scene from .orc/upgrade/game/web.blood (or compare with `orc new`).');
-      }
-    }
+    this.hasScene(scene);
     this.h = this.i.call('orc_new', BigInt.asUintN(64, BigInt(seed)), level);
-    if (scene !== null && scene !== undefined && scene !== '') {
-      this.i.send('orc_scene', new TextEncoder().encode(scene), this.h);
-      this.scene = scene;
-    }
+    this.enter(scene);
     this.steps = 0;
     this.speaks(voice);
     this.wanted = 0;
@@ -399,6 +398,27 @@ export class Game {
     this.begun = Object.fromEntries(this.sounds.map((s) => [s.name, 0]));
     /** What was asked for and can't be heard: the first step of each name, and why. */
     this.unheard = new Map();
+  }
+  /** Whether there is such a scene. None is always there. */
+  hasScene(scene) {
+    if (scene === null || scene === undefined || scene === '') return false;
+    const scenes = this.about.scenes ?? [];
+    if (!scenes.includes(scene)) throw new GameError(`this game has no scene called ${JSON.stringify(scene)}`, scenes.length ? `It has: ${scenes.join(', ')}.` : 'This game defines no scenes. Add fn scenes() and fn scene(mut g, name) to impl kit.Game.');
+    if (!this.i.has('orc_scene')) throw new GameError('this game does not export orc_scene', 'Add the export orc_scene from .orc/upgrade/game/web.blood (or compare with `orc new`).');
+    return true;
+  }
+  /** Begins a game that was just made in one of its scenes. */
+  enter(scene) {
+    if (!this.hasScene(scene)) return;
+    this.i.send('orc_scene', new TextEncoder().encode(scene), this.h);
+    this.scene = scene;
+  }
+  /** A second game that stands exactly where this one does, in the time that it takes to copy its memory. Only before the first step: from then on people and the line may be under way. */
+  twin() {
+    if (this.steps) throw Error('a game has a twin only before its first step');
+    const g = Object.assign(Object.create(Game.prototype), this, { i: this.i.twin(this.module), diary: null, helper: null, files: [...this.files], loadedFiles: [...this.loadedFiles], loadedSet: new Set(this.loadedSet), knownFiles: new Set(this.knownFiles), asked: new Map(this.asked), begun: { ...this.begun }, unheard: new Map(this.unheard) });
+    if (this.talks) g.talks = new Talks(g, this.talks.voice, this.talks.strict);
+    return g;
   }
   readAbout() { return readAbout(this.i); }
   /** The bits for some action names. Throws with the names there are. */
@@ -671,7 +691,8 @@ export class Game {
     if (!(this.flush || this.drops) || this.waits() < WAITING) return;
     const stream = this.drops ? null : this.taken();
     this.clear();
-    if (stream) this.flush(stream);
+    // whoever takes it may need a moment for it, and `settle` waits for that
+    if (stream) this.flushing = this.flush(stream);
   }
   /** The commands as a copy. The room for them in the game is as large as they are and is free again at once: `receive` would keep half as much again. */
   taken() {
@@ -686,11 +707,12 @@ export class Game {
   async settle(read) {
     for (let round = 0; ; round++) {
       let busy = false;
-      for (const { i, path } of this.wants()) { this.give(i, await read(path)); busy = true; }
+      for (const { i, path } of this.wants()) { this.give(i, await read(path)); await this.flushing; busy = true; }
       for (let job; (job = this.job()); busy = true) {
         // With `forgets`, a new instance does each job: a job must not count on what another one left behind.
         if (!this.helper || this.forgets) this.helper = new Instance(this.module);
         this.jobDone(runJob(this.helper, job));
+        await this.flushing;
       }
       if (!busy) return round > 0;
       if (round > 1000) throw new GameError('the game hands out work without end', 'A finished job must not lead to the same job again.');
