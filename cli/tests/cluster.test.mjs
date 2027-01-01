@@ -35,9 +35,12 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
   try {
     const page = await browser.newPage();
     const read = (name) => fs.readFileSync(new URL(name, import.meta.url), 'utf8');
-    await page.route('**/*', (route) => route.request().url().endsWith('/host.js')
-      ? route.fulfill({ contentType: 'text/javascript', body: read('../web/host.js') })
-      : route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+    await page.route('**/*', (route) => {
+      const file = new URL(route.request().url()).pathname;
+      return file === '/host.js' || file === '/surfaces.js'
+        ? route.fulfill({ contentType: 'text/javascript', body: read(`../web${file}`) })
+        : route.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
+    });
     await page.goto('http://127.0.0.1/');
     const result = await page.evaluate(async ([code, mesh]) => {
       const { Host: Runner } = await import('/host.js');

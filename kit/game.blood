@@ -25,6 +25,8 @@ pub trait Game {
     fn harms() -> bool { false }
     /// Whether own shapes use pictures from models (Mesh.mapping).
     fn mapped_meshes() -> bool { false }
+    /// Finishes on the materials of models and figures. Bottom to top, up to three per material.
+    fn surface_layers() -> Vec<SurfaceLayer> { [] }
     /// Static copies chosen on the card. Asked once after start, before scene.
     fn clusters() -> bool { false }
     fn planted(g: Self) -> Vec<Cluster> { [] }

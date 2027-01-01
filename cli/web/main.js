@@ -125,7 +125,7 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
   const ask = tool && !params.has('card') ? { forceFallbackAdapter: true } : { powerPreference: 'high-performance' };
   const wantPrices = tool && params.has('prices');
   // older.js is only loaded where there is nothing better, so that nobody else loads a line of it. The page in one file goes without, for there everybody would load it.
-  const got = await findCard(navigator.gpu, ask, { older: () => (globalThis.orcInside ? null : import('./older.js').catch(() => null)), extra: wantPrices || (!tool && !params.has('level')) ? 'timestamp-query' : null, pauses: tool ? [] : PAUSES, on: () => running }).catch((e) => { if (tool) throw e; note({ kind: 'card', text: e.message }); return null; });
+  const got = await findCard(navigator.gpu, ask, { older: () => (globalThis.orcInside ? null : import('./older.js').catch(() => null)), extra: [(wantPrices || (!tool && !params.has('level'))) && 'timestamp-query', 'texture-compression-bc', 'texture-compression-etc2'], pauses: tool ? [] : PAUSES, on: () => running }).catch((e) => { if (tool) throw e; note({ kind: 'card', text: e.message }); return null; });
   if (!got) throw tool ? no(cannotDraw({ ua, touch, none: false })) : withoutCard();
   const { adapter, device, older } = got;
   const code = await brought('game.wasm', 'game.wasm');
@@ -170,8 +170,17 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
     // What such a chip refuses it refuses in each picture: a player would sit before a black one. Whoever makes the game reads the fault itself.
     if (older && !tool && !dev) { o.over = true; o.keep?.(); stop(ref.game.steps ? 'The game stopped' : 'This game can’t start here', cannotDraw({ ua, touch, none: false })); }
   }, older);
+  if (!params.has('no-surfaces')) host.surfaceSettings = {
+    tool, level: () => ref.level,
+    read: async (path, signal) => {
+      const r = await (globalThis.orcInside ? get(address(path)) : fetch(address(path), { signal }));
+      if (!r?.ok) throw Error(path + ' did not come');
+      return r.arrayBuffer();
+    },
+  };
   if (wantPrices) host.enablePrices();
   host.beside = !tool;      // whoever plays doesn't wait for a second set of pipelines; the tools do, or a film would change from run to run
+  if (dev && params.has('truth')) host.rays = (await import('./rays.js')).photographer(host, Number(params.get('truth') || 128));
   game.flush = (stream) => host.run(stream);
   device.lost.then(({ message, reason }) => {
     if (reason === 'destroyed' || o.over) return;
@@ -655,6 +664,12 @@ function live(o, cover, again = false) {
     }
   };
   let last = null, owed = 0;
+  if (host.rays) listen(window, 'keydown', (e) => {
+    if (e.code === 'F8' && !e.repeat && here() && !settings.open && !game.lacks()) {
+      e.preventDefault();
+      host.rays.toggle(words.place, wrong);
+    }
+  });
   // Whoever names a level gets that one, fixed. Else the game may choose by how long its pictures really take.
   const tells = game.i.has('orc_took') && !Object.hasOwn(LEVELS, params.get('level') ?? '');
   let work = 0, waiting = false, paused = false, pauses = 0;
@@ -749,6 +764,7 @@ function live(o, cover, again = false) {
     if (!here()) return;
     try {
       settings.poll();
+      if (host.rays?.paused) { last = null; requestAnimationFrame(frame); return; }
       if (settings.open) { requestAnimationFrame(frame); return; }
       // After a pause the game goes on where it was, it doesn't run after the clock.
       owed = Math.min(owed + (last === null ? 0 : (now - last) / 1000 * STEPS), 6);
@@ -1047,8 +1063,10 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         // The picture itself may be the first to want a file. Then the same moment is drawn again, as it is with that file.
         let drawn = host.run(game.draw(width, height, 1));
         for (let i = 0; i < 8 && await settle(); i++) drawn = host.run(game.draw(width, height, 1));
+        if (await host.surfaces?.settle()) drawn = host.run(game.draw(width, height, 1));
         // Do not lay out text, inspect or copy pixels for an intervening picture.
         if (opts?.history) { await host.done(); return { step: game.steps }; }
+        if (host.rays) drawn.truth = await host.rays.picture();
         words.show(game.words(), width, height);
         await document.fonts.ready;      // a font comes only once a word uses it
         await words.ready();
@@ -1056,6 +1074,10 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         const stats = game.drawStats(), mem = host.memory();
         const inspect = wantInspect ? game.inspect() : undefined;
         const memory = { textureBytes: mem.textureBytes, screenBytes: mem.screenBytes, bufferBytes: mem.bufferBytes, wasmBytes: game.memory(), peakWaitingBytes: mem.peakWaitingBytes };
+        if (host.surfaces) {
+          const { bytes, peak, groups } = host.surfaces;
+          memory.surfaces = { bytes, peak, sides: [...groups.values()].map((g) => g.side) };
+        }
         return { ...(game.steps === 0 && { spare: game.spare() }), step: game.steps, camera: game.camera(), drawn: { ...drawn, ...(stats?.lights && { lights: stats.lights }), ...(stats?.things && { things: stats.things }), ...(stats?.planted && { planted: stats.planted }), memory, words: words.place.childElementCount, width, height }, ...(wantInspect && { inspect, hasInspect: game.hasInspect() }), files: [...game.files], numbers: game.numbers(), problem: game.problem() };
       } finally {
         if (wantInspect) game.setInspect(false);
@@ -1068,6 +1090,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       await settle();
       host.run(game.draw(width, height, 1));
       for (let i = 0; i < 8 && await settle(); i++) host.run(game.draw(width, height, 1));
+      await host.surfaces?.settle();
       words.show(game.words(), width, height);
       await document.fonts.ready;
       await host.done();

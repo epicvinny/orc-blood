@@ -33,7 +33,8 @@ fn Painter.replace_picture(mut p: Painter, slots: [(u64, u64)], id: u32, width: 
         if place == 1 { p.sets[set].painted = width > 1 }
         let (group, all) = (p.sets[set].group, p.sets[set].pictures)
         p.out.free(group)
-        p.surface_group(group, all)
+        let coat = p.sets[set].coat
+        p.surface_group(group, all, coat)
     }
     if before != 0 { p.out.free(before) }
 }

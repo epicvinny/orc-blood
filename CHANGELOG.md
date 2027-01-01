@@ -10,6 +10,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
+- ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
+- `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
 - `orc bones` measures speed through the last key even when the clip ends between thirtieths of a second.
 - `orc bones` draws the recent paths of hands and weapon points, reports the peak angular jerk of each clip in `--json`, and checks a foot on its print with `--plant` and both wrists on a shaft with `--grip`.
 - `orc bones --allow-speed "Spin on hips up to 980 because the dancer turns on ice"` allows a measured turn up to that many degrees a second for this joint and clip. It reports the exception and its reason.
@@ -46,6 +49,23 @@ For those who change the engine: whoever changes something that a game notices w
 - Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+- The picture packing tests measure the two axes of a normal separately from colour and masks, in BC5 and EAC RG.
+
+- A game can give a pictured material up to three surface layers. Moss, dust, rust and snow gather on selected parts. Clear wet and varnish layers reflect over the base. Cloth, leaves and mail take the light differently. Fine pigment and normals use a second scale, including on ground tiles.
+
+- Packed models and figures can bring in sharper pictures as they get nearer. Pass `?no-surfaces` to keep the small previews.
+
+- Run `orc pack` on a model, PNG or JPEG for a small preview and all the sizes in BC or ETC2 blocks. See [Pictures in blocks](docs/packed-pictures.md).
+- `orc see --truth` gathers a still from the visible kit surfaces. In `orc open` add `?truth=64` to the address and use F8 to stop and gather or to play on.
+- Stills include extra shadow casters of a known mesh, use the slope of the triangle to start rays and take sunlight through leaves.
+- A still follows the camera's subpixel shift, gathers without motion blur and keeps the game's moving light history separate.
+- Large stills gather in short passes. Their running averages no longer have to fit in a single storage binding.
+- A still can show water on the first picture after opening the game or changing the window size.
+- Stills read back the triangles and planted copies selected on the card, including matching shadow casters.
+- A still replaces the painter's local bounce and reflections with the light along its paths.
+
+- `orc see --json` reports whether a card or software drew a still or strip, including when the browser fell back to software.
+- A painter can build a triangle tree once with `plain.ray_tree`, update bounds on the card and look for hits in a shader. Nothing in the usual picture asks for a tree.
 - `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
 - Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.
 - Reflections use the shared roughness and leave out leaves and distant crowd forms.
@@ -78,6 +98,16 @@ For those who change the engine: whoever changes something that a game notices w
 - `.High(much)` in a `.GoWith` of `orc make` says how high the feet go: 1 as they do by themselves, 2 for a runner who throws his heels up to his seat, 0.6 for somebody who shuffles. No knee folds further than people's do, however high.
 
 ### Mended
+
+- Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
+
+- Planted shapes can stream packed pictures. Their requests follow all compute and draw commands.
+
+- `orc speed --prices` can time a shared tile in metres and the layers over it separately.
+- Packed pictures follow live changes to the texture setting in a temporal game, including the filter when the size stays the same.
+- Drawing into the same texture layer again reuses its view on the card.
+
+- A quality menu now sees the same measured level as the picture behind it.
 
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
 - A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
