@@ -289,7 +289,7 @@ priv fn Cast.end(mut c: Cast, e: kit.End, between: f32) -> Option<kit.Vec3> {
     .Some(place.plus(turn.apply(e.at)))
 }
 /// Both joints come from the same pose, including what the feet and hands have just done.
-priv fn Cast.carried(c: Cast, r: u64, h: kit.Held, between: f32) -> Option<kit.Thing> {
+fn Cast.carried(c: Cast, r: u64, h: kit.Held, between: f32) -> Option<kit.Thing> {
     let .Some((place, turn)) = c.reached(r, h.by, h.joint, h.hangs, between) else { return .None }
     let t = h.thing
     t.at = place.plus(turn.apply(h.thing.at))

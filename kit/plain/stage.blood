@@ -97,7 +97,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     s
 }
 // The words and the list of files are drawn separately, but must see the same quality.
-priv fn Stage.measured<G: kit.Game>(s: Stage<G>) -> Option<u32> {
+fn Stage.measured<G: kit.Game>(s: Stage<G>) -> Option<u32> {
     if G.temporal() && s.painter.image.budget.count >= 30 { .Some(s.painter.image.budget.level) } else { .None }
 }
 fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f32) {
@@ -522,6 +522,9 @@ pub fn inspect<G: kit.Game + std.Storable>(h: u64, mode: u32, mut out: [u8]) -> 
         s.painter.model_files.clear()
     } else if mode == 2 {
         n = give(mut out, std.bytes.of_str(s.painter.inspect_json))
+    } else if mode == 3 {
+        let poses = s.poses()
+        n = give(mut out, poses.view_of())
     }
     std.hot.box_put(h, move s)
     n
