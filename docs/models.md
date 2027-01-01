@@ -190,7 +190,7 @@ Whatever walks needs neither bones nor names: say where the lines through its bo
 
 ### Blows, leaps, and things that open
 
-`.Rest("Idle")` stands and breathes. `.Act(name, seconds, keys)` goes from pose to pose, once, in at most 30 seconds. A key says at which second it is reached and what is different then; what it doesn't name stays as it was, and a foot stays on its print.
+`.Rest("Idle")` stands and breathes. `.Act(name, seconds, keys)` goes from pose to pose, once, in at most 30 seconds. A key says at which second it is reached and what is different then; what it doesn't name stays as it was, and a foot stays on its print. The file holds about 30 moments a second, evenly spaced to the very end. For 33 game steps give 0.55 seconds.
 
 ```blood acts
         moves: [.Rest("Idle"), .Go("Walk", .Walk, 1.2),
@@ -233,7 +233,16 @@ turns.push(.Body(x, 0.0, z))
 
 ### Does it move as people can? orc bones
 
+For a turn meant to be faster than a person can turn, add `--allow-speed "Spin on hips up to 980 because the dancer turns on ice"`. Only this joint in this clip may go that fast, in degrees a second. The report shows the measured speed, the usual limit, the exception and the reason (`allowed` in JSON). A faster turn still fails. An abrupt jump or a weapon through the body always counts.
+
 `orc make` finds feet that slide and skin that tears. Whether an elbow bends the wrong way, a sword goes through the chest or a blow hits with its flat, `orc bones assets/NAME.glb` says: every clip, 60 moments a second, the worst first, with the second, the joint, by how much, and what to change. It is for whoever is built like a person. Its strip shows skeleton and volumes from the right and from ahead, red where something is wrong; `--clip Strike` shows one clip.
+
+The gold lines show where the hands and the points of weapons have been over the last tenth of a second. Each line joins six short steps. Red marks show faults in the pose itself. Read the times in the report for faults that take more than one pose to see.
+
+- A foot that must stay on a print in the clip itself: `--plant "Step on leg.L.foot from 0.2 to 0.5"`. This measures how far the named joint goes over the ground from where it stood at the first second given. For a gait whose ground goes by, use `orc model`.
+- A grip in two hands: `--grip "Chop on haft from 0 to 1 with hand.L at 0,0,0 and hand.R at 0,-0.3,0"`. Give the places of both wrists from the named joint at rest in metres, in the axes of `--holds`. Both places turn with the joint. If the shaft hangs on the right wrist, name that wrist in place of `haft`, its own place 0,0,0. A hand that misses even at the start counts.
+- Give each interval in seconds. Repeat either option for other contacts. Both allow a hundredth of the figure's height. The report names the joint, the second where it was furthest away and by how much. What a game adds, such as a shove or a reach after the clip, is outside these checks.
+- To compare the smoothness of two takes, `jerks` in `--json` gives the largest change in angular acceleration for each clip of at least a tenth of a second, in degrees per second cubed. Each turn is measured in its parent's axes, thirty times a second. The limit for a fast joint is on speed. Jerk has no pass mark.
 
 What a figure carries is no part of its skin when the game puts it into the hand with `p.held`. So say it beside `moves`, with the same numbers, or nobody looks at the weapon:
 
@@ -245,7 +254,7 @@ What a figure carries is no part of its skin when the game puts it into the hand
 ```
 
 - `model` is a file in `assets/`. `at` is in metres and `turn` in degrees about x, then y, then z, both as the kit has them, with -z ahead: `kit.turn_about(kit.RIGHT, x).then(kit.turn_about(kit.UP, y)).then(kit.turn_about(kit.vec3(0.0, 0.0, 1.0), z))` in radians is the same turn. Change one, change both: the picture comes from the game, and the judgement from here.
-- `edge` is the side that cuts, in the thing's own axes. With it the thing is a weapon, and a clip in which its point goes faster than four times the figure's height a second is a blow. `clips` are the moves in which it is carried so; without them, all.
+- `edge` is the side that cuts, in the thing's own axes. With it the thing is a weapon, and a clip in which its point goes faster than four times the figure's height a second is a blow, or two and a half times in a thrust. `clips` are the moves in which it is carried so; without them, all.
 - A weapon that is a line of the figure needs only its joint: `carve.Carry { on: "haft", edge: (0.0, -1.0, 0.0) }`.
 - **A blow that is one:** the point is fastest before the figure, arm and weapon reach out to at least six tenths of their length, the edge looks where it goes, or in a thrust the point, the hips turn first, then the chest, then the arm, and both feet are down with the weight between them. `orc bones` measures each of these, and tells the step at which it hits, for the game's damage.
 - Two things that one learns from it: a lift that is faster than its blow takes the blow's place as the fastest moment, so give it time; and where the game carries a figure on while its foot is down, that foot slides. Let it step and be carried until the blow lands, and stand from there on.
