@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { SurfacePool, surfaceSizes, wanted } from '../web/surfaces.js';
 import { streamInfo } from '../web/host.js';
 
@@ -78,6 +79,36 @@ test('the four levels stop at different sizes and need no second download for a 
     assert.equal(pool.bytes, 0);
     assert.equal(live.size, 0);
     assert.ok(original.group.first);
+  }
+});
+
+test('a cutout keeps all its levels and uses the same short filter in every pass', async () => {
+  const { pool, host, words, live, original, problems } = scene();
+  const cut = { group: {} };
+  host.objects.set(8, cut);
+  const hint = Uint32Array.from([...words, 1]);
+  hint[0] = 8;
+  hint[5] |= 1 << 24;
+  pool.ask(hint);
+  pool.tick();
+  await pool.settle();
+  assert.equal(pool.groups.get(8).side, 4096);
+  assert.equal(cut.group.entries[4].resource.maxAnisotropy, 1);
+  assert.equal(cut.group.entries[4].resource.mipmapFilter, 'linear');
+  assert.equal(cut.group.entries.find((e) => e.binding === 8).resource.maxAnisotropy, 16);
+  assert.equal(original.group.entries[4].resource.maxAnisotropy, 16);
+  assert.deepEqual(problems, []);
+  pool.clear();
+  assert.equal(live.size, 0);
+});
+
+test('the cutout flag belongs to the colour slot and has no other bits', () => {
+  for (const [word, bit] of [[12, 24], [5, 25]]) {
+    const { pool, words, problems } = scene();
+    pool.clear();
+    words[word] |= 1 << bit;
+    pool.ask(words);
+    assert.match(problems[0].text, /bad packed picture description/);
   }
 });
 
@@ -212,4 +243,44 @@ test('walls borrow a single ground pair and follow its lifetime, even when the g
   assert.equal(wall.group.entries[6].resource, pool.groups.get(1).maps[0].live.view);
   pool.clear();
   assert.equal(pool.bytes, 0);
+});
+
+test('a capture still settles when the last draw completed an upload', async () => {
+  globalThis.GPUTextureUsage = { TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2 };
+  for (const pixels of [100, 4096]) {
+    const { pool, words, live } = scene();
+    words[3] = pixels;
+    pool.ask(words);
+    pool.tick();
+    await pool.pending.done;
+    pool.tick();
+    assert.equal(pool.groups.get(1).side, 256);
+    assert.equal(pool.pending, null);
+    assert.equal(pool.upload, null);
+    assert.equal(await pool.settle(), true);
+    assert.equal(pool.groups.get(1).side, pixels === 100 ? 256 : 4096);
+    assert.equal(await pool.settle(), false);
+    pool.clear();
+    assert.equal(live.size, 0);
+  }
+});
+
+test('a smaller gzip level must restore the exact number of blocks', async () => {
+  globalThis.GPUTextureUsage = { TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2 };
+  for (const offset of [0, -1, 1, null]) {
+    const { pool, words, problems, live } = scene();
+    words[3] = 80;
+    pool.ask(words);
+    const size = surfaceSizes(256, 256)[0].total;
+    const raw = new Uint8Array(size + (offset ?? 0));
+    raw.set([31, 139]);
+    pool.settings.read = async () => offset === null ? raw.buffer : gzipSync(raw);
+    pool.tick();
+    await pool.settle();
+    const reject = offset === 1 || offset === -1;
+    assert.equal(problems.length, reject ? 1 : 0);
+    assert.equal(pool.bytes, reject ? 0 : 3 * size);
+    pool.clear();
+    assert.equal(live.size, 0);
+  }
 });

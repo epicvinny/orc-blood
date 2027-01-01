@@ -626,7 +626,7 @@ fn Painter.set_for(mut p: Painter, m: model.Model, material: u64, asker: u64, mu
     let wanted = pictures_of(m, material)
     for place in 0..4u64 {
         let .Some(i) = wanted[place] else { continue }
-        p.sheet(set, place, m.images[i].bytes)
+        p.sheet(set, place, m.images[i].bytes, m.materials[material].alpha is .Mask { .. })
         let way = if place == 1 { 1u64 } else if place == 2 { 2 } else { 0 }
         if tickets[i * 3 + way] is .None {
             let ticket = p.tickets.len()

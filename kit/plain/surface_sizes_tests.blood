@@ -11,9 +11,9 @@ test "ordinary pictures add no request, a packed sheet appends a replayable one"
     let bytes: [u8; 69] = [0; 69]
     bytes[0] = 137
     for i in 0..8u64 { bytes[36 + i] = [24u8, 111, 114, 67, 84, 1, 1, 0][i] }
-    p.sheet(0, 0, bytes)
+    p.sheet(0, 0, bytes, true)
     bytes[43] = 1
-    p.sheet(0, 1, bytes)
+    p.sheet(0, 1, bytes, true)
     assert p.sheets.len() == 1
     p.want_sheet(0, 1.4)
     p.want_sheet(0, 0.4)
@@ -23,7 +23,11 @@ test "ordinary pictures add no request, a packed sheet appends a replayable one"
     assert out[0] == 42 && out[4] == 32 && out[8] == 81
     assert out[21] >= 5 && out[24] == 10 && out[28] == 1
     assert out[52] == 11 && out[58] == 1
+    assert out[31] == 1 && out[59] == 0 && bytes[44] == 0
     assert p.sheets[0].high == 0.0
+    bytes[43] = 0
+    p.sheet(0, 0, bytes)
+    assert p.sheets[0].hints[0][3] == 0
 }
 
 test "the same shape asks for more pixels up close" {

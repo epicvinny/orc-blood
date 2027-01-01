@@ -14,10 +14,11 @@ import { noLink, options, stopped } from './say.mjs';
 import { BLOOD, installs, runBlood, systemClang } from './tools.mjs';
 import { REPO } from './version.mjs';
 
-export const help = `orc pack INPUT --out FOLDER [--family bc|etc|both] [--max 1024] [--use color|normal|data|mask] [--cut 0.5] [--replace 0=FILE] [--json]
+export const help = `orc pack INPUT --out FOLDER [--family bc|etc|both] [--max 1024] [--gzip] [--use color|normal|data|mask] [--cut 0.5] [--replace 0=FILE] [--json]
   A PNG, JPEG or a model with pictures inside. Writes a small PNG or GLB and surfaces/ in a new folder.
   Copy both into assets/. Keep the originals elsewhere. Needs clang 16 or newer.
   --family  Desktop BC, mobile ETC2, or both (default). A card without either keeps the small picture.
+  --gzip    Compress individual level files with gzip where it saves space. The host restores the same blocks.
   --max     Limit the largest dimension to 256, 512, 1024, 2048 or 4096 (default).
   --use     For one picture. Colour by default. A mask uses red alone. A model says what its pictures are for.
   --replace Use a different PNG or JPEG for this image number of the model, counting from zero. Repeatable.
@@ -145,7 +146,7 @@ function inspect(p, maximum) {
 }
 
 export async function packPictures(argv) {
-  const { plain, named } = options(argv, { out: true, family: true, max: true, use: true, cut: true, replace: 'many' });
+  const { plain, named } = options(argv, { out: true, family: true, max: true, gzip: false, use: true, cut: true, replace: 'many' });
   const family = ['', 'bc', 'etc', 'both'].indexOf(named.family ?? 'both'), cut = named.cut === undefined ? undefined : Number(named.cut);
   if (plain.length !== 1 || !named.out || family < 1 || !USES.includes(named.use ?? 'color')) throw fail('expected one file, a new --out folder and a known family and use');
   const maximum = Number(named.max ?? 4096);
@@ -202,7 +203,9 @@ export async function packPictures(argv) {
       for (const { type, data } of blocks) {
         for (const [mip, s] of sizes.entries()) {
           const tail = Math.max(s.width, s.height) <= 256;
-          fs.writeFileSync(path.join(folder, `${name}.${type}.${mip}.bin`), data.subarray(s.offset, tail ? length : s.offset + s.bytes));
+          const raw = data.subarray(s.offset, tail ? length : s.offset + s.bytes);
+          const small = named.gzip ? zlib.gzipSync(raw, { level: 4 }) : raw;
+          fs.writeFileSync(path.join(folder, `${name}.${type}.${mip}.bin`), small.length < raw.length ? small : raw);
           if (tail) break;
         }
       }

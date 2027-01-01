@@ -24,6 +24,7 @@ For those who change the engine: whoever changes something that a game notices w
 - With `Picture.hold_shadows`, High and Cinema can reuse the outer sun squares for up to two pictures within 16 ms. The nearest square always follows the current picture.
 
 - With temporal rendering, `Picture.day_meter` can follow a daylight reading even beside bright lamps. An optional room restores automatic exposure as the camera enters.
+- `orc pack --gzip` optionally stores smaller level files while keeping the same blocks on the card.
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
 
@@ -142,6 +143,13 @@ For those who change the engine: whoever changes something that a game notices w
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 
 - Mapped ground and leaves that face up keep more of the sky when a nearby branch hides the sun. The branch still blocks the direct light.
+- Packed cutouts use trilinear filtering without extra anisotropic samples in the picture, depth and shadows. The chosen size and the filtering of solid surfaces stay the same.
+
+- Fine ground grain keeps the broad slopes and the height at the edge of each material.
+
+- Nearby ground grain takes one extra pair of samples per contributing material. A game using only shared tiles skips the coating and parallax calculations.
+
+- A capture waits for the remaining picture sizes even if the last draw finished an upload.
 - Large pictures share indirect light across three pixels on each axis. The final blend still checks depth and normals at every pixel.
 
 - Outdoor sun maps skip planted shapes that fall outside each square, keeping the same branches in overlapping shadows.
