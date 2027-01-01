@@ -16,7 +16,7 @@ fn Painter.form_text(p: Painter, text: str, skin: bool = false, leaf: bool = fal
             .replace("0.0, 0.0, pack_normal", "p.finish, pack_normal")
     }
     if !move_it { return body }
-    if p.image.on && body.contains("textureSample(color_picture") { body = screen_samples(body) }
+    if p.image.on && body.contains("(color_picture, pictures") { body = screen_samples(body) }
     body = body.replace("// travel varying", "@location(4) old: vec4f,")
     if skin {
         body = "$FRAME_FIGURE_WGSL$body".replace("// travel figure", "out.old = old_skin(figure, joints, weights, c.place);")

@@ -738,9 +738,13 @@ function live(o, cover, again = false) {
     return [width, height];
   };
   let calm = false;
-  const paint = (between) => {
+  const paint = (between, first = false) => {
     if (settings.calm !== calm) game.calm(calm = settings.calm);
     const [width, height] = fit(), stream = game.draw(width, height, between);
+    if (first) return host.prepare(stream).then(() => here() && present(stream, width, height));
+    return present(stream, width, height);
+  };
+  const present = (stream, width, height) => {
     if (!game.lacks() && (canvas.width !== width || canvas.height !== height)) { canvas.width = width; canvas.height = height; }
     const epoch = pauses;
     const drawn = clock && (cinema || ++sample <= 60 || sample % 4 === 0)
@@ -867,16 +871,23 @@ function live(o, cover, again = false) {
     return false;
   };
   (async () => {
+    const send = game.flush, opening = host.loading(here, wrong);
+    game.flush = opening.send;
     const loading = settled();
+    // A large initial scene can already hand over its shaders, before the first file arrives.
+    game.handOver();
     sound?.prepare();
     let all = await loading;
+    await opening.end();
+    game.flush = send;
     // The first picture takes long, because all shaders are made for it. It is made behind the curtain, and neither the
     // game's clock nor orc_took hears of it. It may be the first to want a file, and then it is made again with that.
     // Whoever has waited in vain once doesn't wait a second time.
     for (let i = 0; here() && i < 8; i++) {
       keeper?.enter();
-      const drawn = paint(0);
+      const drawn = await paint(0, true);
       keeper?.leave();
+      if (!here()) return;
       stats.recordFrame({ valid: false, drawn, level: ref?.level ?? level });
       await host.device.queue.onSubmittedWorkDone().catch(() => {});
       if (!here()) return;
@@ -886,6 +897,7 @@ function live(o, cover, again = false) {
       all = await settled();
     }
     if (!here()) return;
+    host.kept = null;
     await words.prepare(game.firstWords(), view.width, view.height, document.querySelector('#loading'));
     if (!here()) return;
     // No step has run yet. Once the curtain is gone, never risk the player's progress.

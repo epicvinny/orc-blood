@@ -8,6 +8,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `Game.assemblies()` builds a planted shape near the eye from pieces of its own, a tree from its limbs for instance. Each piece has up to three shapes, its own place, turn and share of the sky, and sways with the whole. Its pieces throw sharp shadows close by, and further off the one shape stands and shades as before.
+
+- A copy with `crown` may be its picture from the start, if it throws no shadow. When planted copies ask for too much room, the message says how much.
+- `Mesh.leaf(corner, open, thin)` tells how much of the sky a leaf sees past its own plant and how much light goes through it. The depth of such a plant mirrors less sky, its leaves are read a little sharper, and the rim of a round twig no longer counts as the back of a leaf.
 - On a descent the swinging foot follows the ground as soon as it clears the edge. The share of bend in `Legs.give` applies to slopes as well.
 - During a pivot a swinging heel gives the standing shin room to pass. The foot carrying the weight stays put.
 - A reaching arm swings into place without a change of roll throwing the elbow across the body. A swinging heel stays clear of the hip and the knee returns to its recorded bend as a step ends.
@@ -22,6 +26,8 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc bones --play` and `orc check` rank faults by the time, size of the error and height on screen at each bad step. Earlier games give every figure the same weight until `orc upgrade`.
 
 - `orc check` shows ten movement faults and keeps the full list in `.orc/check/bones.json`. After review, `orc check --accept-bones` sets the count each play may have. Without a kept count it may have none.
+- `orc speed --start` opens the live page twice. It times the first picture and first smooth second. Use `--json` for individual files, memory, worker and pipeline times.
+- The live page prepares its first render pipelines in parallel while files arrive. It still takes every file in order before play.
 
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
 
@@ -35,6 +41,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
 - Games can skip the sea and its wave maps behind solid ground with `Game.sea_visible`. Rivers keep flowing there.
+- Currents part into steep ripples, strings of foam and sheltered pools. Foam forms where the flow converges and thins over the following seconds.
 - The wet edge follows individual stones on a beach. Only nearby surfaces are shaded for light returning from below.
 
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
@@ -228,6 +235,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The play judge releases a foot when the recorded sole lifts, the heel rises, a new step starts or the clip changes. A long action can no longer drag an old footprint through the next one.
 - Rivets, edges and other curves smaller than a pixel sparkled in the sun. They now get as dull as all their sides together would look.
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 

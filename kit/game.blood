@@ -32,6 +32,8 @@ pub trait Game {
     /// Static copies chosen on the card. Asked once after start, before scene.
     fn clusters() -> bool { false }
     fn planted(g: Self) -> Vec<Cluster> { [] }
+    /// What planted shapes come apart into near the eye (Cluster.assembly). Asked once, with planted.
+    fn assemblies(g: Self) -> Vec<Assembly> { [] }
     /// Allow packed solids to use the previous depth only in a scene with still occluders.
     fn cluster_depth() -> bool { false }
     /// Whether shapes of its own change while it runs (`Picture.update_mesh`). As with `figures`, a game that doesn't say so has nothing of it to load. ...
