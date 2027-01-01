@@ -11,6 +11,19 @@ For those who change the engine: whoever changes something that a game notices w
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
 - Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
 - River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
+### Breaks
+
+- A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
+
+### New
+
+- The play judge has a regression test for the directions in which fingers close on either hand and a toe bends.
+
+- Pose inspection also follows the people in a crowd who have a live skeleton. It leaves the baked meshes and flat cards alone.
+
+- `orc bones --play NAME` checks every actor after posing. For each deliberate exception give a bound and a reason in `plays/bones.json`. See the figures chapter of the kit guide.
+
+- The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
 
 - The blade shader avoids a name reserved by the graphics card.
 

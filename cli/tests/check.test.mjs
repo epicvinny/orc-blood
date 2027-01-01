@@ -19,6 +19,7 @@ test('a whole game passes, plays that passed are played again, and it says what 
     assert.deepEqual(json.checks.map((c) => c.name).filter((n) => n !== 'unit tests'), ['rules', 'types', 'build', 'picture', 'plays/win.play']);
     assert.ok(json.unchecked.some((u) => /speed/.test(u)));
     assert.ok(json.unchecked.some((u) => /can be lost/.test(u)));
+    assert.ok(json.unchecked.some((u) => /without orc_inspect/.test(u)));
     assert.match((await g.orc('check', '--quick')).text, /Not checked:\n {2}- files, shaders, sounds, unit tests and 1 kept plays: left out by --quick/);
   } finally { g.end(); }
 });

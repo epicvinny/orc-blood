@@ -258,7 +258,7 @@ For inspection pictures only, mode 4 plus the actor index asks for a bare studio
 
 Mode 3 of `orc_inspect` poses every actor of the current step at 1, without drawing. If it returns zero while `orc_waits` is positive, supply the missing files and ask again at the same step. Older hosts can leave it out. The page and tools read it in `web/poses.js`.
 
-Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Matrices have three rows of four numbers, translation last in each row. The header holds three counts, version 1, crowd lists (reported separately) and actors. In picture order each actor has
+Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Matrices have three rows of four numbers, translation last in each row. The header holds three counts, version 1, crowd lists and actors. Individual actors from the near ring of a crowd follow the explicit actors. Baked meshes and flat cards have no live skeleton. In picture order each actor has
 
 - File string and node count. Zero nodes means the pose failed and ends this actor.
 - World x y z at the feet, yaw, scale, file bottom and height, then a matrix from file to world.
