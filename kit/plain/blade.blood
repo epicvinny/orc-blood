@@ -32,8 +32,11 @@ fn Painter.blade_text(p: Painter, source: str) -> str {
     if !p.blades { return source.clone() }
     let at = "let still = vec3f(dot(x, c), dot(y, c), dot(z, c));"
     let place = "let site = vec3f(dot(x, c), dot(y, c), dot(z, c));"
-    let here = "let ribbon = blade_at(site, x, y, z, shine, frame.ahead.xyz, frame.up.xyz, frame.size.w, frame.push_a, frame.push_b); let still = ribbon.xyz;"
-    let then = "x, y, z, shine, before.ahead.xyz, before.up.xyz, before.size.w, before.push_a, before.push_b).xyz"
+    // Hold the stroke in display pixels through a change of scale. Each
+    // end of the motion vector uses the row of its own picture.
+    let row = if p.image.on { "frame.size.w * select(1.0, frame.beams.w, frame.beams.w > 0.0)" } else { "frame.size.w" }
+    let here = "let ribbon = blade_at(site, x, y, z, shine, frame.ahead.xyz, frame.up.xyz, $row, frame.push_a, frame.push_b); let still = ribbon.xyz;"
+    let then = "x, y, z, shine, before.ahead.xyz, before.up.xyz, ${row.replace("frame.", "before.")}, before.push_a, before.push_b).xyz"
     let body = source.replace(at, "$place $here")
         .replace("fn last_corner(i: u32,", "fn last_corner(shine: vec4f, i: u32,")
         .replace("last_corner(instance,", "last_corner(shine, instance,")

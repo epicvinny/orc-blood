@@ -123,8 +123,9 @@ export async function bringPackages(game) {
 }
 
 /** How Blood builds the module: `full` as it goes to players, and `quick` for looking and trying. The linker optimizes the full one once more over all its parts, and that is most
- *  of the work after each changed line. Without it the game is the same to the bit and only somewhat slower. */
-const BUILDS = Object.fromEntries(Object.entries({ full: ['--release'], quick: ['--dev', '--opt', '1'] }).map(([how, args]) => [how, ['--json', '--all-errors', 'build', 'game', ...args, '--emit', 'cdylib', '--target', 'wasm32-unknown-unknown']]));
+ *  of the work after each changed line. Without it the game is the same to the bit and only somewhat slower. In the `plain` one every function is still by itself, for finding
+ *  where a game fell. */
+const BUILDS = Object.fromEntries(Object.entries({ full: ['--release'], quick: ['--dev', '--opt', '1'], plain: ['--dev', '--opt', '0'] }).map(([how, args]) => [how, ['--json', '--all-errors', 'build', 'game', ...args, '--emit', 'cdylib', '--target', 'wasm32-unknown-unknown']]));
 /** One sum for each way to build of all that the browser's module is made from: the tools, how they are called, and every file of the game's packages. Where it all lies is not in it.
  *  `files` is the sum of the tools and files alone. With it when each was last written: one that is changed and put back while Blood reads has the same sum.
  *  Null when that isn't surely all, as with a link or a package from elsewhere, and when a file can't be read. */
@@ -152,12 +153,12 @@ export function madeFrom(game) {
 }
 
 /** Builds the browser's module, or takes what any folder of this computer made from the very same files (builds.mjs). `anew`: builds in any case. `quick`: for a command that only
- *  looks or tries; it takes the full one if that is there. { module, bytes, problems, known }; `module` is missing when it didn't work, and `known` says that nobody had to build. */
-export async function build(game, { anew = false, quick = false } = {}) {
-  const file = built(game), next = `${file}.new`;
+ *  looks or tries; it takes the full one if that is there. `plain`: each function by itself, for fall.mjs. { module, bytes, problems, known }; `module` is missing when it didn't work, and `known` says that nobody had to build. */
+export async function build(game, { anew = false, quick = false, plain = false } = {}) {
+  const file = plain ? path.join(game, '.orc/plain.wasm') : built(game), next = `${file}.new`;
   if (fs.lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isSymbolicLink()) throw stopped('.orc is a link to somewhere else', 'Take the link away: orc makes the folder itself.', '.orc');
   haveBlood({ wasm: true });
-  const from = madeFrom(game), how = quick ? 'quick' : 'full';
+  const from = madeFrom(game), how = plain ? 'plain' : quick ? 'quick' : 'full';
   const make = async () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     removeFile(next);

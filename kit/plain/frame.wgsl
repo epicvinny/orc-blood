@@ -33,7 +33,7 @@ struct Frame {
   // one for each stuff: the layer of its picture and one more, 0 for none; how many pictures go on a metre; what brings the
   // picture to a mean brightness of 1 (laid.wgsl)
   laid: array<vec4f, 16>,
-  // light in dusty air: how much of it a metre scatters, how far one looks, in how many looks (beams.wgsl)
+  // Dust: scattering, reach, looks. The last lane gives light pixels per screen pixel for temporal sampling (0 off).
   beams: vec4f,
   // point to keep in sight, relative to the eye, and radius there (zero when off). Negative radius gives a screen camera's offset
   see: vec4f,

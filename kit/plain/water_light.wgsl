@@ -182,7 +182,14 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let deep = through * max(down, 0.15);
 
   // there is less water than over its ground: a stone stands there, a post or a boat, and the water breaks at it
-  let much = max(p.much, smoothstep(0.34, 0.03, deep) * smoothstep(0.15, 0.55, p.bed) * p.wild);
+  let edge = smoothstep(0.34, 0.03, deep);
+  var much = max(p.much, edge * smoothstep(0.15, 0.55, p.bed) * p.wild);
+  // The last shallow part of a breaker clings to stones. Use the
+  // visible intersection rather than a smoothed height from the map.
+  if (p.web.w < 0.0) {
+    let wash = smoothstep(0.24, 0.04, deep) * smoothstep(0.65, 0.05, abs(p.bed));
+    much = max(much, wash * (0.36 + 0.91 * p.wild) * smoothstep(0.02, 0.13, water.rest.y) * water.banks.y);
+  }
 
   let risen = max(sun.to_sun.y, 0.0);
   // what a white sheet on the water would give back
@@ -233,12 +240,12 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let open = smoothstep(0.046, 0.22, ridge) * smoothstep(0.12, 0.34, r.y);
     let overhead = sky_along(r, rough);
     let clear = max(overhead, ambient_from(vec3f(0.0, 1.0, 0.0)) * vec3f(1.89, 2.21, 2.48));
-    sky = mix(sky, clear, fresh * open * (0.97 - 0.53 * smoothstep(0.24, 0.84, p.much)));
+    sky = mix(sky, clear, fresh * open * (0.98 - 0.77 * smoothstep(0.18, 0.56, p.much)));
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
   let margin = smoothstep(1.2, 14.0, p.bed);
-  let sea = water.paint.w * mix(0.82, 1.0, margin);
+  let sea = mix(water.paint.w * 0.82, 1.0 - pow(1.0 - water.paint.w, 1.54), margin);
   let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.7), fresh);
   let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * strength;
 
