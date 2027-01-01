@@ -190,6 +190,8 @@ struct Painter {
     light: sun.Sun
     shadows: kit.Shadows = .Usual
     shadow_text: str = ""
+    shadow_lamp: str = ""
+    contact: str = ""
     ridge: Option<Ridge> = .None
     /// What the corners and folds see of the sky. Not on the low level.
     seen: Option<lens.Occlusion> = .None
@@ -260,7 +262,9 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
         p.out.texture(id, 1, 1, 1, 1, .Rgba8, render.SAMPLED)
         p.out.write_texture(id, 0, 0, 1, 1, 4, color)
     }
-    p.out.layout(SEEN_LAYOUT, [.Texture, .Sampler, .Texture, .TextureArray, .TextureArray, .Sampler, .DepthArray, .CompareSampler, .Texture])
+    let seen: Vec<render.Binding> = [.Texture, .Sampler, .Texture, .TextureArray, .TextureArray, .Sampler, .DepthArray, .CompareSampler, .Texture]
+    if !p.contact.is_empty() { seen.push(.DepthTexture) }
+    p.out.layout(SEEN_LAYOUT, seen)
     p.prepare_lamps()
     p.prepare_mirror()
     p.prepare_reflections()
@@ -538,7 +542,9 @@ priv fn Painter.resize(mut p: Painter, wide: u32, high: u32, inner: (u32, u32)) 
 fn Painter.seen_groups(mut p: Painter) {
     let sky = if p.seen is .Some(o) { o.picture() } else { WHITE }
     for (id, first, floor) in [(OPEN_GROUP, WHITE, p.mirror_picture()), (SEEN_GROUP, sky, p.mirror_picture()), (INNER_GROUP, WHITE, WHITE)] {
-        p.out.group(id, SEEN_LAYOUT, [(.Texture, first), (.Sampler, SMOOTH), (.Texture, AROUND), (.TextureArray, p.laid.colors), (.TextureArray, p.laid.reliefs), (.Sampler, REPEAT), (.DepthArray, LAMP_MAPS), (.CompareSampler, LAMP_LOOK), (.Texture, floor)])
+        let seen: Vec<(render.Binding, u32)> = [(.Texture, first), (.Sampler, SMOOTH), (.Texture, AROUND), (.TextureArray, p.laid.colors), (.TextureArray, p.laid.reliefs), (.Sampler, REPEAT), (.DepthArray, LAMP_MAPS), (.CompareSampler, LAMP_LOOK), (.Texture, floor)]
+        if !p.contact.is_empty() { seen.push((.DepthTexture, DEPTH)) }
+        p.out.group(id, SEEN_LAYOUT, seen)
     }
 }
 fn Painter.free_seen_groups(mut p: Painter) { for id in [SEEN_GROUP, OPEN_GROUP, INNER_GROUP] { p.out.free(id) } }
@@ -759,7 +765,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if p.shared.want.motion || p.shared.want.history { p.shared.valid = p.shared.continues(picture.camera) }
     let mirrors = p.has_mirror(picture)
     p.fit_mirror(mirrors)
-    let slots = p.lamp_slots(lit_by)
+    let slots = p.lamp_slots(lit_by, picture.camera.at)
     let _ = put(mut frame, p.lamp_floats(lit_by, slots))
     let _ = put(mut frame, wet_floats(picture, if mirrors { 1.0 } else { 0.0 }))
     let _ = put(mut frame, p.laid_floats(picture.pictured))
@@ -961,7 +967,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if G.monitors() { for v in screens.1 { paint_view<G, O>(mut p, others, v, sky) } }
     if mirrors { paint_mirror<G, O>(mut p, others, picture, frame.view_of(), in_floor, aspect, floor, sky) }
 
-    p.out.pass(1, [render.ColorTarget { texture: LIGHT, clear: black }], .Some(render.DepthTarget { texture: DEPTH, clear: if p.has_form() { .None } else { .Some(0.0) } }))
+    p.out.pass(1, [render.ColorTarget { texture: LIGHT, clear: black }], .Some(render.DepthTarget { texture: DEPTH, clear: if p.has_form() { .None } else { .Some(0.0) }, read_only: !p.contact.is_empty() }))
     p.out.use_group(0, FRAME_GROUP)
     p.out.use_group(1, p.light.group())
     if !shown.is_empty() {
@@ -991,7 +997,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if beams { p.paint_beams() }
     if !shown_panes.is_empty() {
         // glass after all that is solid and after the water, for one sees them through it
-        p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH }))
+        p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH, read_only: !p.contact.is_empty() }))
         p.out.use_group(1, p.light.group())
         p.out.use_group(3, OPEN_GROUP)
         let last = 0u32

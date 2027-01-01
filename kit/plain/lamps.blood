@@ -71,14 +71,14 @@ fn Painter.prepare_lamps(mut p: Painter) {
 }
 /// The maps in their size. They are made when the first lamp throws shadows: many games have none.
 priv fn Painter.make_lamp_room(mut p: Painter) {
-    let level = p.level.to_u64()
+    let (count, pixels, _) = p.lamp_budget()
     p.lamp_maps.has_room = true
-    p.lamp_maps.slots = [LampSlot {} for _ in 0..LAMP_SLOTS[level]]
+    p.lamp_maps.slots = [LampSlot {} for _ in 0..count]
     p.free_seen_groups()
     p.out.free(LAMP_MAPS)
-    p.out.texture(LAMP_MAPS, LAMP_PIXELS[level], LAMP_PIXELS[level], (LAMP_SLOTS[level] * 6).to_u32(), 1, .Depth32, render.TARGET | render.SAMPLED)
+    p.out.texture(LAMP_MAPS, pixels, pixels, (count * 6).to_u32(), 1, .Depth32, render.TARGET | render.SAMPLED)
     p.seen_groups()
-    for i in 0..(LAMP_SLOTS[level] * 6).to_u32() {
+    for i in 0..(count * 6).to_u32() {
         p.out.buffer(LAMP_SIDES + i, 64, render.UNIFORM)
         p.out.group(LAMP_GROUPS + i, FRAME_LAYOUT, [(.Uniform, LAMP_SIDES + i)])
     }
@@ -93,7 +93,7 @@ fn lamp_depth(l: Light) -> (f32, f32) {
     (a, -a * near)
 }
 /// Which maps each lamp has in this picture. One that stands where it stood keeps its own.
-fn Painter.lamp_slots(mut p: Painter, lamps: [Light]) -> Vec<Option<u64>> {
+fn Painter.lamp_slots(mut p: Painter, lamps: [Light], eye: kit.Vec3 = kit.Vec3 {}) -> Vec<Option<u64>> {
     let out: Vec<Option<u64>> = [Option<u64>.None for _ in lamps]
     if p.shadows == .Off { return out }
     let any = false
@@ -101,10 +101,8 @@ fn Painter.lamp_slots(mut p: Painter, lamps: [Light]) -> Vec<Option<u64>> {
     if !any { return out }
     if !p.lamp_maps.has_room { p.make_lamp_room() }
     let used: Vec<bool> = [false for _ in p.lamp_maps.slots]
-    let (many, most) = (0u64, used.len())
-    // the strongest come first; those after the last map light without shadows
-    let wants: Vec<u64> = []
-    for i in 0..lamps.len() { if lamps[i].casts && many < most { wants.push(i) ; many += 1 } }
+    let most = used.len()
+    let wants = shadow_lamps(lamps, eye, most, p.shadows != .Usual)
     for i in wants { for s in 0..most { if out[i].is_none() && !used[s] && p.lamp_maps.slots[s].taken && p.lamp_maps.slots[s].at == lamps[i].at { out[i] = .Some(s) ; used[s] = true } } }
     for i in wants {
         if out[i].is_some() { continue }
@@ -124,7 +122,7 @@ fn Painter.lamp_floats(p: Painter, lamps: [Light], slots: [Option<u64>]) -> Vec<
     for i in 0..LAMPS {
         if i < lamps.len() { if slots[i] is .Some(s) {
             let (a, b) = lamp_depth(lamps[i])
-            for v in [(s * 6).to_f32(), a, b, LAMP_LOOKS[p.level.to_u64()]] { out.push(v) }
+            for v in [(s * 6).to_f32(), a, b, p.lamp_budget().2] { out.push(v) }
             continue
         } }
         for v in [-1.0f32, 0.0, 0.0, 0.0] { out.push(v) }
@@ -138,6 +136,9 @@ fn Painter.lamp_passes<O: Others>(mut p: Painter, others: O, lamps: [Light], slo
         let .Some(s) = slots[i] else { continue }
         let l = lamps[i]
         let (a, b) = lamp_depth(l)
+        // Reject distant woods once instead of testing each trunk against six pyramids.
+        let nearby: Vec<Caster> = []
+        for c in casters { if c.block.in_reach(l.at, l.reach) { nearby.push(c) } }
         for side in 0..6u64 {
             // somebody who moves is another in every picture
             let alive = false
@@ -147,7 +148,7 @@ fn Painter.lamp_passes<O: Others>(mut p: Painter, others: O, lamps: [Light], slo
             }
             let (here, sways): (Vec<Caster>, bool) = ([], false)
             let mark = marked(MARK, [l.reach, l.clear])
-            for c in casters { if c.block.is_on(side, l.at, l.reach) { here.push(c) ; mark = mark_both(mark, c.mark) ; if c.sways { sways = true } } }
+            for c in nearby { if c.block.is_on(side, l.at, l.reach) { here.push(c) ; mark = mark_both(mark, c.mark) ; if c.sways { sways = true } } }
             // 0 says that it has to be drawn
             if mark == 0 { mark = 1 }
             if !alive && !sways && p.lamp_maps.slots[s].drawn[side] == mark { continue }

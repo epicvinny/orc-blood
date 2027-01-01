@@ -74,3 +74,24 @@ test "outdoor receivers blend overlapping squares without using a pixel as a see
     assert SHADOW_WGSL.contains("shadow_share(") && !SHADOW_WGSL.contains("dither(")
     assert outside(.Usual).shadow_text.is_empty()
 }
+
+priv fn last_squares(all: [Command]) -> Vec<u32> {
+    for c in all {
+        if c.code == 3 && c.words[0] == SUN && c.words[1] == 224 { return c.words.clone() }
+    }
+    []
+}
+test "turning the camera leaves every texel in place, even at a low sun" {
+    let p = outside(.High)
+    let q = a_picture()
+    q.sun = kit.vec3(0.98, 0.14, 0.12)
+    let a = last_squares(painted(mut p, q, 640, 360))
+    assert a.len() == 67 && a[2] == 256
+    assert std.f32.from_bits(a[15]) == 18.0 / 1536.0
+    q.camera = kit.camera(q.camera.at, kit.vec3(4.0, 1.0, 24.0), 75.0)
+    let b = last_squares(painted(mut p, q, 1280, 360))
+    assert a == b
+    q.shadow_reach = 12.0
+    let c = last_squares(painted(mut p, q, 1280, 360))
+    assert std.f32.from_bits(c[15]) == 24.0 / 1536.0
+}

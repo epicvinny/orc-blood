@@ -38,6 +38,10 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let painter = Painter.new(l, G.shadows(level))
     if G.shadows(level) != .Usual && G.shadows(level) != .Off { painter.outdoor_light() }
     painter.require_frame(G.frame_targets())
+    // A monitor writes depth in the light pass. Only read the main depth when it is final.
+    if !G.monitors() && (G.shadows(level) == .Cinema || G.shadows(level) == .High) && painter.has_form() {
+        painter.contact = SHADOW_CONTACT_WGSL.clone()
+    }
     // shaders take seconds on a first visit: only those of the light that the game opens with
     painter.own_light.first = run.preview(1.0).painted_light
     if G.harms() { painter.has_harms() }

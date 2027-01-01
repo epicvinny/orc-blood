@@ -22,12 +22,23 @@ fn outdoor_sun(detail: kit.Shadows, mut out: render.Commands) -> sun.Sun {
     sun.Sun.with(SUN, outdoor_maps(detail), looks, mut out)
 }
 
-fn Painter.outdoor_light(mut p: Painter) { p.shadow_text = SHADOW_WGSL.clone() }
+fn Painter.outdoor_light(mut p: Painter) {
+    p.shadow_text = SHADOW_WGSL.clone()
+    p.shadow_lamp = SHADOW_LAMP_WGSL.clone()
+}
 
 /// All receivers use the same test, including water, cutouts, figures and painted things.
 /// Keep the package intact. A change of signature is caught by the shader tests.
-fn outdoor_shader(text: str, extra: str) -> str {
+fn outdoor_shader(text: str, extra: str, lamp: str = "", contact: str = "") -> str {
     let body = text.replace("fn sun_shadow_by(", "fn small_world_shadow(")
+    if !lamp.is_empty() && body.contains("fn lamp_shadow(") {
+        body = body.replace("fn lamp_shadow(", "fn small_lamp_shadow(")
+        body.push(lamp)
+        if !contact.is_empty() && body.contains("// end: sun shadow sampling") {
+            body = body.replace("// end: sun shadow sampling", "if (shade > 0.0 && unshaded == 0u && p.surface.y >= 0.0 && dot(flat_, sun.to_sun.xyz) > 0.12) { shade = min(shade, contact_light(p.place, flat_)); }\n  // end: sun shadow sampling")
+            body.push(contact)
+        }
+    }
     "$body$extra"
 }
 
