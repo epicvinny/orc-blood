@@ -1,0 +1,500 @@
+/// Whether a figure that is built like a person moves like one: for `orc bones`. It looks at every clip sixty times a second, as a game shows it, and says where a joint goes
+/// further or faster than people's do, where a hand or what it holds goes into the own body, and whether a blow is one. Feet, skin and seams `orc model` looks at.
+namespace figure
+
+/// What a joint carries, as `p.held` of the kit puts it there. `at` and `turn`: as the kit's own, with -z ahead. `edge`: the side of it that cuts, in its own axes; none, and it
+/// is no weapon. `clips`: where it is carried so; none of them: everywhere. `thing`: none, when it is a part of the figure, all that hangs on the joint `on`; then `at` and `turn` say nothing.
+pub struct Load { pub name: str, pub on: str, pub at: model.Vec3, pub turn: model.Quat, pub edge: model.Vec3, pub clips: Vec<str>, pub thing: Option<model.Model> }
+/// Something that is wrong, once for each clip and joint, where it is worst. `over`: how many times as much as may be. `from` and `to`: between which seconds.
+@derive(std.Json)
+pub struct Fault { pub clip: str, pub rule: str, pub joint: str, pub second: f32, pub from: f32, pub to: f32, pub much: f32, pub most: f32, pub over: f32, pub what: str, pub fix: str }
+/// How a blow goes: when its point is fastest, and where that is then. `ahead`, `high`: in the units of the file. `beside`: degrees from straight ahead, to its left above 0. `off`: how far
+/// the edge looks away from where it goes, and in a `thrust` how far the point does. `stretched`: how far arm and weapon reach, 1 is all of it.
+@derive(std.Json)
+pub struct Blow { pub clip: str, pub load: str, pub second: f32, pub speed: f32, pub ahead: f32, pub beside: f32, pub high: f32, pub off: f32, pub thrust: bool, pub stretched: f32, pub hips: f32, pub chest: f32, pub lean: f32 }
+@derive(std.Json)
+pub struct Judged { pub person: bool, pub tall: f32, pub faults: Vec<Fault>, pub blows: Vec<Blow>, pub loose: Vec<str>, pub looked: Vec<str>, pub cut_short: Vec<str> }
+
+/// From where on something is said. As shares of its height: `INTO` a weapon or a shield goes into it, `PRESSED` a hand or a shin, for flesh gives way; `FALLS` its weight is beside its feet.
+priv const INTO: f32 = 0.010
+priv const PRESSED: f32 = 0.016
+/// Two things in two hands are in one place from so near on: about as far as the dots on them lie from each other.
+priv const CLASHES: f32 = 0.010
+priv const FALLS: f32 = 0.040
+/// Heights a second from which on the point of a weapon strikes, and no longer only comes along as in a leap or a fall. Slower than `STANDS` a body stands.
+priv const STRIKES: f32 = 4.0
+priv const STANDS: f32 = 0.12
+/// Of a blow where it is fastest: degrees from straight ahead, degrees that the edge may look beside its way, and the share of arm and weapon that has to be stretched out.
+priv const BESIDE: f32 = 50.0
+priv const EDGE: f32 = 30.0
+priv const REACHES: f32 = 0.60
+/// Of its way, the share that the point goes along the blade: from here on it is a thrust, and no edge has to lead.
+priv const THRUSTS: f32 = 0.80
+/// Hips and chest have to turn by so many degrees in a blow, or only the arm strikes; and none of them may come so many seconds after what it drives.
+priv const DRIVES: f32 = 12.0
+priv const AFTER: f32 = 0.040
+/// A joint that turns by so many degrees in a thirtieth of a second, and hardly before and after, has jumped.
+priv const JUMPS: f32 = 40.0
+priv const EACH: f64 = 60.0
+/// A clip is looked at so long, in seconds.
+priv const LONGEST: f64 = 20.0
+
+/// A load where it is carried: its dots, its point and the skin that a picture shows, all as the joint has them with the figure at rest.
+struct Borne { load: u64, node: u64, piece: u64, dots: Vec<model.Vec3>, skin: Vec<model.Vec3>, at: model.Vec3, tip: model.Vec3, edge: model.Vec3, cuts: bool }
+/// All that stays the same from clip to clip.
+struct Judge {
+    who: Person, low: f32, tall: f32, metric: bool
+    bulks: Vec<Option<Bulk>>, dots: Vec<Vec<model.Vec3>>, soles: Vec<Vec<model.Vec3>>, weight: Vec<(model.Vec3, f32)>
+    /// How far a hinge leans aside at rest, and how deep each limb lies in each piece then.
+    leans: Vec<f32>, touch: Vec<f32>
+    borne: Vec<Borne>
+}
+/// What is over its limit at one moment. `of`: the piece, `other`: the piece or the load that it has to do with.
+@derive(Copy, Eq)
+priv enum Rule { Joint(Way), Fast, Jumps, Into, Pressed, Falls, Beside, Short, Edge, Towards, Alone, Late, Lifted, Clash }
+@derive(Copy)
+priv struct Found { rule: Rule, of: u64, other: u64, much: f32, least: f32, most: f32, at: model.Vec3 }
+priv fn Found.over(f: Found) -> f32 { if f.most > 0.0 && f.much > 0.0 { f.much / f.most } else if f.least < 0.0 && f.much < 0.0 { f.much / f.least } else { 1.0 } }
+
+priv fn thing_of(m: model.Model) -> (Vec<model.Vec3>, Vec<u32>) {
+    let (places, corners, order): (Vec<model.Affine>, Vec<model.Vec3>, Vec<u32>) = ([], [], [])
+    m.places(m.rest_pose(), mut places)
+    for i in 0..m.nodes.len() {
+        let .Some(which) = m.nodes[i].mesh else { continue }
+        let first = corners.len().to_u32()
+        let mesh = m.meshes[which]
+        for v in 0..mesh.verts.len() / model.VERT_FLOATS { let k = v * model.VERT_FLOATS ; corners.push(places[i].point(model.Vec3 { x: mesh.verts[k], y: mesh.verts[k + 1], z: mesh.verts[k + 2] })) }
+        for k in mesh.indices { order.push(first + k) }
+    }
+    (corners, order)
+}
+
+/// `metres`: how tall the figure is in the game, for what it carries is in metres; 0: as tall as its file has it.
+fn Body.judge(b: Body, loads: [Load], metres: f32) -> Option<Judge> {
+    let corners = b.corners_at_rest()
+    let box = box_of(corners)
+    let tall = box.hi.y - box.lo.y
+    if box.is_empty() || !(tall > 0.000001 && tall.is_finite()) { return .None }
+    let front = b.seems_to_face() ?? FRONT
+    let .Some(who) = b.person(front) else { return .None }
+    // whose each corner is: the piece of the joint that holds it most
+    let (hold, first): (Vec<u64>, u64) = ([], 0)
+    for n in b.model.nodes {
+        let .Some(which) = n.mesh else { continue }
+        let mesh = b.model.meshes[which]
+        for v in 0..mesh.verts.len() / model.VERT_FLOATS {
+            let .Some(s) = n.skin else { hold.push(NOWHERE) ; continue }
+            let best = 0u64
+            for q in 1..4u64 { if weight(mesh.skin, v, q) > weight(mesh.skin, v, best) { best = q } }
+            hold.push(b.model.skins[s].joints[mesh.skin[v * model.SKIN_BYTES + best].to_u64()])
+        }
+    }
+    let of: Vec<u64> = [if h == NOWHERE { NOWHERE } else { who.of[h] } for h in hold]
+    let fine = tall * 0.008
+    let all: Vec<Dot> = []
+    for n in b.model.nodes {
+        let .Some(which) = n.mesh else { continue }
+        strew(corners, of, first, b.model.meshes[which].indices, fine, mut all)
+        first += b.model.meshes[which].verts.len() / model.VERT_FLOATS
+    }
+    let skins: Vec<Vec<model.Vec3>> = [[] for _ in who.pieces]
+    for d in all { if d.of != NOWHERE { skins[d.of].push(d.p) } }
+    // a hand points to where most of it is, now that this is known
+    for i in 0..who.pieces.len() {
+        if who.pieces[i].limb != .Hand || skins[i].is_empty() { continue }
+        let sum = model.Vec3 {}
+        for p in skins[i] { sum = sum.plus(p) }
+        let to = sum.over(skins[i].len().to_f32()).minus(who.pieces[i].at)
+        if to.length() > 0.01 * tall { let y = to.normalized().negated() ; let z = square_to(who.stands.z, y, who.stands.y) ; who.pieces[i].axes = Axes { x: y.cross(z), y, z } }
+    }
+    let j = Judge { who, low: box.lo.y, tall, metric: tall > 0.5 && tall < 4.0, bulks: [], dots: [], soles: [], weight: [], leans: [], touch: [], borne: [] }
+    let many: f32 = 0.0
+    for i in 0..j.who.pieces.len() { if j.who.pieces[i].side == 0.0 && heavy(j.who.pieces[i].limb) > 0.1 { many += skins[i].len().to_f32() } }
+    let above: f32 = 0.0
+    for i in 0..j.who.pieces.len() { if j.who.pieces[i].limb == .Neck || j.who.pieces[i].limb == .Head { above += skins[i].len().to_f32() } }
+    for i in 0..j.who.pieces.len() {
+        let p = j.who.pieces[i]
+        let own: Vec<model.Vec3> = [p.axes.seen(d.minus(p.at)) for d in skins[i]]
+        let (sum, count) = (model.Vec3 {}, std.f32.max(own.len().to_f32(), 1.0))
+        for d in own { sum = sum.plus(d) }
+        let share = if p.side != 0.0 { 1.0 } else if p.limb == .Neck || p.limb == .Head { own.len().to_f32() / std.f32.max(above, 1.0) } else { own.len().to_f32() / std.f32.max(many, 1.0) }
+        j.weight.push((sum.over(count), heavy(p.limb) * share))
+        j.bulks.push(bulk(own, p.limb == .Foot, fine))
+        j.soles.push(if p.limb == .Foot { thinned([p.axes.seen(d.minus(p.at)) for d in skins[i] if d.y < j.low + 0.03 * tall], 64) } else { [] })
+        j.leans.push(if p.limb == .Forearm || p.limb == .Shin { leans(p.axes.within(j.who.pieces[p.up].axes).y.negated()) } else { 0.0 })
+        j.dots.push(if goes_into(p.limb) { thinned(own, 220) } else { [] })
+    }
+    let rest: Vec<Now> = [Now { at: p.at, axes: p.axes } for p in j.who.pieces]
+    for i in 0..j.who.pieces.len() { for k in 0..j.who.pieces.len() { j.touch.push(if j.may_meet(i, k) { std.f32.max(j.deepest(rest, i, k).0, 0.0) } else { 0.0 }) } }
+    for l in 0..loads.len() { if b.borne(j.who, loads[l], l, if metres > 0.0 { tall / metres } else { 1.0 }, corners, hold, fine) is .Some(w) { j.borne.push(w) } }
+    .Some(j)
+}
+/// A load where the figure at rest has it. `hold`: for each corner of the figure the node that holds it most, `size`: units of the file for a metre.
+priv fn Body.borne(b: Body, who: Person, l: Load, number: u64, size: f32, corners: [model.Vec3], hold: [u64], fine: f32) -> Option<Borne> {
+    let node = b.joint(l.on).node
+    if node == NOWHERE { return .None }
+    // the kit looks to -z, and the file to its own front
+    let (x, z) = (who.stands.x.times(-size), who.stands.z.times(-size))
+    let (q, e) = (l.turn.normalized(), l.edge)
+    let (skin, at, turned): (Vec<model.Vec3>, model.Vec3, model.Vec3) = ([], model.Vec3 {}, e)
+    if l.thing is .Some(m) {
+        let (places, order) = thing_of(m)
+        for k in order { let p = q.turned(places[k.to_u64()]).plus(l.at) ; skin.push(x.times(p.x).plus(model.Vec3 { y: p.y * size }).plus(z.times(p.z))) }
+        at = x.times(l.at.x).plus(model.Vec3 { y: l.at.y * size }).plus(z.times(l.at.z))
+        turned = q.turned(e)
+    } else {
+        let rest: Vec<model.Affine> = []
+        b.model.places(b.model.rest_pose(), mut rest)
+        let (from, first) = (spot_of(rest[node]), 0u64)
+        for n in b.model.nodes {
+            let .Some(which) = n.mesh else { continue }
+            let mesh = b.model.meshes[which]
+            for t in 0..mesh.indices.len() / 3 {
+                let c: [u64; 3] = [first + mesh.indices[t * 3].to_u64(), first + mesh.indices[t * 3 + 1].to_u64(), first + mesh.indices[t * 3 + 2].to_u64()]
+                if hold[c[0]] != NOWHERE { if b.hangs_on(hold[c[0]], node) { for k in c { skin.push(corners[k].minus(from)) } } }
+            }
+            first += mesh.verts.len() / model.VERT_FLOATS
+        }
+    }
+    if skin.is_empty() { return .None }
+    let (strewn, tip): (Vec<Dot>, model.Vec3) = ([], model.Vec3 {})
+    strew(skin, [0u64 for _ in skin], 0, [i.to_u32() for i in 0..skin.len()], fine, mut strewn)
+    for p in skin { if p.length() > tip.length() { tip = p } }
+    let edge = x.times(turned.x).plus(model.Vec3 { y: turned.y * size }).plus(z.times(turned.z))
+    .Some(Borne { load: number, node, piece: if l.thing.is_none() { NOWHERE } else { who.of[node] }, dots: thinned([d.p for d in strewn], 900), skin, at, tip, edge: edge.normalized(), cuts: e.length() > 0.0 })
+}
+/// The pieces that are looked at for going into others. An upper arm and a thigh lie against the trunk all the time.
+priv fn goes_into(l: Limb) -> bool { l == .Forearm || l == .Hand || l == .Shin || l == .Foot }
+priv fn Judge.may_meet(j: Judge, i: u64, k: u64) -> bool {
+    let (a, c) = (j.who.pieces[i], j.who.pieces[k])
+    if !goes_into(a.limb) || i == k { return false }
+    let arms = a.limb == .Forearm || a.limb == .Hand
+    // of two limbs the one that is looked at first tells it
+    if a.side == c.side { return arms && (c.limb == .Thigh || c.limb == .Shin) }
+    if arms { c.side == 0.0 || c.limb != .Forearm && c.limb != .Hand || a.side > 0.0 } else { (c.limb == .Shin || c.limb == .Foot) && a.side > 0.0 || c.limb == .Thigh }
+}
+/// How deep the piece `i` goes into `k`, and where in the model.
+priv fn Judge.deepest(j: Judge, now: [Now], i: u64, k: u64) -> (f32, model.Vec3) {
+    let (most, where): (f32, model.Vec3) = (-1.0e9, model.Vec3 {})
+    if j.bulks[k] is .Some(body) { for d in j.dots[i] {
+        let p = now[i].at.plus(now[i].axes.told(d))
+        let deep = body.depth(now[k].axes.seen(p.minus(now[k].at)))
+        if deep > most { most = deep ; where = p }
+    } }
+    (most, where)
+}
+/// Where the weight of the body is.
+priv fn Judge.middle(j: Judge, now: [Now]) -> model.Vec3 {
+    let (sum, all) = (model.Vec3 {}, 0.0f32)
+    for i in 0..now.len() { let (at, much) = j.weight[i] ; sum = sum.plus(now[i].at.plus(now[i].axes.told(at)).times(much)) ; all += much }
+    sum.over(std.f32.max(all, 0.000001))
+}
+/// How far the weight is beside what stands on the ground, below 0 within it, and how many feet stand. Around a few dots on the ground the furthest of many ways is the way out.
+priv fn Judge.beside(j: Judge, now: [Now]) -> (f32, u64) {
+    let (prints, feet): (Vec<model.Vec3>, u64) = ([], 0)
+    for i in 0..now.len() {
+        let before = prints.len()
+        for s in j.soles[i] { let p = now[i].at.plus(now[i].axes.told(s)) ; if p.y < j.low + 0.022 * j.tall { prints.push(p) } }
+        if prints.len() > before { feet += 1 }
+    }
+    if feet == 0 { return (0.0, 0) }
+    let (at, out): (model.Vec3, f32) = (j.middle(now), -1.0e9)
+    for k in 0..48u64 {
+        let turn = k.to_f32() / 48.0 * std.f32.TAU
+        let (x, z, reach): (f32, f32, f32) = (turn.cos(), turn.sin(), -1.0e9)
+        for p in prints { reach = std.f32.max(reach, p.x * x + p.z * z) }
+        out = std.f32.max(out, at.x * x + at.z * z - reach)
+    }
+    (out, feet)
+}
+
+/// All that is over its limit at one moment, but for what needs the moments beside it. `worn`: which loads are carried in this clip, `places`: every node.
+priv fn Judge.look(j: Judge, b: Body, places: [model.Affine], now: [Now], worn: [bool]) -> Vec<Found> {
+    let out: Vec<Found> = []
+    for i in 0..now.len() {
+        let p = j.who.pieces[i]
+        let on = now[p.up].axes
+        for a in bends(p, now[i].axes, on, now[j.who.pieces[p.up].up].axes, j.leans[i]) {
+            if a.much > a.most + SPARE || a.much < a.least - SPARE { out.push(Found { rule: .Joint(a.way), of: i, other: NOWHERE, much: a.much, least: a.least - SPARE, most: a.most + SPARE, at: now[i].at }) }
+        }
+        for k in 0..now.len() {
+            if !j.may_meet(i, k) { continue }
+            let (deep, at) = j.deepest(now, i, k)
+            let most = PRESSED * j.tall + j.touch[i * now.len() + k]
+            if deep > most { out.push(Found { rule: .Pressed, of: i, other: k, much: deep, least: 0.0, most, at }) }
+        }
+    }
+    for w in j.borne {
+        if !worn[w.load] { continue }
+        let by = b.turned_at(places, w.node)
+        for k in 0..now.len() {
+            let .Some(body) = j.bulks[k] else { continue }
+            // what holds it is round it, and a grip comes out of a fist beside the wrist
+            let (own, near) = j.holds(w, k)
+            if own { continue }
+            let (most, where): (f32, model.Vec3) = (-1.0e9, model.Vec3 {})
+            for d in w.dots {
+                if near && d.length() < 0.09 * j.tall { continue }
+                let p = by.point(d)
+                let deep = body.depth(now[k].axes.seen(p.minus(now[k].at)))
+                if deep > most { most = deep ; where = p }
+            }
+            if most > INTO * j.tall { out.push(Found { rule: .Into, of: k, other: w.load, much: most, least: 0.0, most: INTO * j.tall, at: where }) }
+        }
+    }
+    for one in 0..j.borne.len() { for two in one + 1..j.borne.len() { if j.clash(b, places, one, two, worn) is .Some(f) { out.push(f) } } }
+    out
+}
+/// Two things on two arms that meet, a sword and a shield. Of what lies on one arm or on the trunk nobody says that it is there at the same time.
+priv fn Judge.clash(j: Judge, b: Body, places: [model.Affine], one: u64, two: u64, worn: [bool]) -> Option<Found> {
+    let (p, q) = (j.borne[one].piece, j.borne[two].piece)
+    if p == NOWHERE || q == NOWHERE || !worn[j.borne[one].load] || !worn[j.borne[two].load] { return .None }
+    if j.who.pieces[p].side * j.who.pieces[q].side >= 0.0 { return .None }
+    let (here, there) = (b.turned_at(places, j.borne[one].node), b.turned_at(places, j.borne[two].node))
+    let (least, where): (f32, model.Vec3) = (1.0e18, model.Vec3 {})
+    let others: Vec<model.Vec3> = [there.point(d) for d in j.borne[two].dots]
+    for i in 0..j.borne[one].dots.len() {
+        if i % 4 != 0 { continue }
+        let a = here.point(j.borne[one].dots[i])
+        for c in others { let d = a.minus(c) ; let far = d.dot(d) ; if far < least { least = far ; where = a } }
+    }
+    let most = CLASHES * j.tall
+    // the nearer the worse, twice at most
+    if least.sqrt() < most { .Some(Found { rule: .Clash, of: p, other: j.borne[one].load * 64 + j.borne[two].load, much: 2.0 * most - least.sqrt(), least: 0.0, most, at: where }) } else { .None }
+}
+/// Whether the piece `k` is what holds a load, and whether it is next to that.
+priv fn Judge.holds(j: Judge, w: Borne, k: u64) -> (bool, bool) {
+    // hung on the figure by itself, such as a haft for two hands: whoever holds it holds it with these
+    if w.piece == NOWHERE { return (j.who.pieces[k].limb == .Hand || j.who.pieces[k].limb == .Forearm, false) }
+    let (by, p) = (j.who.pieces[w.piece], j.who.pieces[k])
+    if by.side == 0.0 || by.side != p.side { return (false, false) }
+    let arm = by.limb == .Hand || by.limb == .Forearm
+    (w.piece == k || arm && (p.limb == .Hand || p.limb == .Forearm && by.limb == .Forearm), arm && (p.limb == .Forearm || p.limb == .Arm))
+}
+
+/// A clip at each of its moments: the second, every piece, and of each load its point, its grip and where its edge looks.
+priv struct Moments { times: Vec<f32>, all: Vec<Vec<Now>>, tips: Vec<Vec<(model.Vec3, model.Vec3, model.Vec3)>> }
+/// The worst of each kind and joint, and from when to when.
+priv fn keep(mut worst: Vec<(Found, f32, f32, f32)>, f: Found, t: f32) {
+    for i in 0..worst.len() {
+        let (w, second, from, _) = worst[i]
+        if w.rule != f.rule || w.of != f.of || w.other != f.other || (w.much < 0.0) != (f.much < 0.0) { continue }
+        worst[i] = if f.over() > w.over() { (f, t, from, t) } else { (w, second, from, t) }
+        return
+    }
+    worst.push((f, t, t, t))
+}
+priv fn Body.pose_at(b: Body, clip: u64, t: f64, mut mix: model.Mixer, mut pose: model.Pose, mut places: Vec<model.Affine>) {
+    // the end of a clip is its end, and not its beginning again
+    mix.clear(b.model)
+    let _ = mix.add_as(b.model, clip, t, 1.0, false)
+    mix.apply(b.model, .Sum, mut pose)
+    b.model.places(pose, mut places)
+}
+priv fn Judge.moments(j: Judge, b: Body, clip: u64, worn: [bool], mut worst: Vec<(Found, f32, f32, f32)>) -> Moments {
+    let long = std.num.min(b.model.clips[clip].length, LONGEST)
+    let steps = (long * EACH - 0.001).ceil().to_u64()
+    let (mix, pose, places): (model.Mixer, model.Pose, Vec<model.Affine>) = (model.Mixer.new(), b.model.rest_pose(), [])
+    let out = Moments { times: [], all: [], tips: [] }
+    for k in 0..=steps {
+        let t = std.num.min(k.to_f64() / EACH, long)
+        b.pose_at(clip, t, mut mix, mut pose, mut places)
+        let now = j.who.stands_in(b, places)
+        for f in j.look(b, places, now, worn) { keep(mut worst, f, t.to_f32()) }
+        out.tips.push([{ let by = b.turned_at(places, w.node) ; (by.point(w.tip), by.point(w.at), along(by, w.edge)) } for w in j.borne])
+        out.times.push(t.to_f32())
+        out.all.push(now)
+    }
+    out
+}
+/// How fast each joint turns, and where one jumps.
+priv fn Judge.speeds(j: Judge, m: Moments, mut worst: Vec<(Found, f32, f32, f32)>) {
+    let steps = m.times.len() - 1
+    for i in 0..j.who.pieces.len() {
+        let p = j.who.pieces[i]
+        // the clips have thirty moments a second, and go straight from one to the next: between two of them nothing is faster
+        let turned: Vec<f32> = []
+        for k in 0..steps / 2 {
+            let one = m.all[k * 2]
+            let two = m.all[k * 2 + 2]
+            turned.push(if p.up == i { apart(one[i].axes, two[i].axes) } else { apart(one[i].axes.within(one[p.up].axes), two[i].axes.within(two[p.up].axes)) })
+        }
+        for k in 0..turned.len() {
+            let (at, t) = (m.all[k * 2 + 1][i].at, m.times[k * 2 + 1])
+            let (before, after) = (if k > 0 { turned[k - 1] } else { 0.0 }, if k + 1 < turned.len() { turned[k + 1] } else { 0.0 })
+            if turned[k] > JUMPS && turned[k] > 2.0 * before && turned[k] > 2.0 * after { keep(mut worst, Found { rule: .Jumps, of: i, other: NOWHERE, much: turned[k], least: 0.0, most: JUMPS, at }, t) }
+            else if turned[k] * 30.0 > quickest(p.limb) { keep(mut worst, Found { rule: .Fast, of: i, other: NOWHERE, much: turned[k] * 30.0, least: 0.0, most: quickest(p.limb), at }, t) }
+        }
+    }
+}
+/// Whether it stands on its feet wherever both are down and it is still. Who sits or lies stands on something else.
+priv fn Judge.stands_well(j: Judge, m: Moments, mut worst: Vec<(Found, f32, f32, f32)>) {
+    for k in 1..m.times.len() {
+        let dt = m.times[k] - m.times[k - 1]
+        if dt < 0.005 || m.all[k][0].at.y - j.low < 0.5 * (j.who.pieces[0].at.y - j.low) { continue }
+        let gone = j.middle(m.all[k]).minus(j.middle(m.all[k - 1]))
+        let (out, feet) = j.beside(m.all[k])
+        if feet == 2 && (gone.x * gone.x + gone.z * gone.z).sqrt() / dt < STANDS * j.tall && out > FALLS * j.tall { keep(mut worst, Found { rule: .Falls, of: 0, other: NOWHERE, much: out, least: 0.0, most: FALLS * j.tall, at: j.middle(m.all[k]) }, m.times[k]) }
+    }
+}
+
+/// The blow that a clip is, if the point of a weapon goes fast enough against the chest, and what is wrong with it. `w`: which load.
+priv fn Judge.blow(j: Judge, m: Moments, w: u64, clip: str, load: str, mut worst: Vec<(Found, f32, f32, f32)>) -> Option<Blow> {
+    let (n, chest) = (m.times.len(), j.who.chest)
+    if n < 6 { return .None }
+    // A body that turns on the spot strikes nobody, and neither does a hand that stays where it is while the chest turns away: so it is a blow when the point goes fast both
+    // against the chest and over the ground. When it hits is told by the second, for what hips and chest give to a blow is a part of it. Where the whole body goes is left out.
+    let (speed, swung): (Vec<f32>, f32) = ([0.0], 0.0)
+    for k in 1..n - 1 {
+        let (a, b) = (m.tips[k - 1][w].0, m.tips[k + 1][w].0)
+        let (c, d) = (m.all[k - 1][chest], m.all[k + 1][chest])
+        let dt = std.f32.max(m.times[k + 1] - m.times[k - 1], 0.001)
+        swung = std.f32.max(swung, d.axes.seen(b.minus(d.at)).minus(c.axes.seen(a.minus(c.at))).length() / dt)
+        speed.push(b.minus(m.all[k + 1][0].at).minus(a.minus(m.all[k - 1][0].at)).length() / dt)
+    }
+    speed.push(0.0)
+    let hit = 1u64
+    for k in 1..n - 1 { if speed[k] > speed[hit] { hit = k } }
+    if std.f32.min(swung, speed[hit]) < STRIKES * j.tall { return .None }
+    let now = m.all[hit]
+    let (t, (tip, grip, edge), own) = (m.times[hit], m.tips[hit][w], j.who.stands)
+    let went = m.tips[hit + 1][w].0.minus(m.tips[hit - 1][w].0).over(std.f32.max(m.times[hit + 1] - m.times[hit - 1], 0.001))
+    let out = own.seen(tip.minus(now[0].at))
+    let beside = degrees(out.x, out.z)
+    let blade = tip.minus(grip).normalized()
+    let cut = went.minus(blade.times(went.dot(blade)))
+    let along = went.dot(blade) / std.f32.max(went.length(), 0.000001)
+    let thrust = along > THRUSTS
+    let off = if thrust { degrees((1.0 - std.f32.min(along * along, 1.0)).sqrt(), along) } else if cut.length() < 0.000001 { 90.0 } else { degrees(edge.cross(cut.normalized()).length(), edge.dot(cut.normalized())) }
+    // from the shoulder of the arm that holds it, against arm and weapon in one line; what hangs on the body itself is held by the hand that is nearest
+    let (.Some(left), .Some(right)) = (j.who.piece(.Arm, 1.0), j.who.piece(.Arm, -1.0)) else { return .None }
+    let by = if j.borne[w].piece == NOWHERE { 0.0 } else { j.who.pieces[j.borne[w].piece].side }
+    let top = if by > 0.0 || by == 0.0 && now[left + 2].at.minus(grip).length() < now[right + 2].at.minus(grip).length() { left } else { right }
+    let arm = j.who.pieces[top + 1].at.minus(j.who.pieces[top].at).length() + j.who.pieces[top + 2].at.minus(j.who.pieces[top + 1].at).length()
+    let stretched = tip.minus(now[top].at).length() / (arm + j.borne[w].tip.length())
+    // the stroke: from where the point last stood before the hit, and a little before that, for the body begins
+    let from = hit
+    while from > 0 && speed[from - 1] > 0.18 * speed[hit] { from -= 1 }
+    from = if from > 6 { from - 6 } else { 0 }
+    let (turns, peaks): ([f32; 2], [f32; 2]) = ([0.0, 0.0], [t, t])
+    let until = std.num.min(hit + 8, n - 1)
+    for (at, i) in [(0u64, 0u64), (1u64, chest)] {
+        let most: f32 = 0.0
+        for k in from..until { let by = apart(m.all[k][i].axes, m.all[k + 1][i].axes) / std.f32.max(m.times[k + 1] - m.times[k], 0.001) ; if by > most * 1.02 { most = by ; peaks[at] = 0.5 * (m.times[k] + m.times[k + 1]) } }
+        // as far as it is turned from any moment of the stroke to the hit
+        for k in from..hit { turns[at] = std.f32.max(turns[at], apart(m.all[k][i].axes, now[i].axes)) }
+    }
+    let (lean, feet) = j.beside(m.all[std.num.min(hit + 2, n - 1)])
+    let found: Vec<Found> = []
+    if beside.abs() > BESIDE { found.push(Found { rule: .Beside, of: top + 2, other: j.borne[w].load, much: beside, least: -BESIDE, most: BESIDE, at: tip }) }
+    if stretched < REACHES { found.push(Found { rule: .Short, of: top + 2, other: j.borne[w].load, much: REACHES / std.f32.max(stretched, 0.01), least: 0.0, most: 1.0, at: tip }) }
+    if off > EDGE && !thrust { found.push(Found { rule: .Edge, of: top + 2, other: j.borne[w].load, much: off, least: 0.0, most: EDGE, at: tip }) }
+    // where it goes: to the middle of the body that it ought to protect
+    let to = model.Vec3 { x: now[chest].at.x - tip.x, z: now[chest].at.z - tip.z }
+    let homes = went.dot(to.normalized()) / std.f32.max(went.length(), 0.000001)
+    if homes > 0.6 { found.push(Found { rule: .Towards, of: top + 2, other: j.borne[w].load, much: homes, least: 0.0, most: 0.6, at: tip }) }
+    if turns[0] + turns[1] < DRIVES { found.push(Found { rule: .Alone, of: chest, other: j.borne[w].load, much: DRIVES / std.f32.max(turns[0] + turns[1], 0.5), least: 0.0, most: 1.0, at: now[chest].at }) }
+    else {
+        if peaks[1] > t + AFTER { found.push(Found { rule: .Late, of: chest, other: top + 2, much: peaks[1] - t, least: 0.0, most: AFTER, at: now[chest].at }) }
+        if peaks[0] > peaks[1] + AFTER { found.push(Found { rule: .Late, of: 0, other: chest, much: peaks[0] - peaks[1], least: 0.0, most: AFTER, at: now[0].at }) }
+    }
+    if feet < 2 { found.push(Found { rule: .Lifted, of: 0, other: NOWHERE, much: (2 - feet).to_f32(), least: 0.0, most: 1.0, at: now[0].at }) }
+    else if lean > FALLS * j.tall { found.push(Found { rule: .Falls, of: 0, other: NOWHERE, much: lean, least: 0.0, most: FALLS * j.tall, at: j.middle(now) }) }
+    for f in found { keep(mut worst, f, t) }
+    .Some(Blow { clip: clip.clone(), load: load.clone(), second: t, speed: speed[hit], ahead: out.z, beside, high: tip.y - j.low, off, thrust, stretched, hips: peaks[0], chest: peaks[1], lean })
+}
+
+// --- all of it ---
+
+/// Every clip, or only the one of this name. `rounds`: those that go round and round, which strike nobody.
+pub fn Body.judged(b: Body, loads: [Load], metres: f32, only: str, rounds: [str]) -> Judged {
+    let corners = b.corners_at_rest()
+    let box = box_of(corners)
+    let out = Judged { person: false, tall: if box.is_empty() { 0.0 } else { box.hi.y - box.lo.y }, faults: [], blows: [], loose: [], looked: [], cut_short: [] }
+    let .Some(j) = b.judge(loads, metres) else { return out }
+    out.person = true
+    for n in 0..b.model.nodes.len() { if j.who.of[n] == NOWHERE && b.model.nodes[n].parent.is_some() && b.model.nodes[n].mesh.is_none() && !(j.who.pieces.any { p => b.hangs_on(p.node, n) }) { out.loose.push(b.model.nodes[n].name.clone()) } }
+    for c in 0..b.model.clips.len() {
+        let name = b.model.clips[c].name.clone()
+        if only != "" && name != only { continue }
+        let worn: Vec<bool> = [l.clips.is_empty() || l.clips.contains(name) for l in loads]
+        let worst: Vec<(Found, f32, f32, f32)> = []
+        let m = j.moments(b, c, worn, mut worst)
+        if b.model.clips[c].length > LONGEST { out.cut_short.push(name.clone()) }
+        out.looked.push(name.clone())
+        j.speeds(m, mut worst)
+        j.stands_well(m, mut worst)
+        if !(rounds.any { r => r == name }) { for w in 0..j.borne.len() {
+            if !worn[j.borne[w].load] || !j.borne[w].cuts { continue }
+            if j.blow(m, w, name, loads[j.borne[w].load].name, mut worst) is .Some(x) { out.blows.push(x) }
+        } }
+        for (f, second, from, to) in worst { out.faults.push(j.told(b, loads, name, f, second, from, to)) }
+    }
+    out.faults.sort_by { (p: Fault, q: Fault) -> std.Ordering => if p.over > q.over { .Less } else if p.over < q.over { .Greater } else { .Equal } }
+    out
+}
+
+// --- words ---
+
+priv fn in_ones(x: f32) -> str { "${x.round().to_i64()}" }
+/// A length for people: in centimetres where the file is in metres, else against its height.
+priv fn Judge.long(j: Judge, x: f32) -> str { if j.metric { if x < 1.0 { "${in_ones(x * 100.0)} cm" } else { "${short((x * 100.0).round() / 100.0)} m" } } else { "${in_ones(x / j.tall * 100.0)} hundredths of its height" } }
+priv fn Judge.told(j: Judge, b: Body, loads: [Load], clip: str, f: Found, second: f32, from: f32, to: f32) -> Fault {
+    let p = j.who.pieces[f.of]
+    let joint = b.model.nodes[p.node].name.clone()
+    let thing = if f.rule != .Clash && f.other < loads.len() { loads[f.other].name.clone() } else { "" }
+    let (rule, what, fix): (str, str, str) = match f.rule {
+        .Joint(w) => {
+            let beyond = f.much > f.most
+            let reach = if beyond { f.most - SPARE } else { f.least + SPARE }
+            // a hinge goes one way only
+            let people = if reach.abs() < 2.0 { "people's don't go that way" } else { "people reach ${in_ones(reach.abs())}" }
+            (if w == .Lift { "lift" } else if w == .Bend { "bend" } else if w == .Aside { "aside" } else { "twist" }, "${called_joint(p)} ${wrong_way(p.limb, w, beyond)} ${in_ones(f.much.abs())} degrees, and $people", mend_of(p.limb, w))
+        }
+        .Fast => ("fast", "${called_joint(p)} turns ${in_ones(f.much)} degrees a second, and in the hardest throw people reach ${in_ones(f.most)}", "Give that movement more time, or let the joints before it do a part of it.")
+        .Jumps => ("jump", "${called_joint(p)} turns over at once, ${in_ones(f.much)} degrees from one moment to the next", "Give it a key in between, or say with .Elbow where its elbow points in the keys on both sides.")
+        .Into => ("into", "the $thing goes ${j.long(f.much)} into ${called_piece(p)}", "Keep it further off there: move or turn the hand that carries it, or change where it sits on its joint.")
+        .Clash => ("into", "the ${loads[f.other / 64].name} goes through the ${loads[f.other % 64].name}", "Let one of them make way: open the arm with the shield before the blow passes there.")
+        .Pressed => ("into", "${called_piece(p)} goes ${j.long(f.much)} into ${called_piece(j.who.pieces[f.other])}", "Put it further out there.")
+        .Falls => ("balance", "its weight is ${j.long(f.much)} beside its feet, and it would fall", "Bring .Body back over the feet, or put a foot under it.")
+        .Beside => ("beside", "the $thing is fastest ${in_ones(f.much.abs())} degrees to its ${if f.much > 0.0 { "left" } else { "right" }}, and a blow belongs before it", "Let the hand pass before the chest when the blow comes: a key there, and the lift further behind.")
+        .Short => ("reach", "where the $thing is fastest, arm and weapon are folded to ${in_ones(REACHES / f.much * 100.0)} hundredths of their length: it hits nothing", "Stretch the arm where it hits, and turn the hand so that the weapon goes on from it.")
+        .Edge => ("edge", "the edge of the $thing looks ${in_ones(f.much)} degrees beside where it goes: it hits with its flat", "Turn the hand about its own length until the edge leads, or let the blow go where the edge looks.")
+        .Towards => ("towards", "the $thing goes towards its own body where it is fastest", "Let it pass from one side to the other before the body, and not come home while it is fast.")
+        .Alone => ("drive", "only the arm strikes: hips and chest turn by ${in_ones(DRIVES / f.much)} degrees", "Turn hips and chest away for the lift, and into the blow.")
+        .Late => ("order", "${called_joint(p)} ${if p.limb == .Hips { "turn" } else { "turns" }} fastest ${in_ones(f.much * 1000.0)} ms after what ${if p.limb == .Hips { "they drive" } else { "it drives" }}", "The hips lead, then the chest, then the arm: .Whip in the key of the lift does that.")
+        .Lifted => ("feet", "${if f.much > 1.5 { "no foot is" } else { "only one foot is" }} on the ground where it hits", "Let the foot of the step come down with the blow or just before it.")
+    }
+    Fault { clip: clip.clone(), rule, joint, second, from, to, much: f.much, most: if f.much < 0.0 { f.least } else { f.most }, over: f.over(), what, fix }
+}
+
+// --- a picture of it ---
+
+/// What it looks at, at one moment of a clip, in the axes of somebody who stands before it: x its left, y up from the ground, z ahead, from the middle of its hips at rest.
+/// `bones`: two ends each. `body`, `held`: three corners each, of the pieces as they are reckoned with and of what is carried. `marks`: where something is over its limit.
+pub struct Posed { pub bones: Vec<model.Vec3>, pub body: Vec<model.Vec3>, pub held: Vec<model.Vec3>, pub marks: Vec<model.Vec3> }
+pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]) -> Vec<Posed> {
+    let out: Vec<Posed> = []
+    let (.Some(j), .Some(c)) = (b.judge(loads, metres), b.model.find_clip(clip)) else { return out }
+    let worn: Vec<bool> = [l.clips.is_empty() || l.clips.contains(clip) for l in loads]
+    let (mix, pose, places): (model.Mixer, model.Pose, Vec<model.Affine>) = (model.Mixer.new(), b.model.rest_pose(), [])
+    let skins: Vec<Vec<model.Vec3>> = [{ if k is .Some(x) { x.skin() } else { [] } } for k in j.bulks]
+    let from = model.Vec3 { x: j.who.pieces[0].at.x, y: j.low, z: j.who.pieces[0].at.z }
+    for t in seconds {
+        b.pose_at(c, std.f32.clamp(t, 0.0, b.model.clips[c].length.to_f32()).to_f64(), mut mix, mut pose, mut places)
+        let now = j.who.stands_in(b, places)
+        let one = Posed { bones: [], body: [], held: [], marks: [] }
+        for i in 0..now.len() {
+            let p = j.who.pieces[i]
+            // a limb hangs on the chest or the hips, and every piece of the trunk on the one below it
+            let on = if p.side == 0.0 && i > 0 { i - 1 } else { p.up }
+            for end in [now[on].at, now[i].at] { one.bones.push(j.who.stands.seen(end.minus(from))) }
+            if p.limb == .Hand || p.limb == .Foot || p.limb == .Head { for end in [now[i].at, now[i].at.plus(now[i].axes.told(j.weight[i].0).times(1.6))] { one.bones.push(j.who.stands.seen(end.minus(from))) } }
+            for q in skins[i] { one.body.push(j.who.stands.seen(now[i].at.plus(now[i].axes.told(q)).minus(from))) }
+        }
+        for w in j.borne { if worn[w.load] { let by = b.turned_at(places, w.node) ; for q in w.skin { one.held.push(j.who.stands.seen(by.point(q).minus(from))) } } }
+        for f in j.look(b, places, now, worn) { one.marks.push(j.who.stands.seen(f.at.minus(from))) }
+        out.push(one)
+    }
+    out
+}

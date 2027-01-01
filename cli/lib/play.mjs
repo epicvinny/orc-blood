@@ -9,7 +9,7 @@ import { runPlay } from './run.mjs';
 import { noLink, options, stopped } from './say.mjs';
 
 export const help = `orc play FILE... [--watch NAMES] [--every TIME] [--json]
-orc play --auto [--for TIME] [--seed N] [--level low|medium|high] [--scene NAME] [--write FILE]
+orc play --auto [--for TIME] [--seed N] [--level low|medium|high|cinema] [--scene NAME] [--write FILE]
 orc play --forget FILE...
   Plays a written play and says whether every expect line came true. The same input gives the same result every time;
   orc plays it twice to be sure. A play that passed is kept: orc check plays it again from then on. --forget ends that.
@@ -79,7 +79,7 @@ export async function play(argv) {
   if (named.auto ? plain.length : !plain.length) throw stopped(named.auto ? '--auto plays by itself and takes no file' : 'it does not say which play', 'For example: orc play plays/win.play, or orc play --auto');
   const watch = named.watch?.split(',').filter(Boolean) ?? [], every = named.every ? time(named.every, 'every') : STEPS;
   if (named.seed !== undefined && !/^\d+$/.test(named.seed)) throw stopped('a seed is a whole number', 'For example: --seed 7');
-  if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium or high', 'For example: --level low');
+  if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium, high or cinema', 'For example: --level low');
   const plays = named.auto ? [] : plain.map((f) => loadPlay(game, f));
 
   return inLine(game, 'orc play', async () => {

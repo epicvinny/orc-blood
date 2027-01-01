@@ -27,7 +27,9 @@ struct SharedFrame {
     valid: bool = false
     eye: kit.Camera = kit.Camera { at: kit.UP }
     before: Vec<u8> = []
-    things: Vec<kit.Thing> = []
+    things: Vec<(kit.Shape, u32)> = []
+    offsets: Vec<u64> = []
+    places: Vec<u8> = []
     room: u64 = 0
     joints: u64 = 0
 }

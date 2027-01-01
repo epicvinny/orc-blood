@@ -989,7 +989,7 @@ struct Frame {
   beams: vec4f,
   // point to keep in sight, relative to the eye, and radius there (zero when off). Negative radius gives a screen camera's offset
   see: vec4f,
-  // which way the wind blows (x, z), how strong, and how much of that comes in gusts; where the camera is in the world (wind.wgsl)
+  // which way the wind blows (x, z), how strong, and how much of that comes in gusts; where the camera is in the world (wind.wgsl), eye.w is the water level plus one or zero for the default
   wind: vec4f,
   eye: vec4f,
   // shadows of clouds: how far their pattern has moved, how many clouds go on a metre, how dark they are, 0 for none (air.wgsl)
@@ -1034,6 +1034,109 @@ fn old_skin(figure: u32, joints: vec4u, weights: vec4f, corner: vec3f) -> vec4f 
 }
 "#
 
+pub const FRAME_FILM_WGSL: str = r#"// One last pass at full resolution. Sharpen the resolved picture only here:
+// sharpening history would build a bright rim on each successive frame.
+struct Film { shift: vec4f, screen: vec4f, lens: vec4f }
+@group(1) @binding(0) var light: texture_2d<f32>;
+@group(1) @binding(1) var glow: texture_2d<f32>;
+@group(1) @binding(2) var smooth_: sampler;
+@group(1) @binding(3) var<uniform> film: Film;
+@group(1) @binding(4) var meter: texture_2d<f32>;
+@group(1) @binding(5) var speed: texture_2d<f32>;
+
+struct Spot { @builtin(position) at: vec4f, @location(0) uv: vec2f }
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Spot {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return Spot(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+fn on_screen(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c < vec3f(0.0031308)); }
+
+fn read_light(uv: vec2f) -> vec3f { return textureSampleLevel(light, smooth_, uv, 0.0).rgb; }
+
+fn crisp(uv: vec2f, c: vec3f) -> vec3f {
+  if (film.screen.w == 0.0) { return c; }
+  let dx = vec2f(film.screen.x, 0.0);
+  let dy = vec2f(0.0, film.screen.y);
+  let l = read_light(uv - dx);
+  let r = read_light(uv + dx);
+  let t = read_light(uv - dy);
+  let b = read_light(uv + dy);
+  let low = min(min(l, r), min(t, b));
+  let high = max(max(l, r), max(t, b));
+  let edge = c - 0.25 * (l + r + t + b);
+  return clamp(c + film.screen.w * edge, min(c, low), max(c, high));
+}
+fn lens_light(uv: vec2f) -> vec3f {
+  let c = textureSampleLevel(light, smooth_, uv, 0.0);
+  if (film.lens.w > 0.0) {
+    let radius = min(6.0, 4.0 * abs(1.0 - film.lens.w * c.a / frame.matrix[3].z));
+    if (radius > 0.6) {
+      var sum = c.rgb;
+      var weight = 1.0;
+      for (var i = 0; i < 12; i++) {
+        let angle = f32(i) * 2.399963;
+        let d = vec2f(cos(angle), sin(angle)) * radius * sqrt((f32(i) + 1.0) / 12.0);
+        let sample = textureSampleLevel(light, smooth_, uv + d * film.screen.xy, 0.0);
+        let w = 1.0 - smoothstep(0.05, 0.4, abs(sample.a - c.a) / max(c.a, 0.00001));
+        sum += w * sample.rgb;
+        weight += w;
+      }
+      return sum / weight;
+    }
+  }
+  if (film.lens.z > 0.0) {
+    let v = textureLoad(speed, clamp(vec2i(uv * frame.size.xy), vec2i(0), vec2i(frame.size.xy) - 1), 0);
+    let pixels = (v.xy + film.shift.xy - film.shift.zw) / film.screen.xy;
+    let amount = length(pixels);
+    if (v.w > 0.0 && amount > 12.0) {
+      let d = pixels * film.screen.xy * min(0.35, 14.0 / amount);
+      var sum = c.rgb;
+      for (var i = 1; i < 5; i++) { sum += read_light(uv + d * f32(i) * 0.25); }
+      return mix(c.rgb, sum * 0.2, smoothstep(12.0, 32.0, amount));
+    }
+  }
+  return crisp(uv, c.rgb);
+}
+
+// A short toe, then a steep middle and a soft shoulder on luminance.
+// Keep the hue through the shoulder until the highlight runs out of room.
+fn print_light(c: vec3f) -> vec3f {
+  let y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  let toe = 0.64 + 0.50 * y / (y + 0.09);
+  let middle = y * toe;
+  let hot = max(0.0, middle - 0.38);
+  let bent = min(middle, 0.38) + 0.62 * hot / (hot + 0.62);
+  let color = c * (bent / max(y, 0.000001));
+  return mix(color, vec3f(bent), 0.60 * smoothstep(0.65, 2.8, y));
+}
+
+@fragment fn fs(p: Spot) -> @location(0) vec4f {
+  var uv = p.uv;
+  // filter: drops
+  let off = p.uv - 0.5;
+  var gain = frame.tone.x * (1.0 - 0.30 * dot(off, off));
+  if (film.lens.x > 0.0) { gain *= exp2(textureLoad(meter, vec2i(0), 0).r); }
+  // filter: night
+  var c = lens_light(uv);
+  // part: glow composite => c = max(c, vec3f(0.0));
+  if (frame.tone.y > 0.0) {
+    let scattered = textureSampleLevel(glow, smooth_, uv, 0.0).rgb;
+    // The pyramid sums unit-weight blurs. Give it a share of the direct light
+    // instead of adding energy. A uniform field stays at the same brightness.
+    let levels = abs(film.lens.x);
+    c = mix(c, scattered / levels, saturate(0.25 * frame.tone.y * levels));
+  }
+  // end: glow composite
+  var rgb = print_light(max(c * gain, vec3f(0.0)));
+  // filter: light in the drops
+  // filter: colours
+  // A fixed pattern, half an eight-bit step. It must not crawl in a still sky.
+  let noise = fract(52.9829189 * fract(dot(floor(p.at.xy), vec2f(0.06711056, 0.00583715)))) - 0.5;
+  return vec4f(on_screen(clamp(rgb, vec3f(0.0), vec3f(1.0))) + noise / 255.0, 1.0);
+}
+"#
+
 pub const FRAME_HISTORY_WGSL: str = r#"// Keep the scene in the same linear units next time, even if exposure changes.
 @group(0) @binding(0) var light: texture_2d<f32>;
 @group(1) @binding(0) var depth: texture_depth_2d;
@@ -1044,6 +1147,33 @@ pub const FRAME_HISTORY_WGSL: str = r#"// Keep the scene in the same linear unit
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let p = vec2i(at.xy);
   return vec4f(textureLoad(light, p, 0).rgb, textureLoad(depth, p, 0));
+}
+"#
+
+pub const FRAME_METER_WGSL: str = r#"// Read a fixed grid in log light. A few lamps or a bright strip of sky
+// should not close the eye when the player walks into a room.
+struct Meter { shift: vec4f, screen: vec4f, lens: vec4f }
+@group(1) @binding(0) var<uniform> settings: Meter;
+@group(1) @binding(1) var scene: texture_2d<f32>;
+@group(1) @binding(2) var prior: texture_2d<f32>;
+@group(1) @binding(3) var soft_: sampler;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) f32 {
+  var sum = 0.0;
+  for (var y = 0; y < 8; y++) {
+    for (var x = 0; x < 12; x++) {
+      let uv = (vec2f(f32(x), f32(y)) + 0.5) / vec2f(12.0, 8.0);
+      let color = textureSampleLevel(scene, soft_, uv * vec2f(0.88, 0.76) + vec2f(0.06, 0.16), 0.0).rgb;
+      sum += log2(clamp(dot(color, vec3f(0.2126, 0.7152, 0.0722)) * frame.tone.x, 0.002, 0.6));
+    }
+  }
+  let wanted = clamp(log2(0.065) - sum / 96.0, 0.0, 2.5);
+  if (settings.screen.z == 0.0) { return wanted; }
+  let old = textureLoad(prior, vec2i(0), 0).r;
+  return old + clamp(wanted - old, -2.0 * settings.lens.y, 0.9 * settings.lens.y);
 }
 "#
 
@@ -1090,8 +1220,9 @@ fn last_corner(i: u32, c: vec4f, mark: f32) -> vec4f {
   let x = last_things[4u * i];
   let y = last_things[4u * i + 1u];
   let z = last_things[4u * i + 2u];
-  let sway = last_things[4u * i + 3u].x;
-  if (sway < 0.0) { return vec4f(0.0); }
+  let look = last_things[4u * i + 3u].w;
+  if (look < 0.0) { return vec4f(0.0); }
+  let sway = last_sway_of(look);
   let foot = vec3f(x.w, y.w, z.w);
   let still = vec3f(dot(x, c), dot(y, c), dot(z, c));
   let wind = last_swayed(c.xyz, foot, still.y - foot.y, mark, sway);
@@ -2214,7 +2345,9 @@ fn slope_at(p: vec2f, finest: f32) -> vec2f {
   let bend = (vec2f(cloudy(vec3f(p * 0.13, 1.0)), cloudy(vec3f(p * 0.13, 9.0))) - 0.5) * 0.55;
   // gusts: here the ones run higher and there the others, or all of it would look combed
   let gust = vec3f(cloudy(vec3f(p * 0.33, 21.0)), cloudy(vec3f(p * 0.52, 33.0)), cloudy(vec3f(p * 0.9, 45.0)));
-  for (var i = 0; i < 9; i++) {
+  // No explicit water level keeps the original nine waves.
+  let waves = select(9, 1 + 2 * i32(frame.eye.w), frame.eye.w > 0.0);
+  for (var i = 0; i < waves; i++) {
     let way = vec2f(cos(turn), sin(turn));
     let k = 6.2832 / long;
     // by a part of its own length: more would wind the short ones up into rings
@@ -2228,7 +2361,7 @@ fn slope_at(p: vec2f, finest: f32) -> vec2f {
   // between them the water is only uneven: without it many small waves weave a cloth
   let drift = vec2f(frame.more.w * 0.55, frame.more.w * 0.32);
   var many = 0.9;
-  for (var i = 0; i < 2; i++) {
+  for (var i = 0; i < select(2, 1, frame.eye.w == 1.0); i++) {
     let seen = smoothstep(finest * 1.2, finest * 4.0, 1.6 / many);
     if (seen > 0.0) {
       let q = p * many + drift * (1.0 + f32(i) * 0.6);
@@ -2339,6 +2472,173 @@ pub const SHADE_WGSL: str = r#"// The shadow pass: only where the corners are. B
   let still = vec3f(dot(x, c), dot(y, c), dot(z, c));
   let foot = vec3f(x.w, y.w, z.w);
   return shadow_place(still + swayed(corner, foot, still.y - foot.y, mark_of(uv.y, shine.x), sway_of(surface.w)).xyz);
+}
+"#
+
+pub const SHADOW_WGSL: str = r#"// Contact hardening after Fernando (PCSS). Work in light-space metres. The four nearest
+// depths give a continuous estimate of separation even as a thin caster crosses a texel.
+fn shadow_gap(uv: vec2f, side: f32, layer: i32, depth: f32, metres: f32) -> f32 {
+  let base = vec2i(floor(uv * side - 0.5));
+  let d = vec4f(textureLoad(shadows, base + vec2i(0, 1), layer, 0),
+                textureLoad(shadows, base + vec2i(1, 1), layer, 0),
+                textureLoad(shadows, base + vec2i(1, 0), layer, 0),
+                textureLoad(shadows, base, layer, 0));
+  let gap = clamp((depth - d) * metres, vec4f(0.0), vec4f(30.0));
+  let f = fract(uv * side - 0.5);
+  return mix(mix(gap.w, gap.z, f.x), mix(gap.x, gap.y, f.x), f.y);
+}
+
+// A fixed pattern in the sun's plane. One hardware comparison already blends four texels.
+// Tighten it at contact instead of pulling a foot's shadow away with a large bias.
+fn outdoor_sample(k: Cascade, rel: vec3f, normal: vec3f, looks: i32) -> f32 {
+  let facing = dot(normal, sun.to_sun.xyz);
+  let n = select(-normal, normal, facing >= 0.0);
+  let slope = 1.0 - saturate(abs(facing));
+  let p = rel + n * k.size.x * (0.26 + slope * 1.35);
+  let uv = vec2f(dot(p, k.right.xyz) + k.right.w, dot(p, k.up.xyz) + k.up.w) * vec2f(0.5, -0.5) + 0.5;
+  let depth = dot(p, k.depth.xyz) + k.depth.w - (0.00025 + k.size.x * 0.22) / k.size.y;
+  let layer = i32(k.size.z);
+  let light = textureSampleCompareLevel(shadows, shadow_sampler, uv, layer, depth);
+  if (looks < 2) { return light; }
+  let side = f32(textureDimensions(shadows).x);
+  let gap = shadow_gap(uv, side, layer, depth, k.size.y);
+  // Angular radius of the sun. Bound the footprint near fine silhouettes.
+  let radius = clamp(gap * 0.00465 / k.size.x, 0.55, 3.5);
+  let step = radius / side;
+  let a = vec2f(0.86, 0.34) * step;
+  let b = vec2f(-a.y, a.x);
+  // Bias away from the receiver plane at grazing angles, also on a wide penumbra.
+  let z = depth - k.size.x * slope * radius / k.size.y;
+  let pair = textureSampleCompareLevel(shadows, shadow_sampler, uv + a, layer, z)
+           + textureSampleCompareLevel(shadows, shadow_sampler, uv - a, layer, z);
+  if (looks < 4) { return 0.5 * light + 0.25 * pair; }
+  let ring = pair + textureSampleCompareLevel(shadows, shadow_sampler, uv + b, layer, z)
+                  + textureSampleCompareLevel(shadows, shadow_sampler, uv - b, layer, z);
+  let close = (2.0 * light + ring) / 6.0;
+  if (looks < 8 || radius <= 0.8) { return close; }
+  let c = 0.46 * (a + b);
+  let d = vec2f(-c.y, c.x);
+  let inner = textureSampleCompareLevel(shadows, shadow_sampler, uv + c, layer, z)
+            + textureSampleCompareLevel(shadows, shadow_sampler, uv - c, layer, z)
+            + textureSampleCompareLevel(shadows, shadow_sampler, uv + d, layer, z)
+            + textureSampleCompareLevel(shadows, shadow_sampler, uv - d, layer, z);
+  return mix(close, (ring + inner + light) / 9.0, smoothstep(0.8, 1.4, radius));
+}
+
+// A shaft is finite in depth too. Fade out of either end on cliffs at a low sun.
+fn shadow_share(k: Cascade, rel: vec3f) -> f32 {
+  let x = dot(rel, k.right.xyz) + k.right.w;
+  let y = dot(rel, k.up.xyz) + k.up.w;
+  let z = dot(rel, k.depth.xyz) + k.depth.w;
+  let side = 1.0 - smoothstep(0.84, 0.98, max(abs(x), abs(y)));
+  return side * smoothstep(0.0003, 0.006, min(z, 1.0 - z));
+}
+
+fn sun_shadow_by(rel: vec3f, normal: vec3f, at: vec2f, samples: i32) -> f32 {
+  if (sun.maps.x == 0.0) { return 1.0; }
+  var left = 1.0;
+  var shade = 0.0;
+  for (var i = 0u; i < u32(sun.maps.x); i++) {
+    let k = sun.cascades[i];
+    let share = shadow_share(k, rel);
+    if (share <= 0.0) { continue; }
+    let looks = select(samples, min(2, samples), i >= 2u);
+    shade += left * share * outdoor_sample(k, rel, normal, looks);
+    left *= 1.0 - share;
+    if (left == 0.0) { break; }
+  }
+  var lit = shade + left;
+  let hill = sun.cascades[4];
+  if (hill.size.y > 0.0 && lit > 0.0) {
+    let weight = shadow_share(hill, rel);
+    if (weight > 0.0) {
+      lit = min(lit, mix(1.0, outdoor_sample(hill, rel, normal, 1), weight));
+    }
+  }
+  return lit;
+}
+"#
+
+pub const SHADOW_CONTACT_WGSL: str = r#"// Only for an opaque view with a depth prepass. Test the last few centimetres
+// against reverse depth to keep a thin caster below the size of one sun texel.
+@group(3) @binding(9) var contact_depth: texture_depth_2d;
+fn contact_light(rel: vec3f, normal: vec3f) -> f32 {
+  // part: contact shadows => return 1.0;
+  let distance = dot(rel, frame.ahead.xyz);
+  let weight = 1.0 - smoothstep(7.5, 12.0, distance);
+  if (weight <= 0.0 || frame.wet.z > 1.5 || frame.see.w < 0.0) { return 1.0; }
+  let start = frame.matrix * vec4f(rel + normal * 0.002, 1.0);
+  let ray = frame.matrix * vec4f(sun.to_sun.xyz, 0.0);
+  let size = vec2f(textureDimensions(contact_depth));
+  let bias = 0.0015 + distance * 0.00065;
+  var found = 0.0;
+  for (var j = 1; j <= 4; j++) {
+    let t = f32(j) * 0.017;
+    let p = start + t * ray;
+    if (p.w <= 0.1) { break; }
+    let uv = (p.xy / p.w * vec2f(0.5, -0.5) + 0.5) * size;
+    if (any(uv < vec2f(0.0)) || any(uv >= size)) { break; }
+    let depth = textureLoad(contact_depth, vec2i(uv), 0);
+    let gap = p.w - p.z / max(depth, 1e-7);
+    // Reject unrelated silhouettes crossing the ray and fade the far end.
+    found = max(found, smoothstep(bias, bias * 2.0, gap)
+      * (1.0 - smoothstep(0.020, 0.055, gap)) * (1.0 - smoothstep(0.03, 0.08, t)));
+  }
+  return 1.0 - 0.64 * weight * found;
+  // end: contact shadows
+}
+"#
+
+pub const SHADOW_LAMP_WGSL: str = r#"// One face of a cube is a page in the depth array. Stay in the margin of the face
+// also at a corner. No pixel noise or brightness enters the sample positions.
+fn lamp_shadow(i: u32, place: vec3f, n: vec3f, turn: f32) -> f32 {
+  // part: lamp shadow sampling => return 1.0;
+  let how = frame.lamp_shades[i];
+  if (how.x < 0.0 || turn < 0.0) { return 1.0; }
+  let raw = place - frame.lamps[2u * i].xyz;
+  let side = f32(textureDimensions(lamp_maps).x);
+  let slope = 1.0 - saturate(dot(n, -raw) / max(length(raw), 0.0001));
+  let p = raw + n * (length(raw) / side) * (0.65 + 2.8 * slope);
+  let a = abs(p);
+  var q: vec3f;
+  var face: i32;
+  if (a.x >= a.y && a.x >= a.z) { q = vec3f(p.z, p.y, a.x); face = select(0, 1, p.x < 0.0); }
+  else if (a.y >= a.z) { q = vec3f(p.x, p.z, a.y); face = select(2, 3, p.y < 0.0); }
+  else { q = vec3f(p.x, p.y, a.z); face = select(4, 5, p.z < 0.0); }
+  let layer = i32(how.x) + face;
+  let z = how.y + how.z / max(q.z * (1.0 - 0.7 / side) - 0.001, 0.0001);
+  if (z <= 0.0 || z >= 1.0) { return 1.0; }
+  let uv = q.xy / q.z * LAMP_NARROW * vec2f(0.5, -0.5) + 0.5;
+  let centre = textureSampleCompareLevel(lamp_maps, lamp_look, uv, layer, z);
+  if (how.w <= 1.0) { return centre; }
+  // Recover the blocker distance from perspective depth. A footprint in texels
+  // depends on its separation from the receiver and the light's apparent size.
+  let base = vec2i(floor(uv * side - 0.5));
+  let depths = vec4f(textureLoad(lamp_maps, base + vec2i(0, 1), layer, 0),
+                     textureLoad(lamp_maps, base + vec2i(1, 1), layer, 0),
+                     textureLoad(lamp_maps, base + vec2i(1, 0), layer, 0),
+                     textureLoad(lamp_maps, base, layer, 0));
+  let blockers = how.z / (depths - how.y);
+  let ratio = clamp((q.z - blockers) / max(blockers, vec4f(0.001)), vec4f(0.0), vec4f(2.0));
+  let f = fract(uv * side - 0.5);
+  let separation = mix(mix(ratio.w, ratio.z, f.x), mix(ratio.x, ratio.y, f.x), f.y);
+  let radius = clamp(0.55 + 0.036 * separation * side / q.z, 0.55, min(3.3, side * 0.015 - 0.6));
+  let x = vec2f(radius / side, 0.0);
+  let y = x.yx;
+  let pair = textureSampleCompareLevel(lamp_maps, lamp_look, uv + x, layer, z)
+           + textureSampleCompareLevel(lamp_maps, lamp_look, uv - x, layer, z);
+  let cross_ = pair + textureSampleCompareLevel(lamp_maps, lamp_look, uv + y, layer, z)
+                    + textureSampleCompareLevel(lamp_maps, lamp_look, uv - y, layer, z);
+  let close = (cross_ + 2.0 * centre) / 6.0;
+  if (how.w < 8.0 || radius < 1.0) { return close; }
+  let a1 = (x + y) * 0.52;
+  let a2 = (x - y) * 0.52;
+  let inner = textureSampleCompareLevel(lamp_maps, lamp_look, uv + a1, layer, z)
+            + textureSampleCompareLevel(lamp_maps, lamp_look, uv - a1, layer, z)
+            + textureSampleCompareLevel(lamp_maps, lamp_look, uv + a2, layer, z)
+            + textureSampleCompareLevel(lamp_maps, lamp_look, uv - a2, layer, z);
+  return mix(close, (cross_ + centre + inner) / 9.0, smoothstep(1.0, 1.5, radius));
+  // end: lamp shadow sampling
 }
 "#
 
@@ -2934,6 +3234,99 @@ fn bumped(n: vec3f, across: vec3f, down: vec3f, by_x: f32, by_y: f32) -> vec3f {
   if (abs(area) < 1e-12) { return n; }
   let v = abs(area) * n - (r1 * by_x + r2 * by_y) * sign(area);
   return v / max(length(v), 1e-20);
+}
+"#
+
+pub const TEMPORAL_WGSL: str = r#"// Jittered reconstruction. Variance clipping in YCoCg follows Salvi (2016) and
+// Karis (2014). Compress hot lights before computing bounds so they cannot
+// open the whole gamut for a dark twig beside them.
+struct Resolve {
+  shift: vec4f, // current and previous jitter in UV
+  screen: vec4f, // output pixel, history weight, sharpness
+}
+@group(1) @binding(0) var<uniform> settings: Resolve;
+@group(1) @binding(1) var scene: texture_2d<f32>;
+@group(1) @binding(2) var motion: texture_2d<f32>;
+@group(1) @binding(3) var depth: texture_depth_2d;
+@group(1) @binding(4) var history: texture_2d<f32>;
+@group(1) @binding(5) var linear_edge: sampler;
+@group(1) @binding(6) var<uniform> old_frame: Frame;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn compressed(c: vec3f) -> vec3f {
+  let y = dot(c, vec3f(0.25, 0.5, 0.25));
+  return vec3f(y, 0.5 * (c.r - c.b), c.g - y) / (1.0 + y);
+}
+fn expanded(v: vec3f) -> vec3f {
+  return max(vec3f(v.x - v.z + v.y, v.x + v.z, v.x - v.z - v.y) / max(0.0001, 1.0 - v.x), vec3f(0.0));
+}
+
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let uv = at.xy * settings.screen.xy;
+  let here = uv + settings.shift.xy;
+  let loc = here * frame.size.xy;
+  let limit = vec2i(frame.size.xy) - 1;
+  let mid = clamp(vec2i(floor(loc)), vec2i(0), limit);
+  let cell = loc - vec2f(mid) - 0.5;
+  var mean = vec3f(0.0);
+  var square = vec3f(0.0);
+  var low = vec3f(1.0);
+  var high = vec3f(-1.0);
+  var sum = vec4f(0.0);
+  var near_at = mid;
+  let z = textureLoad(depth, mid, 0);
+  var nearest = z;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let p = clamp(mid + vec2i(x, y), vec2i(0), limit);
+      let sample = compressed(max(textureLoad(scene, p, 0).rgb, vec3f(0.0)));
+      let d = vec2f(f32(x), f32(y)) - cell;
+      let w = saturate(1.0 - dot(d, d) * 0.65);
+      sum += vec4f(sample, 1.0) * (w * w);
+      mean += sample;
+      square += sample * sample;
+      high = max(high, sample);
+      low = min(low, sample);
+      // Give a subpixel silhouette its own motion, only within the reconstruction footprint.
+      let other = textureLoad(depth, p, 0);
+      if (other > nearest && w > 0.36) { nearest = other; near_at = p; }
+    }
+  }
+  mean /= 9.0;
+  let sigma = sqrt(max(square / 9.0 - mean * mean, vec3f(0.0)));
+  let fresh = sum.rgb / sum.a;
+  var past = textureLoad(motion, near_at, 0);
+  if (nearest == 0.0) {
+    let q = uv * 2.0 - 1.0;
+    let ray = frame.ahead.xyz + q.x * frame.right.xyz - q.y * frame.up.xyz;
+    let old = old_frame.matrix * vec4f(ray, 0.0);
+    past = vec4f(old.xy * vec2f(0.5, -0.5) / max(old.w, 0.0001) - (here - 0.5), 0.0, f32(old.w > 0.0));
+  }
+  let to = here + past.xy - settings.shift.zw;
+  var weight = settings.screen.z * past.w;
+  if (any(to <= vec2f(0.0)) || any(to >= vec2f(1.0))) { weight = 0.0; }
+  if (weight <= 0.0) { return vec4f(expanded(fresh), z); }
+  let old = textureSampleLevel(history, linear_edge, to, 0.0);
+  let old_z = textureLoad(history, vec2i(to * vec2f(textureDimensions(history))), 0).a;
+  // A newly exposed background must not inherit the foreground colour.
+  let missing = abs(old_z - past.z) / max(past.z, 0.000001);
+  weight *= 1.0 - smoothstep(0.015, 0.08, missing);
+  let moving = smoothstep(0.25, 12.0, length((to - uv) / settings.screen.xy));
+  let radius = sigma * mix(1.6, 1.0, moving) + 0.001;
+  let a = max(low, mean - radius);
+  let b = min(high, mean + radius);
+  let centre = (a + b) * 0.5;
+  let offset = compressed(old.rgb) - centre;
+  let distance = abs(offset) / max((b - a) * 0.5, vec3f(0.0001));
+  let clipped = centre + offset / max(1.0, max(distance.x, max(distance.y, distance.z)));
+  weight *= 1.0 - 0.7 * smoothstep(0.025, 0.18, abs(fresh.x - clipped.x)) * moving;
+  // A sample near the centre of its pixel is a better witness than one between four corners.
+  weight *= 1.0 - 0.14 * saturate(1.0 - 4.0 * dot(cell, cell));
+  let result = clamp(mix(fresh, clipped, weight), low, high);
+  return vec4f(expanded(result), z);
 }
 "#
 
