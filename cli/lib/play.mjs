@@ -90,7 +90,7 @@ export async function play(argv) {
   return inLine(game, 'orc play', async () => {
     const { own, ...bad } = before(game, named.write);
     if (!own) return bad;
-    const { module, problems } = named['as-played'] ? asPlayed(plays[0].mark) : await build(game);
+    const { module, problems } = named['as-played'] ? asPlayed(plays[0].mark) : await build(game, { quick: true });
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so nothing was played.'] };
     if (named.auto) return byItself(game, module, { watch, every, most: named.for ? time(named.for, 'for') : 5 * 60 * STEPS, seed: BigInt(named.seed ?? 1), level: LEVELS[named.level ?? 'medium'], scene: named.scene ?? null, write: named.write, own });
     const all = [], lines = [], wrong = [], list = kept(game);

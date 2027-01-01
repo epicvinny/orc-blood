@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { after, test } from 'node:test';
 import { inLine } from '../lib/line.mjs';
-import { build, noteOf } from '../lib/project.mjs';
+import { build } from '../lib/project.mjs';
 import { runPlay } from '../lib/run.mjs';
 import { readPlay } from '../web/play.js';
 import { game, says } from './kit.mjs';
@@ -32,29 +32,30 @@ test('a play that comes true passes, is kept, and tells its numbers', async () =
 });
 
 test('a game is built again when something in it changed, and only then', async () => {
-  const its = game(), wasm = its.file('.orc/game.wasm'), when = () => fs.statSync(wasm).mtimeMs, web = its.read('game/web.blood').toString();
+  const its = game(), wasm = its.file('.orc/game.wasm'), when = () => fs.statSync(wasm).mtimeMs, web = its.read('game/web.blood').toString(), more = (r) => new WebAssembly.Instance(r.module, {}).exports.orc_more(), gives = (n) => `${web}\n@export("orc_more")\npub fn c_more() -> u32 { ${n} }\n`;
   try {
     const first = await build(its.at), at = when();
     assert.deepEqual(first.problems, []);
     const again = await build(its.at);
-    assert.ok(again.module && again.bytes.equals(first.bytes) && when() === at, 'nothing changed');
+    assert.ok(again.known && again.module && again.bytes.equals(first.bytes) && when() === at, 'nothing changed');
     // a file that somebody else wrote there, and one that is cut off
     fs.writeFileSync(wasm, first.bytes.subarray(0, 100));
     assert.ok((await build(its.at)).bytes.equals(first.bytes));
     fs.writeFileSync(its.file('game/web.blood'), `${web}\nthis is no Blood\n`);
     assert.ok((await build(its.at)).problems.length, 'a mistake is told');
     assert.ok((await build(its.at)).problems.length, 'and told again');
-    fs.writeFileSync(its.file('game/web.blood'), `${web}\n@export("orc_more")\npub fn c_more() -> u32 { 7 }\n`);
-    assert.equal(new WebAssembly.Instance((await build(its.at)).module, {}).exports.orc_more(), 7);
-    // changed and put back while Blood builds: nobody knows which of the two it read
-    fs.rmSync(noteOf(its.at));
-    const meanwhile = build(its.at), now = its.read('game/web.blood');
+    // the process and the time make it one that no folder ever built
+    const now = `${gives(7)}// ${process.pid} ${Date.now()}\n`;
+    fs.writeFileSync(its.file('game/web.blood'), now);
+    // changed and put back while Blood builds: nobody knows which of the two it read, so it isn't kept
+    const meanwhile = build(its.at);
     fs.writeFileSync(its.file('game/web.blood'), web);
     fs.writeFileSync(its.file('game/web.blood'), now);
-    await meanwhile;
-    const unsure = when();
-    assert.equal(new WebAssembly.Instance((await build(its.at)).module, {}).exports.orc_more(), 7);
-    assert.ok(when() !== unsure, 'built again');
+    assert.ok(!(await meanwhile).known);
+    const sure = await build(its.at);
+    assert.ok(!sure.known, 'built again');
+    assert.equal(more(sure), 7);
+    assert.ok((await build(its.at)).known);
     fs.writeFileSync(its.file('game/web.blood'), web);
     assert.ok((await build(its.at)).bytes.equals(first.bytes), 'and back');
     // a second package, with a remark that looks like the end of the list
