@@ -927,6 +927,9 @@ Set `look_yaw_limit` and `look_tilt_limit` on a shot in radians before playing i
 To follow a moving point call `director.chase("ride", eye, target, 45.0, 20)` instead each step. Keep the same name for a smooth move. When the ride is over go on with `step`: the camera glides back over the last number, here 20 steps. `director.skip(0)` cuts back at once. In both cases draw with `director.seen(cam, p.between, p.calm)`.
 
 ## Figures
+
+To share captured clips, name the files together in `fn figures() -> Vec<str> { ["guard.glb", "far.glb", "steps.glb"] }`. Add `fn moves() -> Vec<(str, str)> { [("guard.glb", "steps.glb"), ("far.glb", "steps.glb")] }` beside it. Each pair gives a figure and a file from `orc retarget` (see `docs/models.md`). Only the figure can be an actor. It waits for all its files. Clip names must be unique on that figure. The animated joints must agree in name, rest pose and parent. Credit the moves file too.
+
 Models with a skeleton that move: a person, a fox. What is stiff in itself, a golem or a robot, needs none: it is models that hang on each other, see "An opponent of stone or metal" in `docs/looks.md` of the engine. Any ordinary `.glb` will do, whatever its size and its joints' names. Name the file, keep an actor in the game, tell it in every step what it does, and draw it:
 ```blood
 // in `impl kit.Game for Play`; the files lie in assets/

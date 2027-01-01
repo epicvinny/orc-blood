@@ -1,0 +1,44 @@
+namespace plain
+
+fn practice() -> model.Model {
+    let m = a_guest()
+    m.clips[0].name = "Lower"
+    m.meshes.clear()
+    m.skins.clear()
+    for n in mut m.nodes { n.mesh = .None ; n.skin = .None }
+    m
+}
+
+test "two figures share a set of moves, one arriving before the file and one after" {
+    let p = Painter.new(0)
+    p.prepare([])
+    let c = cast_of(["a.glb", "walk.glb", "b.glb"], mut p)
+    c.borrows([("a.glb", "walk.glb"), ("b.glb", "walk.glb")], mut p)
+    c.taken(0, a_guest(), 0, mut p)
+    assert c.roles[0].guest.is_empty()
+    c.taken(1, practice(), 1, mut p)
+    c.taken(2, a_guest(), 2, mut p)
+    assert p.wrong == ""
+    for k in [0u64, 2] {
+        assert c.roles[k].guest.len() == 1
+        assert c.roles[k].guest[0].body.has_clip("Lower")
+        assert c.roles[k].guest[0].body.has_clip("Raise")
+    }
+    assert c.roles[1].guest.is_empty()
+}
+
+test "a clip cannot replace another or bend an arm of a different length" {
+    let m = a_guest()
+    assert borrow_clips(mut m, a_guest()).is_some()
+    let t = practice()
+    t.nodes[1].rest.move_by.y += 2.0
+    assert borrow_clips(mut m, t).is_some()
+    assert m.clips.len() == 1
+}
+
+test "a moves file can't act as its own figure" {
+    let p = Painter.new(0)
+    let c = cast_of(["a.glb"], mut p)
+    c.borrows([("a.glb", "a.glb")], mut p)
+    assert p.wrong.contains("itself")
+}

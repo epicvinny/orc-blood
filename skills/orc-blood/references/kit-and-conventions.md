@@ -117,6 +117,8 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
 | `pack_grid.blood` | Rotating items in a bag | `kit.PackGrid`, `kit.pack_grid(cols, rows)`, `item.width()`, `item.height()`, `bag.fits`, `bag.place`, `bag.auto_place`, `bag.move_item`, `bag.remove`, `bag.at`, `bag.get`, `bag.items`, `bag.free_cells`, `bag.save`, `bag.load` |
 | `inventory.blood` | Stacked items in a row of slots | `kit.Inventory`, `kit.inventory(12)`, `bag.add`, `bag.take`, `bag.take_at`, `bag.move_slot`, `bag.step_cursor`, `bag.select`, `bag.slot`, `bag.total`, `bag.has`, `bag.save`, `bag.load` |
 
+For a figure and a separate file from orc retarget, list both in figures() and pair them in fn moves() -> Vec<(str, str)> { [("guard.glb", "steps.glb")] }. Several figures with the same joints can share a file.
+
 For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> { [("guard.glb", "Walk")] }` alongside `figures()`, then `p.crowd(0, move people)` with a `Vec<kit.Person>`. Phase counts whole cycles. Check the mesh limits and the level-street helper `kit.bystanders` in “Thousands of walkers” in `engine/kit/README.md`. Keep actors for individual actions.
 
 ## Models, figures, and sound pitfalls

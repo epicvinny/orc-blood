@@ -64,6 +64,7 @@ struct Cast {
     aspect: f32 = 1.7777778
     crew: figure.Crew
     roles: Vec<Role>
+    takes: Vec<Take> = []
     looks: Vec<f32>
     /// So many figures the buffer of looks has room for.
     room: u32
@@ -125,6 +126,7 @@ fn Cast.comes(mut c: Cast, n: u64, ok: bool, bytes: [u8], asker: u64, mut p: Pai
     if n >= c.roles.len() || !c.roles[n].guest.is_empty() { return }
     let name = c.roles[n].file.clone()
     if !ok { p.says("The figure assets/$name didn't come. Put the file there, or take it out of `figures`.") ; return }
+    if (c.takes.view_of().find_index { t => t.index == n }) is .Some(k) { c.take_file(k, bytes, asker, mut p) ; return }
     match try figure.load(bytes) {
         .Ok(b) => c.enters(n, move b, asker, mut p)
         .Err(t) => p.says("The figure assets/$name can't be used. ${t.what} ${t.fix}")
@@ -197,7 +199,10 @@ priv fn Cast.knows(c: Cast, a: kit.Actor, more: [str], mut p: Painter) {
     if !p.wrong.is_empty() { return }
     let file = a.seen(1.0).file
     let .Some(n) = c.role(file) else { p.says("The picture shows the figure \"$file\", and the game's `figures` doesn't name it. Put it into that list.") ; return }
-    if c.roles[n].guest.is_empty() { return }
+    if c.roles[n].guest.is_empty() {
+        if (c.takes.any { t => t.index == n && t.library }) { p.says("$file holds only clips. Show its figure instead.") }
+        return
+    }
     let trouble = c.roles[n].guest[0].body.lacks_names(a.clip_names(), a.joint_names(), "assets/$file")
     if trouble.is_none() { trouble = c.roles[n].guest[0].body.lacks_names([], more, "assets/$file") }
     if trouble.is_none() { trouble = c.roles[n].guest[0].body.lacks_morphs(a.morph_names(), "assets/$file") }
