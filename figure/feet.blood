@@ -19,6 +19,14 @@ pub fn Body.feet(b: Body) -> Feet {
     if names.len() < 2 || names.len() > 8 { return feet }
     let children = Vec.filled(b.model.nodes.len(), 0u64)
     for n in b.model.nodes { if n.parent is .Some(p) { children[p] += 1 } }
+    // A twist joint beside the knee shares the thigh's turn. It ends there and bears no sole.
+    // Count it in the branch that moves with the leg, but not as the start of another limb.
+    for i in 0..children.len() {
+        let .Some(p) = b.model.nodes[i].parent else { continue }
+        if children[p] > 1 && children[i] == 0 && !names.contains(i) {
+            if (words_of(b.model.nodes[i].name).any { w => w == "twist" || w == "roll" }) { children[p] -= 1 }
+        }
+    }
     let rest = Figure.new(b).places
     let at = spots(soles, rest)
     for j in names {
