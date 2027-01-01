@@ -42,6 +42,11 @@ For those who change the engine: whoever changes something that a game notices w
 - A live temporal game at `?level=cinema` follows the card's timestamps within the cinema row. Show the automatic percentage with `Picture.measured_scale` or see the actual one in `?stats`. Explicit scales and tools keep their fixed sizes.
 
 - Temporal pictures use a cubic history filter, keep fine lines across short changes in coverage and sample surfaces at the size shown. No game changes needed.
+- `MotionSet.add` takes `exclude` seconds: the last moments of a recording that is not looped are played to their end but are never chosen as a new search target (the default 0 keeps the old behaviour).
+- `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
+- Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
+- River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
+- `orc retarget` also carries collar bones, the upper arm, thigh and forearm twist joints, a second back joint and the three joints of each finger of both hands when the source and the figure name them alike.
 
 - The blade shader avoids a name reserved by the graphics card.
 

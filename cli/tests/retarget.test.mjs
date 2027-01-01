@@ -64,3 +64,35 @@ test('explicit joint names and source seconds give a new take at 60 Hz', () => {
   assert.throws(() => fit(a, b, { map, rate: 0 }), /rate/);
   assert.throws(() => fit(a, b, { map, end: 2 }), /end/);
 });
+
+test('collar, twist, back and finger joints follow by name on both rigs', () => {
+  function richer(size, target) {
+    const rig = person(size, false), nodes = rig.nodes;
+    const hips = nodes.findIndex((n) => n.name === 'hips'), elbow = nodes.findIndex((n) => n.name === 'lowerarmL');
+    const hand = nodes.findIndex((n) => n.name === 'handL'), thigh = nodes.findIndex((n) => n.name === 'thighL');
+    const add = (n, parent, y) => { const i = nodes.push({ name: n, children: [], translation: [0.02, y, 0] }) - 1; nodes[parent].children.push(i); return i; };
+    const ids = { back2: add(target.back2, hips, 0.1), collar: add(target.collar, hips, 0.1), twist: add(target.twist, elbow, -0.05),
+      thightwist: add(target.thightwist, thigh, -0.2), thumb1: add(target.thumb1, hand, -0.02) };
+    ids.thumb2 = add(target.thumb2, ids.thumb1, -0.02);
+    const out = tree(nodes);
+    return { ...out, end: 1.01, sample(t) {
+      const local = structuredClone(out.rest);
+      local[0].p = [0, 0, t*size];
+      local[ids.collar].q = around(up, 0.4*t);
+      local[ids.thumb2].q = around([1, 0, 0], 0.7*t);
+      local[ids.twist].q = around(up, -0.3*t);
+      local[ids.thightwist].q = around([1, 0, 0], 0.5*t);
+      return out.world(local);
+    }, ids };
+  }
+  const a = richer(1, { back2: 'spine_04', collar: 'clavicle_l', twist: 'lowerarm_twist_01_l', thightwist: 'thigh_twist_01_l', thumb1: 'thumb_01_l', thumb2: 'thumb_02_l' });
+  const b = richer(1, { back2: 'back.2', collar: 'arm.L.collar', twist: 'arm.L.twist', thightwist: 'leg.L.twist', thumb1: 'hand.L.thumb.1', thumb2: 'hand.L.thumb.2' });
+  const m = fit(a, b);
+  for (const k of ['back2', 'collar', 'twist', 'thightwist', 'thumb1', 'thumb2']) assert.ok(m.joints.includes(b.ids[k]), k + ' is mapped');
+  const moved = b.world(m.frames[15]), home = b.bind;
+  assert.ok(moved[b.ids.collar].q[1] > 0.08 && Math.abs(moved[b.ids.thumb2].q[0]) > 0.15, 'collar and finger turn with the source');
+  assert.ok(Math.abs(moved[b.ids.twist].q[1]) > 0.05 && Math.abs(moved[b.ids.thightwist].q[0]) > 0.05, 'a twist joint turns with the source bone it sits on');
+  // A rig without those joints still retargets on the old roles alone.
+  const plain = person(1, false);
+  assert.equal(fit(a, plain).joints.length, 15);
+});
