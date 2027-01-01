@@ -506,7 +506,7 @@ priv fn Cast.draw(c: Cast, pipeline: u32, shadow: bool, view: View, mut p: Paint
     if group == FIGURE_GROUP || group == FIGURE_MIRROR_GROUP { c.draw_crowds(pipeline, shadow, mut p) }
     if c.crew.parts().is_empty() { return }
     p.out.use_group(0, if pipeline == 1 && p.shared.want.motion { POSE_GROUP } else { group })
-    if pipeline == 0 { p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP }) }
+    if pipeline == 0 { p.out.use_group(3, if p.old_corners() { SEEN_GROUP } else { OPEN_GROUP }) }
     for part in c.crew.parts() {
         for r in c.roles {
             if r.guest.is_empty() || r.guest[0].kind != part.kind { continue }

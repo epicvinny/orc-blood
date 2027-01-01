@@ -264,6 +264,234 @@ pub const BEAMS_SOFT_WGSL: str = r#"// The mean of sixteen neighbours, which beg
 }
 "#
 
+pub const BOUNCE_WGSL: str = r#"// Reconstruct a world sample from the eight probes that surround it. A probe inside a solid has no say.
+// Its nearest wall bounds the sphere it can see. Fade the rest across one cell to avoid a hard seam.
+fn from_field(place: vec3f, n: vec3f) -> vec4f {
+  let q = (place - grid_start()) / local.work.z + n * 0.22;
+  let edge = min(q, vec3f(15.0, 7.0, 15.0) - q);
+  let share = smoothstep(0.0, 1.5, min(edge.x, min(edge.y, edge.z)));
+  if (share <= 0.0 || local.work.w == 0.0) { return vec4f(0.0); }
+  var sum = vec4f(0.0);
+  var weight = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let offset = vec3i(i & 1, (i >> 1) & 1, i >> 2);
+    let cell = vec3i(floor(q)) + offset;
+    let probe = textureLoad(field, vec2i(cell.x, cell.z + cell.y * 16), 0);
+    if (probe.a < 0.0) { continue; }
+    let d = vec3f(cell) - q;
+    let w = 1.0 - abs(d);
+    let visible = 1.0 - smoothstep(0.0, 1.0, length(d) - probe.a / local.work.z);
+    let facing = saturate(0.5 + dot(n, d));
+    let amount = w.x * w.y * w.z * (0.02 + visible * facing);
+    sum += vec4f(probe.rgb, 1.0 - smoothstep(0.3, 3.0, probe.a)) * amount;
+    weight += amount;
+  }
+  return sum * (share / max(weight, 0.06));
+}
+
+// Therrien et al., Screen Space Indirect Lighting with Visibility Bitmask (2023).
+// Each spoke has sixteen elevation bands. A thin object masks only the bands it spans, once,
+// so that grass cannot black out an entire horizon. The same visible bands carry the colour back.
+fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
+  let ways = u32(local.work.x);
+  let steps = u32(local.work.y);
+  let radius = min(94.0, 1.45 * frame.size.y / (2.0 * length(frame.up.xyz) * far));
+  var light = vec3f(0.0);
+  var covered = 0.0;
+  let view = normalize(place);
+  let thickness = mix(0.28, 0.055, leaf);
+  for (var i = 0u; i < ways; i++) {
+    let a = (f32(i) + 0.19) * (6.2831853 / f32(ways));
+    let axis = vec2f(cos(a), sin(a));
+    var mask = 0u;
+    for (var j = 1u; j <= steps; j++) {
+      let s = f32(j) / f32(steps);
+      let p = pixel + vec2i(round(axis * (1.0 + s * s * radius)));
+      if (any(p < vec2i(0)) || any(p >= vec2i(frame.size.xy))) { break; }
+      let z = metres(p);
+      if (abs(z - far) > 1.8) { continue; }
+      let delta = ray_at(p) * z - place;
+      let r2 = dot(delta, delta);
+      if (r2 > 3.24 || r2 < 1e-6) { continue; }
+      let towards = delta * inverseSqrt(r2);
+      let front = dot(towards, n);
+      if (front <= 0.055) { continue; }
+      let back = delta + view * thickness;
+      let end = dot(n, back) * inverseSqrt(max(1e-6, dot(back, back)));
+      let low = u32(16.0 * saturate(min(front, end) - 0.055));
+      let high = u32(ceil(16.0 * saturate(front - 0.055)));
+      let bands = ((1u << high) - 1u) & ~((1u << low) - 1u);
+      let fresh = countOneBits(bands & ~mask);
+      if (fresh == 0u) { continue; }
+      mask |= bands;
+      let weight = f32(fresh) * (1.0 - smoothstep(0.03, 3.24, r2));
+      covered += weight;
+      if (local.amount.x > 0.0) {
+        let facing = saturate(-dot(towards, unpack_normal(textureLoad(form, p, 0).zw)));
+        let colour = textureSampleLevel(lit, soft_, (vec2f(p) + 0.5) * frame.size.zw, 0.0).rgb;
+        light += min(colour, vec3f(1.2)) * (weight * facing);
+      }
+    }
+  }
+  return vec4f(light, covered) / (16.0 * f32(ways));
+}
+
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let pixel = centre(vec2i(at.xy));
+  let far = metres(pixel);
+  if (far >= 85.0) { return vec4f(0.0); }
+  let surface = textureLoad(form, pixel, 0);
+  let n = unpack_normal(surface.zw);
+  let place = ray_at(pixel) * far;
+  let base = max(textureLoad(lit, pixel, 0).rgb, vec3f(0.0));
+  let close = gather(pixel, place, n, far, surface.y);
+  var world = vec4f(0.0);
+  if (local.amount.x > 0.0) { world = from_field(place, n); }
+  // HDR is already lit. Estimate the paint from it without giving bright emitters any extra light.
+  let tint = clamp(base / (0.20 + 1.7 * dot(base, vec3f(0.25, 0.65, 0.1))), vec3f(0.015), vec3f(0.7));
+  let amount = local.amount.x;
+  let indirect = (close.rgb * 0.82 + world.rgb * (1.0 - close.a)) * tint * amount;
+  let blocked = min(0.73, close.a * local.amount.y * 1.25 + world.a * 0.23 * amount);
+  let fade = 1.0 - smoothstep(32.0, 85.0, far);
+  return vec4f(indirect, blocked) * fade;
+}
+"#
+
+pub const BOUNCE_FIELD_WGSL: str = r#"// A small irradiance field in the spirit of Majercik et al., Dynamic Diffuse Global Illumination (2019).
+// The six axial rays see coarse boxes. Alpha holds the nearest obstacle, negative inside a solid.
+// No camera-dependent radiance and no waiting for an old sun to fade.
+fn along(start: vec3f, axis: vec3f) -> vec4f {
+  var distance = 12.0;
+  var hit = vec4f(0.0);
+  for (var i = 0u; i < u32(local.work.w); i++) {
+    let box = local.boxes[i];
+    let d = box.centre.xyz - start;
+    let size = box.half_size.xyz;
+    let side = abs(axis);
+    if (any(abs(d) * (1.0 - side) > size) || box.centre.w <= 0.0) { continue; }
+    let near = dot(d, axis) - dot(side, size);
+    if (near < 0.0) {
+      if (all(abs(d) <= size) && box.centre.w >= 0.99) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+      continue;
+    }
+    if (near < distance) {
+      hit = vec4f(box.tint.rgb, box.centre.w);
+      distance = near;
+    }
+  }
+  if (hit.a == 0.0) { return vec4f(0.0, 0.0, 0.0, distance); }
+  let place = start + axis * distance;
+  let n = -axis;
+  var light = ambient_from(n);
+  let cosine = dot(n, sun.to_sun.xyz);
+  if (cosine > 0.0 && any(sun.sun_light.rgb > vec3f(0.0))) {
+    let open = sun_shadow_by(place, n, floor(place.xz + frame.eye.xz), 2);
+    light += sun.sun_light.rgb * (open * cosine / 3.141593);
+  }
+  for (var j = 0u; j < u32(frame.nebula.w); j++) {
+    let lamp = frame.lamps[2u * j];
+    let way = lamp.xyz - place;
+    let r2 = dot(way, way);
+    if (r2 >= lamp.w * lamp.w) { continue; }
+    let left = 1.0 - r2 / (lamp.w * lamp.w);
+    let faces = max(dot(way, n), 0.0) * inverseSqrt(r2 + 0.1);
+    light += frame.lamps[2u * j + 1u].rgb * (faces * left * left / (3.141593 * (r2 + 0.5)));
+  }
+  let give = min(light, vec3f(1.8)) * hit.rgb * hit.a * (1.0 - smoothstep(4.0, 12.0, distance));
+  return vec4f(give, mix(12.0, distance, hit.a));
+}
+
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let cell = vec3f(floor(at.x), floor(at.y / 16.0), f32(u32(at.y) % 16u));
+  let start = grid_start() + cell * local.work.z;
+  var light = vec3f(0.0);
+  var closest = 12.0;
+  for (var i = 0u; i < 6u; i++) {
+    var axis = vec3f(0.0);
+    axis[i >> 1u] = select(-1.0, 1.0, (i & 1u) != 0u);
+    let ray = along(start, axis);
+    closest = min(closest, ray.w);
+    light += ray.rgb;
+  }
+  return vec4f(light / 6.0, closest);
+}
+"#
+
+pub const BOUNCE_HEAD_WGSL: str = r#"// Places in metres relative to this eye, including the boxes.
+struct Block {
+  centre: vec4f, // cover
+  half_size: vec4f,
+  tint: vec4f,
+}
+struct LocalLight {
+  amount: vec4f,
+  work: vec4f, // directions, steps, probe spacing, boxes
+  boxes: array<Block, 48>,
+}
+@group(2) @binding(0) var<uniform> local: LocalLight;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// Snap whole cells to the world. Only the outside border comes and goes while walking.
+fn grid_start() -> vec3f {
+  let step_m = local.work.z;
+  return (floor(frame.eye.xyz / step_m) - vec3f(7.5, 3.5, 7.5)) * step_m - frame.eye.xyz;
+}
+"#
+
+pub const BOUNCE_ON_WGSL: str = r#"// Joint bilateral upsampling. Test the plane, too: accept a sloping floor and reject the shin next to it.
+// With no matching neighbour leave the original light. This matters on the edges of a blade of grass.
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let pixel = vec2i(at.xy);
+  let z = metres(pixel);
+  if (z >= 85.0) { return vec4f(0.0); }
+  let n = unpack_normal(textureLoad(form, pixel, 0).zw);
+  let place = ray_at(pixel) * z;
+  let q = (at.xy - 1.5) * 0.5;
+  let last = vec2i(textureDimensions(lit)) - 1;
+  var sum = vec4f(0.0);
+  var weight = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let o = vec2i(i & 1, i >> 1);
+    let tap = clamp(vec2i(floor(q)) + o, vec2i(0), last);
+    let p = centre(tap);
+    let depth = metres(p);
+    let normal = unpack_normal(textureLoad(form, p, 0).zw);
+    let plane = abs(dot(n, ray_at(p) * depth - place));
+    let away = max(plane, abs(depth - z) * 0.14) / (0.018 + 0.006 * z);
+    let axis = 1.0 - abs(fract(q) - vec2f(o));
+    let w = axis.x * axis.y * saturate(1.4 * dot(normal, n)) * saturate(1.0 - away * away);
+    sum += textureLoad(lit, tap, 0) * w;
+    weight += w;
+  }
+  let light = sum / max(0.22, weight);
+  // Standard straight alpha over linear light. Recover the additive term before the card multiplies it by alpha.
+  let alpha = max(light.a, select(0.0, 0.0001, any(light.rgb > vec3f(0.0))));
+  return vec4f(light.rgb / max(alpha, 0.0001), alpha);
+}
+"#
+
+pub const BOUNCE_SCREEN_WGSL: str = r#"// Shared by the half-size gather and the full-size resolve. Pixel centres are at whole numbers plus one half.
+@group(1) @binding(0) var deep: texture_depth_2d;
+@group(1) @binding(1) var form: texture_2d<f32>;
+@group(1) @binding(2) var lit: texture_2d<f32>;
+@group(1) @binding(3) var field: texture_2d<f32>;
+@group(1) @binding(4) var soft_: sampler;
+
+fn metres(pixel: vec2i) -> f32 {
+  return frame.matrix[3].z / max(textureLoad(deep, pixel, 0), 1e-8);
+}
+fn ray_at(pixel: vec2i) -> vec3f {
+  let q = (vec2f(pixel) + 0.5) * frame.size.zw * 2.0 - 1.0;
+  return frame.ahead.xyz + frame.right.xyz * q.x - frame.up.xyz * q.y;
+}
+fn centre(pixel: vec2i) -> vec2i {
+  return min(pixel * 2 + 1, vec2i(frame.size.xy) - 1);
+}
+"#
+
 pub const BRIGHT_WGSL: str = r#"// Glow, the first step: what is brighter than white, in half the size. After a change: node kit/plain/make-shader.mjs
 
 @group(0) @binding(0) var picture: texture_2d<f32>;

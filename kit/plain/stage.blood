@@ -41,6 +41,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     painter.own_light.first = run.preview(1.0).painted_light
     if G.harms() { painter.has_harms() }
     if G.filters() { painter.has_filters() }
+    if G.indirect() { painter.needs_bounce() }
     let about = G.about()
     if G.mapped_meshes() {
         let shapes = G.meshes(l)

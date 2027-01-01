@@ -134,6 +134,7 @@ struct Painter {
     /// Whether the wind takes any corner of it.
     blows: Vec<bool>
     lamp_maps: LampMaps = LampMaps {}
+    bounce: Bounce = Bounce {}
     /// The lights of the last picture: how many there were, and how many it had room for.
     lamp_count: LampCount = LampCount {}
     /// The things of the last picture, and how many of them the camera may see.
@@ -747,12 +748,14 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         return
     }
     if width != p.wide || height != p.high || inner != p.inner {
+        if G.indirect() { p.free_bounce() }
         p.resize(width, height, inner)
         frame.clear()
         let _ = frame_bytes_with(mut frame, picture, detail, p.glows, lamps, aspect, inner.0.to_f32(), inner.1.to_f32(), around_floats[0])
     }
 
     if p.shared.want.motion || p.shared.want.history { p.shared.valid = p.shared.continues(picture.camera) }
+    if G.indirect() { p.set_bounce(picture) }
     let mirrors = p.has_mirror(picture)
     p.fit_mirror(mirrors)
     let slots = p.lamp_slots(lit_by)
@@ -931,7 +934,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         let c = picture.camera
         let edge = (c.lens * 0.5).tan()
         let looks = lens.View { right: r3(c.right().times(edge * width.to_f32() / height.to_f32())), up: r3(c.up.times(edge)), ahead: r3(c.ahead), near: c.near }
-        if p.ease.corners { o.draw(looks, mut p.out) }
+        if p.old_corners() { o.draw(looks, mut p.out) }
     }
     // the sky as a mirror sees it, or the game's picture of all round, and blurred for what is rough
     p.write_reflection(around_floats)
@@ -952,7 +955,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     p.out.use_group(0, FRAME_GROUP)
     p.out.use_group(1, p.light.group())
     if !shown.is_empty() {
-        p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP })
+        p.out.use_group(3, if p.old_corners() { SEEN_GROUP } else { OPEN_GROUP })
         p.out.vertices(1, THINGS, 0)
     }
     light_things<G>(mut p, shown, THING, FRAME_GROUP, HARM_GROUP)
@@ -963,6 +966,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     p.out.end_pass()
 
     if p.shared.want.pyramid && !p.has_form() { p.depth_ranges() }
+    if G.indirect() { p.paint_bounce(picture) }
     if G.decals() && !picture.decals.is_empty() { p.paint_decals(picture, camera) }
     if picture.sea is .Some(s) && s.level < picture.camera.at.y {
         p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)

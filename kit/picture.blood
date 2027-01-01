@@ -335,6 +335,8 @@ pub struct Picture {
     pub wet: Option<Wet> = .None
     /// Beams of sunlight or moonlight in the air: `p.beams = .Some(kit.Beams { much: 0.15 })`.
     pub beams: Option<Beams> = .None
+    /// Light coming back from nearby surfaces. Say Game.indirect first.
+    pub indirect: Option<Indirect> = .None
     /// What mirrors show inside: `p.reflect = .Some(kit.Reflect { map: 0 })`. Without it they show the sky.
     pub reflect: Option<Reflect> = .None
     /// How much of the sky clouds cover, 0 to 1. Where there are stars there are none.

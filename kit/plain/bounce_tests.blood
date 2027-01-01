@@ -1,0 +1,61 @@
+namespace plain
+
+priv fn test_ground() -> kit.LightBlock {
+    kit.LightBlock { at: kit.vec3(0.0, -0.5, 0.0), size: kit.vec3(20.0, 1.0, 20.0), color: kit.rgb(0x448866) }
+}
+
+test "indirect light replaces corner shade, and the field costs a pass only for boxes" {
+    for level in [0u32, 1, 2] {
+        let p = Painter.new(level)
+        p.needs_bounce()
+        p.prepare([])
+        let q = kit.Picture.new()
+        let ordinary = of(painted(mut p, q, 644, 360), 12).len()
+        let without = ordinary - if p.old_corners() { 2u64 } else { 0u64 }
+        assert !p.bounce.ready
+        q.indirect = .Some(kit.Indirect { bounce: 0.0, corners: 0.0 })
+        assert of(painted(mut p, q, 644, 360), 12).len() == ordinary
+        assert !p.bounce.ready
+        q.indirect = .Some(kit.Indirect {})
+        assert of(painted(mut p, q, 644, 360), 12).len() == without + 2
+        assert !p.old_corners()
+        q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
+        assert of(painted(mut p, q, 644, 360), 12).len() == without + 3
+        q.indirect = .Some(kit.Indirect { bounce: 0.0, blocks: [test_ground()] })
+        assert of(painted(mut p, q, 644, 360), 12).len() == without + 2
+        q.indirect = .None
+        assert of(painted(mut p, q, 644, 360), 12).len() == ordinary
+        assert p.wrong.is_empty()
+    }
+}
+
+test "the half picture rounds up, and resize gives back the groups before the pictures" {
+    let p = Painter.new(1)
+    p.prepare([])
+    let q = kit.Picture.new()
+    q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
+    let made = Set.new<u32>()
+    for (w, h) in [(641u32, 361u32), (641, 361), (1, 3), (30, 30)] {
+        p.paint(q, w, h)
+        assert p.bounce.wide == (w + 1) / 2 && p.bounce.high == (h + 1) / 2
+        for c in read(p.out.bytes()) {
+            if one_of(c.code, [1u32, 4, 7, 8, 9, 10, 11, 20]) { assert made.insert(c.words[0]) }
+            if c.code == 2 { assert made.remove(c.words[0]) }
+            if c.code == 14 { assert made.contains(c.words[1]) }
+        }
+        p.out.clear()
+    }
+    assert p.wrong.is_empty()
+}
+
+test "invalid blocks and nonfinite gains never make a field" {
+    let bad = test_ground()
+    bad.cover = std.f32.NAN
+    for setting in [kit.Indirect { bounce: std.f32.INFINITY }, kit.Indirect { blocks: [bad] }, kit.Indirect { blocks: [test_ground() for _ in 0..49u64] }] {
+        let p = Painter.new(1)
+        let q = kit.Picture.new()
+        q.indirect = .Some(setting.clone())
+        p.set_bounce(q)
+        assert !p.bounce.ready && !p.wrong.is_empty()
+    }
+}
