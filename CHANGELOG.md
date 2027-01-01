@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
+
 - The blade shader avoids a name reserved by the graphics card.
 
 - `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.

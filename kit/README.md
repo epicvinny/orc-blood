@@ -334,6 +334,7 @@ fn brook() -> kit.River {                                           // cuts from
 - The corner, the metres between two points and how many there are along x and z: 2 m is right for a shore that one walks on. Beyond its edges the ground goes on as it is there, so let the edges lie in deep water or far inland.
 - The same water goes through each cut of a river: it runs fast where it is narrow or shallow, is slow in a pool, and turns white where it falls. Lay the ground under it, `deep` metres below the height of the cut. Where it ends at the level of the sea it takes its waves, without a step.
 - From measured numbers or from a simulation of your own, `kit.river_of(cuts, across, cells)` takes height, depth, current and foam for each point.
+  Bubbles from each wet cell travel with the current into the rows below, fading faster in slow water. A dry row stops the trail. This changes only the picture. Set `river_foam` to zero for clear water and `riffles` to zero to keep just the measured surface and wakes.
 
 **What goes through water:** each foot, swimmer and keel gets a `kit.Wake`.
 

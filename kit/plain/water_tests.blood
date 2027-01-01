@@ -76,6 +76,27 @@ test "the two sides of a rapid share the distance downstream even in a back eddy
     assert std.f32.from_bits(words[k + 7]) < 0.0 && std.f32.from_bits(words[k + 23]) > 7.4
     assert p.wrong.is_empty()
 }
+test "a trail of bubbles follows a cross current, decays and ends on dry ground" {
+    let rows: Vec<kit.RiverPoint> = []
+    for i in 0..7u32 {
+        for j in 0..3u32 {
+            let side = j.to_f32() - 1.0
+            let cell = kit.RiverCell {
+                white: if i == 0 && j == 0 { 1.0 } else { 0.0 }
+                along: if i == 3 && j == 0 { -1.0 } else { 2.0 }
+                aside: if i == 1 { 2.0 } else { 0.0 }
+                deep: if i == 5 { 0.0 } else { 1.0 }
+            }
+            rows.push(kit.RiverPoint { at: kit.vec3(i.to_f32(), 0.0, side), cell, down: kit.RIGHT, far: i.to_f32(), side, lean_x: 0.0, lean_z: 0.0 })
+        }
+    }
+    let trail = wash(rows, 3)
+    assert trail[0] == 1.0 && trail[4] > 0.8 && trail[5] == 0.0
+    assert trail[4] > trail[7] && trail[7] > trail[10] && trail[10] > trail[13]
+    assert trail[9] == 0.0 && trail[13] > 0.4
+    assert trail[16] == 0.0 && trail[19] == 0.0
+    assert rows[4].cell.white == 0.0
+}
 test "the sheet and the light follow the chosen water level without remaking the maps" {
     let p = Painter.new(2)
     p.start_image(3)

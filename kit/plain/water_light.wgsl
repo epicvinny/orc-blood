@@ -158,7 +158,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     up = normalize(up - vec3f(drops.x, 0.0, drops.y));
   }
   // no normal that looks away from the eye is seen
-  let n = normalize(up + view * max(0.02 - dot(up, view), 0.0));
+  let turn = dot(up, view);
+  let n = normalize(up + view * max(0.02 - turn, 0.0) * select(1.0, 1.65, p.web.w >= 0.0));
 
   // how much water lies between this point and the ground behind it, along the look
   let uv = pixel * frame.size.zw;
@@ -173,10 +174,14 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let day = sunny / PI * risen + ambient_from(vec3f(0.0, 1.0, 0.0));
 
   // At a river mouth the last cut takes the colour of the sea.
-  let stones = mix(water.stones.rgb, water.gravel.rgb, select(0.0, p.web.z, p.web.w >= 0.0));
+  let fresh = select(0.0, p.web.z, p.web.w >= 0.0);
+  let stones = mix(water.stones.rgb, water.gravel.rgb, fresh);
   // The ground, bent by the waves before it
   let bend = vec2f(dot(vec3f(n.x, 0.0, n.z), frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), -dot(vec3f(n.x, 0.0, n.z), frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz));
-  var under = uv - bend * min(through, 3.0) * 0.16 / max(here, 0.5);
+  // Do not pull the edge of the picture into a wide band below a wave.
+  let rim = min(uv, 1.0 - uv);
+  let offset = bend * min(through, 3.0) * 0.16 / max(here, 0.5);
+  var under = uv - offset * smoothstep(vec2f(0.0), abs(offset) + 0.001, rim);
   var path = (metres_ahead(under) / here - 1.0) * far;
   // something before the water would show in it
   if (path <= 0.0) { under = uv; path = through; }
@@ -189,12 +194,12 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
     ground *= mix(1.0, net_of_light((p.place + look * path).xz + sun.eye.xz, path * max(-look.y, 0.0), (far + path) * length(frame.up.xyz) * 2.0 * frame.size.w), sun_part);
   }
-  let body = water.deep.rgb * day * (1.0 - kept);
+  let body = water.deep.rgb * day * (1.0 - kept) * mix(vec3f(1.0), vec3f(0.86, 1.20, 0.62), fresh);
   // the low sun shines through the crests
   let lit_through = pow(saturate(dot(look.xz, normalize(sun.to_sun.xz + vec2f(0.0001, 0.0)))), 3.0) * p.crest * water.deep.w;
   let glow = water.deep.rgb * vec3f(0.9, 1.6, 1.25) * sunny / PI * lit_through * (1.0 - risen * 0.6);
   // where it has just broken it is full of air, and lighter
-  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * 0.35;
+  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.19, fresh);
   let inside = ground * kept + body + glow + airy;
 
   // what it mirrors, less where it is rough (Bruneton, Neyret and Holzschuch, "Real-time Realistic Ocean Lighting", 2010)
@@ -202,10 +207,16 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   var r = reflect(look, n);
   r.y = max(r.y, 0.012 + 0.25 * max(-r.y, 0.0));
   r = normalize(r);
-  let sky = mirrored(uv, here, r, rough);
+  var sky = mirrored(uv, here, r, rough);
+  // Raised facets catch light above a dark bank. When that part of the
+  // sky is outside the frame the last row of trees cannot stand for it.
+  if (fresh > 0.0) {
+    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.14, 0.68, r.y) * 0.78);
+  }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
-  let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * water.paint.w;
+  let strength = mix(water.paint.w, 1.0 - pow(1.0 - water.paint.w, 5.0), fresh);
+  let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * strength;
 
   // the sun in it
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.0, 0.00001, 0.0));
@@ -217,7 +228,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let glint = sunny * min(a2 / (PI * spread * spread) * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
-  var color = mix(inside, sky, mirror) * mix(vec3f(1.0), stones, bank) + glint;
+  let shaded = mix(vec3f(1.0), stones, bank);
+  var color = mix(inside * mix(shaded, vec3f(1.0), fresh), sky * shaded, mirror) + glint;
 
   // foam: thick it is white all over, and where it gets old only threads of it are left
   if (much > 0.01) {
@@ -225,7 +237,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     var web = p.web.w;
     if (web < 0.0) { web = threads(p.web.xy, p.web.z); }
     let cover = smoothstep(1.0 - much, 1.3 - much, web) * saturate(much * 3.0);
-    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n)), cover * 0.94);
+    let bubbles = mix(1.0, 0.57 + 0.43 * web, fresh);
+    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n)) * bubbles, cover * 0.94);
   }
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));
