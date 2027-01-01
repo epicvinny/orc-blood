@@ -65,6 +65,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
+
 - A waterfall keeps its foam and motion when seen from below. Its depth in the picture follows its slope.
 
 - Foam follows back eddies without a jump. Dry river cells leave the ground and its motion visible.

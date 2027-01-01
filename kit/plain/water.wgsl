@@ -74,11 +74,14 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   var skin = vec2f(0.0);
   var bent = vec2f(0.0);
   let shares = vec4f(left_out, 1.0, 1.0, 1.0);
+  // The footprint on still water is known. Keep the long crests sharp across the view,
+  // but filter the ripples in the distance without following a new slope at each fold.
+  let footprint = max(pixel, along * 0.40);
   for (var i = 0u; i < 4u; i++) {
     let k = water.skins[i];
     let seen = shares[i] * (1.0 - smoothstep(0.03, 0.08, pixel * k.x));
     if (seen > 0.0) {
-      let m = textureSampleGrad(skins, repeated, (s.rest + bent) * k.x + k.zw, i, right * k.x, down * k.x).xy;
+      let m = textureSampleLevel(skins, repeated, (s.rest + bent) * k.x + k.zw, i, log2(footprint * k.y)).xy;
       skin += m * seen;
       // each size is carried to and fro by the one above it. So no crest is a straight line, and the pictures don't repeat side by side
       bent += m * 0.022 / k.x;
@@ -100,8 +103,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // how high its ground is there, and how hard waves of this height break on what stands in it, now more, now less
   let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
   let wild = saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
-  var web = 0.5;
-  if (much > 0.01 || wild > 0.05) { web = threads(world - water.wind.xy * 0.02 * water.rest.w, along); }
+  let web = vec4f(world - water.wind.xy * 0.02 * water.rest.w, along, -1.0);
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
   let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
   var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild), s.at.xy, crossing(s, view));

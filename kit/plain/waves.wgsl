@@ -14,7 +14,7 @@ struct Water {
   sheet: vec4f,
   // four maps of the waves, each coarser: their middle (x, z), metres across, how many waves are in it
   maps: array<vec4f, 4>,
-  // four pictures of the short waves: how many go on a metre, and where each begins under the camera
+  // four pictures of the short waves: pictures and cells per metre, and where each begins under the camera
   skins: array<vec4f, 4>,
   // the share of all water that is white; how much the gusts change the short waves; how much higher the water stands than when its ground was told;
   // how soon the waves get lower where it is shallow

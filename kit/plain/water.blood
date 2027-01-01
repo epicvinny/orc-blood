@@ -70,9 +70,10 @@ struct WaterWork {
 priv fn water_work(level: u32) -> WaterWork {
     match level {
         0 => WaterWork { side: 256, white_side: 128, skin_side: 128, stir_side: 256, sizes: 4, sharp: 2, pixels: 8.0, looks: 1, shadow_looks: 2 }
-        1 => WaterWork { side: 384, white_side: 192, skin_side: 192, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
-        2 => WaterWork { side: 448, white_side: 224, skin_side: 224, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.5, looks: 2, shadow_looks: 4 }
-        _ => WaterWork { side: 512, white_side: 256, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
+        // The shortest ripples fit fewer than 25 times across their tile. Six cells a wave are enough for the two highest levels.
+        1 => WaterWork { side: 384, white_side: 160, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
+        2 => WaterWork { side: 448, white_side: 192, skin_side: 160, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.5, looks: 2, shadow_looks: 4 }
+        _ => WaterWork { side: 512, white_side: 224, skin_side: 192, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
     }
 }
 /// Metres across each map of slopes at 512 cells. Waves of eight cells and more are whole in it.
@@ -373,7 +374,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         maps.push([(c.at.x / step).round() * step - c.at.x, (c.at.z / step).round() * step - c.at.z, wide, counted(reach.view_of(), least * wide)])
     }
     for map in maps { let _ = put(mut b, map) }
-    for (wide, _, _) in SKINS { let _ = put(mut b, [1.0 / wide, 0.0, std.f32.rem_euclid(c.at.x / wide, 1.0), std.f32.rem_euclid(c.at.z / wide, 1.0)]) }
+    for (wide, _, _) in SKINS { let _ = put(mut b, [1.0 / wide, maps_at.skin_side.to_f32() / wide, std.f32.rem_euclid(c.at.x / wide, 1.0), std.f32.rem_euclid(c.at.z / wide, 1.0)]) }
     let wind = w.wind.level()
     let (paint, deep) = (w.foam_color.light(), w.color.light())
     let (corner_x, corner_z, cell, cols, deep_rows, told) = p.water.waves.basin.grid()
