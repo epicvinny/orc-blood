@@ -230,6 +230,21 @@ test "a piece is as thick as its skin, and a crest is no disc" {
     assert b.depth(p3(0.05, 0.2, 0.05)) < -0.01 && b.depth(p3(0.0, 0.2, 0.10)) < 0.03 && b.depth(p3(0.06, 0.2, 0.0)) < -0.03
     assert bulk([p3(0.0, 0.0, 0.0)], false, 0.01).is_none() && !a.skin().is_empty()
 }
+test "what is far from a flat piece isn't in it, whichever way round" {
+    // skin on two opposite sides alone: between them the outline runs through the middle
+    let flat: Vec<model.Vec3> = []
+    for h in 0..40u64 { for way in [1.5f32, 13.5] {
+        let t = way / 24.0 * std.f32.TAU
+        flat.push(p3(0.03 * t.sin(), h.to_f32() * 0.01, 0.03 * t.cos()))
+    } }
+    let .Some(b) = bulk(flat, false, 0.012) else { assert false ; return }
+    let most: f32 = -1.0e30
+    for w in 0..960u64 { for h in 1..39u64 {
+        let (t, r) = (w.to_f32() / 960.0 * std.f32.TAU, 0.05 + 0.01 * h.to_f32())
+        most = std.f32.max(most, b.depth(p3(r * t.sin(), h.to_f32() * 0.01, r * t.cos())))
+    } }
+    assert most < -0.01
+}
 test "what a picture shows is what was judged" {
     let b = of(doll(OURS, [moved("Wave", 0.5, [(4, [(0.0, bow(40.0))])])]))?
     let s = b.shown([armed(DOWN, model.Quat {})], 0.0, "Wave", [0.0, 0.5])
