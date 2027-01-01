@@ -22,6 +22,11 @@ priv const USUAL: str = "const BRUSH = false;"
 
 /// Whoever writes a shader or a pipeline that may have light in it goes through these two, in a function that can be run again.
 fn Painter.shader(mut p: Painter, id: u32, text: str) {
+    if !p.shadow_text.is_empty() && text.contains("fn sun_shadow_by(") {
+        p.send_shader(id, outdoor_shader(text, p.shadow_text, p.shadow_lamp, p.contact))
+    } else { p.send_shader(id, text) }
+}
+priv fn Painter.send_shader(mut p: Painter, id: u32, text: str) {
     let again = p.own_light.again
     if !text.contains(USUAL) { if !again { p.out.shader(id, text) } ; return }
     if !again { p.own_light.shaders.push(id) }

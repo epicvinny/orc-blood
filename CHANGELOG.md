@@ -22,6 +22,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 
+- Outdoor shadows keep lamp pages steady while the light flickers. High and Cinema can use the depth before the light to catch fine shadows close to a surface.
+- A game can choose outdoor shadows with `Game.shadows(level)`. The sun keeps its detail through turns, blends the maps at their edges and can keep a separate map of distant ground. See `ShadowRange` in the kit.
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.
 - `orc speed --size` accepts wide screens up to 5120 pixels across, with the same limit on the total number of pixels. `orc speed --prices --whole` times a whole picture on the card and samples the game's step and draw without going through each shader and item.
 - **A game for many.** The new package `net` holds a server's zone, a page's player and the messages between them: what one does oneself is there at once and is put right only when it was wrong, and others are shown as soon as their message is there. Orders are repeated until they are confirmed, so a lost message costs nothing. `serve` is the server program around it, all in Blood, for 127.0.0.1 only. `orc serve` builds it, starts it and opens a window for each player. Start with `engine/net/README.md`.
