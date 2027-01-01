@@ -23,6 +23,8 @@ priv const CLASHES: f32 = 0.010
 priv const FALLS: f32 = 0.040
 /// Heights a second from which on the point of a weapon strikes, and no longer only comes along as in a leap or a fall. Slower than `STANDS` a body stands.
 priv const STRIKES: f32 = 4.0
+/// The same for a thrust, in which the hand alone carries the point.
+priv const STABS: f32 = 2.5
 priv const STANDS: f32 = 0.12
 /// Of a blow where it is fastest: degrees from straight ahead, degrees that the edge may look beside its way, and the share of arm and weapon that has to be stretched out.
 priv const BESIDE: f32 = 50.0
@@ -355,16 +357,16 @@ priv fn Judge.blow(j: Judge, m: Moments, w: u64, clip: str, load: str, mut worst
     speed.push(0.0)
     let hit = 1u64
     for k in 1..n - 1 { if speed[k] > speed[hit] { hit = k } }
-    if std.f32.min(swung, speed[hit]) < STRIKES * j.tall { return .None }
     let now = m.all[hit]
     let (t, (tip, grip, edge), own) = (m.times[hit], m.tips[hit][w], j.who.stands)
     let went = m.tips[hit + 1][w].0.minus(m.tips[hit - 1][w].0).over(std.f32.max(m.times[hit + 1] - m.times[hit - 1], 0.001))
-    let out = own.seen(tip.minus(now[0].at))
-    let beside = degrees(out.x, out.z)
     let blade = tip.minus(grip).normalized()
-    let cut = went.minus(blade.times(went.dot(blade)))
     let along = went.dot(blade) / std.f32.max(went.length(), 0.000001)
     let thrust = along > THRUSTS
+    if std.f32.min(swung, speed[hit]) < (if thrust { STABS } else { STRIKES }) * j.tall { return .None }
+    let out = own.seen(tip.minus(now[0].at))
+    let beside = degrees(out.x, out.z)
+    let cut = went.minus(blade.times(went.dot(blade)))
     let off = if thrust { degrees((1.0 - std.f32.min(along * along, 1.0)).sqrt(), along) } else if cut.length() < 0.000001 { 90.0 } else { degrees(edge.cross(cut.normalized()).length(), edge.dot(cut.normalized())) }
     // from the shoulder of the arm that holds it, against arm and weapon in one line; what hangs on the body itself is held by the hand that is nearest
     let (.Some(left), .Some(right)) = (j.who.piece(.Arm, 1.0), j.who.piece(.Arm, -1.0)) else { return .None }

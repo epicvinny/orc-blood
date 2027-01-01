@@ -181,8 +181,8 @@ test "what the hips give to a blow counts for when it hits, and who only turns r
 }
 test "a thrust leads with its point, whichever way the edge looks" {
     // the arm is stretched out of a bent elbow, and the blade goes along with the hand, straight ahead
-    let parts: Vec<(u64, Vec<(f32, model.Quat)>)> = [(6, [(0.0, bow(30.0)), (0.3, bow(40.0)), (0.36, bow(-80.0)), (0.9, bow(-80.0))]), (7, [(0.0, bow(-120.0)), (0.3, bow(-130.0)), (0.36, bow(-8.0)), (0.9, bow(-8.0))]), (8, [(0.0, bow(0.0)), (0.9, bow(0.0))])
-        (0, [(0.0, round(0.0)), (0.22, round(-14.0)), (0.34, round(6.0)), (0.9, round(6.0))]), (1, [(0.0, round(0.0)), (0.24, round(-14.0)), (0.35, round(6.0)), (0.9, round(6.0))])]
+    let parts: Vec<(u64, Vec<(f32, model.Quat)>)> = [(6, [(0.0, bow(30.0)), (0.3, bow(40.0)), (0.38, bow(-80.0)), (0.9, bow(-80.0))]), (7, [(0.0, bow(-120.0)), (0.3, bow(-130.0)), (0.38, bow(-8.0)), (0.9, bow(-8.0))]), (8, [(0.0, bow(0.0)), (0.9, bow(0.0))])
+        (0, [(0.0, round(0.0)), (0.18, round(-8.0)), (0.34, round(2.0)), (0.9, round(2.0))]), (1, [(0.0, round(0.0)), (0.20, round(-8.0)), (0.36, round(2.0)), (0.9, round(2.0))])]
     for edge in [DOWN, p3(1.0, 0.0, 0.0)] {
         let r = of(doll(OURS, [moved("Thrust", 0.9, parts.clone())]))?.judged([armed(edge, model.Quat {})], 0.0, "", [])
         assert r.blows.len() == 1 && r.blows[0].thrust

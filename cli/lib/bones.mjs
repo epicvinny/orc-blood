@@ -109,7 +109,7 @@ export async function bones(argv) {
   if (blows.length) lines.push('blows:', ...blows.map((b) => `  ${blowLine(b, found.tall)}`));
   // a blow that is too slow to be seen as one would pass in silence
   const calm = looked.filter((c) => !isRound({ name: c }) && !blows.some((b) => b.clip === c) && holds.some((h) => h.edge.some(Boolean) && (!h.clips.length || h.clips.includes(c))));
-  if (calm.length) lines.push(`no blow in: ${calm.join(', ')}. The point of a weapon strikes from 4 heights a second on`);
+  if (calm.length) lines.push(`no blow in: ${calm.join(', ')}. The point of a weapon strikes from 4 heights a second on, and in a thrust from 2.5`);
   const clean = looked.filter((c) => !faults.some((f) => f.clip === c));
   if (clean.length) lines.push(`nothing wrong in: ${clean.join(', ')}`);
   let strip = null;
