@@ -109,6 +109,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Diffuse light in shade takes the colours of the sky and horizon once. The sky overhead no longer tints all sides a second time.
+
 - Rough leaves and layered ground keep their colour near a lamp. The broad reflection now follows the limit on diffuse light. Smooth highlights are unchanged.
 - When a bar appears or disappears, the page keeps the unchanged labels and boxes that follow it in place.
 

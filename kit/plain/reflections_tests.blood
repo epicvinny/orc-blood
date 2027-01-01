@@ -187,3 +187,9 @@ test "reflections mix in the sky map and the light uses that map only once" {
     assert !THING_WGSL.contains("sky_color(r)") && !THING_WGSL.contains("ambient_light(s, view)")
     assert THING_WGSL.contains("mix(there, diffuse, rough * rough)")
 }
+
+test "diffuse light keeps the colour of its hemisphere even in a deep blue sky" {
+    assert THING_WGSL.contains("let diffuse = ambient_from(s.normal);")
+    assert THING_WGSL.contains("s.albedo * diffuse * bounce;")
+    assert !THING_WGSL.contains("frame.sky.rgb /")
+}
