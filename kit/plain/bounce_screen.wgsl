@@ -9,7 +9,9 @@ fn metres(pixel: vec2i) -> f32 {
   return frame.matrix[3].z / max(textureLoad(deep, pixel, 0), 1e-8);
 }
 fn ray_at(pixel: vec2i) -> vec3f {
-  let q = (vec2f(pixel) + 0.5) * frame.size.zw * 2.0 - 1.0;
+  // Depth was drawn with the shifted projection. Undo its subpixel offset before tracing back.
+  let offset = (frame.matrix * vec4f(frame.ahead.xyz, 0.0)).xy * vec2f(1.0, -1.0);
+  let q = (vec2f(pixel) + 0.5) * frame.size.zw * 2.0 - 1.0 - offset;
   return frame.ahead.xyz + frame.right.xyz * q.x - frame.up.xyz * q.y;
 }
 fn centre(pixel: vec2i) -> vec2i {

@@ -1,0 +1,147 @@
+/// A pair of full-size pictures, one for reading and one for writing. No history
+/// goes across a cut or a resize. Only drawing advances the subpixel sequence.
+namespace plain
+
+priv const IMAGE_SETUP: u32 = 98100
+priv const LAST_LIGHT: u32 = 98101
+priv const RESOLVE_LAYOUT: u32 = 98103
+priv const RESOLVE_GROUPS: u32 = 98104
+priv const RESOLVE_SHADER: u32 = 98106
+priv const RESOLVE_PASS: u32 = 98107
+priv const EYE_LIGHT: u32 = 98108
+priv const METER_LAYOUT: u32 = 98110
+priv const METER_GROUPS: u32 = 98111
+priv const METER_SHADER: u32 = 98113
+priv const METER_PASS: u32 = 98114
+priv const SHOW_LAYOUT: u32 = 98115
+priv const SHOW_GROUPS: u32 = 98116
+priv const SHOW_SHADER: u32 = 98118
+priv const SHOW_PASS: u32 = 98119
+
+struct Image {
+    on: bool = false
+    level: u32 = 1
+    choice: kit.Level
+    budget: Budget = Budget {}
+    phase: u32 = 0
+    next: u32 = 0
+    shift: [f32; 2] = [0.0; 2]
+    last: [f32; 2] = [0.0; 2]
+    time: f32 = 0.0
+}
+
+fn Painter.start_image(mut p: Painter, level: u32) {
+    p.image.on = true
+    p.image.level = std.num.min(level, 3)
+    p.require_frame(kit.FrameTargets { motion: true })
+}
+
+fn Painter.choose_image(mut p: Painter, display: kit.Display) {
+    let b = p.image.budget
+    let auto = b.count >= 30 && display.preset.is_none()
+    let choice = display.chosen(if auto { b.level } else { p.image.level })
+    if auto && display.scale.is_none() { choice.scale = b.share }
+    p.image.choice = choice
+    p.ease.scale = choice.scale.to_f32() * 0.01
+    p.ease.least = p.ease.scale
+    p.ease.high = 8192.0
+    p.ease.detail = std.num.min(choice.textures, 2).to_f32()
+    let bytes = texture_budget(std.num.min(choice.textures, 2))
+    if p.store.budget != bytes {
+        p.store.budget = bytes
+        p.adjusted = true
+    }
+    p.ease.lamps = [4u64, 10, 14, 16][choice.light.to_u64()]
+    p.ease.looks = [3u32, 5, 9, 12][choice.shadow.to_u64()]
+    p.ease.corners = p.seen.is_some() && choice.light > 0
+}
+
+/// Halton bases 2 and 3. Centre the very first sample for a single still.
+fn radical(index: u32, base: u32) -> f32 {
+    let (i, weight, value) = (index, 1.0f32, 0.0f32)
+    while i > 0 {
+        weight /= base.to_f32()
+        value += (i % base).to_f32() * weight
+        i /= base
+    }
+    value - 0.5
+}
+
+fn Image.sample(mut image: Image, fresh: bool, inner: (u32, u32)) {
+    if fresh { image.phase = 0 }
+    image.last = image.shift
+    let n = image.phase
+    image.shift = if n == 0 { [0.0f32, 0.0f32] } else { [radical(n, 2) / inner.0.to_f32(), radical(n, 3) / inner.1.to_f32()] }
+    image.phase = n % 16 + 1
+}
+fn shifted(matrix: [f32; 16], jitter: [f32; 2]) -> [f32; 16] {
+    let m = matrix
+    for i in 0..3u64 {
+        m[4 * i] += 2.0 * jitter[0] * m[4 * i + 3]
+        m[4 * i + 1] -= 2.0 * jitter[1] * m[4 * i + 3]
+    }
+    m
+}
+
+fn Painter.image_pipelines(mut p: Painter) {
+    p.out.buffer(IMAGE_SETUP, 48, render.UNIFORM)
+    p.out.layout(RESOLVE_LAYOUT, [.Uniform, .Texture, .Texture, .DepthTexture, .Texture, .Sampler, .Uniform])
+    p.out.shader(RESOLVE_SHADER, "$FRAME_WGSL$TEMPORAL_WGSL")
+    p.out.pipeline(RESOLVE_PASS, render.Pipeline { shader: RESOLVE_SHADER, layouts: [FRAME_LAYOUT, RESOLVE_LAYOUT], targets: [.Rgba16Float], cull: 0 })
+    p.out.layout(METER_LAYOUT, [.Uniform, .Texture, .Texture, .Sampler])
+    p.out.shader(METER_SHADER, "$FRAME_WGSL$FRAME_METER_WGSL")
+    p.out.pipeline(METER_PASS, render.Pipeline { shader: METER_SHADER, layouts: [FRAME_LAYOUT, METER_LAYOUT], targets: [.R16Float], cull: 0 })
+    p.out.layout(SHOW_LAYOUT, [.Texture, .Texture, .Sampler, .Uniform, .Texture, .Texture])
+    let show = if p.finish.is_empty() { FRAME_FILM_WGSL.clone() } else { filtered_finish(FRAME_FILM_WGSL) }
+    p.out.shader(SHOW_SHADER, "$FRAME_WGSL$TONE_WGSL$show")
+    p.out.pipeline(SHOW_PASS, render.Pipeline { shader: SHOW_SHADER, layouts: [FRAME_LAYOUT, SHOW_LAYOUT], targets: [.Screen], cull: 0 })
+}
+
+fn Painter.free_image(mut p: Painter) {
+    for i in 0..2u32 {
+        p.out.free(RESOLVE_GROUPS + i)
+        p.out.free(METER_GROUPS + i)
+        p.out.free(SHOW_GROUPS + i)
+    }
+    for i in 0..2u32 { p.out.free(LAST_LIGHT + i) ; p.out.free(EYE_LIGHT + i) }
+}
+
+fn Painter.fit_image(mut p: Painter) {
+    for i in 0..2u32 {
+        p.out.texture(LAST_LIGHT + i, p.wide, p.high, 1, 1, .Rgba16Float, render.TARGET | render.SAMPLED)
+        p.out.texture(EYE_LIGHT + i, 1, 1, 1, 1, .R16Float, render.TARGET | render.SAMPLED)
+    }
+    for i in 0..2u32 {
+        p.out.group(RESOLVE_GROUPS + i, RESOLVE_LAYOUT, [(.Uniform, IMAGE_SETUP), (.Texture, LIGHT), (.Texture, MOTION), (.DepthTexture, DEPTH), (.Texture, LAST_LIGHT + 1 - i), (.Sampler, SMOOTH), (.Uniform, OLD_FRAME)])
+        p.out.group(METER_GROUPS + i, METER_LAYOUT, [(.Uniform, IMAGE_SETUP), (.Texture, LIGHT), (.Texture, EYE_LIGHT + 1 - i), (.Sampler, SMOOTH)])
+        p.out.group(SHOW_GROUPS + i, SHOW_LAYOUT, [(.Texture, LAST_LIGHT + i), (.Texture, GLOW_VIEWS), (.Sampler, SMOOTH), (.Uniform, IMAGE_SETUP), (.Texture, EYE_LIGHT + i), (.Texture, MOTION)])
+    }
+}
+
+fn Painter.image_pass(mut p: Painter, to: u32, pipeline: u32, group: u32) {
+    p.out.pass(3, [render.ColorTarget { texture: to, clear: .Some([0.0; 4]) }], .None)
+    p.out.use_pipeline(pipeline)
+    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(1, group)
+    p.out.draw(3, 1, 0, 0)
+    p.out.end_pass()
+}
+
+fn Painter.resolve_image(mut p: Painter, picture: kit.Picture) {
+    let i = p.image.next
+    let options = picture.display
+    let data = std.bytes.Bytes.with_capacity(48)
+    // The sign tells the film whether to apply the meter. The magnitude counts bloom levels.
+    let glow = std.num.min(p.glows, p.image.choice.bloom).to_f32()
+    let dt = (picture.time - p.image.time).clamp(0.0, 0.1)
+    let _ = put(mut data, p.image.shift)
+    let _ = put(mut data, p.image.last)
+    let _ = put(mut data, [1.0 / p.wide.to_f32(), 1.0 / p.high.to_f32(), if p.shared.valid { p.image.choice.history } else { 0.0 }, p.image.choice.sharp,
+        if options.adapt { glow } else { -glow }, dt, if !picture.calm && options.blur && p.shared.valid { 1.0 } else { 0.0 }, options.focus.clamp(0.0, 1000.0)])
+    p.out.write_buffer(IMAGE_SETUP, 0, data.view_of())
+    p.image.time = picture.time
+    p.image_pass(LAST_LIGHT + i, RESOLVE_PASS, RESOLVE_GROUPS + i)
+    if options.adapt { p.image_pass(EYE_LIGHT + i, METER_PASS, METER_GROUPS + i) }
+    p.image_pass(0, SHOW_PASS, SHOW_GROUPS + i)
+    p.image.next = 1 - i
+}

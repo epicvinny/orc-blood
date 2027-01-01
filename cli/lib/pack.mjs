@@ -39,7 +39,7 @@ function filled(art, has, size) {
 /** Numbers rounded to a fraction of 2, with noughts at their end: as exact as anybody sees, and small for whoever packs the file. */
 const rounded = (b, from, count, step, parts) => { for (let i = 0; i < count; i++) for (let j = 0; j < parts; j++) { const o = i * step + from + j * 4; b.writeFloatLE(Math.round(b.readFloatLE(o) * (from ? 512 : 16384)) / (from ? 512 : 16384), o); } };
 
-/** What stands behind a figure's corners, from `at` on: { joints, clips, arms }, an arm as the numbers of its upper arm, its forearm and its hand. A clip: { name, seconds, moves: [{ node, way, keys: [[x, y, z], ..] }] }, way 'turn' in degrees, 'by' in metres or 'quat', four numbers. `speed`: the metres a second that it is made for, or 0. `round`: true if it goes round and round, false if it plays once, undefined if nobody said.
+/** What stands behind a figure's corners, from `at` on: { joints, clips, arms, holds }, an arm as the numbers of its upper arm, its forearm and its hand, and of what it holds what orc bones has to know. A clip: { name, seconds, moves: [{ node, way, keys: [[x, y, z], ..] }] }, way 'turn' in degrees, 'by' in metres or 'quat', four numbers. `speed`: the metres a second that it is made for, or 0. `round`: true if it goes round and round, false if it plays once, undefined if nobody said.
  *  `held`: [{ node, from, to }], the joints that stay at their place in the world, from which share of the clip to which; `to` is above 1 where that goes over the seam;
  *  with `on`, the joint beside which it stays, it is a hand that holds something, and with `slide` one that goes along it meanwhile. */
 function figureOf(b, at, bones) {
@@ -86,7 +86,10 @@ function figureOf(b, at, bones) {
   if (twice(clips.map((c) => c.name))) throw Error(`two of its clips are called ${twice(clips.map((c) => c.name))}`);
   const arms = Array.from({ length: Math.min(next(), bones) }, () => [next(), next(), next()]);
   if (!arms.flat().every((j) => j < bones)) throw Error('one of its arms has a joint that can\'t be');
-  return { joints: all.map((j, i) => ({ name: names[i], ...j })), clips, arms };
+  const holds = Array.from({ length: next() }, () => ({ model: text(), on: text(), at: three(), turn: three(), edge: three(), clips: Array.from({ length: next() }, text) }));
+  // a number that was written as 0.03 is that again, and not what 32 bits make of it
+  for (const h of holds) for (const k of ['at', 'turn', 'edge']) h[k] = h[k].map((x) => Number(x.toPrecision(7)));
+  return { joints: all.map((j, i) => ({ name: names[i], ...j })), clips, arms, holds };
 }
 
 /** `parts`: [[name, file]]. Gives the bytes, what to say, the joints that each clip moves, and of those that go somewhere the metres a second that they are made for and the line for the game. `clips`: what moves-check.mjs has to know of each. */
@@ -102,15 +105,15 @@ export async function packed(parts) {
     const corners = b.subarray(16, 16 + n * 32), order = b.subarray(16 + n * 32, 16 + n * 32 + k * 4), end = 16 + n * 32 + k * 4 + size * size * 9, art = b.subarray(16 + n * 32 + k * 4, end);
     if (art.length !== size * size * 9) throw Error(`${file} is not whole`);
     const worn = bones ? b.subarray(end, end + n * 20) : null, rest = end + n * 20;
-    const { joints, clips, arms } = bones ? figureOf(b, rest, bones) : { joints: null, clips: [], arms: [] };
+    const { joints, clips, arms, holds } = bones ? figureOf(b, rest, bones) : { joints: null, clips: [], arms: [], holds: [] };
     // points that no triangle covers take what is beside them
     let bare = 0; const px = size * size, has = new Uint8Array(px);
     for (let i = 0; i < px; i++) if (art[i * 9 + 5]) has[i] = 1; else bare++;
     const whole = filled(art, has, size), layer = (o) => { const r = Buffer.alloc(px * 3); for (let i = 0; i < px * 3; i++) r[i] = Math.round(whole[((i / 3) | 0) * 9 + o + i % 3]); return r; };
     const pictures = await Promise.all([pack(layer(0), size, 'color'), pack(layer(3), size, 'relief'), pack(layer(6), size, 'surface')]);
-    return { name, n, k, size, corners, order, pictures, bare, worn, joints, clips, arms };
+    return { name, n, k, size, corners, order, pictures, bare, worn, joints, clips, arms, holds };
   }));
-  const { joints, clips, arms } = loaded[0], prims = [];
+  const { joints, clips, arms, holds } = loaded[0], prims = [];
   for (const m of loaded) {
     // places and normals as they are, places in the picture in two bytes, and numbers of corners in two where that is enough
     const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], own = Buffer.from(m.corners), few = m.n < 65536;
@@ -153,7 +156,7 @@ export async function packed(parts) {
     const inverseBindMatrices = floats(joints.flatMap(({ at: [x, y, z] }) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1]), 'MAT4');
     // which joints are its feet, none for a snake or a door: only a shape's `figure` knows it, and its clips all say whether they go round
     const feet = clips.some((c) => c.round !== undefined) ? [...new Set(clips.flatMap((c) => c.held.filter((h) => h.on === undefined).map((h) => h.node)))].filter((j, _, all) => !all.some((k) => joints[k].up === j)).sort((a, b) => a - b) : null; // of heel and ball the ball
-    doc.skins = [{ joints: joints.map((_, i) => i), inverseBindMatrices, ...(feet && { extras: { feet, ...(arms.length && { arms }) } }) }];
+    doc.skins = [{ joints: joints.map((_, i) => i), inverseBindMatrices, ...(feet && { extras: { feet, ...(arms.length && { arms }), ...(holds.length && { holds }) } }) }];
     doc.nodes.push({ name: loaded[0].name, mesh: doc.meshes.push({ name: loaded[0].name, primitives: prims }) - 1, skin: 0 });
     doc.scenes[0].nodes.push(0, doc.nodes.length - 1);
     if (clips.length) {

@@ -346,3 +346,75 @@ test "ice changes only this step's grip" {
     w.step(RIGHT, false, false, [])
     assert !w.on_ground() && w.steer.grip == 60.0
 }
+
+/// Somebody with weight, as in a game where he runs 4 m/s.
+fn heavy() -> Steer { Steer { speed: 4.0, push: 11.0, brake: 20.0, against: 20.0, swerve: 5.0, ..Steer {} } }
+/// So many steps until `when` is true of his speed along x; 999 if never.
+fn until(mut s: Steer, want: Vec3, when: f32 -> bool) -> u32 {
+    for k in 1..200u32 {
+        let _ = s.step(want, false, false, true)
+        if when(s.velocity.x) { return k }
+    }
+    999
+}
+test "without weight the speeds are what they were, to the bit" {
+    let s = Steer {}
+    let plain = Vec3 {}
+    for k in 0..90u32 {
+        let want = if k < 30 { RIGHT } else if k < 60 { AHEAD } else { Vec3 {} }
+        plain = plain.towards(want.times(6.0), 50.0 * STEP)
+        let _ = s.step(want, false, false, true)
+        assert s.velocity.level() == plain
+    }
+}
+test "weight: he speeds up, brakes and turns round by the numbers he was given" {
+    let s = heavy()
+    // 4 m/s at 11 m/s2 are 21.8 steps, and back to 0 at 20 m/s2 are 12
+    assert until(mut s, RIGHT, { v => v >= 3.999 }) == 22
+    assert s.velocity.x == 4.0
+    assert until(mut s, Vec3 {}, { v => v <= 0.001 }) == 12
+    // Against his own way the swerve helps: v' = 20 - 2 * 5 * v from -4 to 0 is ln(3) / 10 seconds, 6.6 steps. Then 20 m/s2: 10.8 steps to 3.6.
+    let _ = until(mut s, RIGHT, { v => v >= 4.0 })
+    let back = until(mut s, RIGHT.times(-1.0), { v => v <= 0.0 })
+    assert back == 7
+    assert until(mut s, RIGHT.times(-1.0), { v => v <= -3.6 }) == 11
+}
+test "weight: a bow costs no speed, and a faster run comes down to a slower one softly" {
+    let s = heavy()
+    let _ = until(mut s, RIGHT, { v => v >= 4.0 })
+    for k in 1..61u32 {
+        let _ = s.step(RIGHT.turned(degrees(1.5) * k.to_f32()), false, false, true)
+        assert s.velocity.length() > 3.95
+    }
+    s.speed = 2.0
+    s.brake = 5.0
+    let way = s.velocity.unit()
+    let _ = s.step(way, false, false, true)
+    assert (s.velocity.level().length() - (4.0 - 5.0 * STEP)).abs() < 0.03
+}
+test "weight: in the air he keeps his speed, and on ice he has hardly any hold" {
+    let s = heavy()
+    let _ = until(mut s, RIGHT, { v => v >= 4.0 })
+    for _ in 0..30u32 { let _ = s.step(Vec3 {}, false, false, false) }
+    assert s.velocity.x == 4.0
+    let ice = [floor().of(Surface { tag: 1, grip: 0.1 })]
+    let (w, dry) = (walker(Vec3 {}), walker(Vec3 {}))
+    w.steer = heavy()
+    dry.steer = heavy()
+    rest(mut w, ice, 5)
+    rest(mut dry, [floor()], 5)
+    for _ in 0..12u32 { w.step(RIGHT, false, false, ice) ; dry.step(RIGHT, false, false, [floor()]) }
+    assert w.steer.velocity.x < 0.2 * dry.steer.velocity.x && w.steer.velocity.x > 0.0
+    assert w.steer.push == 11.0 && w.steer.brake == 20.0 && w.steer.against == 20.0 && w.steer.swerve == 5.0 && w.steer.grip == 50.0
+}
+test "ahead: he is where he said he would be" {
+    for (want, steps) in [(RIGHT, 30u32), (Vec3 {}, 30), (RIGHT.times(-1.0), 24), (AHEAD, 18)] {
+        let s = heavy()
+        let _ = until(mut s, RIGHT, { v => v >= 2.5 })
+        let (go, fast) = s.ahead(want, steps.to_f32() * STEP)
+        let went = Vec3 {}
+        for _ in 0..steps { went = went.plus(s.step(want, false, false, true).level()) }
+        assert went.far_from(go) < 0.0001 && s.velocity.level().far_from(fast) < 0.0001
+    }
+    assert heavy().ahead(RIGHT, std.f32.NAN) == (Vec3 {}, Vec3 {})
+}

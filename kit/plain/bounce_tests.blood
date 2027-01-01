@@ -98,6 +98,40 @@ test "light sampling follows the level, including a separate cinema request" {
     assert light_work(3, false).ways == 8 && light_work(2, true).ways == 8
 }
 
+test "the host can request cinema light before the mesh level is capped" {
+    let p = Painter.new(2, .Cinema)
+    p.needs_bounce(3)
+    p.outdoor_light()
+    p.prepare([])
+    let q = a_picture()
+    q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
+    let sent = painted(mut p, q, 640, 360)
+    assert (sent.any { c => c.code == 3 && c.words[0] == FIELD_DATA && std.f32.from_bits(c.words[7]) == 8.0 })
+    assert p.wrong.is_empty()
+}
+
+test "the light setting follows the displayed picture through changes of scale" {
+    let p = Painter.new(2, .Cinema)
+    p.needs_bounce(3)
+    p.start_image(3)
+    p.outdoor_light()
+    p.prepare([])
+    let q = a_picture()
+    q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
+    for (level, ways, steps) in [(3u32, 8.0f32, 4.0f32), (0, 4.0, 2.0), (2, 6.0, 4.0), (1, 4.0, 4.0)] {
+        q.display.light = .Some(level)
+        q.display.scale = .Some(50 + level * 10)
+        p.choose_image(q.display)
+        let sent = painted(mut p, q, 1280, 720)
+        let data = [c.words.clone() for c in sent if c.code == 3 && c.words[0] == FIELD_DATA]
+        assert data.len() == 1
+        assert std.f32.from_bits(data[0][7]) == ways && std.f32.from_bits(data[0][8]) == steps
+        assert frame_has(sent, MOTION) && frame_has(sent, NORMAL_ROUGH)
+        assert p.bounce.wide == (p.inner.0 + 1) / 2
+        assert p.wrong.is_empty()
+    }
+}
+
 test "contact shade alone needs no boxes, reflection field or second draw of the ground" {
     let p = Painter.new(0)
     p.needs_bounce()

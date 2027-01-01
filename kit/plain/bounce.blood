@@ -16,6 +16,7 @@ priv const BOUNCE_BLOCKS: u64 = 48
 
 struct Bounce {
     grid: LampGrid = LampGrid {}
+    cinema: bool = false
     ready: bool = false
     wide: u32 = 0
     high: u32 = 0
@@ -34,7 +35,9 @@ fn light_work(level: u32, cinema: bool) -> LightWork {
 fn Painter.old_corners(p: Painter) -> bool { p.ease.corners && !p.bounce.active }
 
 /// Keep the depth and normals even on low. There is no second drawing of the world for indirect light.
-fn Painter.needs_bounce(mut p: Painter) {
+fn Painter.needs_bounce(mut p: Painter, level: u32 = 0) {
+    // The host may ask for cinema even when the game still uses the three mesh levels.
+    p.bounce.cinema = level >= 3
     p.require_frame(kit.FrameTargets { normal_rough: true })
 }
 
@@ -47,7 +50,7 @@ priv fn Painter.prepare_bounce(mut p: Painter) {
     p.out.texture(FIELD, 16, 128, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
     p.out.layout(BOUNCE_LAYOUT, [.DepthTexture, .Texture, .Texture, .Texture, .Sampler])
     let common = "$FRAME_WGSL$BOUNCE_HEAD_WGSL"
-    p.out.shader(BOUNCE_SHADER, "$common${sun.WGSL}$BOUNCE_FIELD_WGSL")
+    p.shader(BOUNCE_SHADER, "$common${sun.WGSL}$BOUNCE_FIELD_WGSL")
     p.out.pipeline(BOUNCE_PASS, render.Pipeline { shader: BOUNCE_SHADER, layouts: [FRAME_LAYOUT, p.light.layout(), FIELD_VIEW], targets: [.Rgba16Float], cull: 0 })
     let screen = bounce_screen()
     for (i, code) in [(1u32, BOUNCE_WGSL.clone()), (2u32, BOUNCE_ON_WGSL.clone())] {
@@ -85,7 +88,8 @@ fn Painter.set_bounce(mut p: Painter, q: kit.Picture, extra: bool = false) {
         p.says("There are ${b.blocks.len()} boxes for indirect light. Keep at most $BOUNCE_BLOCKS near the camera.")
         return
     }
-    let work = light_work(p.level, b.cinema)
+    let work = if p.image.on { light_work(p.image.choice.light, b.cinema) }
+        else { light_work(p.level, b.cinema || p.bounce.cinema) }
     let data = std.bytes.Bytes.with_capacity(32 + b.blocks.len() * 48)
     let _ = put(mut data, [b.bounce.clamp(0.0, 2.0), b.corners.clamp(0.0, 2.0), b.mirrors.clamp(0.0, 2.0), 0.0,
         work.ways.to_f32(), work.steps.to_f32(), work.spacing, b.blocks.len().to_f32()])
