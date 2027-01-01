@@ -193,6 +193,29 @@ test "on a hill the feet lie as it lies, and he goes lower and leans up it" {
     assert l.low > flat.low + 0.03
     assert l.lean.length() > flat.lean.length() + 0.05
 }
+test "down a slope the swinging foot follows the ground before it comes under the hip" {
+    let rise = 0.35f32
+    let .Some(land) = heightfield(vec3(-50.0, 0.0, -50.0), 2.0, 51, 51, [(2.0 * (k / 51).to_f32() - 50.0) * rise for k in 0..2601u64], Surface {}) else { assert false ; return }
+    let l = strides()
+    l.give = 0.0
+    let (w, a) = (walker(Vec3 {}), actor("man.glb", 1.8, Vec3 {}).with_legs(l))
+    w.steer = pair().w.steer
+    let swings = 0u32
+    for i in 0..150u32 {
+        w.step_on(AHEAD, false, false, [], land)
+        a.treads_on(w, AHEAD, AHEAD, [], land)
+        if i < 60 { continue }
+        let .Some(legs) = a.seen(1.0).legs else { assert false ; return }
+        assert legs.low < 0.02
+        for f in [legs.left, legs.right] {
+            if f.beat > 1.35 && f.beat < 1.65 {
+                swings += 1
+                assert f.at.y - f.at.z * rise < 0.13
+            }
+        }
+    }
+    assert swings > 8
+}
 test "in a leap the clip of the air has him, and his feet are down where he lands" {
     let p = pair()
     let _ = p.goes(AHEAD, AHEAD, 120)
