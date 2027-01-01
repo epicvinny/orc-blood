@@ -339,6 +339,9 @@ pub fn Figure.stands(f: Figure) -> model.Affine { let s = f.sized() ; model.Trs 
 /// Where a joint is in the world, with its own axes, whatever they are: for its place, not for its directions.
 pub fn Figure.place(f: Figure, joint: Joint) -> model.Affine { if joint.node < f.places.len() { f.stands().times(f.places[joint.node]) } else { f.stands() } }
 
+/// In node order, before stands(). A tool needs the whole pose, even joints without names.
+pub fn Figure.places(f: Figure) -> [model.Affine] from { f } { f.places.view_of() }
+
 /// Where a thing is that a joint holds, in the world: put the thing there as it would be with the figure at rest, upright and facing +z. Never
 /// stretched or mirrored, whatever the skeleton does; the figure's own size counts.
 pub fn Figure.holds(f: Figure, b: Body, joint: Joint) -> model.Affine {

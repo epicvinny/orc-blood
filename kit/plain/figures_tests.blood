@@ -47,6 +47,27 @@ fn Set2.hung(mut s: Set2, who: kit.Actor, thing: kit.Thing) -> kit.Thing { let q
 fn close_to(a: kit.Vec3, b: kit.Vec3) -> bool { a.minus(b).length() < 0.0005 }
 fn post(tall: f32, at: kit.Vec3) -> kit.Actor { kit.actor("post.glb", tall, at) }
 
+test "inspection sees the loose arm and the load on it, even off camera" {
+    let (s, q) = (a_stage(1), kit.Picture.new())
+    let a = post(2.0, kit.Vec3 {}).with_soft([kit.Soft { joint: "arm", most: 1.7 }])
+    q.actor(post(1.5, kit.vec3(0.0, 0.0, 1000.0)))
+    q.actor(a)
+    q.held(a, "hand", kit.Thing { shape: .Box, at: kit.Vec3 {} })
+    let data = std.bytes.Bytes.new()
+    s.cast.poses_of(q, [], mut data)
+    assert s.cast.poses == 2
+    assert close_to(s.spot(0, "hand", model.Vec3 {}), kit.vec3(0.0, 0.6, 0.0))
+    let bytes = data.view_of()
+    let read = std.bytes.Reader.new(bytes)
+    assert read.u32_le() == .Some(0)
+    assert read.u32_le() == .Some(2)
+    // The final ten floats are the load's place, turn and size, then a zero ends the list.
+    let tail = std.bytes.Reader.new(bytes[bytes.len() - 44..])
+    assert tail.u32_le() is .Some(x) && std.f32.from_bits(x).abs() < 0.0005
+    assert tail.u32_le() is .Some(bits) && (std.f32.from_bits(bits) - 0.6).abs() < 0.0005
+    assert s.cast.crew.parts().len() == 0
+}
+
 test "a loose arm hangs below its shoulder and carries its load with it" {
     let s = a_stage(2)
     let a = post(2.0, kit.Vec3 {}).with_soft([kit.Soft { joint: "arm", most: 1.7 }])
@@ -799,6 +820,17 @@ test "small figures in the same moment share a pose and still stand each in its 
             assert one.middle.minus(other.middle).length() < 0.002 && one.halves[1].minus(other.halves[1]).length() < 0.002
         }
     }
+}
+
+test "the studio keeps just the chosen actor and the camera" {
+    let q = kit.Picture.new()
+    q.camera = kit.camera(kit.vec3(0.0, 1.0, 5.0), kit.vec3(0.0, 1.0, 0.0), 42.0)
+    let a = post(1.8, kit.vec3(3.0, 0.0, 0.0))
+    q.actor(post(1.8, kit.vec3(1.0, 0.0, 0.0)))
+    q.actor(a)
+    let p = studio_picture(q, 1)
+    assert q.actors.len() == 2 && p.actors.len() == 1 && p.actors[0] == a
+    assert p.camera.at == q.camera.at && p.grow_range == 0.0
 }
 
 test "a small figure that looks somewhere keeps a pose of its own" {

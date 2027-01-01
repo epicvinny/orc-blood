@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { aroundOptions, turntable } from './around.mjs';
 import { STEPS } from '../web/game.js';
 import { LEVELS, longest, steps as readSteps } from '../web/play.js';
 import { canonicalPath, checkOutputTarget, indexBaselines, parseThreshold, readPicture, readValidatedPng, samePath, writeSafeOutput } from './compare.mjs';
@@ -18,6 +19,11 @@ import { webm } from './webm.mjs';
 import { formatMemoryLine, heaviestModels, weighModels } from './weight.mjs';
 
 export const help = `orc see [PLAY] [--at TIME] [--from X,Y,Z --to X,Y,Z [--lens DEGREES]] [--size 1280x720] [--no-words] [--truth [--samples N]] [--out FILE] [--inspect] [--debug lights,bounds,solids|all] [--compare BASELINE.png [--diff-out DIFF.png] [--threshold N]] [--match TARGET.jpg] [--json]
+orc see PLAY --around [--at TIME] [--near JOINT] [--actor N] [--studio] [--bones] [--beside CLIP]
+  Ten views on one sheet. The camera follows actor zero unless told otherwise. --size is for one view.
+  --studio removes the scenery and words. The floor marks the actor origin. --bones draws over the figure.
+  --beside draws the named recording on a plain skeleton at its cue time, or the main cue time when not playing.
+  Repeat --at or use --strip N for numbered sheets. --film --for 1s makes a silent film of the ten views.
 orc see [PLAY] --strip 12 [--at TIME] [--for TIME]   so many pictures on one sheet, from the beginning to the end
 orc see [PLAY] --film [--sound] [--sound-events FILE] [--at TIME] [--for TIME]
                                                      a film, 30 pictures a second (.webm), silent unless --sound is given.
@@ -81,7 +87,9 @@ export function cameras({ from = [], to = [], lens = [] }) {
 }
 
 export async function see(argv) {
-  const { named, plain } = options(argv, { at: 'many', from: 'many', to: 'many', lens: 'many', size: true, out: true, strip: true, film: false, sound: false, 'sound-events': true, for: true, seed: true, level: true, scene: true, 'no-words': false, inspect: false, debug: true, compare: true, 'diff-out': true, threshold: true, match: true, truth: false, samples: true, 'as-played': false });
+  const { named, plain } = options(argv, { around: false, actor: true, studio: false, bones: false, near: true, beside: true, at: 'many', from: 'many', to: 'many', lens: 'many', size: true, out: true, strip: true, film: false, sound: false, 'sound-events': true, for: true, seed: true, level: true, scene: true, 'no-words': false, inspect: false, debug: true, compare: true, 'diff-out': true, threshold: true, match: true, truth: false, samples: true, 'as-played': false });
+  if (!named.around) for (const k of ['actor', 'studio', 'bones', 'near', 'beside']) if (named[k] !== undefined) throw stopped(`--${k} needs --around`, 'Use orc see PLAY --around.');
+  if (named.around) named.size ??= '320x360';
   if (named.samples !== undefined && !named.truth) throw stopped('--samples needs --truth', 'Write: orc see --truth --samples 8');
   const samples = named.truth ? Number(named.samples ?? 4) : 0;
   if (named.truth) {
@@ -138,12 +146,17 @@ export async function see(argv) {
   if (named.seed !== undefined && !/^\d+$/.test(named.seed)) throw stopped('a seed is a whole number', 'For example: --seed 7');
   if (play && named.level !== undefined) play.level = LEVELS[named.level];
   if (play?.wrong.length) return { verdict: 'fail', problems: badLines(play), lines: [] };
+  const layout = named.around && aroundOptions(named, play, ...size);
 
   return inLine(game, 'orc see', async (ended) => {
     const { bytes, module, problems } = named['as-played'] ? asPlayed(play.mark) : await build(game);
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so there is nothing to see.'] };
     const [width, height] = size, seed = play?.seed ?? BigInt(named.seed ?? 1), level = play ? Object.keys(LEVELS)[play.level] : named.level ?? 'medium', scene = play?.scene ?? named.scene ?? null;
     const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, ownEnd: named.film, samples });
+    if (layout) {
+      try { return await turntable(stage, { game, play, width, height, moments, count, long: time('for', named.for) ?? (marked ? marked.step - marked.from : null), named, layout }); }
+      finally { await stage.close(); }
+    }
     try { return await look(stage, { game, play, scene, seed, eyes, width, height, level, count, film: named.film, sound: named.sound, soundEvents: named['sound-events'], plain: named['no-words'], moments, long: time('for', named.for) ?? (marked ? marked.step - marked.from : null), out: named.out, inspect: named.inspect, debugModes, comparePath, diffOut, threshold, target, ended }); } finally { await stage.close(); }
   });
 }
