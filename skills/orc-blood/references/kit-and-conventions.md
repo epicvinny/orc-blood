@@ -1,6 +1,7 @@
 # Kit API, coordinates, and engine conventions
 
 - **Local light.** Say `fn indirect() -> bool { true }` and set `p.indirect = .Some(kit.Indirect {})`. Adjust `bounce`, `mirrors` and `corners` from 0 to 2. With temporal reconstruction the light level follows `p.display`. Use `many_lamps: true` for up to 512 nearby lights with shadows on the ordinary slots. Supply up to 48 `kit.LightBlock` boxes in `blocks` for off-screen surfaces. With `corners`, overhead boxes cast shade. See the kit's Looks section.
+- **Damp stone.** Match the top of one light box to the floor and set its `damp` from 0 to 1. It uses `mirrors` and can only reflect solids already in the picture in detail.
 
 For a game with saves, run `orc play` through a checkpoint. It tries the save and damaged copies in memory. Check a LOOK about changed values.
 

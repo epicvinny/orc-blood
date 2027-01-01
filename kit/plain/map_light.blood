@@ -16,8 +16,12 @@ priv const SURFACE_READ: str = "let more = textureSample(surface_picture, pictur
 priv const GLOW_READ: str = "let shine = textureSample(glow_picture, pictures, p.uv);"
 
 fn map_light(leaves: bool) -> str {
+    // A whole spray can share one normal. Its broad reflection must follow the
+    // same shoulder as the diffuse light or a lamp turns the whole spray white.
+    // At full roughness and normal incidence GGX gives 0.04 / 4 of white paint.
     let body = painted_shader().replace(GLOW_READ, "let shine = vec4f(1.0);")
         .replace(SURFACE_READ, "let more = vec4f(data.b, data.a, 0.0, 1.0);")
+        .replace("// mapped lamp reflections", "glint = mix(glint, min(glint, 0.01 * given), smoothstep(0.45, 0.70, s.roughness));")
     if leaves {
         // The normal follows the whole spray, including on its underside. A leaf scatters the light
         // through its own pigment. Keep the reflection broad even where a blade is nearly edge on.
