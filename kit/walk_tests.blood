@@ -418,3 +418,28 @@ test "ahead: he is where he said he would be" {
     }
     assert heavy().ahead(RIGHT, std.f32.NAN) == (Vec3 {}, Vec3 {})
 }
+test "whoever stands on a stone isn't carried away when the list of solids is another one" {
+    let (stone, house) = (block(vec3(0.0, 0.25, 0.0), vec3(1.0, 0.5, 1.0)), block(vec3(30.0, 0.5, 9.0), vec3(4.0, 1.0, 4.0)))
+    let (old, new) = ([floor(), stone], [floor(), house, stone])
+    let w = walker(vec3(0.0, 0.6, 0.0))
+    rest(mut w, old, 60)
+    assert w.stands_on == .Some(1)
+    let at = w.at
+    // without a word about it his stone seems to have moved to where the house is
+    let told_nothing = w
+    told_nothing.step(Vec3 {}, false, false, new)
+    assert told_nothing.at.far_from(at) > 1.0
+    w.relists(old, new)
+    assert w.stands_on == .Some(2)
+    w.step(Vec3 {}, false, false, new)
+    assert w.at.far_from(at) < 0.001
+}
+test "who stood on something that is in the list no more falls" {
+    let (old, new) = ([floor(), block(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.5, 1.0))], [floor()])
+    let w = walker(vec3(0.0, 1.4, 0.0))
+    rest(mut w, old, 60)
+    w.relists(old, new)
+    assert !w.on_ground()
+    rest(mut w, new, 120)
+    assert w.at.y.abs() < 0.001
+}

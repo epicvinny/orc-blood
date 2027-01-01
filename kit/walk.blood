@@ -169,6 +169,15 @@ pub fn walker(at: Vec3) -> Walker { Walker { at } }
 pub fn Walker.body(w: Walker) -> Solid { ball(w.at.plus(UP.times(w.radius)), w.radius) }
 pub fn Walker.on_ground(w: Walker) -> bool { w.stands_on.is_some() }
 
+/// The list of solids is another one from now on, as when only what is near is in it: what it stands on has another number there. Without this a walker on a stone would be carried
+/// to whatever has the stone's number now.
+pub fn Walker.relists(mut w: Walker, old: [Solid], new: [Solid]) {
+    let .Some(i) = w.stands_on else { return }
+    if w.standing_static { w.stands_on = .Some(i - std.num.min(i, old.len()) + new.len()) ; return }
+    w.stands_on = .None
+    if i < old.len() { for k in 0..new.len() { if new[k] == old[i] { w.stands_on = .Some(k) ; return } } }
+}
+
 /// The steepest edge of a step it goes up: half its radius high.
 priv const EDGE_NORMAL: f32 = 0.495
 /// Overlaps up to this are rounding, and nobody is pushed for them. Metres.
