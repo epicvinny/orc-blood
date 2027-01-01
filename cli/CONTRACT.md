@@ -251,6 +251,8 @@ The built-in browser runner sees to this by itself, and a game isn't told of it:
 
 ### Reading final poses
 
+For inspection pictures only, mode 4 plus the actor index asks for a bare studio with this actor and its loads until mode 0. Hide the words separately. The flat floor marks the actor origin and may differ from the actual ground. Mode 0xffffffff takes a UTF-8 clip name in the byte buffer. Until mode 0 it replaces the comparison clip of mode 3 at its own cue time if playing, otherwise at the dominant cue time. A clip length of zero means there was no recording to show.
+
 Mode 3 of `orc_inspect` poses every actor of the current step at 1, without drawing. If it returns zero while `orc_waits` is positive, supply the missing files and ask again at the same step. Older hosts can leave it out. The page and tools read it in `web/poses.js`.
 
 Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Matrices have three rows of four numbers, translation last in each row. The header holds three counts, version 1, crowd lists (reported separately) and actors. In picture order each actor has
