@@ -22,6 +22,7 @@ pub struct Key { pub at: f32, pub does: Vec<Do>, pub comes: Comes = .Soft }
 /// `.Swing(joint, degrees, times, phase)`: only in `.GoWith` and `.RestWith`: to and fro by so many degrees about x, y and z, so many times in a round. With `phase` 0
 /// it is in its middle when the first left foot comes down, 0.25 is a quarter of a swing later. A line that does `.Stiff` can be `.Put` and held like a hand, by its
 /// first point: a weapon that falls, a lid that is taken off.
+/// `.High(much)`: only in `.GoWith`: how high the feet go, 1 as they do by themselves. A runner with 2 throws his heels up to his seat.
 pub enum Do {
     Turn(str, f32, f32, f32)
     Curl(str, f32, f32, f32)
@@ -37,6 +38,7 @@ pub enum Do {
     Crouch(f32)
     Sit
     Leap(f32)
+    High(f32)
     Stand
 }
 
@@ -180,6 +182,7 @@ priv fn does_one(r: Rig, name: str, key: Key, d: Do, mut now: Pose3, mut late: f
             }
         }
         .Leap(height) => { now.air = high(number(name, key.at, at3(height, 0.0, 0.0), 1000.0)?.x, 0.0) }
+        .High(_) => { fail beyond("$name lifts its feet .High: only a gait does, in .GoWith") }
         .Stand => { now = Pose3 { at: key.at, comes: key.comes, lates: now.lates.clone(), ..still_of(r) } }
     }
 }
@@ -640,7 +643,7 @@ priv fn enough(r: Rig, name: str, with: [Do], short: [f32]) fails { Error } {
 }
 /// A moment with what stays so all the while: joints turned further, and wrists held beside a joint. What hangs on them goes along; the feet stay as they are.
 /// `short`: for each thing in `with` how far at most an arm was too short for what it holds there; `enough` tells it after the last moment.
-priv fn carried(r: Rig, name: str, all: Vec<Stand>, with: [Do], t: f32, mut short: Vec<f32>) -> Vec<Stand> fails { Error } {
+priv fn carried(r: Rig, name: str, all: Vec<Stand>, with: [Do], t: f32, mut short: Vec<f32>, rests: bool = false) -> Vec<Stand> fails { Error } {
     if with.len() == 0 { return all.clone() }
     if with.len() > 100 { fail beyond("$name has more than 100 things with it") }
     // each joint against the one it hangs on
@@ -719,7 +722,8 @@ priv fn carried(r: Rig, name: str, all: Vec<Stand>, with: [Do], t: f32, mut shor
                 own[row.first + 1].q = upper.back().after(lower)
             }
             .Elbow(limb, way) => { let i = limb_of(r, name, limb)? ; let _ = pointed(r, name, i, limb, way)? }
-            _ => { fail beyond("$name can have only .Turn, .Swing, .Hold and .Elbow with it: anything else belongs into an .Act") }
+            .High(_) => { if rests { fail beyond("$name stands, and .High is for feet that go") } }
+            _ => { fail beyond("$name can have only .Turn, .Swing, .Hold, .Elbow and .High with it: anything else belongs into an .Act") }
         }
         for i in 0..r.rows.len() {
             if r.rows[i].does != .Arm { continue }
@@ -798,7 +802,7 @@ pub fn rested(r: Rig, name: str, with: Vec<Do> = []) -> Track fails { Error } {
         trail.fresh = true
         let ends: Vec<f32> = [1.0 for _ in 0..r.rows.len()]
         let (now, _) = posed(r, p, p, 1.0, ends.view_of(), p.turns.view_of(), p.body, Kept { rows: [], stands: [] }, mut trail)
-        moments.push(carried(r, name, now, with.view_of(), (k % count).to_f32() / count.to_f32(), mut short)?)
+        moments.push(carried(r, name, now, with.view_of(), (k % count).to_f32() / count.to_f32(), mut short, true)?)
     }
     enough(r, name, with.view_of(), short.view_of())?
     let stays: Vec<Held> = []

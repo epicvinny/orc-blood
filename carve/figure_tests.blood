@@ -342,6 +342,30 @@ test "who runs gives in the knee and doesn't sit, and a knee never snaps straigh
         assert knee(r, t, duty) > 12.0
     }
 }
+test "who runs steps as far and bends the knee as much as runners do who were measured" {
+    // 28 runners, 1.75 m tall in the mean and so 0.93 m up to the hips: R. Fukuchi, C. Fukuchi and M. Duarte, PeerJ 5:e3298, 2017, table 4
+    let r = whole_rig(person())?
+    let size = r.tall / 0.93
+    for (speed, step, bend) in [(2.5f32, 1.86f32, 93.5f32), (3.5, 2.46, 108.7), (4.5, 2.96, 119.1)] {
+        // somebody of another size runs the same at a speed that goes with the root of it
+        let fast = speed * size.sqrt()
+        let t = tracked(r, "Go", .Trot, fast)?
+        assert (t.seconds * fast / size - step).abs() < 0.06 * step
+        let most = 0.0f32
+        for k in 0..30u64 { most = high(most, knee(r, t, k.to_f32() / 30.0)) }
+        assert (most - bend).abs() < 7.0
+    }
+}
+test "with .High a runner throws his heels further up" {
+    let r = whole_rig(person())?
+    let (low_one, high_one) = (tracked(r, "Go", .Trot, 3.6)?, tracked(r, "Go", .Trot, 3.6, [.High(1.5)])?)
+    let (a, b) = (0.0f32, 0.0f32)
+    for k in 0..30u64 {
+        a = high(a, knee(r, low_one, k.to_f32() / 30.0))
+        b = high(b, knee(r, high_one, k.to_f32() / 30.0))
+    }
+    assert b > a + 5.0
+}
 /// By how many degrees the left knee is bent at a share of the round.
 priv fn knee(r: Rig, t: Track, share: f32) -> f32 {
     let now = put_together(r, t, (share * (t.moments - 1).to_f32()).round().to_u64())
