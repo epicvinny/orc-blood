@@ -66,18 +66,21 @@ export function findings(name, result, table) {
   return { checked, summary, faults, allowed, problems, unchecked, lines: [summary, ...lines] };
 }
 
-/** What orc check says of all plays together, so that it can be read: the worst faults of each play and how many more, and what wasn't looked at once for all plays. */
-export function inFew(all, most = 3) {
-  const problems = [], said = new Map();
-  for (const { name, problems: faults, unchecked } of all) {
-    problems.push(...faults.slice(0, most));
-    if (faults.length > most) problems.push({ where: name, what: `its poses have ${faults.length - most} more ${faults.length === most + 1 ? 'fault' : 'faults'}, each less than these`, fix: `All of them: orc bones --play ${name.replace(/^plays\//, '').replace(/\.play$/, '')}` });
+/** What orc check says of all plays together, so that it can be read. The same fault of the same joint shows in play after play and is one thing to mend: it is told once, where it is worst, and in
+ *  how many others it is. What wasn't looked at is said once for all plays, too. `all`: [{ name, faults, problems, unchecked }], the faults of a play in the order of its problems. */
+export function inFew(all, most = 8) {
+  const kinds = new Map(), said = new Map(), plain = (name) => name.replace(/^plays\//, '').replace(/\.play$/, '');
+  for (const { name, faults, problems, unchecked } of all) {
+    faults.forEach((f, i) => { const key = `${f.file} ${f.joint} ${f.rule} ${f.side}`; if (!kinds.has(key)) kinds.set(key, { over: -1, plays: new Set() }); const k = kinds.get(key); k.plays.add(name); if (f.over > k.over) Object.assign(k, { over: f.over, worst: problems[i] }); });
     for (const s of unchecked) {
       const what = s.replace(/^actor \d+ /, '').replace(/, steps \d+ to \d+/, '').replace(/\b\d+ (steps|objects|crowd groups)\b/g, 'some $1');
       if (!said.has(what)) said.set(what, new Set());
       said.get(what).add(name);
     }
   }
+  const sorted = [...kinds.values()].sort((a, b) => b.over - a.over), names = (plays, without) => { const list = [...plays].filter((n) => n !== without).map(plain); return list.length > 4 ? `${list.length} more plays` : list.join(', '); };
+  const problems = sorted.slice(0, most).map(({ worst, plays }) => ({ ...worst, what: `${worst.what}${plays.size > 1 ? `. Also in ${names(plays, worst.where)}` : ''}` }));
+  if (sorted.length > most) problems.push({ where: 'the poses', what: sorted.length === most + 1 ? 'one more kind of fault, less than these' : `${sorted.length - most} more kinds of faults, each less than these`, fix: 'All of a play, the worst first: orc bones --play NAME' });
   return { problems, notes: [...said].map(([what, plays]) => `${what} (in ${plays.size === 1 ? [...plays][0] : `${plays.size} plays`})`) };
 }
 

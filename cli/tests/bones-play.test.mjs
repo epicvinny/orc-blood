@@ -35,13 +35,16 @@ test('a kept exception has an actor, direction, bound and reason', (t) => {
   assert.throws(() => withRows(row, row));
 });
 
-test('a whole check tells the worst faults of each play, the rest as a number, and what was not looked at once', () => {
-  const faults = (n) => Array.from({ length: n }, (_, k) => ({ where: 'x', what: `fault ${k + 1}`, fix: 'Look.' }));
-  const unchecked = (actor, steps) => [`actor ${actor} doll.glb, steps 1 to ${steps} has no recording at ${steps - 1} steps`];
-  const r = inFew([{ name: 'plays/race.play', problems: faults(5), unchecked: unchecked(0, 9) }, { name: 'plays/hill.play', problems: faults(4), unchecked: unchecked(3, 77) }, { name: 'plays/pond.play', problems: [], unchecked: ['actor 1 duck.glb, steps 2 to 4 has no recognised human skeleton'] }]);
-  assert.deepEqual(r.problems.map((p) => p.what), ['fault 1', 'fault 2', 'fault 3', 'its poses have 2 more faults, each less than these', 'fault 1', 'fault 2', 'fault 3', 'its poses have 1 more fault, each less than these']);
-  assert.equal(r.problems[3].fix, 'All of them: orc bones --play race');
+test('a whole check tells each kind of fault once, where it is worst, and what was not looked at once', () => {
+  const play = (name, unchecked, ...faults) => ({ name: `plays/${name}.play`, unchecked, faults: faults.map(([joint, over]) => ({ file: 'doll.glb', joint, rule: 'slide', side: 'high', over })), problems: faults.map(([joint, over]) => ({ where: `plays/${name}.play`, what: `${joint} slides ${over}`, fix: 'Look.' })) });
+  const at = (actor, steps) => `actor ${actor} doll.glb, steps 1 to ${steps} has no recording at ${steps - 1} steps`;
+  const all = [play('race', [at(0, 9)], ['left heel', 9], ['right heel', 2]), play('hill', [at(3, 77)], ['right heel', 5], ['left heel', 1]), play('pond', ['actor 1 duck.glb, steps 2 to 4 has no recognised human skeleton'], ['hips', 1])];
+  const r = inFew(all, 2);
+  assert.deepEqual(r.problems.map((p) => [p.where, p.what]), [['plays/race.play', 'left heel slides 9. Also in hill'], ['plays/hill.play', 'right heel slides 5. Also in race'], ['the poses', 'one more kind of fault, less than these']]);
   assert.deepEqual(r.notes, ['doll.glb has no recording at some steps (in 2 plays)', 'duck.glb has no recognised human skeleton (in plays/pond.play)']);
+  const many = inFew(['a', 'b', 'c', 'd', 'e', 'f'].map((n, i) => play(n, [], ['hips', 10 - i])));
+  assert.deepEqual(many.problems.map((p) => p.what), ['hips slides 10. Also in 5 more plays']);
+  assert.deepEqual(inFew([play('race', [])]), { problems: [], notes: [] });
 });
 
 test('track all actors and both sides of a cut without inventing a speed across it', () => {
