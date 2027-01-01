@@ -19,6 +19,7 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - A figure can let a branch hang from its moving parent after the feet and hands are in place.
+- `Actor.with_soft` lets chains swing with starts, turns, stops and wind, even between steps. Use `settle` on a camera cut.
 
 - The movement reader takes joint keys from BVH and glTF 2.0, including binary files and stepped keys.
 - `orc retarget` fits captured movements to another body, keeps hands and feet within reach and gives the ground path separately.

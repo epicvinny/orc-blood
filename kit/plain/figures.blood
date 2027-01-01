@@ -72,6 +72,7 @@ struct Cast {
     standing: Vec<(kit.Vec3, f32)>
     /// Where this picture is seen from, and how high a thing at one metre may be to fill it.
     eye: kit.Vec3 = kit.Vec3 {}
+    wind: kit.Wind = kit.Wind {}
     ahead: kit.Vec3 = kit.AHEAD
     high: f32 = 0.0
     /// How often a figure was posed for this picture.
@@ -225,6 +226,7 @@ fn Cast.pose(mut c: Cast, mut picture: kit.Picture, mut p: Painter) {
     c.standing.clear()
     c.crew.clear(m3(picture.camera.at))
     c.eye = picture.camera.at
+    c.wind = picture.wind
     c.ahead = picture.camera.ahead
     c.alone = false
     c.poses = 0
@@ -319,7 +321,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
     let print = a.footprint(between)
     let straight = if print is .Some(f) { f.much <= 0.0 || kit.turn_between(f.yaw, s.yaw).abs() < TURNED } else { true }
     // not every number is one: only a clear yes makes it small
-    if !c.alone && straight && tall * size < s.at.minus(c.eye).dot(c.ahead).abs() * c.high * SMALL && c.roles[r].guest[0].shares(s) { return .Some(r) }
+    if !c.alone && straight && tall * size < s.at.minus(c.eye).dot(c.ahead).abs() * c.high * SMALL && a.chains().is_empty() && c.roles[r].guest[0].shares(s) { return .Some(r) }
     let axes = file_way(a.front)
     let act = figure.Act {
         floors: surfaces(s)
@@ -334,9 +336,23 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
         gazes: [figure.Gaze { joint: l.joint.clone(), tip: l.tip.clone(), most: if l.tip.is_some() { std.f32.PI } else { 1.2 }, to: m3(l.to), much: l.much } for l in s.looks]
         morphs: [figure.Morph { name: m.name.clone(), weight: m.weight } for m in s.morphs]
     }
-    if s.legs is .Some(l) { if c.roles[r].guest[0].treads(act, l, m3(a.front)) { return .Some(r) } }
-    c.roles[r].guest[0].pose(act, print)
+    let placed = s.legs is .Some(l) && c.roles[r].guest[0].treads(act, l, m3(a.front))
+    if !placed { c.roles[r].guest[0].pose(act, print) }
+    if !a.chains().is_empty() { c.roles[r].guest[0].hang(a, between, c.wind) }
     .Some(r)
+}
+
+priv fn Guest.hang(mut g: Guest, a: kit.Actor, between: f32, wind: kit.Wind) {
+    for c in a.chains() {
+        let joint = g.body.joint(c.soft.joint)
+        let long: f32 = 0.0
+        while g.figure.link(g.body, joint, long) is .Some(link) {
+            long = link.long
+            g.figure.hang(g.body, link, m3(a.pull(c, long, between, wind)), c.soft.most, c.soft.keep)
+            let .Some(next) = link.next else { break }
+            joint = next
+        }
+    }
 }
 /// Stands as others do in this moment, if it only plays one clip. The first of them works the pose out.
 priv fn Guest.shares(mut g: Guest, s: kit.Seen) -> bool {
