@@ -130,7 +130,8 @@ fn from_everywhere(s: Surface, view: vec3f) -> vec3f {
   let r = reflect(-view, s.normal);
   var q = r.xz / (abs(r.x) + abs(r.y) + abs(r.z));
   if (r.y < 0.0) { q = (1.0 - abs(q.yx)) * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)); }
-  let there = textureSampleLevel(around, soft_, q * 0.5 + 0.5, s.roughness * (f32(textureNumLevels(around)) - 1.5)).rgb * (1.0 - mirrored.a) + mirrored.rgb * mirrored.a;
+  var there = textureSampleLevel(around, soft_, q * 0.5 + 0.5, s.roughness * (f32(textureNumLevels(around)) - 1.5)).rgb * (1.0 - mirrored.a) + mirrored.rgb * mirrored.a;
+  // local reflection
   let f0 = mix(vec3f(0.04), s.albedo, s.metallic);
   let f = f0 + (max(vec3f(1.0 - s.roughness), f0) - f0) * pow(1.0 - saturate(dot(s.normal, view)), 5.0);
   // The actual reflection already contains the sky or the game's reflection map.
@@ -282,6 +283,7 @@ fn hidden(p: Point) -> bool {
 }
 
 fn light_at(p: Point) -> vec4f {
+  // place for reflection
   let in_mirror = frame.wet.z > 1.5;
   let across = dpdx(p.place); let down = dpdy(p.place);
   // what is finer than a pixel would only flicker

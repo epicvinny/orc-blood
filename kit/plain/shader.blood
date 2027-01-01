@@ -444,6 +444,19 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
 }
 "#
 
+pub const BOUNCE_BOXES_WGSL: str = r#"// Places in metres relative to this eye, including the boxes.
+struct Block {
+  centre: vec4f, // cover
+  half_size: vec4f, // dampness of the top
+  tint: vec4f,
+}
+struct LocalLight {
+  amount: vec4f, // bounce, corners, mirrors, index of damp box plus one or zero
+  work: vec4f, // directions, steps, probe spacing, boxes
+  boxes: array<Block, 48>,
+}
+"#
+
 pub const BOUNCE_FIELD_WGSL: str = r#"// A small irradiance field in the spirit of Majercik et al., Dynamic Diffuse Global Illumination (2019).
 // The six axial rays see coarse boxes. Alpha holds the nearest obstacle, negative inside a solid.
 // No camera-dependent radiance and no waiting for an old sun to fade.
@@ -518,18 +531,7 @@ struct Probe {
 }
 "#
 
-pub const BOUNCE_HEAD_WGSL: str = r#"// Places in metres relative to this eye, including the boxes.
-struct Block {
-  centre: vec4f, // cover
-  half_size: vec4f, // dampness of the top
-  tint: vec4f,
-}
-struct LocalLight {
-  amount: vec4f, // bounce, corners, mirrors, index of damp box plus one or zero
-  work: vec4f, // directions, steps, probe spacing, boxes
-  boxes: array<Block, 48>,
-}
-@group(2) @binding(0) var<uniform> local: LocalLight;
+pub const BOUNCE_HEAD_WGSL: str = r#"@group(2) @binding(0) var<uniform> local: LocalLight;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
@@ -3437,6 +3439,61 @@ struct Veil { @location(0) color: vec4f, @location(1) weight: f32 }
 }
 "#
 
+pub const NEAR_METAL_WGSL: str = r#"// The material pass has the mapped normal, metal fraction and roughness together.
+// Trace a short reflected cone through the same boxes used by diffuse light.
+@group(3) @binding(NEAR_BINDING) var<uniform> nearby: LocalLight;
+var<private> reflect_from: vec3f;
+
+fn nearby_light(s: Surface, ray: vec3f, sky: vec3f) -> vec3f {
+  let view2 = dot(reflect_from, reflect_from);
+  if (s.metallic <= 0.25 || s.roughness >= 0.58 || view2 >= 144.0
+      || nearby.amount.z <= 0.0 || nearby.work.w == 0.0) { return sky; }
+  let origin = reflect_from + s.normal * 0.012;
+  let inv = select(vec3f(-1.0), vec3f(1.0), ray >= vec3f(0.0)) / max(abs(ray), vec3f(0.0001));
+  var nearest = 12.0;
+  var hit = vec4f(0.0);
+  let spread = 1.26 * s.roughness * s.roughness;
+  for (var i = 0u; i < u32(nearby.work.w); i++) {
+    let box = nearby.boxes[i];
+    let d = box.centre.xyz - origin;
+    let size = box.half_size.xyz;
+    // A surface must not see the box containing itself.
+    if (box.centre.w <= 0.0 || all(abs(d) <= size + 0.015)) { continue; }
+    let middle = d * inv;
+    // A rough reflection still sees the face when its centre ray
+    // passes just outside. Clip a cone against the two edges of the
+    // face. Neighbouring pieces at the same depth can share the cone.
+    let width = max(0.008, min(10.0, dot(d, ray)) * spread);
+    let span = (size + width) * abs(inv);
+    let entry = middle - span;
+    let exit_ = middle + span;
+    let first = max(entry.x, max(entry.y, entry.z));
+    if (first > nearest || min(exit_.x, min(exit_.y, exit_.z)) <= max(first, 0.0)) { continue; }
+    let face = entry == vec3f(first);
+    let plane = select(vec3f(0.0), middle - size * abs(inv), face);
+    let t = max(plane.x, max(plane.y, plane.z));
+    if (t <= 0.02 || t > nearest + width || t >= 12.0) { continue; }
+    let offset = abs(d - ray * t);
+    let fraction = saturate((size + width - offset) / (2.0 * width));
+    let sides = select(min(fraction, size / width), vec3f(1.0), face);
+    let covered = sides.x * sides.y * sides.z;
+    let strength = covered * box.centre.w * smoothstep(0.02, 0.09, t);
+    if (strength <= 0.0) { continue; }
+    if (abs(t - nearest) <= width) {
+      let weight = hit.a + strength;
+      hit = vec4f(mix(hit.rgb, box.tint.rgb, strength / weight), min(1.0, weight));
+    } else {
+      hit = vec4f(box.tint.rgb, strength);
+    }
+    nearest = min(nearest, t);
+  }
+  if (hit.a <= 0.0) { return sky; }
+  let fade = (1.0 - smoothstep(6.0, 12.0, nearest)) * (1.0 - smoothstep(36.0, 144.0, view2));
+  let gloss = smoothstep(0.25, 0.9, s.metallic) * (1.0 - smoothstep(0.27, 0.58, s.roughness));
+  return mix(sky, hit.rgb * ambient_from(-ray), saturate(0.80 * nearby.amount.z * hit.a * fade * gloss));
+}
+"#
+
 pub const PAINTED_SKY_WGSL: str = r#"// The game's own sky (painted.blood), in place of what heavens.wgsl works out. Behind air.wgsl; stands before heavens.wgsl in the two
 // shaders that show it, with GROUP put in. After a change: node kit/plain/make-shader.mjs
 
@@ -5507,7 +5564,8 @@ fn from_everywhere(s: Surface, view: vec3f) -> vec3f {
   let r = reflect(-view, s.normal);
   var q = r.xz / (abs(r.x) + abs(r.y) + abs(r.z));
   if (r.y < 0.0) { q = (1.0 - abs(q.yx)) * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)); }
-  let there = textureSampleLevel(around, soft_, q * 0.5 + 0.5, s.roughness * (f32(textureNumLevels(around)) - 1.5)).rgb * (1.0 - mirrored.a) + mirrored.rgb * mirrored.a;
+  var there = textureSampleLevel(around, soft_, q * 0.5 + 0.5, s.roughness * (f32(textureNumLevels(around)) - 1.5)).rgb * (1.0 - mirrored.a) + mirrored.rgb * mirrored.a;
+  // local reflection
   let f0 = mix(vec3f(0.04), s.albedo, s.metallic);
   let f = f0 + (max(vec3f(1.0 - s.roughness), f0) - f0) * pow(1.0 - saturate(dot(s.normal, view)), 5.0);
   // The actual reflection already contains the sky or the game's reflection map.
@@ -5659,6 +5717,7 @@ fn hidden(p: Point) -> bool {
 }
 
 fn light_at(p: Point) -> vec4f {
+  // place for reflection
   let in_mirror = frame.wet.z > 1.5;
   let across = dpdx(p.place); let down = dpdy(p.place);
   // what is finer than a pixel would only flicker

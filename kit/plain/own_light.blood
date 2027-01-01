@@ -37,6 +37,13 @@ priv fn Painter.both_lights(mut p: Painter, id: u32, text: str, again: bool) {
     let painted = p.own_light.first != again
     // the page reads this line (cli/web/host.js): made beside the game, and until then drawn with the pipeline whose number is so far from its own
     let beside = if !again { "" } else if painted { "// beside: -$OWN_LIGHT\n" } else { "// beside: +$OWN_LIGHT\n" }
+    if p.bounce.nearby && text.contains("// local reflection") {
+        let metal = p.near_metal(text)
+        p.light_shader(id, metal, beside, painted)
+    } else { p.light_shader(id, text, beside, painted) }
+}
+
+priv fn Painter.light_shader(mut p: Painter, id: u32, text: str, beside: str, painted: bool) {
     if painted { p.out.shader(OWN_LIGHT + id, "$beside${text.replace(USUAL, "const BRUSH = true;")}") } else { p.out.shader(id, "$beside$text") }
 }
 fn Painter.pipeline(mut p: Painter, id: u32, spec: render.Pipeline) {

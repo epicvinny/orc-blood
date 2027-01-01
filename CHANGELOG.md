@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Polished metal can reflect nearby indirect light boxes outside the picture. The reflection uses the surface map and fades as the metal gets rougher.
+
 - Narrow gaps between boards and overlapping leaves keep more of their contact shade. Cinema still samples every direction in the three nearest rings.
 
 - The blade shader avoids a name reserved by the graphics card.

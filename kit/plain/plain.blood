@@ -281,6 +281,7 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     }
     let seen: Vec<render.Binding> = [.Texture, .Sampler, .Texture, .TextureArray, .TextureArray, .Sampler, .DepthArray, .CompareSampler, .Texture]
     if !p.contact.is_empty() { seen.push(.DepthTexture) }
+    if p.bounce.nearby { p.box_buffer() ; seen.push(.Uniform) }
     p.out.layout(SEEN_LAYOUT, seen)
     p.prepare_lamps()
     p.prepare_mirror()
@@ -570,6 +571,7 @@ fn Painter.seen_groups(mut p: Painter) {
     for (id, first, floor) in [(OPEN_GROUP, WHITE, p.mirror_picture()), (SEEN_GROUP, sky, p.mirror_picture()), (INNER_GROUP, WHITE, WHITE)] {
         let seen: Vec<(render.Binding, u32)> = [(.Texture, first), (.Sampler, SMOOTH), (.Texture, AROUND), (.TextureArray, p.laid.colors), (.TextureArray, p.laid.reliefs), (.Sampler, REPEAT), (.DepthArray, LAMP_MAPS), (.CompareSampler, LAMP_LOOK), (.Texture, floor)]
         if !p.contact.is_empty() { seen.push((.DepthTexture, DEPTH)) }
+        if p.bounce.nearby { seen.push((.Uniform, FIELD_DATA)) }
         p.out.group(id, SEEN_LAYOUT, seen)
     }
 }

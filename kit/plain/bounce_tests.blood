@@ -211,6 +211,27 @@ test "the light setting follows the displayed picture through changes of scale" 
     }
 }
 
+test "a nearby reflection has a material position and forgets the previous picture" {
+    let p = Painter.new(2)
+    p.needs_bounce()
+    p.prepare([])
+    let metal = p.near_metal(THING_WGSL)
+    assert metal.contains("@group(3) @binding(9) var<uniform> nearby")
+    assert metal.contains("reflect_from = p.place;")
+    assert metal.contains("there = nearby_light(s, r, there);")
+    assert !metal.contains("NEAR_BINDING")
+    assert !THING_WGSL.contains("nearby_light(")
+    let q = kit.Picture.new()
+    q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
+    let _ = painted(mut p, q, 644, 360)
+    assert p.bounce.active
+    q.indirect = .None
+    let sent = painted(mut p, q, 644, 360)
+    assert (sent.any { c => c.code == 3 && c.words[0] == FIELD_DATA && c.words[2] == 32 && c.words[5] == 0 && c.words[10] == 0 })
+    assert !p.bounce.active
+    assert p.wrong.is_empty()
+}
+
 test "a wall can return light with both contact shade and reflections off" {
     let p = Painter.new(2)
     p.needs_bounce()
