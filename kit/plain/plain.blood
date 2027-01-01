@@ -149,6 +149,7 @@ struct Painter {
     sky_tables: bool = false
     sky_detail: u32 = 0
     sky_active: bool = false
+    fog_grid: FogGrid = FogGrid {}
     sign_room: SignRoom = SignRoom {}
     decal_room: bool = false
     harm_room: HarmRoom = HarmRoom {}
@@ -982,6 +983,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     }
     if sign_quads > 0 { p.paint_signs(sign_quads) }
     if beams { p.paint_beams() }
+    if G.fog() && picture.fog.is_some() { p.fog(picture) }
     if !shown_panes.is_empty() {
         // glass after all that is solid and after the water, for one sees them through it
         p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH }))

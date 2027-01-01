@@ -1,0 +1,28 @@
+namespace plain
+
+test "only visible fog asks for a grid, with or without a sun" {
+    let p = Painter.new(0)
+    p.prepare([])
+    let q = kit.Picture.new()
+    q.sun_color = kit.Color {}
+    q.lamp(kit.UP, kit.rgb(0xFF9922), 8.0, 3.0)
+    let count = of(painted(mut p, q, 640, 360), 12).len()
+    q.fog = .Some(kit.Fog { dust: 0.0 })
+    assert of(painted(mut p, q, 640, 360), 12).len() == count
+    assert p.fog_grid.x == 0
+    q.fog = .Some(kit.Fog { dust: 0.0, banks: [kit.FogBank { at: kit.UP, radii: kit.vec3(6.0, 1.0, 4.0) }] })
+    assert of(painted(mut p, q, 640, 360), 12).len() == count + 3
+    assert p.fog_grid == fog_grid(640, 360, 0)
+    q.air_level = .Some(3)
+    p.paint(q, 640, 360)
+    assert p.fog_grid == fog_grid(640, 360, 3)
+    p.paint(q, 9, 7)
+    assert p.fog_grid.x == 1 && p.fog_grid.y == 1
+    assert p.wrong.is_empty()
+}
+test "the fog atlas fits even on a tall screen" {
+    for level in 0..4u32 {
+        let g = fog_grid(5120, 4096, level)
+        assert g.y * g.z <= 8192 && g.x > 0 && g.z > 0
+    }
+}

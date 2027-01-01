@@ -898,6 +898,145 @@ fn on_screen(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4))
 }
 "#
 
+pub const FOG_WGSL: str = r#"// A stack of sheets, one per depth slice. More close to the eye than far
+// away. All passes use these same boundaries, including the one at zero.
+struct Fog {
+  grid: vec4f, // columns, rows, slices, metres
+  air: vec4f, // dust, sunlight, lamplight, banks
+  banks: array<vec4f, 16>,
+}
+@group(2) @binding(0) var<uniform> fog: Fog;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+fn fog_ray(uv: vec2f) -> vec3f {
+  let p = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+  return frame.ahead.xyz + p.x * frame.right.xyz + p.y * frame.up.xyz;
+}
+"#
+
+pub const FOG_LIGHT_WGSL: str = r#"// Frostbite's volumetric lighting (Hillaire, 2015), with an atlas in place
+// of a storage volume. The light at a point does not depend on the depth
+// of the wall behind it, so the dark edge of a roof cannot bleed into sky.
+@group(3) @binding(6) var lamp_maps: texture_depth_2d_array;
+@group(3) @binding(7) var lamp_look: sampler_comparison;
+
+fn fog_sun(at: vec3f) -> f32 {
+  for (var i = 0u; i < u32(sun.maps.x); i++) {
+    let k = sun.cascades[i];
+    let p = vec4f(at, 1.0);
+    let q = vec3f(dot(p, k.right), dot(p, k.up), dot(p, k.depth));
+    if (q.z < 0.999 && max(abs(q.x), abs(q.y)) < 0.97) {
+      return textureSampleCompareLevel(shadows, shadow_sampler, q.xy * vec2f(0.5, -0.5) + 0.5, u32(k.size.z), q.z);
+    }
+  }
+  return 1.0;
+}
+
+// The lamp faces follow thing.wgsl. There is no surface to bias along.
+fn fog_lamp(i: u32, p: vec3f) -> f32 {
+  let how = frame.lamp_shades[i];
+  if (how.x < 0.0) { return 1.0; }
+  let a = abs(p);
+  var q: vec3f;
+  var side: i32;
+  if (a.x >= a.y && a.x >= a.z) { q = vec3f(p.zy, a.x); side = select(0, 1, p.x < 0.0); }
+  else if (a.y >= a.z) { q = vec3f(p.xz, a.y); side = select(2, 3, p.y < 0.0); }
+  else { q = vec3f(p.xy, a.z); side = select(4, 5, p.z < 0.0); }
+  let front = max(q.z, 0.001);
+  let uv = q.xy / front * vec2f(0.485, -0.485) + 0.5;
+  return textureSampleCompareLevel(lamp_maps, lamp_look, uv, i32(how.x) + side, how.y + how.z / front);
+}
+fn local_mist(p: vec3f) -> f32 {
+  var bank = 0.0;
+  for (var i = 0u; i < u32(fog.air.w); i++) {
+    let centre = fog.banks[i * 2u];
+    let q = (p - centre.xyz) * fog.banks[i * 2u + 1u].xyz;
+    let f = max(1.0 - dot(q, q), 0.0);
+    bank += centre.w * f * f;
+  }
+  if (bank <= 0.0) { return fog.air.x; }
+  let world = p + frame.eye.xyz;
+  let drift = frame.wind.xy * (frame.wind.z * frame.more.w);
+  let q = world.xz - drift;
+  let wisp = drift_even(q * 0.24 + world.y * 0.32);
+  let curl = drift_even(q * 0.75 - world.y * 0.79);
+  return fog.air.x + bank * (0.32 + wisp + 0.36 * curl);
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let k = floor(pos.y / fog.grid.y);
+  let uv = vec2f(pos.x, pos.y - k * fog.grid.y) / fog.grid.xy;
+  let way = normalize(fog_ray(uv));
+  let unit = fog.grid.w / (fog.grid.z * fog.grid.z);
+  let p = way * ((k * k + k + 0.5) * unit);
+  let thickness = local_mist(p) * (2.0 * k + 1.0) * unit;
+  if (thickness < 0.000001) { return vec4f(0.0); }
+  var light = frame.horizon.rgb * 0.20;
+  if (fog.air.y > 0.0) {
+    let c = dot(way, frame.sun.xyz);
+    let phase = 0.0635 / pow(1.2025 - 0.9 * c, 1.5);
+    light += sun.sun_light.rgb * (phase * fog.air.y * fog_sun(p) * cloud_shade(p));
+  }
+  if (fog.air.z > 0.0) {
+    for (var i = 0u; i < u32(frame.nebula.w); i++) {
+      let lamp = frame.lamps[2u * i];
+      let delta = p - lamp.xyz;
+      let d = dot(delta, delta);
+      if (d >= lamp.w * lamp.w) { continue; }
+      let power = frame.lamps[2u * i + 1u];
+      let reach = 1.0 - d / (lamp.w * lamp.w);
+      let spot = reach * reach / (0.12 + power.w * power.w + d);
+      light += power.rgb * (spot * fog_lamp(i, delta) * fog.air.z * 0.16);
+    }
+  }
+  let cover = 1.0 - exp(-thickness);
+  return vec4f(light * cover, cover);
+}
+"#
+
+pub const FOG_ON_WGSL: str = r#"// Never filter across sheets. Reconstruct the exact end of the ray from
+// reverse depth. The water plane is drawn without writing depth.
+@group(1) @binding(0) var summed: texture_2d<f32>;
+@group(1) @binding(1) var soft_fog: sampler;
+@group(3) @binding(0) var floor_depth: texture_depth_2d;
+fn fog_at(uv: vec2f, k: f32) -> vec4f {
+  if (k < 1.0) { return vec4f(0.0); }
+  let p = vec2f(uv.x, (uv.y + min(k, fog.grid.z) - 1.0) / fog.grid.z);
+  return textureSampleLevel(summed, soft_fog, p, 0.0);
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let uv = pos.xy * frame.size.zw;
+  let ray = fog_ray(uv);
+  let depth = textureLoad(floor_depth, vec2i(pos.xy), 0);
+  var end = frame.matrix[3].z / max(depth, 1e-7);
+  if (frame.sea_at.y > 0.0 && frame.sea_at.x < 0.0 && ray.y < -1e-5) {
+    end = min(end, frame.sea_at.x / ray.y);
+  }
+  let z = min(end * length(ray) / fog.grid.w, 1.0) * fog.grid.z * fog.grid.z;
+  let k = floor(sqrt(z));
+  let fraction = (z - k * k) / (2.0 * k + 1.0);
+  let edge = 0.5 / fog.grid.xy;
+  let sample_at = clamp(uv, edge, 1.0 - edge);
+  let f = mix(fog_at(sample_at, k), fog_at(sample_at, k + 1.0), fraction);
+  return vec4f(f.rgb / max(f.a, 1e-6), f.a);
+}
+"#
+
+pub const FOG_SUM_WGSL: str = r#"// Accumulate front to back up to the far face of this cell.
+@group(1) @binding(0) var lit: texture_2d<f32>;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let height = i32(fog.grid.y);
+  var at = vec2i(i32(pos.x), i32(pos.y) % height);
+  var sum = vec4f(0.0);
+  for (; at.y <= i32(pos.y); at.y += height) {
+    sum += (1.0 - sum.a) * textureLoad(lit, at, 0);
+  }
+  return sum;
+}
+"#
+
 pub const FORM_WGSL: str = r#"// Before the light: only depth and normals, for package lens. Behind frame.wgsl, wind.wgsl and lens' NORMAL_WGSL. After a change:
 // node kit/plain/make-shader.mjs
 
