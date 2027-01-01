@@ -850,13 +850,14 @@ struct Draw {
   indices: u32, copies: atomic<u32>, first: u32, base: i32, start: u32,
 }
 @group(0) @binding(1) var<storage, read> plants: array<Plant>;
-@group(0) @binding(2) var<storage, read> offsets: array<u32>;
+@group(0) @binding(2) var<storage, read> offsets: array<vec2u>;
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 
 fn emit(slot: u32, item: Copy) {
-  let i = atomicAdd(&draws[slot].copies, 1u);
-  visible[offsets[slot] + i] = item;
+  let bin = offsets[slot];
+  let i = atomicAdd(&draws[bin.y].copies, 1u);
+  visible[bin.x + i] = item;
 }
 
 @compute @workgroup_size(64)
@@ -893,10 +894,18 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     item.z.y *= fade;
     item.surface.w = f32((u32(f32(u32(item.surface.w) >> 7u) * fade) << 7u) | (u32(item.surface.w) & 127u));
   }
+  if (casts) {
+    var shadow = mesh;
+    if (error.z > 0.0) {
+      // Keep branches for the sun, even beyond the last cut. Turning
+      // the camera must not bring back fine twigs behind the eye.
+      let cut = bound.w + error.x * view.full.x;
+      shadow = select(choice.x, choice.y, dot(at, at) >= cut * cut);
+    }
+    emit(shadow + 1u + choice.w, item);
+  }
+  if (!seen) { return; }
   if (error.z > 0.0 && mesh == choice.z) {
-    // The sun still sees the branches. A view-facing card would cast a thin line at noon.
-    if (casts) { emit(choice.y + 1u + choice.w, item); }
-    if (!seen) { return; }
     let height = error.z * length(vec3f(item.x.y, item.y.y, item.z.y));
     let width = error.z * length(vec3f(item.x.x, item.y.x, item.z.x));
     let centre = root + vec3f(0.0, height * 0.5, 0.0);
@@ -915,11 +924,8 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     item.z = vec4f(draw[2], centre.z);
     item.surface.z = 16777216.0 + 4.0 * f32(tile.x + 8u * tile.y);
     item.surface.w = f32(u32(item.surface.w) & 127u);
-    emit(mesh, item);
-    return;
   }
-  if (seen) { emit(mesh, item); }
-  if (casts) { emit(mesh + 1u + choice.w, item); }
+  emit(mesh, item);
 }
 "#
 
@@ -3407,7 +3413,7 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
-  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), ring.w);
+  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), wake_foam(ring.w));
   let scale = vec2f(3.1 * long, 3.1);
   let first_web = textureSampleGrad(lace, repeated, first_at / scale, dx / scale, dy / scale).r;
   let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
@@ -5304,7 +5310,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
   lean += ring.xy;
-  white = max(white, ring.w);
+  white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough
   let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
@@ -5465,6 +5471,12 @@ fn stirred(rest: vec2f) -> vec4f {
     if (map.z > 0.0 && max(abs(p.x), abs(p.y)) < 0.49) { return textureSampleLevel(stirs, soft_, p + 0.5, i, 0.0); }
   }
   return vec4f(0.0);
+}
+
+// Overlapping wakes cover some of the same surface. Even along the middle there are gaps.
+fn wake_foam(sum: f32) -> f32 {
+  let much = max(sum, 0.0);
+  return much / (1.0 + much);
 }
 
 // the frame of the last picture; its places are from where the camera was then
