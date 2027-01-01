@@ -73,6 +73,8 @@ struct Cast {
     eye: kit.Vec3 = kit.Vec3 {}
     ahead: kit.Vec3 = kit.AHEAD
     high: f32 = 0.0
+    /// How often a figure was posed for this picture.
+    poses: u32 = 0
     /// Everybody is posed by itself now: the light behind a blade looks many times within a sixtieth of a second.
     alone: bool = false
 }
@@ -220,13 +222,27 @@ fn Cast.pose(mut c: Cast, mut picture: kit.Picture, mut p: Painter) {
     c.eye = picture.camera.at
     c.ahead = picture.camera.ahead
     c.alone = false
+    c.poses = 0
     c.high = 2.0 * (picture.camera.lens * 0.5).tan()
     for r in 0..c.roles.len() { if !c.roles[r].guest.is_empty() { c.roles[r].guest[0].casting = 0 ; c.roles[r].guest[0].boxes.clear() ; c.roles[r].guest[0].actors.clear() ; c.roles[r].guest[0].shared.clear() } }
     if !c.marches.is_empty() || !picture.crowds.is_empty() { c.march(mut picture, mut p) }
+    // What somebody in the picture holds gets its place while the figure stands as that one: to pose it again for each thing would cost as much as everybody else of its file.
+    let hands: Vec<Option<(kit.Vec3, kit.Turn)>> = Vec.filled(picture.held.len(), .None)
     // those that throw a shadow first, so that they are one draw as well
-    for casts in [true, false] { for i in 0..picture.actors.len() { if picture.actors[i].casts == casts { c.put(picture.actors[i], i, picture.between, mut p) } } }
-    for h in picture.held {
-        let .Some((place, turn)) = c.hand(h.by, h.joint, h.hangs, picture.between) else { continue }
+    for casts in [true, false] {
+        for i in 0..picture.actors.len() {
+            if picture.actors[i].casts != casts { continue }
+            let .Some(r) = c.put(picture.actors[i], i, picture.between, mut p) else { continue }
+            for k in 0..hands.len() {
+                let h = picture.held[k]
+                if hands[k].is_none() && h.by.place() == picture.actors[i].place() && h.by == picture.actors[i] { hands[k] = c.reached(r, h.by, h.joint, h.hangs, picture.between) }
+            }
+        }
+    }
+    for k in 0..hands.len() {
+        let h = picture.held[k]
+        if hands[k].is_none() { hands[k] = c.hand(h.by, h.joint, h.hangs, picture.between) }
+        let .Some((place, turn)) = hands[k] else { continue }
         let t = h.thing
         t.at = place.plus(turn.apply(h.thing.at))
         t.turn = h.thing.turn.then(turn)
@@ -266,6 +282,10 @@ priv fn Cast.end(mut c: Cast, e: kit.End, between: f32) -> Option<kit.Vec3> {
 /// Where a joint is, and how what is there is turned. None while the figure's file isn't there.
 fn Cast.hand(mut c: Cast, by: kit.Actor, name: str, hangs: bool, between: f32) -> Option<(kit.Vec3, kit.Turn)> {
     let .Some(r) = c.stand_up(by, between) else { return .None }
+    c.reached(r, by, name, hangs, between)
+}
+/// The same of a figure that stands as `by` already.
+priv fn Cast.reached(c: Cast, r: u64, by: kit.Actor, name: str, hangs: bool, between: f32) -> Option<(kit.Vec3, kit.Turn)> {
     let g = c.roles[r].guest[0]
     let joint = g.body.joint(name)
     if !joint.is_there() { return .None }
@@ -277,6 +297,7 @@ fn Cast.hand(mut c: Cast, by: kit.Actor, name: str, hangs: bool, between: f32) -
 }
 /// The pose of an actor in this moment. Which role it has, unless its file isn't there.
 fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
+    c.poses += 1
     let s = a.seen(between)
     let .Some(r) = c.role(s.file) else { return .None }
     if c.roles[r].guest.is_empty() { return .None }
@@ -346,7 +367,7 @@ priv fn Guest.treads(mut g: Guest, act: figure.Act, l: kit.SeenLegs, front: mode
     g.figure.treading(g.body, act, feet, w, figure.Treads { left: tread_of(l.left, own), right: tread_of(l.right, own), gaits: l.gaits.clone(), much: l.much, aloft: l.aloft, lift: l.lift, lean: m3(l.lean), low: l.low, twist: l.twist })
     true
 }
-priv fn tread_of(f: kit.SeenFoot, own: model.Quat) -> figure.Tread { figure.Tread { at: m3(f.at), up: m3(f.up), beat: f.beat, flat: f.flat, turn: figure.facing(m3(kit.way_of(f.yaw, 0.0))).times(own) } }
+priv fn tread_of(f: kit.SeenFoot, own: model.Quat) -> figure.Tread { figure.Tread { at: m3(f.at), up: m3(f.up), beat: f.beat, flat: f.flat, sinks: .Some(f.sinks), turn: figure.facing(m3(kit.way_of(f.yaw, 0.0))).times(own) } }
 priv fn cues_of(clips: [kit.SeenClip]) -> Vec<figure.Cue> { [figure.Cue { clip: q.clip.clone(), at: q.at, share: q.share, once: q.once, still: q.still } for q in clips] }
 priv fn Guest.pose(mut g: Guest, act: figure.Act, print: Option<kit.Print>) {
     if print.is_none() && act.floors.is_empty() { g.figure.act(g.body, act) ; return }
@@ -368,11 +389,12 @@ priv fn Guest.box_now(g: Guest) -> Option<Block> {
     .Some(Block { middle: lo.plus(h), halves: [kit.vec3(h.x, 0.0, 0.0), kit.vec3(0.0, h.y, 0.0), kit.vec3(0.0, 0.0, h.z)] })
 }
 
-priv fn Cast.put(mut c: Cast, a: kit.Actor, index: u64, between: f32, mut p: Painter) {
-    let .Some(r) = c.stand_up(a, between) else { return }
+/// The role whose figure stands as `a` now. None when it isn't there, or no more go in.
+priv fn Cast.put(mut c: Cast, a: kit.Actor, index: u64, between: f32, mut p: Painter) -> Option<u64> {
+    let .Some(r) = c.stand_up(a, between) else { return .None }
     let number = (c.looks.len() / 4).to_u32()
     let g = c.roles[r].guest[0]
-    if !c.crew.put(g.kind, g.body, g.figure, number) { p.says("There are more figures in the picture than a graphics card can hold.") ; return }
+    if !c.crew.put(g.kind, g.body, g.figure, number) { p.says("There are more figures in the picture than a graphics card can hold.") ; return .None }
     let (tint, glow) = (a.color.light(), a.glow.clamp(-1.0, 1000.0))
     for x in [tint.x, tint.y, tint.z, glow] { c.looks.push(x) }
     let size = g.figure.size
@@ -394,6 +416,7 @@ priv fn Cast.put(mut c: Cast, a: kit.Actor, index: u64, between: f32, mut p: Pai
     c.roles[r].guest[0].actors.push((place, index))
     c.roles[r].guest[0].boxes.push(bounds)
     if a.casts { c.roles[r].guest[0].casting += 1 }
+    .Some(r)
 }
 priv fn m3(v: kit.Vec3) -> model.Vec3 { model.Vec3 { x: v.x, y: v.y, z: v.z } }
 /// From the kit's axes, where ahead is -z, to those of a file whose front is `front`.

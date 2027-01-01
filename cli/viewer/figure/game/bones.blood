@@ -3,7 +3,9 @@ namespace game
 
 /// What cli/lib/bones.mjs asks. `turn`: four numbers. `bytes`: how long the load's own file is, all of them one after the other; 0 for a part of the figure.
 @derive(std.Json)
-struct Order { clip: str, tall: f64, rounds: Vec<str>, loads: Vec<Carried> }
+struct Order { clip: str, tall: f64, rounds: Vec<str>, loads: Vec<Carried>, contacts: Vec<Pin> }
+@derive(std.Json)
+struct Pin { clip: str, joint: str, on: str, at: Vec<f64>, from: f64, to: f64 }
 @derive(std.Json)
 struct Carried { name: str, on: str, at: Vec<f64>, turn: Vec<f64>, edge: Vec<f64>, clips: Vec<str>, bytes: u64 }
 
@@ -32,15 +34,19 @@ pub fn orc_bones(order: [u8], file: [u8], things: [u8], mut out: [u8]) -> u32 {
     text.len().to_u32()
 }
 priv fn judged(o: Order, file: [u8], things: [u8]) -> str fails { figure.Trouble } {
-    std.json.encode(figure.load(file)?.judged(loads_of(o, things)?, o.tall.to_f32(), o.clip, o.rounds))
+    let b = figure.load(file)?
+    let out = b.judged(loads_of(o, things)?, o.tall.to_f32(), o.clip, o.rounds)
+    let pins: Vec<figure.Contact> = [figure.Contact { clip: p.clip.clone(), joint: p.joint.clone(), on: p.on.clone(), at: place(p.at), from: p.from.to_f32(), to: p.to.to_f32() } for p in o.contacts]
+    b.contacts(pins, o.tall.to_f32(), mut out)?
+    std.json.encode(out)
 }
 
-/// What of it a picture shows at each of these seconds of the clip that the order names: four times how many places and the places, for bones, body, loads and marks.
+/// What of it a picture shows at each of these seconds of the clip that the order names: five lists of places for bones, body, loads, marks and paths.
 @export("orc_bones_shown")
 pub fn orc_bones_shown(order: [u8], seconds: [f32], file: [u8], things: [u8], mut out: [u8]) -> u32 {
     let b = std.bytes.Bytes.new()
     let all: Vec<figure.Posed> = try { let o = order_of(order)? ; figure.load(file)?.shown(loads_of(o, things)?, o.tall.to_f32(), o.clip, seconds) } catch { figure.Trouble { .. } => [] }
-    for s in all { put_places(s.bones, mut b) ; put_places(s.body, mut b) ; put_places(s.held, mut b) ; put_places(s.marks, mut b) }
+    for s in all { put_places(s.bones, mut b) ; put_places(s.body, mut b) ; put_places(s.held, mut b) ; put_places(s.marks, mut b) ; put_places(s.paths, mut b) }
     if b.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, b.view_of()) }
     b.len().to_u32()
 }

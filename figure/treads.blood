@@ -6,9 +6,10 @@
 namespace figure
 
 /// A foot. `at`: the ground under its ball, in the world. `turn`: how the figure is turned that it stands for, `up` the way out of the ground there. `beat`: from 0 when it
-/// comes down to 1 when it lifts, and from there to 2 through the air. `flat`: how much of its rolling is left out, 1 for somebody who only stands.
+/// comes down to 1 when it lifts, and from there to 2 through the air. `flat`: how much of its rolling is left out, 1 for somebody who only stands. `sinks`: so many metres
+/// the hips go down for it at most while it is in the air. Without it that goes by the beat; who has a foot lift before its time knows better.
 @derive(Copy)
-pub struct Tread { pub at: model.Vec3, pub turn: model.Quat, pub up: model.Vec3 = model.Vec3 { y: 1.0 }, pub beat: f32, pub flat: f32 = 0.0 }
+pub struct Tread { pub at: model.Vec3, pub turn: model.Quat, pub up: model.Vec3 = model.Vec3 { y: 1.0 }, pub beat: f32, pub flat: f32 = 0.0, pub sinks: Option<f32> = .None }
 /// Both, and what the trunk does over them. `gaits`: the clips whose steps these are, with their shares. `much`: how much of the plan counts against where the clips have
 /// the feet. `aloft`: from 0 on the ground to 1 in the air, where no leg has to reach what is under it. `lift`: so many metres a foot goes up at least. `lean`: the way the
 /// trunk leans in the world, as long as the angle in radians. `low`: so many metres the hips are lower. `twist`: so far they are turned to their
@@ -183,7 +184,7 @@ pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: 
         let (one, other) = (f.under(w.left, t.left, size), f.under(w.right, t.right, size))
         one.y = level + (one.y - level) * stands
         other.y = level + (other.y - level) * stands
-        f.on_ground(b, feet, [.Known { one, one_up: UPRIGHT.lerp(t.left.up, stands), other, other_up: UPRIGHT.lerp(t.right.up, stands) }])
+        f.on_ground(b, feet, [.Known { one, one_up: UPRIGHT.lerp(t.left.up, stands), other, other_up: UPRIGHT.lerp(t.right.up, stands) }], true)
     }
     if size > 0.000001 && much > 0.0 {
         let one = f.shown(b, feet, w, w.left, t.left, t.gaits, true)
@@ -192,7 +193,7 @@ pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: 
         let less = 1.0 - part(1.5 * t.low / size / std.f32.max(0.5 * feet.tall, 0.000001))
         let goals = [f.goal(feet, w.left, one, t.left, t.left.near() * stands, t.lift / size, less, back, size), f.goal(feet, w.right, two, t.right, t.right.near() * stands, t.lift / size, less, back, size)]
         // the hips go down for a leg that is too short, also with its heel up; a foot in the air is waited for only near the ground
-        let drop = std.f32.max(f.lacking(feet, w.left, goals[0]) * t.left.bears(), f.lacking(feet, w.right, goals[1]) * t.right.bears()) * stands * much
+        let drop = std.f32.max(t.left.sunk(f.lacking(feet, w.left, goals[0]), size), t.right.sunk(f.lacking(feet, w.right, goals[1]), size)) * stands * much
         if drop > 0.0 { for i in 0..f.places.len() { f.places[i].m[7] -= drop } }
         f.stands_on(b, feet, w.left, one, goals[0], much)
         f.stands_on(b, feet, w.right, two, goals[1], much)
@@ -210,7 +211,7 @@ priv fn Figure.under(f: Figure, s: Sole, t: Tread, size: f32) -> model.Vec3 {
 /// How much a foot has to do with the ground: in the air only just after it left it and just before it is back.
 priv fn Tread.near(t: Tread) -> f32 { if t.beat <= 1.0 { 1.0 } else { 1.0 - soft(1.0, 1.25, t.beat) + soft(1.80, 2.0, t.beat) } }
 /// How much the hips go down for it. Not for one that is about to lift: it lifts a moment sooner, and the hips go on evenly.
-priv fn Tread.bears(t: Tread) -> f32 { 1.0 - soft(0.72, 1.05, t.beat) + soft(1.80, 2.0, t.beat) }
+priv fn Tread.sunk(t: Tread, lacks: f32, size: f32) -> f32 { if t.beat >= 1.0 && t.sinks.is_some() { std.f32.clamp(lacks, 0.0, (t.sinks ?? 0.0) / size) } else { lacks * (1.0 - soft(0.72, 1.05, t.beat) + soft(1.80, 2.0, t.beat)) } }
 /// The trunk leans and sinks, whatever the clips have it do.
 priv fn Figure.sways(mut f: Figure, b: Body, w: Walks, lean: model.Vec3, low: f32, twist: f32) {
     let angle = lean.length()
