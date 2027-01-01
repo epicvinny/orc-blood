@@ -35,6 +35,12 @@ fn Painter.replace_picture(mut p: Painter, slots: [(u64, u64)], id: u32, width: 
         p.out.free(group)
         let coat = p.sets[set].coat
         p.surface_group(group, all, coat)
+        let planted = p.sets[set].planted
+        if planted != 0 {
+            p.out.free(planted)
+            let sampler = p.clusters.sampler
+            p.surface_group(planted, all, coat, sampler)
+        }
     }
     if before != 0 { p.out.free(before) }
 }

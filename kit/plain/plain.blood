@@ -232,7 +232,7 @@ fn Painter.new(level: u32, shadows: kit.Shadows = .Usual) -> Painter {
 }
 
 /// The pictures of one material by their numbers, and the group that shows them.
-struct PictureSet { pictures: [u32; 4], group: u32, painted: bool = false, sheet: u64 = 0, coat: u32 = 0 }
+struct PictureSet { pictures: [u32; 4], group: u32, planted: u32 = 0, painted: bool = false, sheet: u64 = 0, coat: u32 = 0 }
 
 priv const PAINTED_SHADER: u32 = 120
 priv const PAINTED: u32 = 121
@@ -360,9 +360,9 @@ priv fn pack_shape(m: kit.Mesh) -> std.bytes.Bytes {
     }
     b
 }
-fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4], coat: u32 = 0) {
-    if p.coats.empty != 0 { p.coated(id, pictures, coat, SURFACE_LAYOUT, REPEAT, WHITE) ; return }
-    p.out.group(id, SURFACE_LAYOUT, [(.Texture, pictures[0]), (.Texture, pictures[1]), (.Texture, pictures[2]), (.Texture, pictures[3]), (.Sampler, REPEAT)])
+fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4], coat: u32 = 0, sampler: u32 = REPEAT) {
+    if p.coats.empty != 0 { p.coated(id, pictures, coat, SURFACE_LAYOUT, sampler, WHITE) ; return }
+    p.out.group(id, SURFACE_LAYOUT, [(.Texture, pictures[0]), (.Texture, pictures[1]), (.Texture, pictures[2]), (.Texture, pictures[3]), (.Sampler, sampler)])
 }
 /// Gives it to the card and says which one it is.
 priv fn Painter.mesh(mut p: Painter, corners: [u8], indices: [u32]) -> u32 {

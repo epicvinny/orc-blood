@@ -37,6 +37,7 @@ fn Painter.lend_pictures(mut p: Painter, file: u64, mesh: u64, m: model.Model) {
             }
         }
         p.sets_of[i] = p.sets_of[mesh]
+        if map is .Foliage(_) && (p.clusters.bins.any { b => b.mesh.to_u64() == i }) { p.plant_filter(i) }
     }
 }
 fn Painter.check_maps(mut p: Painter, file: u64) {

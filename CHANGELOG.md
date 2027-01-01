@@ -130,6 +130,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
+
 - Large pictures share indirect light across three pixels on each axis. The final blend still checks depth and normals at every pixel.
 
 - Outdoor sun maps skip planted shapes that fall outside each square, keeping the same branches in overlapping shadows.
