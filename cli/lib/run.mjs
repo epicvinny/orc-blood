@@ -100,7 +100,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
         const other = two.auto();
         if (JSON.stringify(other) !== JSON.stringify(input)) { problems.push({ where: name, what: `it isn't the same every time: after ${one.steps} steps it wants something else in a second run`, fix: 'orc_auto may use only what the game knows and the seed, and must not change the game.' }); break; }
       }
-      for (const text of player.tells.splice(0)) two.says(text);
+      for (const said of player.tells.splice(0)) { if (typeof said === 'string') two.says(said); else two.wire(said); }
       if (!input) break;
       inputs.push(input);
       one.step(input);

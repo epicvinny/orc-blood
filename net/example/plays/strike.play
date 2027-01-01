@@ -1,0 +1,13 @@
+# Alone, and as if behind a bad line: what one does is there at once all the same.
+wait 0.5s
+expect line = alone
+expect seen = 1
+wire 75ms jitter 20ms loss 5%
+wait 1s
+hold ahead 2s
+tap strike
+expect strikes >= 1
+wait 2s
+expect at.z != 0
+expect mended = 0
+expect open >= 5
