@@ -1,0 +1,73 @@
+/// One uninterrupted track of one actor, in the order of cli/lib/tracks.mjs.
+namespace game
+
+@derive(std.Json)
+struct Track { nodes: Vec<str>, files: Vec<str>, sizes: Vec<u64> }
+
+priv fn matrix(x: [f32], k: u64) -> model.Affine {
+    model.Affine { m: [x[k], x[k + 1], x[k + 2], x[k + 3], x[k + 4], x[k + 5], x[k + 6], x[k + 7], x[k + 8], x[k + 9], x[k + 10], x[k + 11]] }
+}
+priv fn vector(x: [f32], k: u64) -> model.Vec3 { model.Vec3 { x: x[k], y: x[k + 1], z: x[k + 2] } }
+
+priv fn bad_track() -> figure.Trouble {
+    figure.Trouble { what: "The poses don't match the joints or the files of the figure.", fix: "Use the same engine for the viewer and the game and check the figure's name." }
+}
+
+priv fn review_track(order: [u8], x: [f32], file: [u8], things: [u8]) -> str fails { figure.Trouble } {
+    let .Ok(o) = try std.json.decode_bytes<Track>(order) else { fail bad_track() }
+    let b = figure.load(file)?
+    let n = o.nodes.len()
+    if b.model.nodes.len() != n || o.files.len() != o.sizes.len() { fail bad_track() }
+    for i in 0..n { if b.model.nodes[i].name != o.nodes[i] { fail bad_track() } }
+    let shapes: Vec<figure.CarriedShape> = []
+    let start = 0u64
+    for i in 0..o.files.len() {
+        let end = start + o.sizes[i]
+        if end > things.len() || end <= start { fail bad_track() }
+        match try model.load(things[start..end], model.LoadOptions { from_anywhere: true }) {
+            .Ok(m) => { shapes.push(figure.carried_shape(o.files[i], m)) }
+            .Err(e) => { fail figure.Trouble { what: "${o.files[i]} can't be used. ${e.message()}", fix: "Look at it with orc model." } }
+        }
+        start = end
+    }
+    let samples: Vec<figure.Sample> = []
+    let k = 0u64
+    while k < x.len() {
+        if k + 25 > x.len() { fail bad_track() }
+        let s = figure.Sample {
+            step: x[k].to_u64(), root: vector(x, k + 1), world: matrix(x, k + 4), size: x[k + 16], yaw: x[k + 17],
+            cue: x[k + 18].to_u64(), second: x[k + 19], length: x[k + 20], still: x[k + 21] != 0.0,
+            plant: x[k + 22], air: x[k + 23], feet: [], final_pose: [], recording: [], loads: []
+        }
+        let feet = x[k + 24].to_u64()
+        k += 25
+        if feet > 2 || k + 7 * feet + 24 * n >= x.len() { fail bad_track() }
+        for _ in 0..feet {
+            s.feet.push(figure.Support { at: vector(x, k), up: vector(x, k + 3), beat: x[k + 6] })
+            k += 7
+        }
+        for _ in 0..n {
+            s.final_pose.push(matrix(x, k))
+            s.recording.push(matrix(x, k + 12))
+            k += 24
+        }
+        let many = x[k].to_u64()
+        k += 1
+        if many > (x.len() - k) / 12 { fail bad_track() }
+        for _ in 0..many {
+            let turn = model.Quat { x: x[k + 5], y: x[k + 6], z: x[k + 7], w: x[k + 8] }
+            let at = model.Trs { move_by: vector(x, k + 2), turn, scale: vector(x, k + 9) }.to_affine()
+            s.loads.push(figure.CarryPose { which: x[k].to_u64(), on: x[k + 1].to_u64(), at })
+            k += 12
+        }
+        samples.push(move s)
+    }
+    std.json.encode(b.review(samples, shapes)?)
+}
+
+@export("orc_review")
+pub fn orc_review(order: [u8], data: [f32], file: [u8], things: [u8], mut out: [u8]) -> u32 {
+    let text = try { review_track(order, data, file, things)? } catch { figure.Trouble { what, fix } => trouble(what, fix) }
+    if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, text) }
+    text.len().to_u32()
+}

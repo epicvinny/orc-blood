@@ -29,6 +29,14 @@ export function around(actor, near, aspect = 1) {
   });
 }
 
+// The joint is inside the skin. Leave room for the body itself before blaming a nearer surface.
+export function obstruction({ camera, depth }, aim, height, joint) {
+  if (!(camera?.near > 0) || !Number.isFinite(depth)) return 'depth unavailable';
+  const distance = aim.reduce((d, x, k) => d + (x - camera.eye[k]) * camera.ahead[k], 0);
+  const room = height * (/hand|wrist|finger|thumb|index|pinky|heel|toe|ankle/i.test(joint) ? 0.05 : 0.10);
+  return depth > 0 && camera.near / depth < distance - room ? 'blocked' : '';
+}
+
 export function skeleton(actor, camera, width, height, take = 'pose') {
   const basis = cameraBasis(camera, width, height), segments = [];
   const body = new Set();
@@ -85,6 +93,7 @@ async function beside(stage, png, actor, camera, width, height) {
 
 export function aroundOptions(named, play, width, height) {
   if (!play) throw stopped('--around needs a play', 'Use orc see PLAY --around.');
+  if (named.words && named['no-words']) throw stopped('both --words and --no-words', 'Leave out --words to hide the writing.');
   for (const k of ['from', 'to', 'lens', 'truth', 'sound', 'sound-events', 'match', 'compare', 'debug', 'inspect']) {
     if (named[k] !== undefined) throw stopped(`--${k} does not go with --around`, 'Use one way of looking at a play at a time.');
   }
@@ -134,20 +143,23 @@ export async function turntable(stage, { game, play, width, height, moments, cou
       if (shown.at(-1)?.step === step) break;
     } else if (step < target) throw stopped(`the play ended at step ${step}`, 'Choose a step in the play.');
     const row = await ask('draw', { poses: true, beside: named.beside });
+    if (row.step !== step) throw stopped(`the pose is at step ${row.step}, the camera at ${step}`, 'Start the play in a fresh game.');
     const actor = row.poses?.actors[index];
     if (!actor) throw stopped(`step ${step} has no actor ${index}`, 'Choose another --at or --actor. Actor numbers begin at zero.');
     if (named.beside && (!actor.length || actor.clip !== named.beside)) throw stopped(`no recording ${named.beside} on ${actor.file}`, 'Use the name of a clip of this actor.');
-    const pictures = [];
+    const pictures = [], warnings = [];
     for (const v of around(actor, named.near, width / height)) {
       await ask('look', v.eye, v.aim, v.lens);
-      const r = await ask('draw', named.studio ? { studio: index } : {});
-      let png = named.studio || named['no-words'] ? await stage.bare() : await stage.picture();
+      const r = await ask('draw', { ...(named.studio && { studio: index }), hideSigns: !named.words, sight: !!named.near });
+      const warning = named.near && obstruction(r, v.aim, actor.size * actor.tall, named.near);
+      if (warning) warnings.push({ view: v.name, warning });
+      let png = named.words ? await stage.picture() : await stage.bare();
       if (named.bones) png = await stage.debugOverlay(png, skeleton(actor, r.camera, width, height));
       if (named.beside) png = await beside(stage, png, actor, r.camera, width, height);
-      pictures.push({ png, label: `${step}  ${v.name}${named.beside ? '  |  ' + actor.clip + '  ' + actor.second.toFixed(3) + ' s' : ''}` });
+      pictures.push({ png, label: `${warning ? warning + '  ' : ''}${step}  ${v.name}${named.beside ? '  |  ' + actor.clip + '  ' + actor.second.toFixed(3) + ' s' : ''}` });
     }
     const sheet = await stage.sheet(pictures, { width: panel, height, columns });
-    shown.push({ step, file: actor.file, clip: actor.clip, second: actor.second });
+    shown.push({ step, file: actor.file, clip: actor.clip, second: actor.second, ...(warnings.length && { warnings }) });
     if (film) coded.push(...await film.add(sheet));
     else save(times.length === 1 ? out : out.slice(0, -4) + '-' + step + '.png', sheet);
     if (step < target) break;
@@ -158,5 +170,6 @@ export async function turntable(stage, { game, play, width, height, moments, cou
     save(out, webm(coded, { ...frame, long: coded.length * 1000 / 30 }));
   }
   const problems = await stage.problems();
-  return { verdict: problems.length ? 'fail' : 'pass', problems, shown, files, lines: [`Actor ${index} from ten sides at ${shown.length} ${shown.length === 1 ? 'step' : 'steps'}.`, ...files] };
+  const notes = shown.filter((s) => s.warnings).map((s) => `Step ${s.step}: ${s.warnings.map((w) => w.view + ' ' + w.warning).join(', ')}.`);
+  return { verdict: problems.length ? 'fail' : 'pass', problems, shown, files, lines: [`Actor ${index} from ten sides at ${shown.length} ${shown.length === 1 ? 'step' : 'steps'}.`, ...notes, ...files] };
 }

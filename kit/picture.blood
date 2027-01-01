@@ -343,6 +343,8 @@ pub struct Picture {
     pub grow_range: f32 = 1.0
     /// Automatic quality in a live view. A play or a fixed level has none.
     pub measured: Option<u32> = .None
+    /// Current automatic percentage for a settings panel. A manual scale or another preset takes precedence.
+    pub measured_scale: Option<u32> = .None
     pub display: Display = Display {}
     pub mesh_updates: Vec<MeshUpdate> = []
     pub see: Option<See> = .None

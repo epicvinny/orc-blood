@@ -199,6 +199,8 @@ export class Host {
     this.peakWaitingBytes = 0;
     this.oom = false;
     this.pricing = false;
+    /** A Map, where one page begins many games: shaders, layouts and pipelines by what they are made of. They never change, and the card's driver takes long to make them. */
+    this.kept = null;
     this.timer = null;
     device.addEventListener('uncapturederror', ({ error }) => {
       if (this.oom) return;
@@ -232,6 +234,12 @@ export class Host {
     return slot.timer;
   }
   keep(ticket, bytes) { this.results.set(ticket, bytes); }
+  /** What was made of the same words before, if that is kept: { made, key }. Its key stands for it in the words of what is made with it. */
+  once(words, make) {
+    if (!this.kept) return { made: make(), key: 0 };
+    if (!this.kept.has(words)) this.kept.set(words, { made: make(), key: this.kept.size + 1 });
+    return this.kept.get(words);
+  }
   get(id, kind) {
     const o = this.objects.get(id);
     if (!o) bad(`it uses the ${kind ?? 'object'} ${id}, and there is none`, 'Make it before it is used, in the same picture or an earlier one, and don\'t free it before.');
@@ -267,6 +275,8 @@ export class Host {
     this.surfaces?.clear();
     this.runId += 1;
     this.freeTimer();
+    if (this.samples) for (const slot of this.samples) this.freeTimer(slot);
+    this.samples = null;
     this.targets = null;
     for (const id of [...this.objects.keys()]) this.free(id);
     this.results.clear();
@@ -293,10 +303,44 @@ export class Host {
     const views = o.layers ??= [];
     return views[layer * o.texture.mipLevelCount + mip] ??= o.texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
   }
-  shader(id, code) {
+  shaderOf(code) {
     if (this.older) code = this.older.olderShader(code);
-    const module = this.device.createShaderModule({ code }), gen = this.runId;
-    this.put(id, { kind: 'shader', module, code, meanwhile: Number(BESIDE.exec(code)?.[1] ?? 0), stands: standsFor(code) });
+    return { code, ...this.once(code, () => this.device.createShaderModule({ code })) };
+  }
+  layoutOf(kinds) {
+    return this.once(`layout ${kinds.join()}`, () => {
+      const entries = Array.from(kinds, (k, binding) => ({
+        binding,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        ...(k < 2 ? { buffer: { type: k ? 'read-only-storage' : 'uniform' } }
+          : k < 6 ? { texture: { sampleType: k & 1 ? 'depth' : 'float', viewDimension: k > 3 ? '2d-array' : '2d' } }
+          : k < 8 ? { sampler: { type: k === 6 ? 'filtering' : 'comparison' } } : bad(`there is no binding of kind ${k}`)),
+      }));
+      return this.device.createBindGroupLayout({ entries: this.older ? entries.map((e) => this.older.olderEntry(e, this.device.limits)) : entries });
+    });
+  }
+  /** Has the pipelines of a stream made side by side before it runs, where they are kept. Each takes the driver long, and `run` would have them one after the other. What can't be made is
+   *  left to `run`, which says why. */
+  async prepare(stream) {
+    if (!this.kept) return;
+    const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), here = new Map(), waits = [], find = (id, kind) => here.get(id) ?? this.get(id, kind);
+    try {
+      for (let p = 0; p + 2 <= w.length;) {
+        const op = w[p], n = w[p + 1], a = p + 2, id = w[a];
+        p = a + n;
+        if (!NAMES[op] || !(n >= LEAST[op]) || p > w.length) break;
+        if (op === 8) { const { made: module, key } = this.shaderOf(new TextDecoder().decode(stream.subarray((a + 2) * 4, (a + 2) * 4 + w[a + 1]))); here.set(id, { module, key }); }
+        if (op === 9) { const { made: layout, key } = this.layoutOf(w.subarray(a + 1, p)); here.set(id, { layout, key }); }
+        if (op !== 11) continue;
+        const spec = w.subarray(a + 1, p), words = this.madeOf(spec, find);
+        if (!this.kept.has(words)) waits.push(this.device.createRenderPipelineAsync(this.pipelineSpec(spec, null, find)).then((made) => { if (!this.kept.has(words)) this.kept.set(words, { made, key: this.kept.size + 1 }); }, () => {}));
+      }
+    } catch (e) { if (!(e instanceof StreamError)) throw e; }
+    await Promise.all(waits);
+  }
+  shader(id, text) {
+    const { code, made: module, key } = this.shaderOf(text), gen = this.runId;
+    this.put(id, { kind: 'shader', module, key, code, meanwhile: Number(BESIDE.exec(code)?.[1] ?? 0), stands: standsFor(code) });
     this.looking.push(module.getCompilationInfo().then(({ messages }) => {
       if (gen !== this.runId) return;
       for (const m of messages) if (m.type === 'error') this.onProblem({ kind: 'shader', text: m.message, line: m.lineNum, near: code.split('\n')[m.lineNum - 1]?.trim() ?? '' });
@@ -358,14 +402,8 @@ export class Host {
           }
           case 8: this.shader(id, new TextDecoder().decode(payload(a + 1, p))); break;
           case 9: {
-            const entries = Array.from(w.subarray(a + 1, p), (k, binding) => ({
-              binding,
-              visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-              ...(k < 2 ? { buffer: { type: k ? 'read-only-storage' : 'uniform' } }
-                : k < 6 ? { texture: { sampleType: k & 1 ? 'depth' : 'float', viewDimension: k > 3 ? '2d-array' : '2d' } }
-                : k < 8 ? { sampler: { type: k === 6 ? 'filtering' : 'comparison' } } : bad(`there is no binding of kind ${k}`)),
-            }));
-            this.put(id, { kind: 'layout', layout: device.createBindGroupLayout({ entries: this.older ? entries.map((e) => this.older.olderEntry(e, device.limits)) : entries }) });
+            const { made: layout, key } = this.layoutOf(w.subarray(a + 1, p));
+            this.put(id, { kind: 'layout', layout, key });
             break;
           }
           case 10: {
@@ -501,20 +539,32 @@ export class Host {
     return drawn;
   }
   /** Sample a live frame without ever waiting for a readback in the animation loop. */
-  sample(stream, report, fail) {
-    if (this.reading || !this.device.features.has('timestamp-query')) return this.run(stream);
+  sample(stream, report, fail, span = false) {
+    if (!this.device.features.has('timestamp-query')) return this.run(stream);
+    // One slow reply must not hide the very next slow picture. At most
+    // three reads may be in flight, with no waiting or per-frame buffers.
+    const slot = span ? (this.samples ??= [{}, {}, {}]).find((s) => !s.reading) : this;
+    if (!slot || slot.reading) return this.run(stream);
     const count = streamInfo(stream, true).passes;
     if (!count || count > 2048) return this.run(stream);
-    const timer = this.ensureTimer(Math.max(128, count));
+    const timer = this.ensureTimer(Math.max(128, count), slot);
     const drawn = this.run(stream, { timestamp: timer });
     const size = drawn.passes * 16;
-    this.reading = true;
+    const id = this.runId;
+    slot.reading = true;
     timer.readBuffer.mapAsync(GPUMapMode.READ, 0, size).then(() => {
+      if (id !== this.runId) return;
       try {
-        const result = sumTimestamps(new BigUint64Array(timer.readBuffer.getMappedRange(0, size)), drawn.passes);
-        if (result.valid) report(result.ms);
+        const stamps = new BigUint64Array(timer.readBuffer.getMappedRange(0, size));
+        if (span) {
+          const ns = stamps[stamps.length - 1] - stamps[0];
+          if (ns > 0n && ns <= 100000000n) report(Number(ns) / 1e6);
+        } else {
+          const result = sumTimestamps(stamps, drawn.passes);
+          if (result.valid) report(result.ms);
+        }
       } finally { timer.readBuffer.unmap(); }
-    }).catch(fail).finally(() => { this.reading = false; });
+    }).catch((e) => { if (id === this.runId) fail(e); }).finally(() => { slot.reading = false; });
     return drawn;
   }
   /** Give each picture in flight a slot until its read finishes. Reusing a mapped buffer loses both pictures.
@@ -600,7 +650,12 @@ export class Host {
     const swappedShaders = [...modules.values()].filter(Boolean).length;
     return { ok: errors.length === 0, overrides, swappedPipelines: overrides.size, swappedShaders, errors };
   }
-  pipeline(w, overrideModule = null) { return this.device.createRenderPipeline(this.pipelineSpec(w, overrideModule)); }
+  pipeline(w, overrideModule = null) {
+    const make = () => this.device.createRenderPipeline(this.pipelineSpec(w, overrideModule));
+    return overrideModule || !this.kept ? make() : this.once(this.madeOf(w), make).made;
+  }
+  /** All that a pipeline is made of in words: its shader and its layouts by what they are, for their numbers are another game's next time. */
+  madeOf(w, find = (id, kind) => this.get(id, kind)) { return `pipeline ${Array.from(w, (x, i) => (i === 0 ? find(x, 'shader').key : i >= 12 && i < 12 + w[9] ? find(x, 'layout').key : x)).join()}`; }
   /** Has a pipeline made beside the game. Until all of these are there, each is drawn with the one numbered `instead`; then all change between two pictures. */
   pipelineBeside(id, instead, w, stands = null) {
     // that one may still be on its way itself: then what stands for it stands for this one, too, with the groups that go with it
@@ -619,10 +674,10 @@ export class Host {
       if (all.every((one) => one.made)) for (const one of all) one.pipeline = one.made;
     });
   }
-  pipelineSpec(w, overrideModule = null) {
+  pipelineSpec(w, overrideModule = null, find = (id, kind) => this.get(id, kind)) {
     const [shader, depthOn, compare, depthWrite, bias, cull, clockwise, blend, fragment, layouts, targets, slots] = w;
     let p = 12;
-    const bindGroupLayouts = Array.from({ length: layouts }, () => this.get(w[p++], 'layout').layout);
+    const bindGroupLayouts = Array.from({ length: layouts }, () => find(w[p++], 'layout').layout);
     const mix = blend === 2 ? { srcFactor: 'one', dstFactor: 'one' } : { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' };
     const colors = Array.from({ length: targets }, () => ({ format: this.format(w[p++]), ...(blend && { blend: { color: mix, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }) }));
     const buffers = Array.from({ length: slots }, () => {
@@ -631,7 +686,7 @@ export class Host {
       return { arrayStride, stepMode: perInstance ? 'instance' : 'vertex', attributes };
     });
     if (p !== w.length) bad('it is cut off');
-    const module = overrideModule ?? this.get(shader, 'shader').module;
+    const module = overrideModule ?? find(shader, 'shader').module;
     return {
       layout: this.device.createPipelineLayout({ bindGroupLayouts }),
       vertex: { module, entryPoint: 'vs', buffers },

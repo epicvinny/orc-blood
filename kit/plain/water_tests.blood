@@ -192,6 +192,39 @@ test "the waves that one sees are those of the picture's own moment" {
         assert numbers[0][6] == (5.5f32).to_bits()
     }
 }
+struct Inland {}
+impl kit.Game for Inland {
+    fn about() -> kit.About { kit.about("Inland") }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { [] }
+    fn waters() -> bool { true }
+    fn sea_visible(camera: kit.Camera, aspect: f32) -> bool { camera.at.y >= 4.0 || aspect >= 2.0 }
+    fn start(seed: u64, level: u32) -> Self { Inland {} }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {}
+    fn draw(g: Self, mut p: kit.Picture) {}
+    fn state(g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) {}
+    fn auto(g: Self) -> Option<kit.Moves> { .None }
+}
+
+test "looking inland skips the sea but keeps the river and its damp bank" {
+    let p = ready([])
+    let stream = kit.river([kit.RiverCut { at: kit.vec3(2.0, 1.0, 2.0) }, kit.RiverCut { at: kit.vec3(2.0, 0.5, -20.0) }], 2.0)
+    p.prepare_water(kit.Basin {}.with(stream), 0.0)
+    let nobody = Nobody {}
+    for (width, y, sea) in [(640u32, 3.0f32, false), (900, 3.0, true), (640, 4.0, true), (640, 3.0, false)] {
+        let q = sea_picture(kit.Water {})
+        q.camera.at.y = y
+        p.out.clear()
+        paint_game<Inland, Nobody>(mut p, mut nobody, q, width, 360)
+        let drawn = read(p.out.bytes())
+        assert sheets(drawn).is_empty() != sea
+        let used = of(drawn, 13)
+        assert used.any { w => w[0] == RIVER_BANK }
+        assert used.any { w => w[0] == RIVER_PIPELINE }
+        assert p.wrong.is_empty()
+    }
+}
+
 test "who looks up, or stands below its level, pays nothing for water" {
     let p = ready([])
     let _ = painted(mut p, sea_picture(kit.Water {}), 640, 360)
@@ -209,10 +242,12 @@ test "diving changes the picture only near the water and leaves its upper sheet 
     assert of(below, 13).any { w => w[0] == WATER_DIVE }
     assert sheets(below).is_empty()
     let near = painted(mut p, sea_picture(kit.Water { level: 2.0, dive: true }), 640, 360)
-    assert of(near, 13).any { w => w[0] == WATER_DIVE }
+    assert of(near, 13).any { w => w[0] == WATER_UNDERSIDE }
+    assert !(of(near, 13).any { w => w[0] == WATER_DIVE })
     assert !sheets(near).is_empty()
     let high = painted(mut p, sea_picture(kit.Water { level: -2.0, dive: true }), 640, 360)
     assert !(of(high, 13).any { w => w[0] == WATER_DIVE })
+    assert !(of(high, 13).any { w => w[0] == WATER_UNDERSIDE })
     assert !sheets(high).is_empty() && p.wrong.is_empty()
 }
 test "its rows go from near to the horizon, each a little wider, and never more than there is room for" {

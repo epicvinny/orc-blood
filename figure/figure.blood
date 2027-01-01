@@ -71,6 +71,9 @@ pub struct Figure {
     /// Every node in the model as it stands now.
     priv places: Vec<model.Affine>
     priv mark: u64
+    /// For tools: see `stages.blood`.
+    priv telling: bool = false
+    priv stages: Vec<Stage> = []
 }
 
 /// Upright, with the front, which is +z in every .glb, that way. Up and down don't count.

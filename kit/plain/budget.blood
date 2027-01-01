@@ -1,8 +1,9 @@
-/// Only a live page with no fixed quality feeds samples here. Ignore startup,
-/// then judge several pictures together so a single upload cannot cost us detail.
+/// Only a live page supplies measurements. An automatic start chooses
+/// a row once. A named cinema row may change its scale alone.
 namespace plain
 
 struct Budget {
+    named: bool = false
     level: u32 = 1
     count: u32 = 0
     average: f32 = 0.0
@@ -13,9 +14,30 @@ struct Budget {
     settling: u32 = 0
 }
 
+// Reserve about one millisecond for variation. Down after two expensive
+// pictures. Up by one point only after a long run with room to spare.
+fn Budget.cinema(mut b: Budget, work: f32) {
+    b.average = if b.count == 1 { work } else { b.average + 0.12 * (work - b.average) }
+    if b.settling > 0 { b.settling -= 1 ; return }
+    let row = kit.level(3)
+    b.slow = if work > row.budget * 0.88 { b.slow + 1 } else { 0 }
+    b.quick = if b.average < row.budget * 0.79 && work < row.budget * 0.88 { b.quick + 1 } else { 0 }
+    if b.slow >= 2 {
+        let fit = b.share.to_f32() * (row.budget * 0.82 / work).sqrt()
+        b.share = std.num.clamp(fit.round().to_u32(), std.num.max(row.min_scale, b.share - 5), std.num.max(row.min_scale, b.share - 1))
+    } else if b.quick >= 120 {
+        b.share = std.num.min(b.share + 1, row.scale)
+    } else { return }
+    b.slow = 0
+    b.quick = 0
+    // Results already in flight describe the old size.
+    b.settling = 3
+}
+
 fn Budget.record(mut b: Budget, work: f32) {
     if !work.is_finite() || work <= 0.0 || work > 100.0 { return }
     b.count = std.num.min(b.count + 1, 1000000000)
+    if b.named { b.cinema(work) ; return }
     if b.count <= 6 { return }
     b.average = if b.count == 7 { work } else { b.average + 0.12 * (work.min(b.average * 2.0) - b.average) }
     if b.count < 30 { return }

@@ -43,3 +43,43 @@ export function poses(game) {
   if (game.lacks()) return null;
   throw new GameError('this game does not show the poses of its actors', 'Run orc upgrade and check orc_inspect in game/web.blood.');
 }
+
+// Only for a close inspection. Read nine samples of the main eye, before adding the bones or text.
+// A median keeps one errant pixel at a silhouette from changing the answer as a film advances.
+const readers = new WeakMap();
+export async function centreDepth(host) {
+  const { device } = host, depth = host.objects.get(50);
+  if (host.older || depth?.texture?.format !== 'depth32float' || !(depth.texture.usage & GPUTextureUsage.TEXTURE_BINDING)) return null;
+  if (!readers.has(device)) {
+    const module = device.createShaderModule({ code: `
+      @group(0) @binding(0) var picture: texture_depth_2d;
+      @group(0) @binding(1) var<storage, read_write> result: array<f32, 9>;
+      @compute @workgroup_size(3, 3)
+      fn centre(@builtin(local_invocation_id) xy: vec3u, @builtin(local_invocation_index) i: u32) {
+        let size = vec2i(textureDimensions(picture));
+        let at = size / 2 + (vec2i(xy.xy) - 1) * max(size / 80, vec2i(1));
+        result[i] = textureLoad(picture, clamp(at, vec2i(0), size - 1), 0);
+      }` });
+    readers.set(device, device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'centre' } }));
+  }
+  const pipeline = readers.get(device), size = 9 * 4;
+  let result, copy;
+  try {
+    result = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    copy = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: depth.view }, { binding: 1, resource: { buffer: result } },
+    ] });
+    const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    encoder.copyBufferToBuffer(result, 0, copy, 0, size);
+    device.queue.submit([encoder.finish()]);
+    await copy.mapAsync(GPUMapMode.READ);
+    const middle = new Float32Array(copy.getMappedRange()).slice().sort()[4];
+    copy.unmap();
+    return middle;
+  } finally { copy?.destroy(); result?.destroy(); }
+}

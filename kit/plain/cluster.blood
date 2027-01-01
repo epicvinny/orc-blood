@@ -483,7 +483,11 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
         }
         p.clusters.last = [a for a in now]
     }
-    let pixels = p.inner.1.to_f32() * 0.5 / (cam.lens * 0.5).tan()
+    // A change of render scale alone should not change a tree to a card.
+    let height = if p.image.on && p.image.choice.foliage == 3 {
+        std.num.max(p.inner.1.to_f32(), (p.high.to_f32() * 0.8).floor())
+    } else { p.inner.1.to_f32() }
+    let pixels = height * 0.5 / (cam.lens * 0.5).tan()
     if !picture.grow_range.is_finite() || picture.grow_range < 0.0 {
         p.says("Give grow_range a finite scale of zero or more.")
         return
