@@ -45,7 +45,8 @@ orc see [PLAY] --film [--sound] [--sound-events FILE] [--at TIME] [--for TIME]
   --seed N       only without a play, which says its own
   --scene NAME   begin in one of the game's named scenes; only without a play, which says its own
   Pictures go to .orc/see/ in the game's folder. --json tells the camera, what was drawn, the game's numbers and every error.
-  It is drawn in software: good for looks and errors, and it says nothing about speed.`;
+  It is drawn in software: good for looks and errors, and it says nothing about speed. With ORC_PICTURES=card in the
+  environment the real graphics card draws it, much quicker on a strong one, and maybe a little differently.`;
 
 const place = (word, name) => {
   const v = (word ?? '').split(',').map(Number);
