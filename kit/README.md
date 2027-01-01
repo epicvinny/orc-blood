@@ -97,7 +97,8 @@ let seen = eyes.sees(at, yaw, kit.Prey { at: hero.at, seen_scale: scale }, level
 ## A game
 A struct called `Play` that implements `kit.Game`: `about`, `meshes`, `start`, `step`, `draw`, `state`, `numbers`, `auto`. A whole one, with a lift, a turning wheel and a player of its own that wins: [`example/game/game.blood`](example/game/game.blood). `web.blood` beside it holds the host exports ([cli/CONTRACT.md](../cli/CONTRACT.md)) used by the built-in browser runner, `orc`, or any other host; copy it as it is.
 
-- **Move the solids first, then the walker, then the camera.** Keep the order of the list from step to step: the walker remembers by number what it stands on, and goes along with it.
+- **Move the solids first, then the walker, then the camera.** Keep the order of the list from step to step: the walker remembers by number what it stands on, and goes along with it. If you make the list anew, as with only what is near on a large map, tell the walker right after it: `hero.relists(old, new)`.
+- **To put a walker's feet back exactly**, keep `hero.footing()` along with `hero.at` and `hero.steer.velocity`. Put back the place and speed first, then call `hero.stands_as(foot, solids, land)`. Both walkers must have the same settings, ground and list in the same order. A ground triangle is numbered after all the solids. Call `relists` before taking the footing if the list changed.
 - **`draw` begins with an empty picture every time** and can't change the game.
 - **The walker is a ball** of radius 0.4 m that stands on its feet. It goes up and down steps of up to 0.2 m (half its radius) by itself, stands still on slopes of up to 45 degrees, and doesn't feel a ceiling higher than 0.8 m.
 - **Nothing is too thin or too fast (continuous collision detection / CCD)**: the walker, `kit.slide` and `kit.ray(..).first_ball` sweep the whole way as a sphere, so they pass through nothing that stands still, and no lift carries anybody through a wall. Only something that moves by itself more than a radius in a step (24 m/s) can jump over a walker that isn't standing on it.
@@ -685,6 +686,19 @@ orc open               # and now they talk; each answer's cost stands in the ter
 - What a player types goes to the gateway and the maker of the model, and some keep it for up to 30 days. Say so before somebody else plays, say that an AI speaks (in the EU that is a duty), and look whether their terms allow your players' age. Gemini's don't allow a game that people under 18 are likely to play. Cloudflare keeps talks in its logs; orc asks it with each question not to.
 - `orc publish` refuses a game with a real voice for now. With `"voice": "pretend"` everybody hears your written lines.
 
+## Others, over a line
+
+A game that many play at once says so, and hands on what its host brings. The package `net` does the work; `engine/net/README.md` has the whole way, the server and an example.
+
+```blood
+fn online() -> bool { true }
+fn wire(mut g: Self, how: kit.Wire) { g.us.wire(how) }                         // alone, a server is there, or the line broke
+fn from_server(mut g: Self, bytes: [u8]) { g.us.hear(bytes) }                 // between two steps, an input like a key
+fn to_server(mut g: Self, mut out: std.bytes.Bytes) { g.us.say(mut out) }     // after each step, kit.MOST_MESSAGE bytes at most
+```
+
+Without `fn online` a game has nothing of it, and nothing to pay.
+
 ## A bag with a grid
 
 Start with `kit.pack_grid(8, 5)`. Each side holds 1 to 16 cells. The bag holds up to 128 items. A pointer or cursor picks a cell starting at (0, 0) in the top left.
@@ -926,6 +940,7 @@ p.lamp_on(g.man, "hand.L", kit.Lamp { at: kit.vec3(0.0, -0.2, 0.0), color: kit.r
 - **`orc model assets/fox.glb` first:** it draws the figure, and on a second sheet each clip at 12 moments with the second under each (`--clip Walk` one clip larger), and tells the names of its clips and joints. Look at both sheets. A name that isn't in the file stops the game at the next picture, with those that are: so draw every actor with `p.actor`, also one that lives for a moment, and run `orc play`. `orc check` finds it before that, where the name stands as plain text in the call. For `stride`, `point` and `stop_point`, run the play. **Every figure needs its line in CREDITS.md**, as every model, picture, font and sound: `- assets/fox.glb: WHO MADE IT, WHERE FROM, LICENCE`.
 - **Tell it once in `start` as well,** `play` and `step` with a way: until its first step an actor stands as the file has it at rest, often with its arms out, and looks ahead. A game that begins again with `g = Play.start(..)` shows that for a picture, too.
 - `play` goes on where a clip was while that is still fading out, and else begins at its start.
+- To draw fewer triangles at a distance, register both files in `figures` and keep just one actor. In `draw`, `let far = g.fox.shown_as("far.glb")` gives the same step, turn and fade on the other model. Call `p.actor(far)` and use `far` for what it holds too. Both files need matching joints, clips and timing.
 - With no way at all, `kit.Vec3 {}`, it stays turned as it is. It turns round by itself, not at once.
 - For steps that keep up by themselves, use `g.fox.stride("Walk", 1.54, 0.8, 0.3)` in place of `play`. From `orc model` take the heights a second, seconds in a round and the second a foot lands. Look at the sheets and pick the same foot in Walk and Run so they stay in step while one fades into the other. With height 0 give metres a second instead. `step` counts the ground covered, even when pushed or slowed. Use `jump_to` for a jump to another place.
 - On a bend, `stride` keeps a low sole on its print as far as the leg can reach. It looks for two steps half a round apart, with the other foot down on the second. A long shove can pull a foot off its print.

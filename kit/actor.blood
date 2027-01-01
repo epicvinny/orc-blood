@@ -82,6 +82,14 @@ pub struct Actor {
 /// its origin where, the file has it. `place`: where its feet are.
 pub fn actor(file: str, tall: f32, place: Vec3) -> Actor { Actor { file: file.clone(), tall: if tall > 0.0 && tall.is_finite() { tall } else { 0.0 }, at: place, was_at: place } }
 
+/// The same moment on another model, such as one with fewer triangles in the distance.
+/// Both files in `figures` need the same joints, clips and timing. Draw what it holds with this copy too.
+pub fn Actor.shown_as(a: Actor, file: str) -> Actor {
+    let other = a.clone()
+    other.file = file.clone()
+    other
+}
+
 /// Plays a clip that repeats, on the whole body. Call it in every step: the same one goes on, another fades in. Of several
 /// calls in one step the last one counts, whichever they are.
 pub fn Actor.play(mut a: Actor, clip: str) { note(mut a.clips, clip) ; a.body.ask(clip, false, false) }

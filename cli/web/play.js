@@ -89,6 +89,16 @@ export function readPlay(text) {
         if (!/^answer [A-Za-z0-9_.]+ \d+( |$)/.test(order.text)) return no(`can't read "${said}"`, 'Write: tell answer WHO NUMBER WORDS. Without words the person says the written line.');
         if (play.voice !== 'silent') return no(play.voice === 'none' ? 'with `voice none` every question has its answer already' : 'the pretended voice would answer, too', 'Write above the first step: voice silent');
         break;
+      case 'wire': {
+        // wire 80ms jitter 20ms loss 5%
+        const m = /^wire (\d+(?:\.\d+)?)ms(?: jitter (\d+(?:\.\d+)?)ms)?(?: loss (\d+(?:\.\d+)?)%)?$/.exec(w.join(' '));
+        if (!m) return no(`can't read "${said}"`, 'Write: wire 40ms jitter 10ms loss 2%. The first is how long a message takes one way; jitter and loss may be left out.');
+        const [delay, jitter, loss] = m.slice(1).map((x) => Number(x ?? 0));
+        if (delay > 5000 || jitter > 5000 || loss > 100) return no('no line is that bad', 'At most 5000ms, and 100%.');
+        order.kind = 'tell';
+        order.wire = { delay, jitter, loss: loss / 100 };
+        break;
+      }
       case 'type': case 'leave': {
         const [, who, words] = /^\w+\s+(\S+)\s*(.*)$/.exec(said) ?? [], text = plain(words ?? '');
         if (!/^[A-Za-z0-9_.]{1,64}$/.test(who ?? '') || (w[0] === 'type' ? !text : text)) return no(`can't read "${said}"`, 'Write: type WHO WORDS, or leave WHO.');
@@ -143,7 +153,7 @@ export function readPlay(text) {
         order.label = w[1];
         break;
       }
-      default: return no(`there is no order "${w[0]}"`, 'The orders are seed, level, scene, voice, hold, wait, tap, until, expect, tell, type, leave and see.');
+      default: return no(`there is no order "${w[0]}"`, 'The orders are seed, level, scene, voice, hold, wait, tap, until, expect, tell, type, leave, wire and see.');
     }
     play.orders.push(order);
   });
@@ -185,6 +195,7 @@ export class Player {
         continue;
       }
       if (o.kind === 'tell') {
+        if (o.wire) { this.game.wire(o.wire); this.tells.push(o.wire); continue; }
         if (!this.game.talks) throw Object.assign(new GameError('nobody in this game talks', 'Its engine is older than `tell`: orc upgrade.', 'play'), { line: o.line });
         this.game.says(o.text);
         this.tells.push(o.text);

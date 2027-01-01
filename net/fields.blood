@@ -1,0 +1,218 @@
+/// What is told of a body. The game says it once, in one function for both ways: on the server the function reads the body, on the page it writes it.
+///
+///     fn seen(mut w: Self, who: u32, mut f: net.Fields) {
+///         let b = w.fighters[who.to_u64()]
+///         f.place(mut b.at.x, -1000.0, 1000.0, 0.01)      // glides, to the centimetre
+///         f.turn(mut b.yaw, 10)                            // glides the short way round, 1024 parts
+///         f.count(mut b.health, 100)                       // jumps
+///         f.runs(mut b.since, 600)                         // steps since something began: costs nothing while it runs
+///         f.flag(mut b.guards)
+///         w.fighters[who.to_u64()] = b
+///     }
+namespace net
+
+pub const MOST_FIELDS: u64 = 32
+
+@derive(Copy, Eq)
+priv enum Kind { Place, Turn, Runs, Count }
+@derive(Copy, Eq)
+priv struct Form { kind: Kind = .Count, bits: u32 = 0, least: f32 = 0.0, grain: f32 = 1.0, most: u32 = 0 }
+/// How each field of a body is written. The same for all bodies of a game.
+pub struct Forms { priv of: Vec<Form> }
+
+/// A body as it goes over the line: whole numbers.
+@derive(Copy, Eq)
+pub struct Row { priv v: [i32; 32] = [0i32; 32] }
+/// The same with what lies between two of them, for showing it.
+@derive(Copy)
+pub struct Shown { priv v: [f32; 32] = [0.0f32; 32], priv row: Row = Row {} }
+
+@derive(Copy, Eq)
+priv enum Way { Learns, Writes, Reads }
+pub struct Fields { priv way: Way, priv at: u64 = 0, priv row: Row = Row {}, priv shown: Shown = Shown {}, priv forms: Vec<Form> = [] }
+
+/// Takes down which fields there are, by calling the function once.
+fn Fields.learning() -> Fields { Fields { way: .Learns } }
+fn Fields.writing() -> Fields { Fields { way: .Writes } }
+fn Fields.reading(s: Shown) -> Fields { Fields { way: .Reads, shown: s, row: s.row } }
+/// Only when a view arrives may a game put rounded values back into a body.
+pub fn Fields.restores(f: Fields) -> bool { f.way == .Reads }
+/// From the beginning again, for the next body.
+fn Fields.again(mut f: Fields) { f.at = 0 ; f.row = Row {} }
+fn Fields.again_with(mut f: Fields, s: Shown) { f.at = 0 ; f.shown = s ; f.row = s.row }
+fn Fields.learned(move f: Fields) -> Forms { Forms { of: f.forms } }
+fn Fields.written(f: Fields) -> Row { f.row }
+
+/// Which field comes now. One more than there may be is the game's mistake, and nobody would see it otherwise.
+priv fn Fields.next(mut f: Fields, form: Form) -> u64 {
+    let k = f.at
+    assert k < MOST_FIELDS
+    f.at += 1
+    if f.way == .Learns { f.forms.push(form) }
+    k
+}
+/// A length between two bounds, rounded to `grain`. It glides from one picture to the next.
+pub fn Fields.place(mut f: Fields, mut x: f32, least: f32, most: f32, grain: f32) {
+    let top = ((most - least) / grain).round()
+    let k = f.next(Form { kind: .Place, least, grain, most: top.to_u32() })
+    if f.way == .Reads { x = least + f.shown.v[k] * grain } else { f.row.v[k] = ((if x.is_finite() { x - least } else { 0.0 }) / grain).round().clamp(0.0, top).to_i32() }
+}
+/// A way one looks, in radians, in 2 to the power of `bits` parts of a turn. It glides the short way round.
+pub fn Fields.turn(mut f: Fields, mut angle: f32, bits: u32) {
+    let bits = std.num.clamp(bits, 1, 16)
+    let whole = (1u32 << bits).to_f32()
+    let k = f.next(Form { kind: .Turn, bits, grain: std.f32.TAU / whole, most: (1u32 << bits) - 1 })
+    if f.way == .Reads {
+        let a = (f.shown.v[k] / whole).rem_euclid(1.0) * std.f32.TAU
+        angle = if a > std.f32.PI { a - std.f32.TAU } else { a }
+    } else { f.row.v[k] = (((finite(angle) / std.f32.TAU).rem_euclid(1.0) * whole).round().to_u32() & ((1u32 << bits) - 1)).to_i32() }
+}
+/// A whole number that jumps: health, which blow, a step of the zone at which something happened.
+pub fn Fields.count(mut f: Fields, mut n: u32, most: u32) {
+    let k = f.next(Form { kind: .Count, most })
+    if f.way == .Reads { n = std.num.min(f.row.v[k].to_u32(), most) } else { f.row.v[k] = std.num.min(n, most).to_i32() }
+}
+/// Steps since something began. It goes up by one with each step until it reaches `most`, and 0 stays 0: both sides know that, so a running one takes a single bit.
+pub fn Fields.runs(mut f: Fields, mut n: u32, most: u32) {
+    let k = f.next(Form { kind: .Runs, most })
+    if f.way == .Reads { n = std.num.clamp(f.shown.v[k].round(), 0.0, most.to_f32()).to_u32() } else { f.row.v[k] = std.num.min(n, most).to_i32() }
+}
+pub fn Fields.flag(mut f: Fields, mut on: bool) {
+    let n: u32 = if on { 1 } else { 0 }
+    f.count(mut n, 1)
+    on = n == 1
+}
+
+/// What stands in a field after so many steps if nothing new happens.
+priv fn Form.expects(f: Form, was: i32, steps: u32) -> i32 { if f.kind == .Runs && was != 0 { std.num.min(was.to_u32().saturating_add(steps), f.most).to_i32() } else { was } }
+fn Forms.len(f: Forms) -> u64 { f.of.len() }
+/// Whether a body is where one would expect it after so many steps, so that nothing has to be told.
+fn Forms.expected(f: Forms, row: Row, was: Row, steps: u32) -> bool {
+    for k in 0..f.of.len() { if row.v[k] != f.of[k].expects(was.v[k], steps) { return false } }
+    true
+}
+fn Forms.carried(f: Forms, was: Row, steps: u32) -> Row {
+    let row = was
+    for k in 0..f.of.len() { row.v[k] = f.of[k].expects(was.v[k], steps) }
+    row
+}
+/// The difference between two numbers of a field, for a turn the short way round.
+@overflow(wrap)
+priv fn Form.apart(f: Form, now: i32, was: i32) -> i32 {
+    let d = now - was
+    if f.kind != .Turn { return d }
+    let half = (1u32 << (f.bits - 1)).to_i32()
+    ((d + half) & f.most.to_i32()) - half
+}
+@overflow(wrap)
+priv fn Form.moved(f: Form, was: i32, by: i32) -> i32 { if f.kind == .Turn { (was + by) & f.most.to_i32() } else { was + by } }
+fn Bits.row(mut b: Bits, row: Row, was: Row, steps: u32, forms: Forms) {
+    for k in 0..forms.of.len() { let f = forms.of[k] ; b.near(f.apart(row.v[k], f.expects(was.v[k], steps))) }
+}
+/// A row without one before it: each number in as many bits as its field can need.
+fn Bits.whole_row(mut b: Bits, row: Row, forms: Forms) { for k in 0..forms.of.len() { b.put(row.v[k].to_u32(), 32 - forms.of[k].most.leading_zeros()) } }
+fn Reader.whole_row(mut r: Reader, forms: Forms) -> Option<Row> {
+    let row = Row {}
+    for k in 0..forms.of.len() {
+        let x = r.take(32 - forms.of[k].most.leading_zeros())
+        if x > forms.of[k].most { return .None }
+        row.v[k] = x.to_i32()
+    }
+    .Some(row)
+}
+/// Numbers out of bounds are no row. `.None` then.
+fn Reader.row(mut r: Reader, was: Row, steps: u32, forms: Forms) -> Option<Row> {
+    let row = was
+    for k in 0..forms.of.len() {
+        let f = forms.of[k]
+        row.v[k] = f.moved(f.expects(was.v[k], steps), r.near())
+        if row.v[k].to_u32() > f.most { return .None }
+    }
+    .Some(row)
+}
+
+fn Row.shown(row: Row) -> Shown {
+    let s = Shown { row }
+    for k in 0..MOST_FIELDS { s.v[k] = row.v[k].to_f32() }
+    s
+}
+/// Between two rows, 0 to 1. What jumps jumps when the later one is reached.
+fn Forms.between(f: Forms, a: Row, b: Row, t: f32) -> Shown {
+    let s = (if t >= 1.0 { b } else { a }).shown()
+    for k in 0..f.of.len() {
+        let one = f.of[k]
+        if one.kind == .Place || one.kind == .Turn { s.v[k] = a.v[k].to_f32() + one.apart(b.v[k], a.v[k]).to_f32() * t }
+    }
+    s
+}
+/// So many steps past the later of two rows that lie `apart` steps from each other.
+fn Forms.beyond(f: Forms, a: Row, b: Row, apart: f32, steps: f32) -> Shown {
+    let s = b.shown()
+    for k in 0..f.of.len() {
+        let one = f.of[k]
+        if (one.kind == .Place || one.kind == .Turn) && apart > 0.0 { s.v[k] = b.v[k].to_f32() + one.apart(b.v[k], a.v[k]).to_f32() / apart * steps }
+        if one.kind == .Runs { s.v[k] = one.expects(b.v[k], steps.round().to_u32()).to_f32() }
+    }
+    s
+}
+/// What jumps and what runs comes from the newest row, `late` steps from it (less than 0: before it). One sees a blow as soon as one hears of it, and a running count never falls to 0.
+fn Forms.latest(f: Forms, move s: Shown, newest: Row, late: f32) -> Shown {
+    s.row = newest
+    for k in 0..f.of.len() {
+        let one = f.of[k]
+        let n = newest.v[k]
+        if one.kind == .Count { s.v[k] = n.to_f32() }
+        if one.kind == .Runs { s.v[k] = if n == 0 { 0.0 } else { (n.to_f32() + late.round()).clamp(1.0, one.most.to_f32()) } }
+    }
+    s
+}
+/// Adds what was wrong before, `much` of it. `off` is in the fields' own grains.
+fn Forms.off(f: Forms, move s: Shown, off: [f32; 32]) -> Shown {
+    for k in 0..f.of.len() { let one = f.of[k] ; if one.kind == .Place || one.kind == .Turn { s.v[k] += off[k] } }
+    s
+}
+/// How far two pictures of a body lie from each other, field by field, and the longest way in metres (or whatever the places are in).
+fn Forms.gap(f: Forms, was: Shown, now: Shown) -> ([f32; 32], f32) {
+    let off = [0.0f32; 32]
+    let far = 0.0f32
+    for k in 0..f.of.len() {
+        let one = f.of[k]
+        if one.kind == .Place { off[k] = was.v[k] - now.v[k] ; far = far.max((off[k] * one.grain).abs()) }
+        if one.kind == .Turn { let round = (one.most + 1).to_f32() ; off[k] = (was.v[k] - now.v[k] + round * 0.5).rem_euclid(round) - round * 0.5 }
+    }
+    (off, far)
+}
+
+pub const MOST_WORDS: u64 = 96
+/// All that a body's next step depends on, to the last bit: only the player whose body it is gets it, to play ahead from. One function for both ways, as with `Fields`.
+@derive(Copy, Eq)
+pub struct Exact { priv v: [u32; 96] = [0u32; 96], priv n: u64 = 0, priv reads: bool = false }
+/// Only when a correction arrives may a game rebuild what depends on the numbers.
+pub fn Exact.restores(e: Exact) -> bool { e.reads }
+priv fn Exact.word(mut e: Exact, x: u32) -> u32 {
+    let k = e.n
+    assert k < MOST_WORDS
+    e.n += 1
+    if e.reads { e.v[k] } else { e.v[k] = x ; x }
+}
+pub fn Exact.number(mut e: Exact, mut x: f32) { x = std.f32.from_bits(e.word(x.to_bits())) }
+pub fn Exact.place(mut e: Exact, mut at: kit.Vec3) { e.number(mut at.x) ; e.number(mut at.y) ; e.number(mut at.z) }
+pub fn Exact.count(mut e: Exact, mut n: u32) { n = e.word(n) }
+pub fn Exact.whole(mut e: Exact, mut n: i32) { n = e.word(n.to_u32()).to_i32() }
+pub fn Exact.flag(mut e: Exact, mut on: bool) { on = e.word(if on { 1 } else { 0 }) == 1 }
+/// From the beginning again, to be read.
+fn Exact.back(move e: Exact) -> Exact { e.n = 0 ; e.reads = true ; e }
+fn Exact.same(a: Exact, b: Exact) -> bool { a.v == b.v }
+/// Numbers that differ little have the same beginning, so only their end goes over the line.
+fn Bits.exact(mut b: Bits, e: Exact, was: Exact, words: u64) {
+    for k in 0..words {
+        let d = e.v[k] ^ was.v[k]
+        b.flag(d != 0)
+        if d != 0 { let long = 32 - d.leading_zeros() ; b.put(long - 1, 5) ; b.put(d, long) }
+    }
+}
+fn Reader.exact(mut r: Reader, was: Exact, words: u64) -> Exact {
+    let e = was
+    for k in 0..words { if r.flag() { let long = r.take(5) + 1 ; e.v[k] = was.v[k] ^ r.take(long) } }
+    e
+}

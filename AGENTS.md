@@ -20,6 +20,7 @@ node cli/orc.mjs new ../my-game --from space    # or arena
 | `kit/plain/` | Paints a kit picture: writes the drawing commands and holds the shaders |
 | `figure/` | Figures with a skeleton |
 | `carve/` | What `orc make` builds models with. It runs on the computer and never goes into a game. Parts are from Bloodshot: `THIRD-PARTY-NOTICES.md` |
+| `net/`, `serve/` | A game for many: the zone, the player and their messages, pure; and the server program around them, which never goes into a page. [net/README.md](net/README.md) |
 | `packages/` | Deeper parts: places and exact maths, textures, models, the command stream, sun, lens. **Copies**, see below |
 | `cli/` | The command `orc` in Node, without packages from outside. `cli/web/` is the built-in WebGPU browser runner |
 | `cli/CONTRACT.md` | What a game exports. The browser runner, tools, kit and any other host keep to it |
@@ -42,7 +43,7 @@ Run what belongs to what you changed, and add a test for each fault you mend.
 
 | You changed | Run |
 |---|---|
-| `kit/`, `kit/plain/`, `figure/`, `carve/` | `node tools/test-packages.mjs kit plain figure carve`, or only the one. Needs clang 16 or newer |
+| `kit/`, `kit/plain/`, `figure/`, `carve/`, `net/`, `serve/` | `node tools/test-packages.mjs kit plain figure carve net serve`, or only the one. Needs clang 16 or newer |
 | Shaders of the kit | `node kit/plain/make-shader.mjs`, then the same with `--check` |
 | `cli/` | `node tools/test-cli.mjs`, or with the files that belong to it. It says at the end which tests took longest, how many ran and which were skipped and why, and fails if one never ran |
 | Anything, for a quick look on the way | `node tools/test-touched.mjs`: only the tests that open a file you changed (`--list` names them). It never stands for the whole round before a release |
