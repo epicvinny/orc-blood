@@ -52,6 +52,7 @@ Blood drops the `@export`s of a fetched package, so they stand in a small entry 
 - `"later": true`: some of the game's files may come while one plays. Then `orc_waits` has to be there, and without it the game is refused. Without the entry nothing changes.
 - `"saves": "three-moons"`: the game keeps something between two visits, under this name: 1 to 64 small letters, digits and `-`. It then has `orc_save` and `orc_load`, see "Saves". Without the entry nothing is kept, and the page never looks for a save.
 - `"link": true` beside `saves`: the player can take their progress along as a link, see "Saves". Without the entry nothing changes, and such a link is passed over.
+- `"online": true`: others play in it, over a line to a server. It then has `orc_wire`, `orc_receive` and `orc_send`, see "Others, over a line". Without the entry nothing changes, and the page never looks for a server.
 - `"scenes": ["crowd", "boss"]`: optional list of named scenes for looking, measuring and testing. At most 32 unique names, each 1 to 64 printable characters with single spaces inside, no space at either end and no `#`. Without the entry nothing changes.
 - `wheel` is in notches, up is positive.
 - Starting again is an action of the game, so that a written play can test it.
@@ -103,8 +104,11 @@ The tools look whether they are there.
 | `orc_load(h, bytes: [u8]) -> u32` | The same back, once, before the first step. 1: taken. 0: refused, and then the host goes on with a new game that hears nothing of it |
 | `orc_asks(h, out: [u8]) -> u32` | What the game wants from outside, see "Words from outside". Nothing when it wants nothing. Reading it changes nothing |
 | `orc_tell(h, text: [u8])` | Words from outside, between two steps. They are an input of the step that follows |
+| `orc_wire(h, how: u32, delay: f32, jitter: f32, loss: f32)` | The line of a game for many, between two steps, when it changes. 0: there is no server, and the game makes all of it itself, as if behind a line with this delay and jitter one way, in milliseconds, and so much lost, 0 to 1. 1: a server is there, and nothing was said yet. 2: the line is broken |
+| `orc_receive(h, bytes: [u8])` | One message from the server, between two steps. It is an input of the step that follows |
+| `orc_send(h, out: [u8]) -> u32` | The message to the server after the last step, or nothing. It stays until the next step, and reading it changes nothing |
 
-A game has all three for sound or none of them. One without is silent. It has both for saves or neither, and both for words from outside.
+A game has all three for sound or none of them. One without is silent. It has both for saves or neither, and both for words from outside. It has all three for a line or none.
 
 ### Sound
 
@@ -187,6 +191,18 @@ For people in a game who talk (`kit/talk.blood`). The game never reaches out its
 - `wrong WHY` never comes to the host: the kit makes a sentence of it for `orc_problem`.
 - Who answers is the host's affair. The tools have a pretended voice, which answers 60 steps after the question with the game's own line and "(pretended)", so a play is the same every time. `voice silent` in a play lets nobody answer, and `tell answer WHO ID WORDS` is then an answer of its own; `voice none` is as on a published page. `type WHO WORDS` and `leave WHO` are the player's; the pretended voice says that it can't answer what was typed. On a published page nobody speaks, and each question gets an answer without words at once.
 - Under `orc open` a real voice may answer. The page then sends `who`, `moment`, `said`, `knows`, a random name for this talk and the question's `id` to `orc-talk` on the same address, with the token of this run in the head `x-orc-talk`; `unsaid` is the `id` of the question before, when the player walked away from it, for its answer may have come and was never heard. It gets `{"text": ".."}` or `{"why": ".."}`. Key, model, cards and limits stay in `orc`: `line` isn't sent, and nothing else that comes is read. The page waits 8.5 seconds, the server part ends after 7.5.
+
+### Others, over a line
+
+For a game that says `"online": true`. What the messages mean is between the game and its server; the engine's package `net` writes and reads them on both sides. The host only carries them.
+
+- A message has 1 to 1100 bytes, both ways. It arrives whole or not at all, perhaps twice, perhaps after a later one. The host never repeats one: the next one says what counts then. So a line that never loses anything, such as a WebSocket, does as well as one that does, and the quicker one is the better one.
+- Before each step the host hands over everything that came since the last one, in the order in which it came (`orc_receive`), and a change of the line before that (`orc_wire`). After the step it takes the message that goes out (`orc_send`) and sends it at once, before the picture. One that can't leave within three steps or so is thrown away.
+- A game begins alone, without `orc_wire` having been called. `orc_wire` 1 may come at any time, and again after each 2. The host goes on trying to open a broken line, and never tells the game 0 once there was a server.
+- **Nothing that comes over the line is to be trusted**, by the game no more than by the server. The game passes over what makes no sense.
+- The built-in browser runner opens a WebTransport (datagrams) if the server has one and the browser can, else a WebSocket with binary messages. It reads the server's address from the page itself (`<script type="application/json" id="orc-server">`: `web`, a `ws:` or `wss:` address; `fast`, an `https:` address for WebTransport; `sum`, the SHA-256 of that one's certificate in base64, for a short-lived one that nobody signed), never from the page's own address. At most 64 messages wait for a step; a hidden page makes none, and gets the newest when it is seen again.
+- Another host, such as a native one, may carry the same messages as UDP datagrams, one in each.
+- The tools have no server. In `orc play` and `orc see` the game is alone, and `wire 80ms jitter 20ms loss 5%` in a play is `orc_wire` 0 with these numbers: so a play on a bad line is the same every time.
 
 ### Text, boxes, icons and images
 

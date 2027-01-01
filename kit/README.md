@@ -600,6 +600,19 @@ orc open               # and now they talk; each answer's cost stands in the ter
 - What a player types goes to the gateway and the maker of the model, and some keep it for up to 30 days. Say so before somebody else plays, say that an AI speaks (in the EU that is a duty), and look whether their terms allow your players' age. Gemini's don't allow a game that people under 18 are likely to play. Cloudflare keeps talks in its logs; orc asks it with each question not to.
 - `orc publish` refuses a game with a real voice for now. With `"voice": "pretend"` everybody hears your written lines.
 
+## Others, over a line
+
+A game that many play at once says so, and hands on what its host brings. The package `net` does the work; `engine/net/README.md` has the whole way, the server and an example.
+
+```blood
+fn online() -> bool { true }
+fn wire(mut g: Self, how: kit.Wire) { g.us.wire(how) }                         // alone, a server is there, or the line broke
+fn from_server(mut g: Self, bytes: [u8]) { g.us.hear(bytes) }                 // between two steps, an input like a key
+fn to_server(mut g: Self, mut out: std.bytes.Bytes) { g.us.say(mut out) }     // after each step, kit.MOST_MESSAGE bytes at most
+```
+
+Without `fn online` a game has nothing of it, and nothing to pay.
+
 ## A bag with a grid
 
 Start with `kit.pack_grid(8, 5)`. Each side holds 1 to 16 cells. The bag holds up to 128 items. A pointer or cursor picks a cell starting at (0, 0) in the top left.

@@ -8,8 +8,10 @@ import { Talks, VOICES } from './voice.js';
 export const ABI = 1;
 export const STEPS = 60;      // steps in a second of game time
 export const MUST = ['orc_abi', 'orc_about', 'orc_new', 'orc_step', 'orc_draw', 'orc_commands', 'orc_clear', 'orc_numbers', 'orc_camera', 'orc_problem', 'orc_free'];
-export const MAY = ['orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses'];
-const PAIRS = [['orc_want', 'orc_file'], ['orc_job', 'orc_run_job'], ['orc_run_job', 'orc_job_done'], ['orc_job_done', 'orc_job'], ['orc_file', 'orc_want'], ['orc_sounds', 'orc_sound'], ['orc_sound', 'orc_heard'], ['orc_heard', 'orc_sounds'], ['orc_save', 'orc_load'], ['orc_load', 'orc_save'], ['orc_tell', 'orc_asks'], ['orc_asks', 'orc_tell']];
+export const MAY = ['orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
+const PAIRS = [['orc_want', 'orc_file'], ['orc_job', 'orc_run_job'], ['orc_run_job', 'orc_job_done'], ['orc_job_done', 'orc_job'], ['orc_file', 'orc_want'], ['orc_sounds', 'orc_sound'], ['orc_sound', 'orc_heard'], ['orc_heard', 'orc_sounds'], ['orc_save', 'orc_load'], ['orc_load', 'orc_save'], ['orc_tell', 'orc_asks'], ['orc_asks', 'orc_tell'], ['orc_wire', 'orc_receive'], ['orc_receive', 'orc_send'], ['orc_send', 'orc_wire']];
+/** So many bytes a message between a game and its server may have, as in kit/game.blood. */
+export const MOST_MESSAGE = 1100;
 /** So many bytes a save may have, in and out: 200 KiB, as in kit/save.blood. */
 export const MOST_SAVE = 204800;
 const STATES = ['playing', 'won', 'lost', 'menu'];
@@ -158,7 +160,7 @@ export function readAbout(instance) {
   try { a = JSON.parse(text); } catch (e) { throw new GameError(`orc_about is not JSON: ${e.message}`, 'See "Actions" in CONTRACT.md for its form.'); }
   const shape = a && typeof a === 'object' && typeof a.name === 'string' && ['none', 'look', 'point'].includes(a.mouse)
     && Array.isArray(a.actions) && a.actions.every((x) => x && typeof x.name === 'string' && Array.isArray(x.keys))
-    && [a.even, a.touch, a.modifiers, a.later, a.link, a.temporal].every((x) => [undefined, true, false].includes(x));
+    && [a.even, a.touch, a.modifiers, a.later, a.link, a.temporal, a.online].every((x) => [undefined, true, false].includes(x));
   if (!shape) throw new GameError('orc_about does not have the form of the contract', 'It needs a name, mouse (none, look or point) and at most 24 actions, each with a name of its own in small letters and a list of keys. `even`, `touch`, `modifiers`, `later` and `link`, if they are there, are true or false.');
   if (a.actions.length > 24) {
     const more = a.actions.length - 25;
@@ -181,6 +183,7 @@ export function readAbout(instance) {
   if (a.font !== undefined && (typeof a.font !== 'string' || !inside(a.font) || !/\.ttf$/i.test(a.font))) throw new GameError(`the game's letters come from the file ${JSON.stringify(a.font)}`, 'It has to be a .ttf, named from the folder assets/, with / between folders and without `..`: .font("letters.ttf").');
   if (a.saves !== undefined && !(typeof a.saves === 'string' && /^[a-z0-9-]{1,64}$/.test(a.saves))) throw new GameError(`the game's save is called ${JSON.stringify(a.saves)}`, 'Its name has 1 to 64 small letters, digits and -, and its version is 1 or more: .saves("three-moons", 1).');
   if (a.saves && !instance.has('orc_save')) throw new GameError('the game says that it saves, and does not export orc_save', 'Add orc_save and orc_load to game/web.blood. A new game has that file complete: compare with `orc new`.');
+  if (a.online && !instance.has('orc_wire')) throw new GameError('others are to play in this game, and it has no line to a server', 'Put orc_wire, orc_receive and orc_send into game/web.blood, as `orc new` writes them.');
   if (a.link && !a.saves) throw new GameError('the game\'s progress is to go into a link, and it keeps none', 'Put .saves("three-moons", 1) into about, with `save` and `load` in the game, or take .save_link() out.');
   if (a.scenes !== undefined) {
     if (!Array.isArray(a.scenes)) throw new GameError('orc_about scenes is not a list', 'Return a Vec<str> from fn scenes().');
@@ -477,6 +480,18 @@ export class Game {
   /** The same from a play: what is typed waits for the step, behind the word who hears. */
   says(text) { if (/^(typed|left) /.test(text) && this.talks) this.talks.said.push(text); else this.tell(text); }
   asks() { return this.i.text('orc_asks', this.h); }
+  /** Whether others play in it, over a line to a server. */
+  get online() { return this.about.online === true; }
+  /** The line of a game for many: `open`, `broken`, or how the pretended one is while there is no server, in milliseconds and 0 to 1. */
+  wire(how) {
+    if (!this.online) throw new GameError('nobody else plays in this game', 'Write fn online() -> bool { true } into its `impl kit.Game`, and see net/README.md.', 'play');
+    const { delay = 0, jitter = 0, loss = 0 } = typeof how === 'object' ? how : {};
+    this.i.call('orc_wire', this.h, how === 'open' ? 1 : how === 'broken' ? 2 : 0, delay, jitter, loss);
+  }
+  /** A message from the server, before the next step. One that is too long for a game is left out, as the line would. */
+  receive(bytes) { if (bytes.length && bytes.length <= MOST_MESSAGE) this.i.send('orc_receive', bytes, this.h); }
+  /** The message for the server after the last step, or null. */
+  toSend() { const bytes = this.i.receive('orc_send', this.h); return bytes.length ? copyBytes(bytes, this.i, 'a message') : null; }
   words() { return this.i.has('orc_words') ? this.i.text('orc_words', this.h) : ''; }
   /** Optional JSON stats from the last draw (for `orc see`), or null when absent or empty. */
   drawStats() {

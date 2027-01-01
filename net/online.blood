@@ -1,0 +1,93 @@
+/// All that a game for many holds: its player, and a server of its own for as long as there is no other.
+///
+///     fn online() -> bool { true }
+///     fn wire(mut g: Self, how: kit.Wire) { g.us.wire(how) }
+///     fn from_server(mut g: Self, bytes: [u8]) { g.us.hear(bytes) }
+///     fn to_server(mut g: Self, mut out: std.bytes.Bytes) { g.us.say(mut out) }
+///     // and in `step`:  g.us.step(net.order(i.now.held, g.eye.yaw, g.eye.tilt))
+///     // in `draw`:      g.us.world(), g.us.me(), g.us.slip()
+///
+/// Alone, the page's own world decides: the same `act` and `turn` as on a server, without a message, a second world or a step of delay. With `wire 80ms` in a play it goes to a zone in
+/// the same page and back, over a pretended line that is as bad as the play says.
+namespace net
+
+struct Home<W> { zone: Zone<W>, up: Line, down: Line, now: u64 = 0 }
+pub struct Online<W> {
+    pub c: Client<W>
+    /// One behind a pretended line; none when there is a server, or nothing between the player and the world.
+    priv home: Vec<Home<W>>
+    priv seed: u64
+    priv out: std.bytes.Bytes
+    /// Alone, and the world in `c` decides.
+    priv decides: bool = false
+    /// Whether there was ever a server: then the page doesn't begin a world of its own when the line breaks.
+    priv abroad: bool = false
+}
+/// A game that begins alone, with its player already in the world.
+pub fn online<W: World + std.Storable>(seed: u64) -> Online<W> {
+    let o = Online { c: client<W>(seed), home: [], seed, out: std.bytes.Bytes.with_capacity(MOST_BYTES) }
+    o.stays_home()
+    o
+}
+priv fn home<W: World + std.Storable>(seed: u64) -> Home<W> { Home { zone: zone<W>(seed, 1), up: line(seed, "up", Like {}), down: line(seed, "down", Like {}) } }
+/// A world of the page's own, with the player in it as the first body.
+priv fn Online.stays_home<W: World + std.Storable>(mut o: Online<W>) {
+    o.home.clear()
+    o.c = client<W>(o.seed)
+    o.c.world = World.begin<W>(o.seed, true)
+    o.c.world.enter(0)
+    o.c.me = 0
+    o.c.standing = .Plays
+    o.decides = true
+}
+
+/// Who is at the other end.
+pub fn Online.wire<W: World + std.Storable>(mut o: Online<W>, how: kit.Wire) {
+    match how {
+        .Alone { delay, jitter, loss } => {
+            o.abroad = false
+            let like = Like { delay, jitter, loss }
+            // the world begins anew when something comes between the player and it, or is taken away
+            if like == (Like {}) { if !o.decides { o.stays_home() } ; return }
+            if o.home.is_empty() {
+                o.decides = false
+                o.c = client<W>(o.seed)
+                o.home.push(home<W>(o.seed))
+                for _ in 0..4u32 { o.step(Order {}) }
+            }
+            o.home[0].up.like = like
+            o.home[0].down.like = like
+        },
+        .Open => {
+            // the world of before was only the page's own
+            if !o.abroad { o.home.clear() ; o.decides = false ; o.c = client<W>(o.seed) } else { o.c.again() }
+            o.abroad = true
+        },
+        .Broken => o.c.breaks(),
+    }
+}
+/// A message from the server.
+pub fn Online.hear<W: World + std.Storable>(mut o: Online<W>, bytes: [u8]) { if o.home.is_empty() && !o.decides { o.c.hear(bytes) } }
+/// One step, by what the player wants in it.
+pub fn Online.step<W: World + std.Storable>(mut o: Online<W>, order: Order) {
+    if o.decides {
+        o.c.steps += 1
+        o.c.world.forget()
+        o.c.world.act(0, order)
+        o.c.world.turn()
+        return
+    }
+    if o.home.is_empty() { o.c.step(order) ; return }
+    o.home[0].now += TICK
+    let now = o.home[0].now
+    while o.home[0].down.next(now) is .Some(bytes) { o.c.hear(bytes) }
+    o.c.step(order)
+    if o.c.say(mut o.out) { o.home[0].up.send(now, o.out) }
+    while o.home[0].up.next(now) is .Some(bytes) { let _ = o.home[0].zone.hear(0, bytes, Key { a: 1, b: 1 }) }
+    o.home[0].zone.step()
+    if o.home[0].zone.say(0, mut o.out) { o.home[0].down.send(now, o.out) }
+    while o.home[0].down.next(now) is .Some(bytes) { o.c.hear(bytes) }
+}
+/// What goes to the server after the step. Alone that is nothing.
+pub fn Online.say<W: World + std.Storable>(mut o: Online<W>, mut out: std.bytes.Bytes) { if o.home.is_empty() && !o.decides { let _ = o.c.say(mut out) } }
+pub fn Online.alone<W: World + std.Storable>(o: Online<W>) -> bool { o.decides || !o.home.is_empty() }

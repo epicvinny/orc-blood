@@ -11,6 +11,7 @@ import { Keeper } from './saves.js';
 import { Stats, createStatsPanel, formatStatsText, readWeights } from './stats.js';
 import { above, lowOf, under } from './typing.js';
 import { asking } from './voice.js';
+import { Wire, serverIn } from './wire.js';
 import { Words } from './words.js';
 import { Falls, uploadedAnew } from './again.js';
 import { isLink, makeLink, readLink } from './link.js';
@@ -558,6 +559,7 @@ function live(o, cover, again = false) {
     sign.remove();
     statsPanel?.remove();
     delete window.orcStats;
+    delete window.orcWire;
     clearTimeout(rest);
     for (const w of workers) w.terminate();
     workers = [];
@@ -745,6 +747,9 @@ function live(o, cover, again = false) {
     work = 0;
     return true;
   };
+  // The others, for a game that is played with others and a page that knows its server.
+  const server = game.online && !game.scene ? serverIn(document) : null, wire = server && new Wire(server);
+  if (wire) { life.signal.addEventListener('abort', () => wire.close()); window.orcWire = () => ({ ...wire.stats(), numbers: game.told() }); }
   const frame = (now) => {
     if (!here()) return;
     try {
@@ -767,7 +772,9 @@ function live(o, cover, again = false) {
           bound.look[1] += thumbs.look()[1];
           thumbs.stepped();
         }
+        wire?.before(game);
         game.step({ held, ...bound, wheel });
+        wire?.after(game);
         sound?.hear(game.heard, game.steps, () => game.camera());
         taps.clear();
         look.fill(0);
