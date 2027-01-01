@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Narrow gaps between boards and overlapping leaves keep more of their contact shade. Cinema still samples every direction in the three nearest rings.
+
 - The blade shader avoids a name reserved by the graphics card.
 
 - `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.
