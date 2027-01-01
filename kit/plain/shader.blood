@@ -515,7 +515,7 @@ pub const BOUNCE_ON_WGSL: str = r#"// Joint bilateral upsampling. Test the plane
   if (z >= 85.0) { return vec4f(0.0); }
   let n = unpack_normal(textureLoad(form, pixel, 0).zw);
   let place = ray_at(pixel) * z;
-  let q = (at.xy - 1.5) * 0.5;
+  let q = (at.xy - 1.5) / f32(light_step());
   let last = vec2i(textureDimensions(lit)) - 1;
   var sum = vec4f(0.0);
   var weight = 0.0;
@@ -539,7 +539,7 @@ pub const BOUNCE_ON_WGSL: str = r#"// Joint bilateral upsampling. Test the plane
 }
 "#
 
-pub const BOUNCE_SCREEN_WGSL: str = r#"// Shared by the half-size gather and the full-size resolve. Pixel centres are at whole numbers plus one half.
+pub const BOUNCE_SCREEN_WGSL: str = r#"// Shared by the gather and the full-size resolve. Pixel centres are at whole numbers plus one half.
 @group(1) @binding(0) var deep: texture_depth_2d;
 @group(1) @binding(1) var form: texture_2d<f32>;
 @group(1) @binding(2) var lit: texture_2d<f32>;
@@ -556,8 +556,12 @@ fn ray_at(pixel: vec2i) -> vec3f {
   let q = (vec2f(pixel) + 0.5) * frame.size.zw * 2.0 - 1.0 - offset;
   return frame.ahead.xyz + frame.right.xyz * q.x - frame.up.xyz * q.y;
 }
+// Both grids start at pixel one, including when the last cell is incomplete.
+fn light_step() -> i32 {
+  return select(2, 3, all(frame.size.xy >= vec2f(LARGE_SIDE)));
+}
 fn centre(pixel: vec2i) -> vec2i {
-  return min(pixel * 2 + 1, vec2i(frame.size.xy) - 1);
+  return min(pixel * light_step() + 1, vec2i(frame.size.xy) - 1);
 }
 "#
 

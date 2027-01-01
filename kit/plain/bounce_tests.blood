@@ -51,15 +51,17 @@ test "planted copies and compact solids use only the corner picture drawn this t
     }
 }
 
-test "the half picture rounds up, and resize gives back the groups before the pictures" {
-    let p = Painter.new(1)
+test "local light rounds up on both grids and releases groups before resizing" {
+    let p = Painter.new(2)
+    p.ease.scale = 1.0
     p.prepare([])
     let q = kit.Picture.new()
     q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
     let made = Set.new<u32>()
-    for (w, h) in [(641u32, 361u32), (641, 361), (1, 3), (30, 30)] {
+    for (w, h, step) in [(641u32, 361u32, 2u32), (641, 361, 2), (1, 3, 2), (1280, 959, 2),
+            (1280, 960, 3), (961, 1442, 3), (959, 1442, 2), (30, 30, 2)] {
         p.paint(q, w, h)
-        assert p.bounce.wide == (w + 1) / 2 && p.bounce.high == (h + 1) / 2
+        assert p.bounce.wide == (w + step - 1) / step && p.bounce.high == (h + step - 1) / step
         for c in read(p.out.bytes()) {
             if one_of(c.code, [1u32, 4, 7, 8, 9, 10, 11, 20]) { assert made.insert(c.words[0]) }
             if c.code == 2 { assert made.remove(c.words[0]) }
@@ -81,13 +83,13 @@ test "directional visibility starts with the first box and shares the probe pass
     q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
     let first = painted(mut p, q, 641, 361)
     assert frame_has(first, FIELD) && frame_has(first, FIELD_REACH)
-    assert !frame_has(first, BOUNCE_HALF)
+    assert !frame_has(first, BOUNCE_LIGHT)
     assert of(first, 12).len() == of(screen, 12).len() + 1
     // The host uses timer 5 for compute. All three light passes must stay separate from it.
     assert [c.words[1] for c in first if c.code == 12 && c.words[1] == 7].len() == 3
     let again = painted(mut p, q, 1280, 720)
     assert !frame_has(again, FIELD) && !frame_has(again, FIELD_REACH)
-    assert frame_has(again, BOUNCE_HALF)
+    assert frame_has(again, BOUNCE_LIGHT)
     assert p.wrong.is_empty()
 }
 
@@ -161,9 +163,9 @@ test "indirect light shares only the surface and depth, and preserves other requ
         assert frame_has(first, FRAME_DEPTH) && frame_has(first, NORMAL_ROUGH)
         assert frame_has(first, HISTORY) == more && frame_has(first, MOTION) == more && frame_has(first, PYRAMID) == more
         assert p.seen.is_none()
-        assert (first.any { c => c.code == 12 && c.words[1] == BOUNCE_TIMER && c.words[2] == BOUNCE_HALF })
+        assert (first.any { c => c.code == 12 && c.words[1] == BOUNCE_TIMER && c.words[2] == BOUNCE_LIGHT })
         let next = painted(mut p, q, 35, 19)
-        assert !frame_has(next, NORMAL_ROUGH) && !frame_has(next, BOUNCE_HALF)
+        assert !frame_has(next, NORMAL_ROUGH) && !frame_has(next, BOUNCE_LIGHT)
         assert p.wrong.is_empty()
     }
 }

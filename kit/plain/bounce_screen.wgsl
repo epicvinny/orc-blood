@@ -1,4 +1,4 @@
-// Shared by the half-size gather and the full-size resolve. Pixel centres are at whole numbers plus one half.
+// Shared by the gather and the full-size resolve. Pixel centres are at whole numbers plus one half.
 @group(1) @binding(0) var deep: texture_depth_2d;
 @group(1) @binding(1) var form: texture_2d<f32>;
 @group(1) @binding(2) var lit: texture_2d<f32>;
@@ -15,6 +15,10 @@ fn ray_at(pixel: vec2i) -> vec3f {
   let q = (vec2f(pixel) + 0.5) * frame.size.zw * 2.0 - 1.0 - offset;
   return frame.ahead.xyz + frame.right.xyz * q.x - frame.up.xyz * q.y;
 }
+// Both grids start at pixel one, including when the last cell is incomplete.
+fn light_step() -> i32 {
+  return select(2, 3, all(frame.size.xy >= vec2f(LARGE_SIDE)));
+}
 fn centre(pixel: vec2i) -> vec2i {
-  return min(pixel * 2 + 1, vec2i(frame.size.xy) - 1);
+  return min(pixel * light_step() + 1, vec2i(frame.size.xy) - 1);
 }

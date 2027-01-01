@@ -128,6 +128,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Large pictures share indirect light across three pixels on each axis. The final blend still checks depth and normals at every pixel.
+
 - Outdoor sun maps skip planted shapes that fall outside each square, keeping the same branches in overlapping shadows.
 
 - Small clustered models copy their visible triangles in parallel even when all their groups fit in a single wave.
