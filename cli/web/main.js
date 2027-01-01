@@ -1067,7 +1067,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         const stats = game.drawStats(), mem = host.memory();
         const inspect = wantInspect ? game.inspect() : undefined;
         const memory = { textureBytes: mem.textureBytes, screenBytes: mem.screenBytes, bufferBytes: mem.bufferBytes, wasmBytes: game.memory(), peakWaitingBytes: mem.peakWaitingBytes };
-        return { ...(game.steps === 0 && { spare: game.spare() }), step: game.steps, camera: game.camera(), drawn: { ...drawn, ...(stats?.lights && { lights: stats.lights }), ...(stats?.things && { things: stats.things }), memory, words: words.place.childElementCount, width, height }, ...(wantInspect && { inspect, hasInspect: game.hasInspect() }), files: [...game.files], numbers: game.numbers(), problem: game.problem() };
+        return { ...(game.steps === 0 && { spare: game.spare() }), step: game.steps, camera: game.camera(), drawn: { ...drawn, ...(stats?.lights && { lights: stats.lights }), ...(stats?.things && { things: stats.things }), ...(stats?.planted && { planted: stats.planted }), memory, words: words.place.childElementCount, width, height }, ...(wantInspect && { inspect, hasInspect: game.hasInspect() }), files: [...game.files], numbers: game.numbers(), problem: game.problem() };
       } finally {
         if (wantInspect) game.setInspect(false);
       }

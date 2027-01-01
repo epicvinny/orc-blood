@@ -89,6 +89,13 @@ For those who change the engine: whoever changes something that a game notices w
 - A page playing with others keeps at most two pictures on their way to the graphics card. A busy card no longer gets a long queue of old pictures while the players fight. Orders still go out every step.
 - A walker who stood on a stone was carried to another solid when a game made its list of solids anew with other things before the stone, as a large map does that only keeps what is near. Call `walker.relists(old, new)` after each new list: it finds the stone again. A game whose list keeps its order needs nothing.
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
+- A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
+- A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.
+- Planted shapes clear only the draws they can use. Even with many other meshes, each picture sends one small list of counts and reuses space for the drawing commands.
+- A floating hull displaces water along its own tilted sides, even when it capsizes. A box floats just as deep upside down.
+
+- The water comes up to the sides of a pointed hull and a long wake still shows water between its threads of foam.
+
 - Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
 
 - A waterfall keeps its foam and motion when seen from below. Its depth in the picture follows its slope.

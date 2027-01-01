@@ -83,6 +83,9 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
         }
         if later.len() == before { painter.says("`.later` in `about` names $f, and it is neither among the models in `about` nor among the `figures`.") }
     }
+    // A planted model is wanted from the first picture. Other shapes can
+    // already be drawn while it comes, just as with an ordinary first file.
+    if G.clusters() && !later.is_empty() { later = [n for n in later if !painter.clusters.sources.contains(n)] }
     let order = order_of(files.len() + figures.len() + painter.reflections.files.len() + painter.skies.files.len(), later)
     let s = Stage { run, painter, level: l, aspect: 16.0 / 9.0, has_drawn: false, drawn_camera: kit.Camera { at: kit.UP }, drawn_labels: [], drawn_bars: [], files, cast, order }
     s.scan_first()
@@ -92,8 +95,14 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
     let measured: Option<u32> = if G.temporal() && s.painter.image.budget.count >= 30 { .Some(s.painter.image.budget.level) } else { .None }
     let p = s.run.picture(between, measured)
-    let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps) }
-    if kit.Game.clusters<G>() { s.painter.cluster_files(s.files.len(), mut places) }
+    let lost = G.clusters() && !s.painter.clusters.absent.is_empty()
+    let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) && !lost { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps) }
+    if G.clusters() {
+        for n in s.painter.clusters.absent {
+            if places.contains(n) { s.painter.says("The model assets/${s.files[n]} didn't come. Put the file there, or take it out of `about`.") }
+        }
+        s.painter.cluster_files(s.files.len(), mut places)
+    }
     s.order.shows(places)
     // It would have a hole. What came goes to the card all the same, and the page keeps the picture before.
     if !s.order.lacks.is_empty() { return }
@@ -270,6 +279,12 @@ fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8]) {
         return
     }
     let name = s.files[i].clone()
+    // The page reports the missing file. For planting alone, leave those
+    // copies out and let the rest play. An ordinary use still needs it.
+    if !ok && G.clusters() && s.painter.clusters.sources.contains(i) {
+        s.painter.clusters.absent.push(i)
+        return
+    }
     if !ok { s.painter.says("The model assets/$name didn't come. Put the file there, or take it out of `about`.") ; return }
     match try model.load(bytes, model.LoadOptions {}) {
         .Ok(m) => { if too_large(m, "The model assets/$name") is .Some(why) { s.painter.says(why) } else { if G.harms() { s.painter.harm_names(m) } ; s.painter.model(i, m) ; if G.clusters() { s.painter.read_tree(i, bytes) } } }
@@ -426,6 +441,13 @@ fn Stage.stats_json<G: kit.Game>(s: Stage<G>) -> str {
     w.key("total") ; w.u64(s.painter.thing_count.total)
     w.key("seen") ; w.u64(s.painter.thing_count.seen)
     w.end_object()
+    if G.clusters() && s.painter.clusters.total > 0 {
+        w.key("planted")
+        w.begin_object()
+        w.key("total") ; w.u64(s.painter.clusters.total)
+        w.key("ready") ; w.u64(s.painter.clusters.count.to_u64())
+        w.end_object()
+    }
     w.key("items")
     w.begin_array()
     let built = ["box", "ball", "cylinder", "plane"]

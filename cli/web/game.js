@@ -513,6 +513,12 @@ export class Game {
         throw new GameError('orc_draw_stats.things does not have the form of the contract', 'It needs non-negative integers: total, seen.');
       }
     }
+    if (v.planted !== undefined) {
+      const p = v.planted;
+      if (!p || !Number.isInteger(p.total) || !Number.isInteger(p.ready) || p.ready < 0 || p.ready > p.total) {
+        throw new GameError('orc_draw_stats.planted does not have the form of the contract', 'Give whole counts, with 0 <= ready <= total.');
+      }
+    }
     if (v.items !== undefined) {
       if (!Array.isArray(v.items) || !v.items.every((it) => it && typeof it === 'object' && !Array.isArray(it)
         && typeof it.name === 'string' && it.name.length > 0
