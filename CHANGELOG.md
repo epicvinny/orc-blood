@@ -18,6 +18,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `Actor.step_out` gives the first or last step a leading foot and a reach. The back foot presses off its toes, then the front one carries the stop without sliding.
+- `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.
+- `Picture.held` can pass one thing between two joints along an arc with `kit.Handover`.
 - A figure can let a branch hang from its moving parent after the feet and hands are in place.
 - `Actor.with_soft` lets chains swing with starts, turns, stops and wind, even between steps. Use `settle` on a camera cut.
 - Hanging links can rest against the ground and wide flaps can clear named limbs with `kit.Avoid`.
