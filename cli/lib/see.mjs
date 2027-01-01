@@ -10,6 +10,7 @@ import { buildDebugDrawList, enrichInspect, formatInspectLine, parseDebugModes }
 import { inLine } from './line.mjs';
 import { POINTS, areasOf, differences, figureOf, horizonOf, lookOf, lost, matchLines, measure, pictureKind, readable, viewsOf } from './match.mjs';
 import { move, removeFile } from './move.mjs';
+import { asPlayed } from './marks.mjs';
 import { badLines, loadPlay } from './play.mjs';
 import { build, findGame, onPage, short } from './project.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
@@ -86,7 +87,7 @@ export function cameras({ from = [], to = [], lens = [] }) {
 }
 
 export async function see(argv) {
-  const { named, plain } = options(argv, { around: false, actor: true, studio: false, bones: false, near: true, beside: true, at: 'many', from: 'many', to: 'many', lens: 'many', size: true, out: true, strip: true, film: false, sound: false, 'sound-events': true, for: true, seed: true, level: true, scene: true, 'no-words': false, inspect: false, debug: true, compare: true, 'diff-out': true, threshold: true, match: true, truth: false, samples: true });
+  const { named, plain } = options(argv, { around: false, actor: true, studio: false, bones: false, near: true, beside: true, at: 'many', from: 'many', to: 'many', lens: 'many', size: true, out: true, strip: true, film: false, sound: false, 'sound-events': true, for: true, seed: true, level: true, scene: true, 'no-words': false, inspect: false, debug: true, compare: true, 'diff-out': true, threshold: true, match: true, truth: false, samples: true, 'as-played': false });
   if (!named.around) for (const k of ['actor', 'studio', 'bones', 'near', 'beside']) if (named[k] !== undefined) throw stopped(`--${k} needs --around`, 'Use orc see PLAY --around.');
   if (named.around) named.size ??= '320x360';
   if (named.samples !== undefined && !named.truth) throw stopped('--samples needs --truth', 'Write: orc see --truth --samples 8');
@@ -107,14 +108,15 @@ export async function see(argv) {
   const debugModes = named.debug !== undefined ? parseDebugModes(named.debug) : null;
   const eventsTarget = named['sound-events'] !== undefined ? path.resolve(named['sound-events']) : null;
   if (eventsTarget && fs.existsSync(eventsTarget) && fs.statSync(eventsTarget).isDirectory()) throw stopped(`${named['sound-events']} is a folder`, 'Name a file: --sound-events events.json');
-  const many = named.strip !== undefined || named.film, time = (k, word) => (word === undefined ? null : /^0+(\.0+)?s?$/.test(word) ? 0 : readSteps(word) ?? (() => { throw stopped(`--${k} ${word} is no time`, 'Write steps, such as 60, or seconds, such as 1.5s.'); })());
+  const many = named.strip !== undefined || named.film, time = (k, word) => (word === undefined ? null : /^0+(\.0+)?s?$/.test(word) ? 0 : k === 'at' && /^-/.test(word) && readSteps(word.slice(1)) ? -readSteps(word.slice(1)) : readSteps(word) ?? (() => { throw stopped(`--${k} ${word} is no time`, 'Write steps, such as 60, or seconds, such as 1.5s.'); })());
   const count = named.strip === undefined ? 0 : Number(named.strip);
   if (named.strip !== undefined && !(Number.isInteger(count) && count >= 2 && count <= 60)) throw stopped('--strip needs a number from 2 to 60', 'For example: --strip 12');
   if (!many && named.for !== undefined) throw stopped('--for is for a strip or a film', 'Use --at TIME to say when the picture is taken.');
   if (time('for', named.for) === 0) throw stopped('--for has to be longer than nothing', 'For example: --for 1s');
   const size = /^(\d+)x(\d+)$/.exec(named.size ?? (named.film ? '640x360' : many ? '480x270' : '1280x720'))?.slice(1).map(Number);
   if (!size || size.some((n) => n < 64 || n > 4096)) throw stopped('--size is written as 1280x720, from 64 to 4096', 'For example: --size 640x360');
-  const eyes = cameras(named), moments = [...new Set((named.at ?? []).map((w) => time('at', w)))].sort((a, b) => a - b);
+  const play = plain.length ? loadPlay(game, plain[0]) : null, back = (n) => (n >= 0 ? n : play?.mark ? Math.max(0, play.mark.step + n) : (() => { throw stopped('a time below 0 counts back from the key in a mark', 'Only marks have that: orc help marks. Else say the time from the beginning.'); })());
+  const eyes = cameras(named), moments = [...new Set((named.at ?? []).map((w) => back(time('at', w))))].sort((a, b) => a - b);
   if (many && (eyes.length > 1 || moments.length > 1)) throw stopped(`a ${named.film ? 'film' : 'strip'} has one beginning and one camera`, 'Several --at or --from are for single pictures: leave --strip or --film away.');
   if (many && (named.inspect || debugModes)) throw stopped('--inspect and --debug are for single pictures', 'Leave --strip and --film away.');
   const pictures = eyes.length * Math.max(1, moments.length);
@@ -134,7 +136,10 @@ export async function see(argv) {
     }
   }
   const target = named.match !== undefined ? targetOf(game, named, many || pictures > 1) : null;
-  const play = plain.length ? loadPlay(game, plain[0]) : null;
+  if (named['as-played'] && !play?.mark) throw stopped('--as-played goes with a mark', 'For example: orc see mark-3 --as-played');
+  // the seconds that somebody marked, and not the whole way there
+  const marked = play?.mark && many && !moments.length ? play.mark : null;
+  if (marked) moments.push(marked.from);
   if (play && named.seed !== undefined) throw stopped('a play says its own seed', 'Write it into its first lines: seed 7');
   if (play && named.scene !== undefined) throw stopped('a play says its own scene', 'Write it into its first lines: scene NAME');
   if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium, high or cinema', 'For example: --level low');
@@ -144,15 +149,15 @@ export async function see(argv) {
   const layout = named.around && aroundOptions(named, play, ...size);
 
   return inLine(game, 'orc see', async (ended) => {
-    const { bytes, module, problems } = await build(game);
+    const { bytes, module, problems } = named['as-played'] ? asPlayed(play.mark) : await build(game);
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so there is nothing to see.'] };
     const [width, height] = size, seed = play?.seed ?? BigInt(named.seed ?? 1), level = play ? Object.keys(LEVELS)[play.level] : named.level ?? 'medium', scene = play?.scene ?? named.scene ?? null;
     const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, ownEnd: named.film, samples });
     if (layout) {
-      try { return await turntable(stage, { game, play, width, height, moments, count, long: time('for', named.for), named, layout }); }
+      try { return await turntable(stage, { game, play, width, height, moments, count, long: time('for', named.for) ?? (marked ? marked.step - marked.from : null), named, layout }); }
       finally { await stage.close(); }
     }
-    try { return await look(stage, { game, play, scene, seed, eyes, width, height, level, count, film: named.film, sound: named.sound, soundEvents: named['sound-events'], plain: named['no-words'], moments, long: time('for', named.for), out: named.out, inspect: named.inspect, debugModes, comparePath, diffOut, threshold, target, ended }); } finally { await stage.close(); }
+    try { return await look(stage, { game, play, scene, seed, eyes, width, height, level, count, film: named.film, sound: named.sound, soundEvents: named['sound-events'], plain: named['no-words'], moments, long: time('for', named.for) ?? (marked ? marked.step - marked.from : null), out: named.out, inspect: named.inspect, debugModes, comparePath, diffOut, threshold, target, ended }); } finally { await stage.close(); }
   });
 }
 

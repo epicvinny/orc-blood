@@ -138,7 +138,9 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
   const scene = dev ? (params.get('scene') || null) : null;
   // Online nobody speaks for a game's people yet, and they say their written lines. The tools never ask anybody.
   const token = dev && !tool ? document.querySelector('meta[name="orc-voice"]')?.content : null;
-  const anew = () => new Game(module, { seed, level, scene, voice: token ? asking(token, undefined, () => told('No AI answers for now. The ready questions still work.')) : dev ? 'pretend' : 'none' });
+  // The key F8 of ?stats: whatever goes into the game is written down from its first step on. ?truth has that key for itself.
+  const marking = params.has('stats') && !tool && !params.has('truth') && !globalThis.orcInside ? await import('./marks.js').catch(() => null) : null;
+  const anew = () => new Game(module, { seed, level, scene, diary: marking?.diary(), voice: token ? asking(token, undefined, () => told('No AI answers for now. The ready questions still work.')) : dev ? 'pretend' : 'none' });
   let game = anew();
   // Whoever names a seed or a scene wants that game from its beginning, and the tools want it every time.
   const { saves, link } = game.about;
@@ -194,7 +196,8 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
       if (o.live) o.live(screen); else if (rising) o.lost = true; else stop(screen.title, screen.text, screen.link);
     }
   });
-  return Object.assign(o, { game, host, module, level, ref, onCardMemory, keeper, card: { fallback: !!(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter), name: [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' '), timestamps: device.features.has('timestamp-query'), ...(wantPrices && { features: [...adapter.features].sort() }) }, letters: own(game.about.font), words: new Words(document.querySelector('#words'), { url: imageUrl, note }) });
+  const marks = marking && ((more) => new marking.Marks({ ...more, game, canvas, own: dev, say: told, before: stopped, more: () => ({ seed: String(seed), level: Object.keys(LEVELS)[level], scene, voice: token ? null : dev ? 'pretend' : 'none', card: o.card.name, actions: game.about.actions.map(({ name }) => ({ name })) }) }));
+  return Object.assign(o, { game, host, module, level, ref, onCardMemory, keeper, marks, card: { fallback: !!(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter), name: [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' '), timestamps: device.features.has('timestamp-query'), ...(wantPrices && { features: [...adapter.features].sort() }) }, letters: own(game.about.font), words: new Words(document.querySelector('#words'), { url: imageUrl, note }) });
 }
 /** What comes over the line before the game begins. Many hosts pack files on the way and then don't say how long they are,
  *  so `orc publish` and `orc open` write the sizes into the page. Without them every file counts the same. */
@@ -513,7 +516,8 @@ function live(o, cover, again = false) {
   });
   listen(window, 'wheel', (e) => { if (!settings.open) wheel -= Math.max(-1, Math.min(1, e.deltaY / [100, 3, 1][e.deltaMode])); }, { passive: true });
 
-  const settings = controls(game.about, words, taps, () => {
+  /** Lets go of everything, for a game that stands still for a while. */
+  const still = () => {
     release();
     look.fill(0);
     wheel = 0;
@@ -522,7 +526,8 @@ function live(o, cover, again = false) {
     paused = true;
     pauses += 1;
     work = 0;
-  }, life.signal, game.i.has('orc_calm'), !game.about.link || (!keeper && guest === null) ? null : {
+  };
+  const settings = controls(game.about, words, taps, still, life.signal, game.i.has('orc_calm'), !game.about.link || (!keeper && guest === null) ? null : {
     guest: guest !== null,
     /** { href } or { why }, for the moment at which the panel opened. */
     async link() {
@@ -600,6 +605,8 @@ function live(o, cover, again = false) {
   };
   const wrong = (e) => {
     if (!here()) return;
+    // whoever makes the game finds the very step in which it fell
+    marks?.fell(e?.message ?? String(e)).then((name) => { if (name) stopped.querySelector('p').append(` It is kept as ${name}: orc marks ${name}.`); });
     // Don't blame a save for a missing file or a graphics card failure.
     const outside = e?.kind === 'card' || beside;
     keeper?.stopped(outside ? Infinity : game.steps);
@@ -666,6 +673,11 @@ function live(o, cover, again = false) {
     }
   };
   let last = null, owed = 0;
+  const marks = o.marks?.({ still }) ?? null, ownsF8 = () => settings.actions.some((a) => a.keys.includes('F8'));
+  if (marks) {
+    listen(window, 'keydown', (e) => { if (e.code === 'F8' && !e.repeat && !settings.open && !ownsF8()) { e.preventDefault(); marks.press(); } });
+    life.signal.addEventListener('abort', () => marks.end());
+  }
   if (host.rays) listen(window, 'keydown', (e) => {
     if (e.code === 'F8' && !e.repeat && here() && !settings.open && !game.lacks()) {
       e.preventDefault();
@@ -770,7 +782,7 @@ function live(o, cover, again = false) {
     try {
       settings.poll();
       if (host.rays?.paused) { last = null; requestAnimationFrame(frame); return; }
-      if (settings.open) { requestAnimationFrame(frame); return; }
+      if (settings.open || marks?.writing) { requestAnimationFrame(frame); return; }
       // After a pause the game goes on where it was, it doesn't run after the clock.
       owed = Math.min(owed + (last === null ? 0 : (now - last) / 1000 * STEPS), 6);
       const between = last === null ? 0 : now - last;
@@ -808,6 +820,7 @@ function live(o, cover, again = false) {
       const preDrawWaiting = samplePanel && !game.i.dead ? game.waits() : undefined;
       const drawFrom = performance.now();
       const drawn = elapsed === null ? null : paint(owed);
+      if (drawn) marks?.painted(elapsed);
       const drawMs = performance.now() - drawFrom;
       keeper?.keep(game, now);
       keeper?.leave();
@@ -820,7 +833,7 @@ function live(o, cover, again = false) {
       stats.recordFrame({ between: elapsed, valid, work, stepMs, drawMs, drawn, level: lv });
       if (samplePanel) {
         stats.updateMemory({ gpu: host.memory(), wasmBytes: game.memory(), waitingBytes: preDrawWaiting, loadedFiles: game.loadedFiles, lights: !game.i.dead ? (game.drawStats()?.lights ?? null) : null, level: lv });
-        statsPanel.textContent = formatStatsText(stats.snapshot(), lv);
+        statsPanel.textContent = `${formatStatsText(stats.snapshot(), lv)}${marks && !ownsF8() ? '\nF8: keep the last seconds' : ''}`;
       }
     } catch (e) { return wrong(e); }
     requestAnimationFrame(frame);

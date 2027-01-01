@@ -4,6 +4,8 @@ const MB = 1000000;
 const BUDGET = [250, 450, 750, 1250];
 const MAX = [512, 1024, 2048, 4096];
 const ANISO = [2, 4, 8, 16];
+// A leaf seen at a slant closes its gaps with a single tap. A second one opens them again for a hundredth of the picture's time.
+const CUTOUT = [1, 1, 1, 2];
 const FORMATS = {
   bc: ['bc7-rgba-unorm-srgb', 'bc5-rg-unorm', 'bc7-rgba-unorm'],
   etc: ['etc2-rgba8unorm-srgb', 'eac-rg11unorm', 'etc2-rgba8unorm'],
@@ -130,7 +132,7 @@ export class SurfacePool {
   }
   sampler(fade, masked = false) {
     // A cutout samples its edge again for depth and for every shadow. Keep those passes in step.
-    const taps = masked ? 1 : ANISO[this.level];
+    const taps = (masked ? CUTOUT : ANISO)[this.level];
     const key = 16 * taps + fade;
     if (!this.samplers.has(key)) this.samplers.set(key, this.host.device.createSampler({
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',

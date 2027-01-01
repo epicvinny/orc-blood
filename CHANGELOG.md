@@ -22,6 +22,16 @@ For those who change the engine: whoever changes something that a game notices w
 
 - The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
 
+- The blade shader avoids a name reserved by the graphics card.
+
+- `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.
+
+- The first tile shares existing inputs so tiled surfaces fit the fragment stage limit.
+
+- `Mesh.first_tile` lets the nearest layer of a tiled surface follow the colours painted at the corners.
+
+- `Mesh.blade_edge` keeps narrow ribbons of foliage visible at a distance, including their shadows and motion.
+- `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 - `orc see PLAY --around` follows an actor from ten sides as sheets or a film. Look closer with `--near`, alone with `--studio`, under the skin with `--bones`, or next to a recording with `--beside`.
 
 - A tool can read all posed actors and what they carry at a step without painting it. See mode 3 of `orc_inspect`.
@@ -38,6 +48,9 @@ For those who change the engine: whoever changes something that a game notices w
 - Open sea triangles share sunlight. Shadow edges, the shore and rivers keep samples at each pixel.
 - Sea triangles share raised corners across four rows. Slowly varying gusts and roughness travel with the sheet. Storms keep their full crest density.
 
+### New
+
+- On a page of `orc open` or `orc serve` with `?stats`, F8 keeps the last seconds of play: every input since the game began, what came over the line, a picture, and with a second F8 a word about it. A game that falls there is kept by itself. `orc marks` lists them and says whether the game still does the same. `orc see mark-3`, `orc play mark-3` and every other command that takes a play takes one. `--as-played` uses the build that was played.
 - `Actor.step_out` gives the first or last step a leading foot and a reach. The back foot presses off its toes, then the front one carries the stop without sliding.
 - `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.
 - `Picture.held` can pass one thing between two joints along an arc with `kit.Handover`.
@@ -172,7 +185,7 @@ For those who change the engine: whoever changes something that a game notices w
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 
 - Mapped ground and leaves that face up keep more of the sky when a nearby branch hides the sun. The branch still blocks the direct light.
-- Packed cutouts use trilinear filtering without extra anisotropic samples in the picture, depth and shadows. The chosen size and the filtering of solid surfaces stay the same.
+- Packed cutouts take one anisotropic sample on the lower levels and two on the highest, the same in the picture, depth and shadows. Leaves seen at a slant keep their gaps. The filtering of solid surfaces stays the same.
 
 - Fine ground grain keeps the broad slopes and the height at the edge of each material.
 

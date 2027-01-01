@@ -5,6 +5,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { Instance, STEPS, readAbout, readNumbers, soundWhere } from '../web/game.js';
 import { Player } from '../web/play.js';
 import { Tracks } from './tracks.mjs';
+import { asMarked } from '../web/diary.js';
 import { readWords } from '../web/words.js';
 import { asProblem, isGameError, newGame, reader } from './project.mjs';
 import { written, proveSave } from './prove-save.mjs';
@@ -84,6 +85,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
     two.forgets = true;
     one.drops = two.drops = true;      // nobody looks at their pictures
     player = new Player(one, play);
+    if (play.mark) asMarked(two, play.mark);
     // Only kept plays in a full check sample their pictures for the order of later files.
     const waiting = new Set(order ? two.spare() : []), needed = [];
     const sample = () => {

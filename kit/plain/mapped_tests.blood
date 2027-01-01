@@ -119,6 +119,69 @@ test "a mapped corner keeps its wind, three shares and tile size in the usual st
     assert p.wrong.contains("changed its mapping")
 }
 
+test "blade edges leave the wind and ordinary cutouts alone in the same stride" {
+    let m = mapped_triangle(.Foliage(0))
+    let p = Painter.new(2)
+    assert p.blade_text(foliage_form()) == foliage_form()
+    m.blade_edge(0, kit.vec3(-0.002, 0.0, 0.001))
+    m.blade_edge(2, kit.Vec3 {})
+    p.map_shapes([m.clone()], 1)
+    let b = p.pack_mapped(m, 4)
+    assert p.wrong.is_empty() && b.len() == 192
+    assert float(b.view_of(), 12) == wind_mark(m.winds[0]) && float(b.view_of(), 44) < -4096.0
+    assert float(b.view_of(), 13) == -0.002 && float(b.view_of(), 14) == 0.001
+    assert float(b.view_of(), 15) == 1.0 && float(b.view_of(), 31) == 0.0 && float(b.view_of(), 47) == 1.0
+    p.shared.want.motion = true
+    p.clusters.motion = true
+    let depth = p.blade_text(p.form_text(foliage_form(), false, true))
+    assert depth.contains("previous = blade_at(site + shift") && depth.contains("still = blade_at(site, x, y, z, shine, before.")
+    assert depth.contains("last_corner(shine, instance") && depth.contains("previous + old_wind")
+    for text in [depth, p.blade_text(map_light(true)), p.blade_text(foliage_shadow())] {
+        assert text.contains("let ribbon = blade_at(site, x, y, z, shine, frame.")
+    }
+    m.blade_edge(0, kit.UP)
+    assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("x and z")
+}
+
+test "feet occupy two extra rows only with blades and move with the previous eye" {
+    let p = Painter.new(2)
+    let b = std.bytes.Bytes.new()
+    let picture = kit.Picture.new()
+    picture.camera.at = kit.vec3(3.0, 4.0, 5.0)
+    picture.pushers.push((kit.vec3(7.0, 3.0, 8.0), 0.55f32))
+    p.write_pushers(mut b, picture)
+    assert p.frame_room() == FRAME_BYTES && b.len() == 0
+    p.blades = true
+    p.write_pushers(mut b, picture)
+    assert b.len() == 32 && p.frame_room() == FRAME_BYTES + 32
+    assert float(b.view_of(), 0) == 4.0 && float(b.view_of(), 1) == -1.0 && float(b.view_of(), 2) == 3.0
+    assert float(b.view_of(), 3) == 0.55 && float(b.view_of(), 7) == 0.0
+    assert p.blade_frame().contains("push_a: vec4f, push_b: vec4f")
+    p.shared.want.motion = true
+    let depth = p.blade_text(p.form_text(foliage_form(), false, true))
+    assert depth.contains("before.push_a, before.push_b") && depth.contains("frame.push_a, frame.push_b")
+    assert depth.contains("let offset = one + two;") && !depth.contains("let move =")
+    picture.pushers.push((kit.UP, -1.0f32))
+    p.write_pushers(mut b, picture)
+    assert b.len() == 64 && p.wrong.contains("pusher")
+}
+
+test "only the first tile follows the corner paint when its mean is known" {
+    let p = Painter.new(2)
+    let m = mapped_triangle(.Layers(0, 1.0))
+    p.map_shapes([m.clone()], 1)
+    let plain = p.pack_mapped(m, 4)
+    assert float(plain.view_of(), 15) == 0.0
+    m.first_tile = .Some(kit.rgb(0xFFFFFF))
+    let b = p.pack_mapped(m, 4)
+    assert b.len() == plain.len() && float(b.view_of(), 15) == 526344.0
+    let tiles = map_light(false)
+    assert tiles.contains("base[0] * first_tile * w.x + base[1] * w.y")
+    assert tiles.contains("vec3f(p.layer.zw, p.tint.w)") && !tiles.contains("@location(15)")
+    m.first_tile = .Some(kit.rgb(0x001122))
+    assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("first_tile")
+}
+
 test "bad shares, tile widths and missing pictures are reported" {
     for k in 0..5u32 {
         let p = Painter.new(0)

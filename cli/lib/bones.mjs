@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { plainly } from './apart.mjs';
 import { drawn } from './bones-picture.mjs';
+import { inPlay } from './posture-play.mjs';
 import { contacts } from './bones-contacts.mjs';
 import { readGlb } from './glb.mjs';
 import { inLine } from './line.mjs';
@@ -22,6 +23,17 @@ export const help = `orc bones --play NAME [--json]
   A full orc check does this too for each kept play. In plays/bones.json a game can give a reason for one measured exception at a time.
 
 orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.glb on JOINT at X,Y,Z .."] [--allow-speed "CLIP on JOINT up to DEGREES because WHY"] [--plant "..."] [--grip "..."] [--tall 1.8] [--out STRIP.png] [--json]
+  orc bones FILE.glb --play PLAY --posture MEASURES.json [--json]
+  In a play it checks the first moving figure after posing, including the feet. Give one skin, first in every picture, on level ground.
+  The measures give its place in numbers (.x .y .z), the names of its hips and neck, and the thigh, shin, ankle and ball of each leg, in order.
+  Give the standing height of the hips, ankle (heel) and ball (sole) in metres. Ranges count from step 1 and include both ends.
+    {"place":"runner","hips":"belt","neck":"collar","left":["a","b","c","d"],"right":["e","f","g","h"],
+     "standing":0.95,"heel":0.09,"sole":0.02,"ranges":[["start",1,45],["run",46,180],["turn",181,208],["stop",209,270]]}
+  Optionally add "arms":[["left shoulder","left elbow"],["right shoulder","right elbow"]]. In a run the shoulders should turn against the hips
+  and each upper arm against the thigh on the same side. Give a full cycle to measure the correlation (negative for opposite motion).
+  Include a full support in a run or walk. Foot travel is measured at the ball while the ankle or ball is within 1 cm of contact.
+  It checks height, its change, knee bend at mid-stance and lean in the direction of travel for a run. For a run it expects 6 to 11 cm of bounce and a third in flight, within five percentage points.
+  Without --play it checks the clips instead.
   Looks at every clip of a figure that is built like a person, 60 moments a second, and says what people can't do and what no fighter would, the worst first: clip,
   second, joint, by how much, and what to change.
     joints    an elbow or a knee that bends the wrong way or sideways, a shoulder, wrist, hip, back or neck turned further than people turn it, an arm that is wrung,
@@ -100,8 +112,8 @@ export function speeds(said, clips, joints, found) {
 }
 
 export async function bones(argv) {
-  if (argv.includes('--play')) return (await import('./bones-play.mjs')).bonesPlay(argv);
-  const { named, plain } = options(argv, { clip: true, quick: false, holds: 'many', 'allow-speed': 'many', plant: 'many', grip: 'many', tall: true, out: true });
+  const { named, plain } = options(argv, { play: true, posture: true, clip: true, quick: false, holds: 'many', 'allow-speed': 'many', plant: 'many', grip: 'many', tall: true, out: true });
+  if (named.play && !plain.length && !named.posture) return (await import('./bones-play.mjs')).bonesPlay(argv);
   if (plain.length !== 1) throw stopped('it needs one file', 'For example: orc bones assets/knight.glb');
   let game = null;
   try { game = findGame(); } catch { /* it may lie anywhere */ }
@@ -114,8 +126,14 @@ export async function bones(argv) {
   if (!(tall >= 0 && tall < 1000) || (named.tall !== undefined && tall === 0)) throw stopped(`--tall ${named.tall} is no height`, 'Metres, such as --tall 1.8');
   const file = find(plain[0]), bytes = fs.readFileSync(file), missing = ['blood', 'llvm'].map((p) => [PARTS[p].name, wrong(p)]).filter(([, w]) => w).map((x) => x.join(' ')).join(', ');
   if (missing) return { verdict: 'void', file: plain[0], problems: [{ where: 'the engine', what: `it has to read a figure, and there is missing: ${missing}`, fix: 'Run: orc doctor --install' }], lines: [] };
-  const { json } = readGlb(bytes);
+  const glb = readGlb(bytes), { json } = glb;
   if (!json.skins?.length) throw stopped(`${plain[0]} has no bones`, 'For a stiff model: orc model FILE.glb');
+  if (named.play || named.posture) {
+    if (!named.play || !named.posture || Object.keys(named).some((k) => !['play', 'posture', 'json'].includes(k))) {
+      throw stopped('the play needs its own measures and no clip options', 'orc bones FILE.glb --play PLAY --posture MEASURES.json');
+    }
+    return inPlay(game, plain[0], glb, named.play, named.posture);
+  }
   const { clips, joints } = namesIn(bytes), own = holdsSaid(json), holds = named.holds ? named.holds.map(carried) : own;
   if (named.clip !== undefined && !clips.includes(named.clip)) throw stopped(`the figure has no clip ${named.clip}`, `It has: ${clips.join(', ') || 'none'}.`);
   for (const h of holds) {

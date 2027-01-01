@@ -4,6 +4,7 @@ import path from 'node:path';
 import { STEPS } from '../web/game.js';
 import { LEVELS, readPlay, steps as readSteps, writePlay } from '../web/play.js';
 import { inLine } from './line.mjs';
+import { asPlayed, markOf, marksOf } from './marks.mjs';
 import { build, findGame, newGame, short, sum } from './project.mjs';
 import { runPlay } from './run.mjs';
 import { noLink, options, stopped } from './say.mjs';
@@ -50,10 +51,12 @@ export function keep(game, list) {
 }
 
 export function loadPlay(game, file) {
-  const from = [path.resolve(file), path.join(game, file), path.join(game, 'plays', file), path.join(game, 'plays', `${file}.play`)].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+  const from = [path.resolve(file), path.resolve(`${file}.play`), path.join(game, file), path.join(game, 'plays', file), path.join(game, 'plays', `${file}.play`), path.join(marksOf(game), file), path.join(marksOf(game), `${file}.play`)].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
   if (!from) throw stopped(`there is no play ${file}`, `Plays are in plays/: ${fs.existsSync(path.join(game, 'plays')) ? fs.readdirSync(path.join(game, 'plays')).filter((f) => f.endsWith('.play')).join(', ') || 'none yet' : 'none yet'}.`);
   const text = fs.readFileSync(from, 'utf8'), name = short(game, from);
-  return { ...readPlay(text), name, text };
+  const play = { ...readPlay(text), name, text }, mark = markOf(from);
+  // what came from outside comes again by itself, and nobody else answers
+  return mark ? { ...play, mark, voice: mark.told.length ? null : mark.voice ?? null } : play;
 }
 export const badLines = (play) => play.wrong.map((w) => ({ where: `${play.name}:${w.line}`, what: w.what, fix: w.fix }));
 
@@ -64,7 +67,7 @@ const table = (rows) => {
 };
 
 export async function play(argv) {
-  const { named, plain } = options(argv, { watch: true, every: true, auto: false, for: true, seed: true, level: true, scene: true, write: true, forget: false });
+  const { named, plain } = options(argv, { watch: true, every: true, auto: false, for: true, seed: true, level: true, scene: true, write: true, forget: false, 'as-played': false });
   const game = findGame();
   const time = (word, name) => readSteps(word) ?? (() => { throw stopped(`--${name} ${word} is no time`, 'Write steps, such as 60, or seconds, such as 1.5s.'); })();
   if (named.forget) {
@@ -82,11 +85,12 @@ export async function play(argv) {
   if (named.seed !== undefined && !/^\d+$/.test(named.seed)) throw stopped('a seed is a whole number', 'For example: --seed 7');
   if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium, high or cinema', 'For example: --level low');
   const plays = named.auto ? [] : plain.map((f) => loadPlay(game, f));
+  if (named['as-played'] && !(plays.length === 1 && plays[0].mark)) throw stopped('--as-played goes with one mark', 'For example: orc play mark-3 --as-played');
 
   return inLine(game, 'orc play', async () => {
     const { own, ...bad } = before(game, named.write);
     if (!own) return bad;
-    const { module, problems } = await build(game);
+    const { module, problems } = named['as-played'] ? asPlayed(plays[0].mark) : await build(game);
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so nothing was played.'] };
     if (named.auto) return byItself(game, module, { watch, every, most: named.for ? time(named.for, 'for') : 5 * 60 * STEPS, seed: BigInt(named.seed ?? 1), level: LEVELS[named.level ?? 'medium'], scene: named.scene ?? null, write: named.write, own });
     const all = [], lines = [], wrong = [], list = kept(game);
