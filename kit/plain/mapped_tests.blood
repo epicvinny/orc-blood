@@ -160,6 +160,7 @@ test "feet occupy two extra rows only with blades and move with the previous eye
     p.shared.want.motion = true
     let depth = p.blade_text(p.form_text(foliage_form(), false, true))
     assert depth.contains("before.push_a, before.push_b") && depth.contains("frame.push_a, frame.push_b")
+    assert depth.contains("let offset = one + two;") && !depth.contains("let move =")
     picture.pushers.push((kit.UP, -1.0f32))
     p.write_pushers(mut b, picture)
     assert b.len() == 64 && p.wrong.contains("pusher")

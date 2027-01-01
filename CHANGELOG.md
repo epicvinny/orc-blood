@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- The blade shader avoids a name reserved by the graphics card.
+
 - `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.
 
 - The first tile shares existing inputs so tiled surfaces fit the fragment stage limit.
