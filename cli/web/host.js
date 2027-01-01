@@ -112,7 +112,7 @@ export function streamInfo(stream, countOnly = false, traffic = null) {
   return { passes, usedPipelines, lifecycleOps };
 }
 
-/** The passes of a picture in the order of their timestamps: { kind, pipelines: [[id, triangles]] with the most first }. `kind`: dispatch for a compute pass, depth for one that writes
+/** The passes of a picture in the order of their timestamps: { kind, onto, pipelines: [[id, triangles]] with the most first }. `onto`: the numbers of the textures that it draws onto. `kind`: dispatch for a compute pass, depth for one that writes
  *  only depth, as the shadow of a lamp, screen for the one that ends on the screen, view for one with colours and depth, and flat for one with colours alone. */
 export function streamPasses(stream) {
   const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), out = [];
@@ -121,8 +121,8 @@ export function streamPasses(stream) {
   for (let p = 0; p < w.length;) {
     const op = w[p], n = w[p + 1], a = p + 2, id = w[a];
     if (!NAMES[op] || !(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
-    if (op === 12) { out.push(now = { kind: !id ? 'depth' : !w[a + 2] ? 'screen' : w[a + 2 + id * 8] ? 'view' : 'flat', pipelines: new Map() }); used = null; }
-    else if (op === 33) out.push({ kind: 'dispatch', pipelines: [[id, 0]] });
+    if (op === 12) { const q = a + 2 + id * 8; out.push(now = { kind: !id ? 'depth' : !w[a + 2] ? 'screen' : w[q] ? 'view' : 'flat', onto: id ? Array.from({ length: id }, (_, i) => w[a + 2 + i * 8]) : [w[q + 1]], pipelines: new Map() }); used = null; }
+    else if (op === 33) out.push({ kind: 'dispatch', onto: [], pipelines: [[id, 0]] });
     else if (op === 19) leave();
     else if (now && op === 13) { used = id; now.pipelines.set(id, now.pipelines.get(id) ?? 0); }
     else if (now && used !== null && (op === 17 || op === 18)) now.pipelines.set(used, now.pipelines.get(used) + Math.floor(id / 3) * w[a + 1]);
@@ -639,13 +639,13 @@ export class Host {
     }
     return { active: [...active], inactive: [...all].filter((n) => !active.has(n)), errors };
   }
-  /** By what the source of each pass can be found: [{ kind, lines: [the rarest lines of the shader that draws most in it], others }]. A line that all shaders share says nothing. */
+  /** By what the source of each pass can be found: [{ kind, onto, shaders: [the rarest lines of each], most first }]. A line that all shaders share says nothing. */
   passesOf(stream) {
     const codes = new Map(), often = new Map(), marks = new Map();
     for (const [id, o] of this.objects) if (o.kind === 'shader') codes.set(id, [...new Set(o.code.split('\n').map((l) => l.trim()).filter((l) => l.length > 24))]);
     for (const lines of codes.values()) for (const l of lines) often.set(l, (often.get(l) ?? 0) + 1);
     const marksOf = (shader) => marks.get(shader) ?? marks.set(shader, (codes.get(shader) ?? []).sort((a, b) => often.get(a) - often.get(b) || b.length - a.length).slice(0, 24)).get(shader);
-    return streamPasses(stream).map(({ kind, pipelines }) => { const shaders = [...new Set(pipelines.map(([id]) => this.objects.get(id)?.shader).filter((s) => s !== undefined))]; return { kind, lines: marksOf(shaders[0]), others: Math.max(0, shaders.length - 1) }; });
+    return streamPasses(stream).map(({ kind, onto, pipelines }) => ({ kind, onto, shaders: [...new Set(pipelines.map(([id]) => this.objects.get(id)?.shader).filter((s) => s !== undefined))].map(marksOf) }));
   }
   /** Compiles variant pipelines for one `// part:` marker across `usedPipelines`. */
   async buildVariant(partName, usedPipelines) {

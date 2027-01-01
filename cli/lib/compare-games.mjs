@@ -2,6 +2,7 @@
 // person understands, and where detail got lost it says so. What was drawn once for the very same files is not drawn again, so the last delivery costs nothing the second time.
 import fs from 'node:fs';
 import path from 'node:path';
+import { deserialize, serialize } from 'node:v8';
 import { FOLDER } from './builds.mjs';
 import { onCard } from './browser.mjs';
 import { inLine } from './line.mjs';
@@ -63,6 +64,8 @@ class Side {
     // whoever draws it is a part of it, too: another host or card gives another picture
     this.sum = sumOf(JSON.stringify([sumOf(made.bytes), this.assets, drawer(), onCard() ? 'card' : 'plain', SIZE, level]));
   }
+  /** What its figures do in a play depends on these alone, and not on who draws. */
+  moves(play) { return sumOf(JSON.stringify([sumOf(this.bytes), this.assets, play.name, play.text, player()])); }
   /** Counts how long a kind of work takes, for --json: where the time goes is the first question when this gets slow. */
   async lap(name, work) { const from = performance.now(); try { return await work; } finally { this.spent[name] = Math.round((this.spent[name] ?? 0) + performance.now() - from); } }
   key(...what) { return sumOf(JSON.stringify([this.sum, ...what])); }
@@ -97,6 +100,8 @@ class Side {
   async close() { await this.stage?.close(); }
 }
 let own = null;
+let mover = null;
+const player = () => (mover ??= sumOf(['movements.mjs', 'takes.mjs', '../studio/measure.js', '../web/poses.js'].map((f) => sumOf(fs.readFileSync(path.join(import.meta.dirname, f)))).join()));
 const drawer = () => (own ??= sumOf(['host.js', 'main.js', 'game.js'].map((f) => sumOf(fs.readFileSync(path.join(import.meta.dirname, '../web', f)))).join()));
 
 /** What is not the same among the files: { game, engine, others, assets: [names] }. */
@@ -128,7 +133,17 @@ export async function compare(argv, { json = false } = {}) {
   const chosen = named.places === undefined ? both.slice(0, MOST) : named.places === 'all' ? both : named.places === 'none' ? [] : named.places.split(',').map((s) => s.trim()).map((s) => { if (!both.includes(s)) throw stopped(`not both versions have a scene ${s}`, both.length ? `Both have: ${both.join(', ')}.` : 'They have no scenes in common.'); return s; });
   const places = chosen.length ? chosen.map((s) => ({ name: s, scene: s })) : named.places === 'none' ? [] : [{ name: 'the beginning', scene: null }], pairs = [], wrong = [];
   const p = performance.now(), plays = playsOf(a.folder, b.folder, named.plays), enough = new AbortController(), silent = [];
-  const moving = plays.length ? Promise.all([a, b].map((v, i) => movementsOf(v.folder, made[i].module, plays, { signal: enough.signal, hears: (n) => tell(`${n.replace(/^plays\//, '')} in ${'AB'[i]}`) }).then((r) => { if (!r && !enough.signal.aborted) { silent.push('AB'[i]); enough.abort(); } return r; }))).then((r) => { lap('movements', p); return r.every(Boolean) ? r : null; }) : Promise.resolve(null);
+  // what the figures of a version did in a play is kept like its pictures
+  const movesOf = async (v, i) => {
+    const mute = v.key('mute'), out = plays.map((play) => { try { return deserialize(kept(v.moves(play), 'moves')); } catch { return null; } }), left = plays.filter((_, k) => !out[k]);
+    if (!left.length) return out;
+    const r = kept(mute, 'json') ? null : await movementsOf(v.folder, made[i].module, left, { signal: enough.signal, hears: (n) => tell(`${n.replace(/^plays\//, '')} in ${'AB'[i]}`) });
+    if (!r) { if (!enough.signal.aborted) { silent.push('AB'[i]); enough.abort(); keep(mute, 'json', 'true'); } return null; }
+    left.forEach((play, k) => { out[plays.indexOf(play)] = r[k]; if (!r[k].wrong) keep(v.moves(play), 'moves', serialize(r[k])); });
+    v.played = left.length;
+    return out;
+  };
+  const moving = plays.length ? Promise.all([a, b].map(movesOf)).then((r) => { lap('movements', p); return r.every(Boolean) ? r : null; }) : Promise.resolve(null);
   moving.catch(() => {});
   try {
     const states = new Map(places.map((x) => [x.name, Promise.withResolvers()]));
@@ -169,9 +184,9 @@ export async function compare(argv, { json = false } = {}) {
     const lost = pairs.filter((x) => x.melted), hints = lost.length ? [{ where: `${lost[0].place}, ${lost[0].view}`, what: `detail got lost ${lost[0].words.replace(/^DETAIL LOST /, '')}${lost.length > 1 ? `. And less in ${lost.length - 1} more of ${pairs.length} views: ${[...new Set(lost.slice(1).map((x) => x.place))].slice(0, 6).join(', ')}` : ''}`, fix: `Look at the first rows of ${files[0]}. If it isn't meant so, look at what changed in assets/ and in the shaders.` }] : [];
     hints.push(...gathered(moves));
     Object.assign(took, { all: Math.round(performance.now() - began), a: a.spent, b: b.spent });
-    lines.push(`in ${(took.all / 1000).toFixed(0)} s: builds ${(took.builds / 1000).toFixed(1)}, pictures ${(took.pictures / 1000).toFixed(1)} (${a.drawn + b.drawn} drawn, ${pairs.length * 2 - a.drawn - b.drawn} from before)${went ? `, movements ${(took.movements / 1000).toFixed(1)} beside them (${plays.length} plays)` : ''}`);
+    lines.push(`in ${(took.all / 1000).toFixed(0)} s: builds ${(took.builds / 1000).toFixed(1)}, pictures ${(took.pictures / 1000).toFixed(1)} (${a.drawn + b.drawn} drawn, ${pairs.length * 2 - a.drawn - b.drawn} from before)${went ? `, movements ${(took.movements / 1000).toFixed(1)} beside them (${plays.length} plays in both, ${(a.played ?? 0) + (b.played ?? 0)} played anew)` : ''}`);
     makeRoom();
-    return { verdict: wrong.length ? 'fail' : 'pass', pictures: files, problems: wrong, ...(hints.length && { hints }), a: a.label, b: b.label, apart, places: pairs.map(({ png, ...x }) => x), movements: moves, took, lines };
+    return { verdict: wrong.length ? 'fail' : 'pass', pictures: files, problems: wrong, ...(hints.length && { hints }), a: a.label, b: b.label, apart, places: pairs.map(({ png, ...x }) => x), movements: moves, anew: { pictures: a.drawn + b.drawn, plays: (a.played ?? 0) + (b.played ?? 0) }, took, lines };
   } finally { await Promise.all([a.close(), b.close()]); }
 }
 /** The plays that both versions have, in the newer one's words. */

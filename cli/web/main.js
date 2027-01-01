@@ -1,6 +1,6 @@
 // The start page of every game: ?seed=7, ?level=low|medium|high|cinema. With ?tool it does nothing by itself, and `orc see`
 // steps and draws the game through `window.orc`.
-import { Game, Instance, STEPS, makeSound, pointed, soundWhere } from './game.js';
+import { Game, Instance, STEPS, makeSound, pointed, runJob, soundWhere } from './game.js';
 import { controls } from './controls.js';
 import { Thumbs } from './thumbs.js';
 import { Host, streamInfo } from './host.js';
@@ -270,8 +270,8 @@ function imageUrl(path) {
   insideUrls.set(path, p);
   return p;
 }
-async function file(path) {
-  const name = `assets/${path}`, bytes = await brought(name, address(path));
+async function file(path, from = null) {
+  const name = `assets/${path}`, bytes = await (from ?? brought(name, address(path)));
   coming.done.add(name);
   coming.heard(name);
   if (bytes) return bytes;
@@ -952,9 +952,31 @@ async function rise(level, screen) {
   }
 }
 
+/** For the tools: workers that do a game's jobs beside the page, and the files that one scene after the other wants. They don't change while this page is open, so they are fetched once. */
+function crewOf(module) {
+  // How many are under way at once is the same on every computer, for it decides in which order the game hears of them.
+  const wide = 4, most = Math.min(wide, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)), workers = [], files = new Map();
+  let turn = 0, here = null, room = 256e6;
+  const begin = () => {
+    const w = worker('worker'), waiting = [], over = () => { for (const done of waiting.splice(0)) done(null); };
+    let broken = false;
+    w.onmessage = ({ data }) => { if (data.init) { broken = true; over(); } else waiting.shift()?.(data.result ?? null); };
+    w.onerror = () => { broken = true; over(); };
+    w.postMessage({ module });
+    return (job) => new Promise((done) => { if (broken) { done(null); return; } waiting.push(done); w.postMessage({ job }); });
+  };
+  const early = (path) => files.get(path) ?? files.set(path, brought(`assets/${path}`, address(path)).then((bytes) => { const size = bytes?.length ?? 0; if (bytes && size < room) room -= size; else files.delete(path); return bytes; })).get(path);
+  return {
+    wide,
+    ahead(paths) { for (const p of paths) early(p).catch(() => {}); },
+    read: (path) => file(path, early(path)),
+    // what fails beside the page is done once more here, and then it is told in the usual words
+    async run(job) { return await (workers[turn++ % most] ??= begin())(job) ?? runJob(here ??= new Instance(module), job); },
+  };
+}
 /** For the tools: everything happens when it is asked for, and nothing by the clock. */
 function driven({ game, host, words, module, level, ref, letters, card }) {
-  const settle = async () => { await letters; return game.settle(file); };
+  const crew = crewOf(module), settle = async () => { await letters; return game.settle(crew.read, crew); };
   let soundLog = null, frozen = null, world = null;
   const toB64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
   return {

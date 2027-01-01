@@ -707,11 +707,22 @@ export class Game {
   }
   /** The tools' way with files and jobs: everything that is wanted is there before the next step. `read(path)` gives
    *  bytes or null, at once or as a promise. True when there was anything to do. */
-  async settle(read) {
+  async settle(read, crew = null) {
     for (let round = 0; ; round++) {
       let busy = false;
-      for (const { i, path } of this.wants()) { this.give(i, await read(path)); await this.flushing; busy = true; }
-      for (let job; (job = this.job()); busy = true) {
+      const wants = this.wants();
+      crew?.ahead(wants.map((w) => w.path));
+      for (const { i, path } of wants) { this.give(i, await read(path)); await this.flushing; busy = true; }
+      // Several jobs go on at once, and what they gave is taken in the order in which they were asked for. So each run does the very same, whoever is quicker.
+      if (crew) {
+        for (const waiting = []; ;) {
+          for (let job; waiting.length < crew.wide && (job = this.job());) waiting.push(crew.run(job));
+          if (!waiting.length) break;
+          this.jobDone(await waiting.shift());
+          await this.flushing;
+          busy = true;
+        }
+      } else for (let job; (job = this.job()); busy = true) {
         // With `forgets`, a new instance does each job: a job must not count on what another one left behind.
         if (!this.helper || this.forgets) this.helper = new Instance(this.module);
         this.jobDone(runJob(this.helper, job));

@@ -105,7 +105,9 @@ test('orc compare: the same game is told at once, and another one with what is d
     assert.ok(json.places.every((p) => p.words === 'the same') && json.movements.length === 0);
     assert.deepEqual(json.apart.code, ['game/game.blood']);
     // the second time all of it is there already
-    assert.match((await b.orc('compare', a.at)).text, /0 drawn, 6 from before/);
+    const again = (await b.orc('compare', a.at)).text;
+    assert.match(again, /0 drawn, 6 from before/);
+    assert.match(again, /movements aren't compared: the engine of A doesn't tell/);
     for (const [args, says] of [[['nothing-such'], /no folder nothing-such/], [[a.at, '--places', 'moon'], /not both versions have a scene moon/], [[a.at, '--plays', 'never'], /no play never/], [['1', '2', '3'], /two versions/], [[a.at, '--level', 'best'], /no level best/]]) {
       const r = await b.orc('compare', ...args, '--json');
       assert.equal(r.code, 2);

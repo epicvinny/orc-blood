@@ -51,18 +51,37 @@ function placesOf(game) {
   return out;
 }
 const KINDS = { dispatch: 'reckoned in', depth: 'depth of', view: 'view with', flat: 'painted in', screen: 'the screen in' };
-/** Names for the passes of a picture, by the file of the shader that draws most in each. The same name stands for several passes, as the sun's shadow maps. */
-export function namesOf(passes, places) {
-  return passes.map(({ kind, lines, others }) => { const file = lines.map((l) => places.get(l)).find(Boolean); return `${KINDS[kind]} ${file ? path.posix.basename(file) : 'a shader that nobody knows'}${kind === 'view' && others ? ' and others' : ''}`; });
+/** The passes of a picture with the files of their shaders, the one that draws most first: [{ kind, onto, files }]. */
+export const filed = (passes, places) => passes.map(({ kind, onto, shaders }) => ({ kind, onto: onto.join(), files: [...new Set(shaders.map((lines) => lines.map((l) => places.get(l)).find(Boolean)).filter(Boolean))].map((f) => path.posix.basename(f)) }));
+/** Gives the passes of two versions the same number where they are the same: both draw onto the same, with the most shaders in common. Passes that only write depth, as the maps of the sun's
+ *  shadow, count as one. Gives { a: [number of each pass], b: [..], names: [of each number], times: [how many passes it is] }. */
+export function paired(a, b) {
+  const names = [], times = [], numbers = { a: a.map(() => -1), b: b.map(() => -1) };
+  const title = (p) => `${KINDS[p.kind]} ${p.files[0] ?? 'a shader that nobody knows'}${p.files.length > 1 ? ` and ${p.files.length - 1} ${p.files.length === 2 ? 'other' : 'others'}` : ''}`;
+  const like = (x, y) => { const both = x.files.filter((f) => y.files.includes(f)).length, all = new Set([...x.files, ...y.files]).size; return all ? both / all : 1; };
+  const first = new Map();
+  for (const [k, p] of b.entries()) {
+    const key = `${p.kind} ${p.onto}`;
+    if (p.kind === 'depth' && first.has(key)) { const n = first.get(key); numbers.b[k] = n; times[n] += 1; continue; }
+    const n = names.push(title(p)) - 1;
+    times.push(1);
+    numbers.b[k] = n;
+    first.set(key, n);
+  }
+  // the most alike are taken first, and of equals those that come earliest in both
+  const pairs = a.flatMap((x, i) => b.map((y, k) => ({ i, k, much: x.kind === y.kind && x.onto === y.onto ? like(x, y) : 0 }))).filter((p) => p.much > 0 || (a[p.i].kind === 'depth' && b[p.k].kind === 'depth' && a[p.i].onto === b[p.k].onto)).sort((x, y) => y.much - x.much || Math.abs(x.i - x.k) - Math.abs(y.i - y.k) || x.i - y.i), taken = new Set();
+  for (const { i, k } of pairs) if (numbers.a[i] < 0 && (b[k].kind === 'depth' || !taken.has(k))) { numbers.a[i] = numbers.b[k]; taken.add(k); }
+  for (const [i, p] of a.entries()) if (numbers.a[i] < 0) { const same = p.kind === 'depth' ? a.findIndex((x, n) => n < i && x.kind === 'depth' && x.onto === p.onto) : -1; if (same >= 0) { numbers.a[i] = numbers.a[same]; continue; } numbers.a[i] = names.push(title(p)) - 1; times.push(1); }
+  return { ...numbers, names, times };
 }
-/** One turn of a version: { whole, own, parts: Map of a name to ms }, each undisturbed. */
+/** One turn of a version: { whole, own, parts: Map of a pass's number to ms }, each undisturbed. */
 async function turn(side) {
   const r = await side.stage.do('priceRun', { reps: PICTURES, timed: true, each: true });
   if (!r) return null;
   const good = r.samples.filter((s) => s.valid && s.each);
   if (!good.length) throw stopped(`the card gave no times: ${r.samples[0]?.reason ?? 'no reason given'}`, 'Run it again. If it stays so, the driver has no timestamps for this browser.');
   const parts = new Map();
-  for (const name of new Set(side.names)) parts.set(name, undisturbed(good.map((s) => s.each.reduce((n, x, i) => n + (side.names[i] === name ? x : 0), 0))));
+  for (const number of new Set(side.numbers)) parts.set(number, undisturbed(good.map((s) => s.each.reduce((n, x, i) => n + (side.numbers[i] === number ? x : 0), 0))));
   const own = await side.stage.do('ownWork', PICTURES);
   return own && { whole: undisturbed(good.map((s) => s.span)), own: undisturbed(own), parts };
 }
@@ -92,12 +111,14 @@ const FULL = 0.875;
 /** One version at a moment of a scene or a play, standing still. */
 async function standsAt(side, { play, scene, moment, seed, level }) {
   const { stage } = side, failed = async () => { const [p] = await stage.problems(); throw stopped(`${side.label} can't be drawn${scene ? ` in ${scene}` : ''}: ${p?.what ?? 'it gave no reason'}`, p?.fix ?? 'Look at it with orc see.', p?.where); };
-  if (!stage.stands || !await stage.do('again', play ? onPage(play, scene) : { seed: String(seed), level: LEVELS[level], ...(scene && { scene }) })) return failed();
+  // it was opened at the first place, and stands there before its first step
+  if (!stage.stands || (!side.fresh && !await stage.do('again', play ? onPage(play, scene) : { seed: String(seed), level: LEVELS[level], ...(scene && { scene }) }))) return failed();
+  side.fresh = false;
   for (let left = moment; left > 0;) { const r = await stage.do('go', Math.min(600, left)); if (!r) return failed(); left -= r.gone; if (r.over) break; }
   if (!await stage.do('draw') || !await stage.do('freeze')) return failed();
   const passes = await stage.do('passes');
   if (!passes) return failed();
-  side.names = namesOf(passes, side.places ??= placesOf(side.folder));
+  side.passes = filed(passes, side.places ??= placesOf(side.folder));
 }
 const perSecond = (x) => Math.floor(1000 / x);
 
@@ -118,7 +139,8 @@ export async function against(game, other, { play = null, scenes = [], moment = 
       if (!c) { const [p] = await side.stage.problems(); return { verdict: 'fail', problems: [p], lines: [] }; }
       if (c.fallback || /swiftshader|llvmpipe/i.test(c.name)) throw stopped('the browser got no real graphics card here, only one worked out in software', 'Run it on a computer with a graphics card, outside of a sandbox or a virtual machine.', 'the graphics card');
       if (!c.timestamps) throw stopped('this card and browser give no times of its passes', 'Leave away --against and --passes: then pictures a second are counted.', 'the graphics card');
-      side.card = c.name;
+      // the page of a play begins without it, so a play has to begin anew
+      Object.assign(side, { card: c.name, fresh: !play });
       const after = await memory(), rest = sides.length - 1 - sides.indexOf(side);
       if (before && after && rest && after.used + (after.used - before.used) * rest > after.all * FULL) throw stopped(`two versions don't fit on the graphics card: one takes ${Math.round(after.used - before.used)} MB, and only ${Math.round(after.all * FULL - after.used)} are free`, 'Take a lower --level or a smaller --size, or close other programs.', 'the graphics card');
     }
@@ -128,6 +150,9 @@ export async function against(game, other, { play = null, scenes = [], moment = 
     for (const scene of places) {
       const name = play ? play.name.replace(/^plays\/|\.play$/g, '') : scene ?? 'the beginning', meanwhile = await company(async () => (await Promise.all(sides.map((s) => pagesOf(s.stage.browser)))).flat());
       for (const side of sides) await standsAt(side, { play, scene, moment, seed, level });
+      const pairs = paired(a.passes, b.passes);
+      Object.assign(a, { numbers: pairs.a });
+      Object.assign(b, { numbers: pairs.b });
       tell(`measuring ${name}`);
       // the card's clock goes up under work, so the first turns say nothing
       for (const side of sides) if (!await turn(side)) throw stopped(`${side.label} can't be drawn`, 'Look at it with orc see.');
@@ -139,13 +164,13 @@ export async function against(game, other, { play = null, scenes = [], moment = 
         whole = compared(rounds, (t) => t.whole);
         if (!two || whole.kind !== 'unknown') break;
       }
-      const all = [...new Set([...a.names, ...b.names])], parts = all.map((n) => ({ name: n, times: b.names.filter((x) => x === n).length || a.names.filter((x) => x === n).length, ...compared(rounds, (t) => t.parts.get(n) ?? 0) })), others = await meanwhile.end();
+      const parts = pairs.names.map((name, n) => ({ name, times: pairs.times[n], ...compared(rounds, (t) => t.parts.get(n) ?? 0) })), others = await meanwhile.end();
       const own = compared(rounds, (t) => t.own), at = moment / STEPS;
       found.push({ place: name, scene, at, whole, own, parts, rounds: rounds.length, others });
       const many = (p) => (p.times > 1 ? `, ${p.times} passes` : '');
       if (two) {
         const apart = parts.filter((p) => p.kind === 'slower' || p.kind === 'quicker').sort((x, y) => Math.abs(y.ms) - Math.abs(x.ms));
-        lines.push(`${name} at ${at.toFixed(1)} s: ${whole.kind === 'same' ? '' : whole.kind === 'unknown' ? '' : `${whole.kind.toUpperCase()}, `}${toldInWords(whole)}. The card works ${whole.b.toFixed(2)} ms on a picture, it was ${whole.a.toFixed(2)}: at most ${perSecond(whole.b)} a second, it was ${perSecond(whole.a)}`);
+        lines.push(`${name} at ${at.toFixed(1)} s: ${toldInWords(whole).replace(/^([\d.]+ ms) (slower|quicker)/, (_, n, k) => `${k.toUpperCase()} by ${n}`)}. The card works ${whole.b.toFixed(2)} ms on a picture, it was ${whole.a.toFixed(2)}: at most ${perSecond(whole.b)} a second, it was ${perSecond(whole.a)}`);
         for (const p of apart.slice(0, 5)) lines.push(`    ${p.ms > 0 ? '+' : '-'}${ms(p.ms)}  ${p.name}${many(p)}: ${p.b.toFixed(2)} ms, it was ${p.a.toFixed(2)}`);
         lines.push(`    the game's own work on it ${own.b.toFixed(2)} ms, it was ${own.a.toFixed(2)}: ${toldInWords(own)}`);
       } else {

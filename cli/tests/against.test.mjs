@@ -1,7 +1,7 @@
 // Is it slower than before? Only what can surely be told is told, and who else used the computer is named.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compared, namesOf, surely, told, toldInWords, undisturbed } from '../lib/against.mjs';
+import { compared, filed, paired, surely, told, toldInWords, undisturbed } from '../lib/against.mjs';
 import { inWords, othersOf, processesOf, secondsOf, sharesOf } from '../lib/company.mjs';
 import { streamPasses } from '../web/host.js';
 import { game } from './kit.mjs';
@@ -42,11 +42,28 @@ test('the passes of a picture are found in its commands, with the shader that dr
     [12, 11, 1, 3, ...colour(0), 0], [13, 1, 25], [17, 4, 3, 1, 0, 0], [19, 0],
   ].flat(), bytes = new Uint8Array(Uint32Array.from(stream).buffer);
   assert.deepEqual(streamPasses(bytes), [
-    { kind: 'dispatch', pipelines: [[90, 0]] }, { kind: 'depth', pipelines: [[20, 200]] }, { kind: 'view', pipelines: [[22, 2000], [21, 10], [23, 1]] },
-    { kind: 'flat', pipelines: [[24, 1]] }, { kind: 'screen', pipelines: [[25, 1]] }]);
+    { kind: 'dispatch', onto: [], pipelines: [[90, 0]] }, { kind: 'depth', onto: [5], pipelines: [[20, 200]] }, { kind: 'view', onto: [7], pipelines: [[22, 2000], [21, 10], [23, 1]] },
+    { kind: 'flat', onto: [9], pipelines: [[24, 1]] }, { kind: 'screen', onto: [0], pipelines: [[25, 1]] }]);
   const places = new Map([['let leaf = fan(at);', 'engine/plain/leaves.wgsl'], ['fn finish(at: vec2f)', 'engine/plain/plain.blood']]);
-  assert.deepEqual(namesOf([{ kind: 'view', lines: ['const MADE = 4;', 'let leaf = fan(at);'], others: 3 }, { kind: 'depth', lines: ['let leaf = fan(at);'], others: 1 }, { kind: 'screen', lines: ['fn finish(at: vec2f)'], others: 0 }, { kind: 'flat', lines: [], others: 0 }], places),
-    ['view with leaves.wgsl and others', 'depth of leaves.wgsl', 'the screen in plain.blood', 'painted in a shader that nobody knows']);
+  assert.deepEqual(filed([{ kind: 'view', onto: [7, 8], shaders: [['const MADE = 4;', 'let leaf = fan(at);'], ['fn finish(at: vec2f)'], ['let leaf = fan(at);'], ['nobody has this line']] }], places), [{ kind: 'view', onto: '7,8', files: ['leaves.wgsl', 'plain.blood'] }]);
+});
+
+test('the same pass of two versions is found again, whatever draws most in it now', () => {
+  const pass = (kind, onto, ...files) => ({ kind, onto, files });
+  // the ground draws more than the houses now, the water is new, and the shadows have one map less
+  const was = [pass('depth', '5', 'shade'), pass('depth', '5', 'shade'), pass('depth', '5', 'shade'), pass('view', '7', 'house', 'ground', 'leaves'), pass('view', '7', 'smoke'), pass('flat', '9', 'finish'), pass('flat', '9', 'old')];
+  const now = [pass('depth', '5', 'shade', 'leaves'), pass('depth', '5', 'shade'), pass('view', '7', 'ground', 'house', 'leaves'), pass('view', '7', 'water'), pass('view', '7', 'smoke'), pass('flat', '9', 'finish')];
+  const r = paired(was, now);
+  assert.deepEqual(r.names, ['depth of shade and 1 other', 'view with ground and 2 others', 'view with water', 'view with smoke', 'painted in finish', 'painted in old']);
+  assert.deepEqual(r.b, [0, 0, 1, 2, 3, 4]);
+  assert.deepEqual(r.a, [0, 0, 0, 1, 3, 4, 5]);
+  assert.deepEqual(r.times, [2, 1, 1, 1, 1, 1]);
+  // a picture beside itself is the same throughout
+  const own = paired(now, now);
+  assert.deepEqual(own.a, own.b);
+  // two passes that nobody can tell apart by their shaders go by their order
+  const blur = [pass('flat', '3', 'blur'), pass('flat', '3', 'blur')];
+  assert.deepEqual(paired(blur, blur).a, [0, 1]);
 });
 
 test('whoever else used the computer is named, and what was measured is not', () => {
