@@ -269,7 +269,7 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     if p.image.on { p.image_pipelines() }
     p.out.layout(FINISH_LAYOUT, [.Texture, .Texture, .Sampler])
     p.out.sampler(SMOOTH, true, false, .None, 1)
-    p.out.buffer(FRAME, FRAME_BYTES, render.UNIFORM)
+    p.out.buffer(FRAME, p.frame_room(), render.UNIFORM)
     p.out.group(FRAME_GROUP, FRAME_LAYOUT, [(.Uniform, FRAME)])
     if p.coats.empty == 0 { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler]) }
     else if p.coats.shared { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler, .Uniform, .Texture, .Texture, .Sampler]) }
@@ -773,7 +773,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let level = p.level
     if width == 0 || height == 0 { return }
     if G.meshes_change() { p.apply_mesh_updates(picture.mesh_updates) }
-    let frame = std.bytes.Bytes.with_capacity(FRAME_BYTES)
+    let frame = std.bytes.Bytes.with_capacity(p.frame_room())
     for i in 0..picture.lamps.len() {
         let l = picture.lamps[i]
         if !(l.at.is_finite() && l.reach.is_finite() && l.bright.is_finite() && l.clear.is_finite()) { p.says("Lamp number $i of the picture has a place, reach, brightness or `clear` that is infinite or none at all (NaN). Something was divided by 0.") }
@@ -844,6 +844,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     } else {
         for _ in 0..12 { frame.push_u32_le(0) }
     }
+    p.write_pushers(mut frame, picture)
     p.wants_pictured(picture.pictured)
     if picture.pictured { for t in picture.things { if look_of(t) == t.stuff.code() { p.needs(t.stuff) } } }
 

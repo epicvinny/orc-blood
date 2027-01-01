@@ -416,6 +416,8 @@ pub struct Picture {
     pub pictured: bool = true
     /// Moves everything that has `sway`, and its shadow.
     pub wind: Wind = Wind {}
+    /// At most two feet in the grass. World position and radius in metres, for Mesh.blade_edge.
+    pub pushers: Vec<(Vec3, f32)> = []
     /// How far the sharpest shadows reach, metres. 0: by what stands near, in big steps. Somebody who walks through a wood would see them
     /// change; so a game like that says a number, 14 for example.
     pub shadow_reach: f32 = 0.0

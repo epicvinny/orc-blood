@@ -143,6 +143,28 @@ test "blade edges leave the wind and ordinary cutouts alone in the same stride" 
     assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("x and z")
 }
 
+test "feet occupy two extra rows only with blades and move with the previous eye" {
+    let p = Painter.new(2)
+    let b = std.bytes.Bytes.new()
+    let picture = kit.Picture.new()
+    picture.camera.at = kit.vec3(3.0, 4.0, 5.0)
+    picture.pushers.push((kit.vec3(7.0, 3.0, 8.0), 0.55f32))
+    p.write_pushers(mut b, picture)
+    assert p.frame_room() == FRAME_BYTES && b.len() == 0
+    p.blades = true
+    p.write_pushers(mut b, picture)
+    assert b.len() == 32 && p.frame_room() == FRAME_BYTES + 32
+    assert float(b.view_of(), 0) == 4.0 && float(b.view_of(), 1) == -1.0 && float(b.view_of(), 2) == 3.0
+    assert float(b.view_of(), 3) == 0.55 && float(b.view_of(), 7) == 0.0
+    assert p.blade_frame().contains("push_a: vec4f, push_b: vec4f")
+    p.shared.want.motion = true
+    let depth = p.blade_text(p.form_text(foliage_form(), false, true))
+    assert depth.contains("before.push_a, before.push_b") && depth.contains("frame.push_a, frame.push_b")
+    picture.pushers.push((kit.UP, -1.0f32))
+    p.write_pushers(mut b, picture)
+    assert b.len() == 64 && p.wrong.contains("pusher")
+}
+
 test "only the first tile follows the corner paint when its mean is known" {
     let p = Painter.new(2)
     let m = mapped_triangle(.Layers(0, 1.0))

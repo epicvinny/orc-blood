@@ -56,7 +56,7 @@ fn Painter.form_targets(p: Painter) -> Vec<render.Format> {
 fn Painter.frame_pipelines(mut p: Painter) {
     let want = p.shared.want
     if want.motion {
-        p.out.buffer(OLD_FRAME, FRAME_BYTES, render.UNIFORM)
+        p.out.buffer(OLD_FRAME, p.frame_room(), render.UNIFORM)
         p.out.layout(MOVE_LAYOUT, [.Uniform, .Storage, .Uniform])
     }
     if want.pyramid {

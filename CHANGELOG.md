@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.
+
 - The first tile shares existing inputs so tiled surfaces fit the fragment stage limit.
 
 - `Mesh.first_tile` lets the nearest layer of a tiled surface follow the colours painted at the corners.
