@@ -13,6 +13,7 @@ For those who change the engine: whoever changes something that a game notices w
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 
 - Picture.emit sends a source of sparks, fire, smoke, dust or weather to the card. It needs no state in the game.
+- An emitter with `from_eye: true` can follow the camera even when a tool changes the view.
 - A game can light a grid of fog with the sun, lamps and their shadows and place banks of mist near the ground.
 - Games can opt into scattering tables for sky and mirrors with sun, moon, stars and a moving cloud layer tied to the shadows on the ground.
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.

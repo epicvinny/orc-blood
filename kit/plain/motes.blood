@@ -64,7 +64,9 @@ priv fn Painter.fit_motes(mut p: Painter, soft: bool, glow: bool) {
     }
 }
 fn mote_bytes(mut b: std.bytes.Bytes, e: kit.Emitter, eye: kit.Vec3) -> bool {
-    let at = e.at.minus(eye)
+    // A free camera may replace the game's eye after draw. Move only
+    // the box with it. Wrapped paths still have world coordinates.
+    let at = if e.from_eye { e.at } else { e.at.minus(eye) }
     let color = e.color.light().times(e.bright.clamp(0.0, 100.0))
     let age = e.age ?? -1.0
     let flags = (if e.collide { 1.0f32 } else { 0.0 }) + (if e.wrap { 2.0f32 } else { 0.0 })

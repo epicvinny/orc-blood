@@ -8,7 +8,9 @@ pub enum Mote { Pollen, Rain, Snow, Leaf, Dust, Smoke, Spark, Flame, Heat }
 @derive(Copy, Eq, Show)
 pub struct Emitter {
     pub kind: Mote
+    /// A world place, or an offset in world axes from the final eye.
     pub at: Vec3
+    pub from_eye: bool = false
     pub count: u32 = 1
     pub seed: u32 = 1
     /// The whole box they are born in. All zero for a point.
