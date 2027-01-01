@@ -10,6 +10,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc bones` measures speed through the last key even when the clip ends between thirtieths of a second.
+- `orc bones` draws the recent paths of hands and weapon points, reports the peak angular jerk of each clip in `--json`, and checks a foot on its print with `--plant` and both wrists on a shaft with `--grip`.
+- `orc bones --allow-speed "Spin on hips up to 980 because the dancer turns on ice"` allows a measured turn up to that many degrees a second for this joint and clip. It reports the exception and its reason.
 - Games can tune the shade cast by the banks, foam on the beach and in rapids, and ripples on a stream independently of the open sea.
 
 - Set `RiverCut.down` where a survey gives the direction of the current across a fall or through a bend, even when the middle of the bed moves sideways.
@@ -76,6 +79,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
 - Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
 
 - A waterfall keeps its foam and motion when seen from below. Its depth in the picture follows its slope.
