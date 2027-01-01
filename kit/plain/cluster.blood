@@ -14,21 +14,30 @@ priv const CULL_MARK: u32 = 7
 priv const CULL_TRAVEL: u32 = 8
 
 @derive(Copy)
-struct Bin { mesh: u32, first: u32, args: u32, shadow: bool, near: bool }
+struct Bin { base: u32, mesh: u32, first: u32, args: u32, shadow: bool, near: bool }
+
+/// Usually just one. A file that arrives after the first picture can add
+/// its own copies without sending all the others again.
+struct Planting { base: u32, count: u32, reset: Vec<u8> }
 
 struct Clusters {
     base: u32 = 0
     motion: bool = false
     fixed: bool = false
     count: u32 = 0
+    total: u64 = 0
+    visible: u64 = 0
+    plantings: Vec<Planting> = []
     bins: Vec<Bin> = []
     waiting: Vec<kit.Cluster> = []
+    missing: Vec<u64> = []
+    sources: Vec<u64> = []
+    absent: Vec<u64> = []
     files: Vec<u64> = []
     models: Vec<DenseMesh> = []
-    reset: Vec<u8> = []
     occlude: bool = false
     card: str = ""
-    ready: bool = false
+    bound: u64 = 0
     last: Vec<f32> = []
     extra: Vec<(u64, u64)> = []
     added: std.bytes.Bytes
@@ -41,17 +50,19 @@ fn Painter.cluster_files(p: Painter, models: u64, mut places: Vec<u64>) {
     }
 }
 
-/// Model slots are assigned in order of arrival. Wait until all their
-/// geometry is known, including a file the game said could come later.
+/// Model slots are assigned in order of arrival. File numbers are stable.
 fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64) {
+    p.clusters.total = all.len()
+    if all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return }
     for c in all {
         if c.thing.shape is .Model(n) {
             let i = n.to_u64()
             if i >= models { p.says("The planted model $i is missing from about.") ; return }
-            if !p.clusters.files.contains(i) { p.clusters.files.push(i) }
+            if !p.clusters.sources.contains(i) { p.clusters.sources.push(i) }
         }
     }
-    if p.clusters.files.is_empty() { p.plant(all) ; return }
+    if p.clusters.sources.is_empty() { p.plant(all) ; return }
+    p.clusters.files = p.clusters.sources.clone()
     for m in p.maps {
         if m is .Some(map) {
             let n = file_of_map(map)
@@ -62,14 +73,27 @@ fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64) {
     p.clusters.waiting = std.mem.replace(mut all, [])
 }
 
-/// A picture can be asked for before the files that the page loads at the start. Planted without them everything would be refused for good.
+fn Painter.has_root(p: Painter, n: u64) -> bool { n < p.models.len() && !p.models[n].is_empty() }
+
+/// A picture can come before any files. Split off only the copies that
+/// still lack a model. Until one comes, just look at the file numbers.
 fn Painter.loaded_roots(mut p: Painter) {
     if p.clusters.waiting.is_empty() { return }
-    for c in p.clusters.waiting {
-        if c.thing.shape is .Model(n) && (n.to_u64() >= p.models.len() || p.models[n.to_u64()].is_empty()) { return }
-    }
+    if !p.clusters.missing.is_empty() && !(p.clusters.missing.any { n => p.has_root(n) }) { return }
+    p.clusters.missing = [n for n in p.clusters.sources if !p.has_root(n)]
     let waiting = std.mem.replace(mut p.clusters.waiting, [])
-    p.plant(waiting)
+    if p.clusters.missing.is_empty() { p.plant(waiting) ; return }
+    let ready = 0u64
+    for i in 0..waiting.len() {
+        let c = waiting[i]
+        if c.thing.shape is .Model(n) && !p.has_root(n.to_u64()) {
+            p.clusters.waiting.push(c)
+        } else {
+            waiting[ready] = c
+            ready += 1
+        }
+    }
+    p.plant(waiting[0..ready])
 }
 
 /// Bounds include all cheaper shapes and all positions between the full shape and its foot.
@@ -138,14 +162,15 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     if all.is_empty() && !p.clusters.fixed { return }
     // A lamp can claim its shadow groups long after planting. Take fresh
     // numbers here, just as for a model that arrives during play.
-    let base = p.next
-    p.clusters.base = base
-    p.next += CULL_TRAVEL + 1
-    if all.is_empty() {
-        p.out.buffer(base + CULL_VIEW, 96, render.UNIFORM)
-        return
+    if p.clusters.base == 0 {
+        p.clusters.base = p.next
+        p.next += CULL_TRAVEL + 1
+        p.out.buffer(p.clusters.base + CULL_VIEW, 96, render.UNIFORM)
     }
-    if all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return }
+    if all.is_empty() { return }
+    let first_set = p.clusters.plantings.is_empty()
+    let base = if first_set { p.clusters.base } else { p.next }
+    if !first_set { p.next += CULL_RUN + 1 }
     let slots = (p.counts.len() - BUILT_IN.to_u64()) * 2
     let split = p.shadows != .Usual && (all.any { c => c.thing.casts && c.thing.shadow_range == .Near })
     let seats = Vec.filled(if split { slots * 2 } else { slots }, 0u32)
@@ -156,6 +181,10 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
             return
         }
     }
+    let size = 0u64
+    for n in seats { size += n.to_u64() * THING_BYTES.to_u64() }
+    if size + p.clusters.visible > 134217728 { p.says("Planted copies need over 128 MiB of visible places. Give fewer shapes or turn off distant shadows.") ; return }
+    p.clusters.visible += size
     let offsets = std.bytes.Bytes.new()
     let reset = std.bytes.Bytes.new()
     let first = 0u32
@@ -163,27 +192,24 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
         // The table is sent once. Give an argument row only to shapes
         // that can be drawn, since those rows are reset every picture.
         offsets.push_u32_le(first)
-        offsets.push_u32_le(p.clusters.bins.len().to_u32())
+        offsets.push_u32_le(reset.len().to_u32() / 20)
         if seats[i] == 0 { continue }
         let m = BUILT_IN + (i % slots / 2).to_u32()
-        p.clusters.bins.push(Bin { mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots })
+        p.clusters.bins.push(Bin { base, mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots })
         reset.push_u32_le(p.counts[m.to_u64()])
         for _ in 0..4 { reset.push_u32_le(0) }
         first += seats[i]
     }
-    let size = first.to_u64() * THING_BYTES.to_u64()
-    if size > 134217728 { p.says("Planted copies need over 128 MiB of visible places. Give fewer shapes or turn off distant shadows.") ; return }
-    p.clusters.reset = reset.into_vec()
-    p.clusters.count = all.len().to_u32()
-    p.out.shader(base + CULL_SHADER, "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL")
+    if first_set { p.out.shader(base + CULL_SHADER, "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL") }
     p.out.buffer(base + CULL_INPUT, b.len(), render.STORAGE)
     p.out.write_buffer(base + CULL_INPUT, 0, b.view_of())
     p.out.buffer(base + CULL_OFFSETS, offsets.len(), render.STORAGE)
     p.out.write_buffer(base + CULL_OFFSETS, 0, offsets.view_of())
     p.out.buffer(base + CULL_OUTPUT, size, render.STORAGE | render.VERTEX)
-    p.out.buffer(base + CULL_ARGS, p.clusters.reset.len(), render.STORAGE | 0x100)
-    p.out.buffer(base + CULL_VIEW, 96, render.UNIFORM)
-    if p.clusters.motion {
+    p.out.buffer(base + CULL_ARGS, reset.len(), render.STORAGE | 0x100)
+    p.clusters.count += all.len().to_u32()
+    p.clusters.plantings.push(Planting { base, count: all.len().to_u32(), reset: reset.into_vec() })
+    if first_set && p.clusters.motion {
         // One vec4 marks rooted rows. An ordinary list has at least four.
         p.out.buffer(base + CULL_MARK, 16, render.STORAGE)
         p.out.group(base + CULL_TRAVEL, MOVE_LAYOUT, [(.Uniform, FRAME), (.Storage, base + CULL_MARK), (.Uniform, OLD_FRAME)])
@@ -196,8 +222,8 @@ fn Painter.drop_depth(mut p: Painter) {
             if tree.bound { p.out.free(tree.base + 5) ; tree.bound = false }
         }
     }
-    if p.clusters.ready { p.out.free(p.clusters.base + CULL_RUN) }
-    p.clusters.ready = false
+    for i in 0..p.clusters.bound { p.out.free(p.clusters.plantings[i].base + CULL_RUN) }
+    p.clusters.bound = 0
     p.clusters.last.clear()
 }
 
@@ -205,12 +231,6 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
     let base = p.clusters.base
     let plants = p.clusters.count > 0
     if !plants && !p.clusters.fixed { return }
-    if plants && !p.clusters.ready {
-        let image = if p.clusters.occlude { PYRAMID } else { WHITE }
-        p.extra(32, [base + CULL_RUN, base + CULL_SHADER, FRAME, base + CULL_INPUT, base + CULL_OFFSETS, base + CULL_OUTPUT, base + CULL_ARGS, base + CULL_VIEW, 0x80000000 | image])
-        p.clusters.ready = true
-    }
-    if plants { p.out.write_buffer(base + CULL_ARGS, 0, p.clusters.reset.view_of()) }
     let cam = picture.camera
     let sight = sight_of(cam.matrix(aspect), cam.at)
     let data = std.bytes.Bytes.new()
@@ -227,7 +247,17 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
     let pixels = p.inner.1.to_f32() * 0.5 / (cam.lens * 0.5).tan()
     let _ = put(mut data, [pixels, 0.5, if same { 1.0 } else { 0.0 }, 0.0])
     p.out.write_buffer(base + CULL_VIEW, 0, data.view_of())
-    if plants { p.extra(33, [base + CULL_RUN, (p.clusters.count + 63) / 64, 1, 1]) }
+    for i in 0..p.clusters.plantings.len() {
+        let b = p.clusters.plantings[i].base
+        let count = p.clusters.plantings[i].count
+        if i >= p.clusters.bound {
+            let image = if p.clusters.occlude { PYRAMID } else { WHITE }
+            p.extra(32, [b + CULL_RUN, base + CULL_SHADER, FRAME, b + CULL_INPUT, b + CULL_OFFSETS, b + CULL_OUTPUT, b + CULL_ARGS, base + CULL_VIEW, 0x80000000 | image])
+        }
+        p.out.write_buffer(b + CULL_ARGS, 0, p.clusters.plantings[i].reset.view_of())
+        p.extra(33, [b + CULL_RUN, (count + 63) / 64, 1, 1])
+    }
+    p.clusters.bound = p.clusters.plantings.len()
 }
 
 fn Painter.draw_clusters(mut p: Painter, pass: u32, closest: bool = true) {
@@ -252,9 +282,9 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32, closest: bool = true) {
             p.out.use_group(if pass == FORM { 1 } else { 2 }, group)
         }
         p.out.vertices(0, MESHES + bin.mesh * 2, 0)
-        p.out.vertices(1, base + CULL_OUTPUT, bin.first * THING_BYTES)
+        p.out.vertices(1, bin.base + CULL_OUTPUT, bin.first * THING_BYTES)
         p.out.indices(MESHES + bin.mesh * 2 + 1, 0)
-        p.extra(34, [base + CULL_ARGS, bin.args])
+        p.extra(34, [bin.base + CULL_ARGS, bin.args])
     }
     if pass == FORM && p.clusters.motion { p.out.use_group(0, MOVE_GROUP) }
 }

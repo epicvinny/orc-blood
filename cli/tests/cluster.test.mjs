@@ -4,8 +4,22 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { launch } from '../lib/browser.mjs';
 import { Host, streamInfo } from '../web/host.js';
+import { game, says } from './kit.mjs';
 
 const words = (...parts) => new Uint8Array(new Uint32Array(parts.flat()).buffer);
+
+test('check rejects a settled picture missing its planted copies even when other things draw', async () => {
+  for (const [ready, why] of [[1, /only 1 of 2 planted/], [2, /no indirect draws/], [3, /orc_draw_stats\.planted/]]) {
+    const stats = JSON.stringify(JSON.stringify({ planted: { total: 2, ready } }));
+    const g = game(({ swap }) => swap('game/web.blood', '@export("orc_words")', `@export("orc_draw_stats")
+pub fn c_draw_stats(_h: u64, mut out: [u8]) -> u32 { copy_out(mut out, std.bytes.of_str(${stats})) }
+@export("orc_words")`));
+    try {
+      const { code, json } = await g.orc('check', '--json');
+      assert.ok(code === 1 && says(json, null, why), JSON.stringify(json));
+    } finally { g.end(); }
+  }
+});
 
 test('compute counts as a timed pass and a steady dispatch can replay', () => {
   const info = streamInfo(words([32, 3, 70, 40, 1], [33, 4, 70, 1, 1, 1]));

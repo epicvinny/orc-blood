@@ -71,6 +71,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
 - A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.
 - Planted shapes clear only the draws they can use. Even with many other meshes, each picture sends one small list of counts and reuses space for the drawing commands.
 - Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
