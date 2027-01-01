@@ -91,9 +91,9 @@ test "a trail of bubbles follows a cross current, decays and ends on dry ground"
         }
     }
     let trail = wash(rows, 3)
-    assert trail[0] == 1.0 && trail[4] > 0.8 && trail[5] == 0.0
+    assert trail[0] == 1.0 && trail[4] > 0.67 && trail[4] < 0.69 && trail[5] == 0.0
     assert trail[4] > trail[7] && trail[7] > trail[10] && trail[10] > trail[13]
-    assert trail[9] == 0.0 && trail[13] > 0.4
+    assert trail[9] == 0.0 && trail[13] > 0.20 && trail[13] < 0.23
     assert trail[16] == 0.0 && trail[19] == 0.0
     assert rows[4].cell.white == 0.0
 }

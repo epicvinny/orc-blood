@@ -38,7 +38,7 @@ priv fn wash(points: [kit.RiverPoint], across: u64) -> Vec<f32> {
             let supply = out[first + j].lerp(out[first + std.num.min(j + 1, width)], from - j.to_f32())
             // Small bubbles disappear in still water first. Don't carry
             // the source back upstream through a recirculating cell.
-            white = white.max(supply / (1.0 + run / (0.5 + 2.9 * speed)))
+            white = white.max(supply / (1.0 + run / (0.45 + 0.85 * speed).min(4.0)))
         }
         out.push(white)
     }

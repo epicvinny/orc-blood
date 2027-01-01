@@ -89,8 +89,8 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let breaking = smoothstep(0.09, 0.55, -dot(r.down.xy, r.lies.xy)) * current;
   let wild = (0.24 + 0.40 * current + 0.28 * r.trail) * water.banks.w;
   let crests = textureSample(stream, repeated, spot / vec2f(7.1, 8.6) + (m.xy - 0.5) * 0.028);
-  let lean = ((m.xy - 0.5) * 1.65 + (fine.yx - 0.5) * 0.64
-      + (crests.xy - 0.5) * vec2f(1.8, 1.1) * (0.4 + current)) * wild;
+  let lean = ((m.xy - 0.5) * 2.32 + (fine.yx - 0.5) * 1.12
+      + (crests.xy - 0.5) * vec2f(2.3, 1.74) * (0.4 + current)) * wild;
   let way = normalize(r.down.xy + vec2f(0.00001, 0.0));
   var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
   // the waves that it makes by itself
@@ -106,20 +106,22 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // white where it breaks, in threads that the water carries along
   // Clumps of bubbles have a body as well as a fine edge. Bend the edge
   // with the large folds so a long rapid doesn't leave straight streaks.
-  let scale = vec2f(5.83, 1.79);
-  let fold = 0.42 * (m.xy - 0.5) + 0.08 * (fine.xy - 0.5);
+  let scale = vec2f(2.72, 1.58);
+  let fold = 0.67 * (m.xy - 0.5) + 0.17 * (fine.xy - 0.5);
   let first_web = textureSample(lace, repeated, (first_at + fold) / scale + first_tile);
   let second_web = textureSample(lace, repeated, (second_at + fold) / scale + second_tile);
   let bubbles = mix(first_web, second_web, second);
   let streak = mix(textureSample(stream, repeated, (first_at + fold) / vec2f(9.3, 2.71) + first_tile).w,
                    textureSample(stream, repeated, (second_at + fold) / vec2f(9.3, 2.71) + second_tile).w, second);
-  let churn = max(r.runs.z, 0.71 * breaking);
-  let froth = max(churn, r.trail * 0.83);
-  let white = max(saturate(froth * (0.66 + 0.29 * bar.x + 0.31 * (m.z - 0.5)) * water.banks.z), wake_foam(ring.w));
-  let edges = 0.43 * streak + 0.24 * m.w + 0.17 * bubbles.r + 0.24 * bubbles.b + 0.12 * fine.w;
-  let web = saturate(mix(0.51 + 1.61 * (edges - 0.52), 0.5, smoothstep(0.08, 0.62, along)));
+  let churn = max(r.runs.z, 0.87 * breaking);
+  let froth = max(churn, r.trail * 0.79);
+  let white = max(saturate(froth * (0.52 + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
+  // Narrow seams with a crown of fine bubbles. Most of the pool is
+  // open even below a drop. Keep the submerged air between the seams.
+  let edges = 0.29 * streak + 0.11 * m.w + 0.32 * bubbles.r + 0.14 * bubbles.b + 0.14 * fine.w;
+  let web = saturate(mix(0.49 + 2.05 * (edges - 0.53), 0.47, smoothstep(0.08, 0.62, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, vec4f(0.0, 0.0, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down, sun_on(r.place, r.at.xy));
+  var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;

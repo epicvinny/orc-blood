@@ -139,7 +139,7 @@ struct Point {
   lost: f32,
   // how white it is, and the threads of foam there
   much: f32,
-  // For the sea, where to sample the threads and how fine. For a river, fresh water in z and the threads in w.
+  // Sea: where to sample the threads and how fine. River: grain, height, freshness and threads.
   web: vec4f,
   // how much of a low sun comes through it
   crest: f32,
@@ -199,7 +199,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let lit_through = pow(saturate(dot(look.xz, normalize(sun.to_sun.xz + vec2f(0.0001, 0.0)))), 3.0) * p.crest * water.deep.w;
   let glow = water.deep.rgb * vec3f(0.9, 1.6, 1.25) * sunny / PI * lit_through * (1.0 - risen * 0.6);
   // where it has just broken it is full of air, and lighter
-  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.19, fresh);
+  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.074 + 0.12 * p.web.y, fresh);
   let inside = ground * kept + body + glow + airy;
 
   // what it mirrors, less where it is rough (Bruneton, Neyret and Holzschuch, "Real-time Realistic Ocean Lighting", 2010)
@@ -211,7 +211,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // Raised facets catch light above a dark bank. When that part of the
   // sky is outside the frame the last row of trees cannot stand for it.
   if (fresh > 0.0) {
-    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.14, 0.68, r.y) * 0.78);
+    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.14, 0.54, r.y) * 0.94);
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
@@ -237,8 +237,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     var web = p.web.w;
     if (web < 0.0) { web = threads(p.web.xy, p.web.z); }
     let cover = smoothstep(1.0 - much, 1.3 - much, web) * saturate(much * 3.0);
-    let bubbles = mix(1.0, 0.57 + 0.43 * web, fresh);
-    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n)) * bubbles, cover * 0.94);
+    let bubbles = mix(vec3f(1.0), vec3f(0.75, 0.87, 0.95) * (0.25 + 0.42 * web + 0.42 * p.web.x), fresh);
+    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n)) * bubbles, cover * mix(0.94, 0.81, fresh));
   }
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));
