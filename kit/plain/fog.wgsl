@@ -3,6 +3,7 @@
 struct Fog {
   grid: vec4f, // columns, rows, slices, metres
   air: vec4f, // dust, sunlight, lamplight, banks
+  opening: vec4f, // centre from the eye and radius, zero for none
   banks: array<vec4f, 16>,
 }
 @group(2) @binding(0) var<uniform> fog: Fog;

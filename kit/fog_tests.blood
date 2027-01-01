@@ -8,3 +8,14 @@ test "a fog bank needs three radii and finite density" {
     f.dust = std.f32.NAN
     assert !f.problem().is_empty()
 }
+
+test "an opening in the mist takes a finite point and a positive width" {
+    let f = Fog { clear: .Some(See { at: UP }) }
+    assert f.problem().is_empty()
+    for w in [0.0f32, -1.0, std.f32.NAN] {
+        f.clear = .Some(See { at: UP, wide: w })
+        assert !f.problem().is_empty()
+    }
+    f.clear = .Some(See { at: vec3(0.0, std.f32.NAN, 0.0) })
+    assert !f.problem().is_empty()
+}
