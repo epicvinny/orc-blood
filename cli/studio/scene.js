@@ -9,6 +9,8 @@ import { add, both, cross, placed, point, seenAt, sub, times, unit, view, wayOf 
 export const SIDES = { front: 0, 'front left': 45, left: 90, 'back left': 135, back: 180, 'back right': 225, right: 270, 'front right': 315, above: null, low: null };
 export const LEFT = '#4cc9f0', RIGHT = '#f72585', MIDDLE = '#ffd166';
 const LENS = 20, DOWN = [90, 220, 120, 255], UP = [255, 160, 60, 255];
+/** The parts of its making that move the hips, each in its colour. */
+const STAGE = { clips: '#8d99ae', 'limbs over it': '#adb5bd', 'what is left of a cut': '#90be6d', 'low in the knees': '#ff6b6b', 'hips turned to the way': '#c77dff', leans: '#b5e48c', 'feet of the clip on the ground': '#f4a261', 'down for a short leg': '#4cc9f0' };
 /** How many steps lie between two of the last poses. */
 export const GAP = 5;
 const sideOf = (name) => (/(^|[._\- ])l($|[._\- ])|left/i.test(name) ? LEFT : /(^|[._\- ])r($|[._\- ])|right/i.test(name) ? RIGHT : MIDDLE);
@@ -31,14 +33,20 @@ function moved(m, joints) {
   for (let q = 0; q < out.length; q += 12) both(m, 0, joints, q, out, q);
   return out;
 }
+/** So many models stay on the card. */
+const MODELS = 16;
 export class Studio {
   /** `take` as take.js opens it. `bring(file)`: the bytes of a model. */
-  constructor(device, format, take, bring) { Object.assign(this, { device, format, take, bring, draw: new Draw(device, format), known: new Map(), curves: take.figures.map((f) => measured(f)), leads: [0, 1].map((set) => take.figures.findIndex((f) => (f.set ?? 0) === set)).filter((k) => k >= 0) }); }
-  /** Everything that is ever seen of this take comes onto the card. */
-  async load() {
-    const files = new Set(this.take.figures.flatMap((f) => [f.file, ...f.held.map((h) => h.file)]).filter(Boolean));
-    await Promise.all([...files].map(async (file) => { const m = model(await this.bring(file)); this.known.set(file, m); await this.draw.add(file, m); }));
+  constructor(device, format, take, bring) { Object.assign(this, { device, format, bring, draw: new Draw(device, format), known: new Map() }); this.looksAt(take); }
+  looksAt(take) { Object.assign(this, { take, curves: take.figures.map((f) => measured(f)), leads: [0, 1].map((set) => take.figures.findIndex((f) => (f.set ?? 0) === set)).filter((k) => k >= 0) }); }
+  /** Everything that is ever seen of a take comes onto the card. What another one had and this one hasn't goes when there is too much of it. */
+  async load(take = this.take) {
+    const files = new Set(take.figures.flatMap((f) => [f.file, ...f.held.map((h) => h.file)]).filter(Boolean));
+    await Promise.all([...files].map(async (file) => { if (this.known.has(file)) return; const m = model(await this.bring(file)); this.known.set(file, m); await this.draw.add(file, m); }));
+    for (const file of this.known.keys()) if (this.known.size > MODELS && !files.has(file)) { this.known.delete(file); this.draw.drop(file); }
   }
+  /** Another take in the same studio: shown once all of it is there. */
+  async change(take) { await this.load(take); this.looksAt(take); }
   /** Who the picture of a set is about: 0 the first version, 1 the other one. */
   lead(set = 0) { return this.take.figures[this.leads[set] ?? 0]; }
   /** What brings the other version onto the place of the first at a step, when both are shown in one: its feet on his feet, looking the same way. */
@@ -139,8 +147,10 @@ export class Studio {
 
   /** The curves, each in a lane of its own: `shown`: the steps that are marked; `from` and `to`: the steps there are to see. `traces`: lanes of orc trace. */
   lanes(g, [x, y, w, h], { from, to, shown = [], keys = ['hips', 'knees', 'lean', 'speed', 'down'], now = null }) {
+    const { making } = this.take;
+    if (making) keys = keys.toSpliced(keys.indexOf('hips') + 1, 0, 'making');
     // the height of the hips says most, so it has the highest lane
-    const WEIGHT = { hips: 2.4, knees: 1.5, elbows: 1.2, lean: 1, speed: 0.9, down: 1.3 }, whole = keys.reduce((n, k) => n + WEIGHT[k], 0);
+    const WEIGHT = { hips: 2.4, making: 2.4, knees: 1.5, elbows: 1.2, lean: 1, speed: 0.9, down: 1.3 }, whole = keys.reduce((n, k) => n + WEIGHT[k], 0);
     const all = this.leads.map((k) => this.curves[k]), m = all[0], left = 100, wide = w - left - 8, at = (i) => x + left + (to > from ? (i - from) / (to - from) : 0.5) * wide, font = 'system-ui, "Segoe UI", sans-serif';
     g.save();
     g.fillStyle = '#12151b'; g.fillRect(x, y, w, h);
@@ -152,6 +162,21 @@ export class Studio {
       const l = lane[key];
       g.fillStyle = k % 2 ? '#171b22' : '#1b2028'; g.fillRect(x, top, w, high);
       g.font = `11px ${font}`; g.textBaseline = 'middle';
+      if (key === 'making') {
+        // what each part took from the height of the hips hangs down from the line, and what it gave stands on it
+        const names = Object.keys(making.names).filter((n) => STAGE[n]), few = names.filter((n) => making.steps.slice(from, to + 1).some((s) => Math.abs(s?.by[n] ?? 0) >= 1)), deep = Math.max(10, ...making.steps.slice(from, to + 1).map((s) => -Object.values(s?.by ?? {}).filter((v) => v < 0).reduce((a, b) => a + b, 0))), tall = Math.max(3, ...making.steps.slice(from, to + 1).map((s) => Object.values(s?.by ?? {}).filter((v) => v > 0).reduce((a, b) => a + b, 0))), one = (high - 8) / (deep + tall), zero = top + 4 + tall * one;
+        for (let i = from; i <= to; i++) {
+          let [down, up] = [0, 0];
+          const a = Math.max(x + left, at(i - 0.5)), b = Math.min(x + w - 8, at(i + 0.5));
+          for (const n of few) { const v = making.steps[i]?.by[n] ?? 0; if (!v) continue; g.fillStyle = STAGE[n]; if (v < 0) { g.fillRect(a, zero + down * one, Math.max(1, b - a + 0.3), -v * one); down -= v; } else { g.fillRect(a, zero - (up + v) * one, Math.max(1, b - a + 0.3), v * one); up += v; } }
+        }
+        g.fillStyle = '#ffffff40'; g.fillRect(x + left, zero, wide, 1);
+        g.fillStyle = '#8a93a3'; const apart = [5, 10, 20, 50].find((v) => v * one >= 11) ?? 50; for (let v = apart; v <= deep; v += apart) { const t = `-${v}`; g.fillRect(x + left, zero + v * one, wide, 0.5); g.fillText(t, x + left - 4 - g.measureText(t).width, zero + v * one); }
+        g.fillStyle = '#d6dce6'; g.fillText('what did it', x + 6, top + 10); g.fillStyle = '#8a93a3'; g.fillText('cm of hips', x + 6, top + 24);
+        let right = x + w - 14;
+        for (const n of few.toReversed()) { const t = n; right -= g.measureText(t).width; g.fillStyle = '#12151bcc'; g.fillRect(right - 15, top + high - 16, g.measureText(t).width + 20, 14); g.fillStyle = STAGE[n]; g.fillRect(right - 12, top + high - 13, 8, 8); g.fillStyle = '#d6dce6'; g.fillText(t, right, top + high - 9); right -= 26; }
+        return;
+      }
       if (key === 'down') {
         for (const [n, s] of ['L', 'R'].entries()) {
           const q = top + high * (n ? 0.56 : 0.12), tall = high * 0.32 / all.length;

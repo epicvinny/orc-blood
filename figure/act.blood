@@ -31,6 +31,10 @@ pub fn Figure.act(mut f: Figure, b: Body, a: Act) {
 fn Figure.clips_of(mut f: Figure, b: Body, a: Act, later: bool = false) {
     f.mix.clear(b.model)
     for q in a.cues { f.cue(b, q, part(q.share)) }
+    if f.telling {
+        f.mix.apply(b.model, .Sum, mut f.pose)
+        f.tell_pose(b, "clips")
+    }
     // what hangs further out is laid on later
     let order: Vec<(u64, u64)> = []
     for i in 0..a.over.len() { if b.model.find_node(a.over[i].from) is .Some(j) { order.push((j, i)) } }
@@ -43,7 +47,11 @@ fn Figure.clips_of(mut f: Figure, b: Body, a: Act, later: bool = false) {
         if f.mix.count() > first { f.mix.over(0, first, shows, b.model.branch(j)) }
     }
     f.mix.apply(b.model, .Sum, mut f.pose)
-    if !a.cuts.is_empty() { f.carry(b, a.cuts) }
+    if !a.over.is_empty() { f.tell_pose(b, "limbs over it") }
+    if !a.cuts.is_empty() {
+        f.carry(b, a.cuts)
+        f.tell_pose(b, "what is left of a cut")
+    }
     for (at, much) in f.shapes { f.pose.morphs[at] = much }
     for m in a.morphs {
         let .Some((slots, x)) = b.shape_slots(m.name, m.weight) else { continue }

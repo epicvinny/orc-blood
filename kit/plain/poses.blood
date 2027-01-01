@@ -44,6 +44,87 @@ fn Stage.poses<G: kit.Game>(mut s: Stage<G>) -> std.bytes.Bytes {
     out
 }
 
+/// One actor after each step of its making, for `orc trace`: what it plays, why it is low in its knees, and then each step with its name, its numbers and all nodes. Empty while a
+/// file is missing or when there is no such actor.
+fn Stage.making<G: kit.Game>(mut s: Stage<G>, who: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if G.figures().is_empty() { return out }
+    let p = s.run.picture(1.0, s.measured())
+    s.order.shows(places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps))
+    if !s.order.lacks.is_empty() || who >= p.actors.len() { return out }
+    s.cast[0].names(p, mut s.painter)
+    s.cast[0].making_of(p, who, mut out)
+    out
+}
+fn Cast.making_of(mut c: Cast, p: kit.Picture, who: u64, mut out: std.bytes.Bytes) {
+    c.wind = p.wind
+    c.eye = p.camera.at
+    c.ahead = p.camera.ahead
+    c.high = 2.0 * (p.camera.lens * 0.5).tan()
+    c.poses = 0
+    for role in mut c.roles { if !role.guest.is_empty() { role.guest[0].shared.clear() } }
+    let a = p.actors[who]
+    let s = a.seen(1.0)
+    let .Some(k) = c.role(s.file) else { return }
+    if c.roles[k].guest.is_empty() { return }
+    c.roles[k].guest[0].figure.tells()
+    let r = c.stand_up(a, 1.0)
+    let stages = c.roles[k].guest[0].figure.told()
+    if r.is_none() { return }
+    let g = c.roles[k].guest[0]
+    out.push_u32_le(1)
+    pose_word(mut out, s.file)
+    pose_numbers(mut out, [g.figure.size])
+    out.push_u32_le(s.clips.len().to_u32())
+    for v in s.clips {
+        pose_word(mut out, v.clip)
+        let long = if g.body.model.find_clip(v.clip) is .Some(i) { g.body.model.clips[i].length.to_f32() } else { 0.0f32 }
+        pose_numbers(mut out, [v.at.to_f32(), long, v.share, if v.once { 1.0 } else { 0.0 }, if v.still { 1.0 } else { 0.0 }])
+    }
+    out.push_u32_le(s.cuts.len().to_u32())
+    for v in s.cuts {
+        pose_word(mut out, v.from)
+        pose_word(mut out, v.to)
+        pose_numbers(mut out, [v.ago, v.seconds])
+    }
+    let why = a.why_low()
+    out.push_u32_le(why.len().to_u32())
+    for (what, x) in why { pose_word(mut out, what) ; pose_numbers(mut out, [x]) }
+    // as it stands at last, with what hangs on it
+    out.push_u32_le(stages.len().to_u32() + 1)
+    out.push_u32_le(g.body.model.nodes.len().to_u32())
+    for t in stages {
+        pose_word(mut out, t.name)
+        out.push_u32_le(t.says.len().to_u32())
+        for (what, x) in t.says { pose_word(mut out, what) ; pose_numbers(mut out, [x]) }
+        for m in t.places { pose_numbers(mut out, m.m) }
+    }
+    pose_word(mut out, "at last")
+    out.push_u32_le(0)
+    for m in g.figure.places() { pose_numbers(mut out, m.m) }
+}
+
+/// What the game says about its choices: see `kit.Reasons`.
+fn Stage.reasons<G: kit.Game>(s: Stage<G>) -> std.bytes.Bytes {
+    let (out, r) = (std.bytes.Bytes.new(), kit.Reasons.new())
+    s.run.game.reasons(mut r)
+    out.push_u32_le(1)
+    out.push_u32_le(r.all.len().to_u32())
+    for x in r.all {
+        pose_word(mut out, x.file)
+        pose_numbers(mut out, [x.at.x, x.at.y, x.at.z])
+        pose_word(mut out, x.what)
+        out.push_u32_le(x.ago)
+        out.push_u32_le(x.ways.len().to_u32())
+        for (name, parts) in x.ways {
+            pose_word(mut out, name)
+            out.push_u32_le(parts.len().to_u32())
+            for (what, cost) in parts { pose_word(mut out, what) ; pose_numbers(mut out, [cost]) }
+        }
+    }
+    out
+}
+
 fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.Bytes, beside: str = "") {
     c.wind = p.wind
     c.eye = p.camera.at

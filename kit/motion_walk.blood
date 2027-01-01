@@ -70,3 +70,5 @@ pub fn MotionWalk.choose(mut m: MotionWalk, a: Actor, set: MotionSet, w: Walker,
     }
     m.player.step(set, q, group, changed, weights)
 }
+/// Why it goes by this moment of a recording: see `MotionPlayer.why`, and `Reasons.walk` for `orc trace`.
+pub fn MotionWalk.why(m: MotionWalk, set: MotionSet) -> (u32, Vec<MotionReason>) { m.player.why(set) }

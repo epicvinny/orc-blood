@@ -1,0 +1,95 @@
+// orc trace: why does it stand like this? A play goes on without a picture, and for each step the figure says how high its hips were and where its feet were after every part of its making: the
+// recording, the blend, what is left of a cut, low in the knees, leaning, planting, reaching. So one line says which of them did it.
+import { STEPS } from '../web/game.js';
+import { steps as readSteps } from '../web/play.js';
+import { COLUMNS } from '../studio/making.js';
+import { inLine } from './line.mjs';
+import { asPlayed } from './marks.mjs';
+import { badLines, loadPlay } from './play.mjs';
+import { build, findGame } from './project.mjs';
+import { options, stopped, tell } from './say.mjs';
+import { ofPlay } from './takes.mjs';
+
+export const help = `orc trace PLAY|MARK [--from TIME] [--to TIME] [--every N] [--who NAME] [--all] [--json]
+  Why does a figure stand like this? For a stretch of a play it says after each part of its making how high the hips are and what that part did to them: the recording, the blend, what
+  is left of a cut, low in the knees, leaning, a leg that is too short, each foot, looking, reaching. Above that stands the one line that matters: at which step the hips are lowest, and
+  which part took how much.
+  --from, --to   the stretch, such as --from 1.8s --to 2.4s, or in steps: --from 110 --to 145. In a mark --from -2s counts back from the key. Without it the whole play
+  --at TIME      one step with all its numbers
+  --every N      each Nth step in the table (else some twenty rows)
+  --who NAME     another figure: a part of its file's name, or its number in the list of orc pose
+  --all          all parts, also those that did nothing
+  --as-played    a mark with the build that was played
+  --json         every step with every part: hips, both feet, and the numbers that the part went by`;
+
+const cm = (x) => (x === null || x === undefined ? '-' : (x * 100).toFixed(1)), signed = (x) => { const s = cm(x); return Math.abs(x) < 0.0005 ? '.' : x > 0 ? `+${s}` : s; };
+/** What a part went by, in words: those that say something. */
+const saysOf = (says) => Object.entries(says).filter(([k, v]) => k !== 'down' && Math.abs(v) >= 0.001).map(([k, v]) => `${k} ${/lacks|asks/.test(k) ? `${cm(v)} cm` : k === 'degrees' ? `${v.toFixed(1)}` : v.toFixed(2)}`).join(', ');
+/** Why he is low: what his gait, a hill and a push ask for. His knees follow that slowly, so it is told from the step at which most was asked. */
+const whyOf = (why) => { const parts = ['its gait', 'a hill', 'the push'].filter((k) => Math.abs(why[k] ?? 0) >= 0.0005).sort((a, b) => Math.abs(why[b]) - Math.abs(why[a])); return parts.map((k) => `${k} ${cm(why[k])}${k === 'the push' ? ` at ${why['push in m/s2'].toFixed(0)} m/s2` : ''}`).join(', '); };
+
+/** So many steps back a push may still be felt. */
+const FELT = 45;
+/** The sentence that matters: where the hips lose their height at this step. `before`: the steps that came before it. */
+export function verdictOf(t, stands, before = []) {
+  const asked = [...before.filter((b) => b.step < t.step && b.step >= t.step - FELT), t].reduce((a, b) => ((b.why.asked ?? 0) > (a.why.asked ?? 0) ? b : a), t), since = asked === t || (asked.why.asked ?? 0) < (t.why.asked ?? 0) + 0.01 ? '' : `, asked for ${t.step - asked.step} steps before`;
+  const parts = t.heights.filter((h) => Math.abs(h.by) >= 0.01).sort((a, b) => a.by - b.by), recording = t.clipHips === null ? null : t.clipHips - stands;
+  const named = parts.map((h) => `${h.name} ${signed(h.by)}${h.name === 'low in the knees' && whyOf(asked.why) ? ` (${whyOf(asked.why)}${since})` : ''}${h.name === 'down for a short leg' ? ` (${saysOf(h.says)})` : ''}`);
+  return `hips ${cm(t.hips)} cm up, ${Math.round(t.hips / stands * 100)}% of standing${recording === null ? '' : `; the recording itself ${signed(recording)}`}${named.length ? `; ${named.join('; ')}` : ''}`;
+}
+
+const costsOf = (w, most = 4) => Object.entries(w.parts).filter(([, v]) => Math.abs(v) >= 0.05).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, most).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', ');
+/** The choices that were made in these steps, each once and only where something changed: [{ step, what, took, beat }]. */
+export function chosenIn(steps) {
+  const all = [];
+  for (const t of steps) for (const r of t.reasons ?? []) {
+    const [took, ...beat] = r.ways;
+    if (r.ago === 0 && took && !/, to go on$/.test(took.name)) all.push({ step: t.step, what: r.what, took, beat });
+  }
+  return all;
+}
+const choiceLine = (c) => `step ${c.step}, ${c.what}: ${c.took.name} for ${c.took.sum.toFixed(1)} (${costsOf(c.took)})${c.beat.length ? `; it beat ${c.beat.slice(0, 2).map((w) => `${w.name.replace(', to go on', '')}${/, to go on$/.test(w.name) ? ' (to go on)' : ''} for ${w.sum.toFixed(1)} (${costsOf(w, 3)})`).join(' and ')}` : ''}`;
+/** What the game itself says and what of it changed: words, flags and whole numbers, [{ step, changes: ['does stands -> goes'] }]. What changes nearly always is a clock and says nothing. */
+export function saidIn(words, from) {
+  const often = new Map(), all = [], plain = (v) => typeof v === 'string' || typeof v === 'boolean' || Number.isInteger(v);
+  for (let i = 1; i < words.length; i++) {
+    const [was, now] = [words[i - 1], words[i]];
+    if (!was || !now) continue;
+    for (const k of Object.keys(now)) if (now[k] !== was[k] && plain(now[k]) && plain(was[k]) && !k.startsWith('sound.')) { often.set(k, (often.get(k) ?? 0) + 1); all.push({ step: from + i, k, counts: typeof now[k] === 'number', text: `${k} ${was[k] === '' ? '-' : was[k]} -> ${now[k] === '' ? '-' : now[k]}` }); }
+  }
+  const kept = all.filter((c) => often.get(c.k) <= Math.max(c.counts ? 3 : 6, words.length / (c.counts ? 100 : 8))), steps = [...new Set(kept.map((c) => c.step))];
+  return steps.map((step) => ({ step, changes: kept.filter((c) => c.step === step).map((c) => c.text) }));
+}
+
+export async function trace(argv) {
+  const { named, plain } = options(argv, { from: true, to: true, at: true, every: true, who: true, all: false, 'as-played': false });
+  if (plain.length !== 1) throw stopped(plain.length ? 'orc trace looks at one play at a time' : 'it does not say which play', 'For example: orc trace win --from 1.8s --to 2.4s');
+  const game = findGame(), play = loadPlay(game, plain[0]), { mark } = play, began = performance.now();
+  if (play.wrong.length) return { verdict: 'fail', problems: badLines(play), lines: [] };
+  const time = (k) => { const w = named[k]; if (w === undefined) return null; if (/^0+(\.0+)?s?$/.test(w)) return 0; const n = readSteps(w.replace(/^-/, '')); if (!n || (w.startsWith('-') && !mark)) throw stopped(`--${k} ${w} is no time`, 'Write steps, such as 126, or seconds, such as 2.1s.'); return w.startsWith('-') ? Math.max(0, mark.step - n) : n; };
+  const at = time('at'), from = at ?? time('from') ?? mark?.from ?? 0, to = at ?? time('to') ?? Infinity, every = named.every === undefined ? null : Number(named.every);
+  if (every !== null && !(Number.isInteger(every) && every > 0)) throw stopped('--every is a whole number of steps', 'For example: --every 2');
+  const made = named['as-played'] ? asPlayed(mark) : await inLine(game, 'orc trace', () => build(game, { quick: true }));
+  if (!made.module) return { verdict: 'fail', problems: made.problems, lines: ['The game doesn\'t build, so nothing was played.'] };
+  const r = await ofPlay(game, made.module, play, { from, to, who: named.who ?? null, makes: true, hears: tell }), [{ about, makes }] = r.all, steps = makes.map((t, i) => t && { step: from + i, ...t }).filter(Boolean);
+  if (!steps.length) throw stopped('this build of the game doesn\'t say how its figures are made', 'Its engine is older than orc trace: run orc upgrade in the game\'s folder.', 'orc_inspect');
+  if (!about.person) throw stopped(`${about.label} is not built like a person, or its joints have other names`, 'orc trace follows hips and feet. orc pose shows any figure.');
+  const stands = about.stands, worst = steps.reduce((a, b) => (b.hips < a.hips ? b : a)), lines = [];
+  lines.push(`${about.label} in ${play.name.replace(/^plays\/|\.play$/g, '')}, steps ${steps[0].step} to ${steps.at(-1).step}: his hips are ${cm(stands)} cm up when he stands.`);
+  lines.push(`${steps.length > 1 ? 'Lowest at step' : 'Step'} ${worst.step} (${(worst.step / STEPS).toFixed(2)} s), ${worst.clip ? `${worst.clip.clip} at ${worst.clip.second.toFixed(2)} s: ` : ''}${verdictOf(worst, stands, steps)}.`);
+  // the part that took most over the whole stretch
+  const names = [...new Set(steps.flatMap((t) => t.heights.map((h) => h.name)))].sort((a, b) => Object.keys(COLUMNS).indexOf(a) - Object.keys(COLUMNS).indexOf(b)), sum = (name) => steps.reduce((n, t) => n + (t.heights.find((h) => h.name === name)?.by ?? 0), 0) / steps.length, most = names.toSorted((a, b) => sum(a) - sum(b))[0];
+  if (steps.length > 1 && sum(most) < -0.01) lines.push(`Over the whole stretch "${most}" takes most: ${cm(-sum(most))} cm on average, ${cm(-Math.min(...steps.map((t) => t.heights.find((h) => h.name === most)?.by ?? 0)))} at most.`);
+  if (at !== null) for (const h of worst.heights) lines.push(`  ${h.name.padEnd(30)} hips ${cm(h.hips).padStart(6)} (${signed(h.by)})   left foot ${cm(h.left[1] - r.ground(at)).padStart(5)} up, right ${cm(h.right[1] - r.ground(at)).padStart(5)}${saysOf(h.says) ? `   ${saysOf(h.says)}` : ''}`);
+  else {
+    const shown = names.filter((n) => named.all || steps.some((t) => Math.abs(t.heights.find((h) => h.name === n)?.by ?? 0) >= 0.002)), wide = (n) => Math.max(6, COLUMNS[n].length + 1), gap = every ?? Math.max(1, Math.ceil(steps.length / 20));
+    lines.push(`${'step'.padStart(6)}  ${'clip'.padEnd(22)}${'alone'.padStart(7)}${shown.map((n) => COLUMNS[n].padStart(wide(n))).join('')}${'hips'.padStart(8)}   in cm, and what each part did`);
+    for (const t of steps.filter((s) => (s.step - steps[0].step) % gap === 0 || s === worst)) lines.push(`${String(t.step).padStart(6)}  ${`${t.clip?.clip ?? '-'} ${t.clip ? t.clip.second.toFixed(2) : ''}${t.clip && t.clip.share < 0.995 ? ` ${Math.round(t.clip.share * 100)}%` : ''}`.slice(0, 21).padEnd(22)}${cm(t.clipHips).padStart(7)}${shown.map((n) => { const h = t.heights.find((x) => x.name === n); return (h ? signed(h.by) : '').padStart(wide(n)); }).join('')}${cm(t.hips).padStart(8)}${t === worst ? '  lowest' : ''}`);
+  }
+  const chosen = at === null ? chosenIn(steps) : (steps[0].reasons ?? []).filter((c) => c.ways.length).map((c) => ({ step: at - c.ago, what: c.what, took: c.ways[0], beat: c.ways.slice(1) })), said = saidIn(r.words, from), most_ = 8;
+  if (chosen.length) lines.push(at === null ? `It chose anew ${chosen.length === 1 ? 'once' : `${chosen.length} times`}${chosen.length > most_ ? `, the first ${most_}` : ''}; the smaller sum wins:` : 'Chosen; the smaller sum wins:', ...chosen.slice(0, named.all ? Infinity : most_).map((c) => `  ${choiceLine(c)}`));
+  if (said.length) lines.push('The game says:', ...said.slice(0, named.all ? Infinity : 12).map((s) => `  step ${s.step}: ${s.changes.join(', ')}`), ...(said.length > 12 && !named.all ? [`  and ${said.length - 12} steps more with changes (--all)`] : []));
+  else if (at !== null && r.words[0]) lines.push(`The game says: ${Object.entries(r.words[0]).filter(([k]) => !k.startsWith('sound.')).map(([k, v]) => `${k} ${typeof v === 'number' ? Math.round(v * 1000) / 1000 : v === '' ? '-' : v}`).join(', ')}`);
+  lines.push(`in ${((performance.now() - began) / 1000).toFixed(1)} s`);
+  return { verdict: 'pass', figure: about.label, standing: stands, lowest: worst.step, chosen, said, steps, lines };
+}

@@ -266,6 +266,15 @@ Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Mat
 - Strongest body clip string, second, length, share and still flag as four numbers. For each node in file order its name, parent index plus one (zero for a root), final matrix and clip matrix, both in model space. Without a clip the second matrix is rest.
 - A count of 1 before each thing it holds, ending with 0. Joint and model strings (empty for a shape), world xyz, quaternion xyzw, size xyz. This includes the journey between two joints.
 
+Mode 2^30 + N gives how the pose of actor N came about, for `orc trace` (`studio/making.js`). Nothing is written down for it unless it is asked, and asking changes no number. In the same encoding:
+
+- Version 1, file string, scale.
+- A count of clips: name, second, length, share, once, still. A count of cuts that still fade: from, to, seconds ago, seconds long.
+- A count of pairs (string, number): why it is low in its knees.
+- The count of stages, the count of nodes, and for each stage its name, a count of pairs that it went by, and a matrix for each node in the axes of the figure.
+
+Mode 2^29 gives what the game says about its choices (`Game.reasons`): version 1, and a count of file string, world xyz, what it is about, steps ago, and a count of ways, the one taken first, each a name with a count of pairs (part, cost).
+
 ## What `orc sense` says
 `orc sense --json` has every statement of its text as data, for programs that use or check it. These names stay.
 

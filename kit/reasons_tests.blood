@@ -1,0 +1,19 @@
+namespace kit
+
+test "a game tells its choices by the names of its recordings, and of whom they are" {
+    let (s, r, m) = (MotionSet.new(), Reasons.new(), MotionWalk.new())
+    let p = pair()
+    r.walk(p.a, m, s, [])
+    assert r.all.is_empty()
+    assert s.add(0, 0, straight(AHEAD.times(4.0)), true)
+    assert s.add(1, 0, straight(Vec3 {}), true)
+    assert m.choose(p.a, s, p.w, Vec3 {}, 0).is_some()
+    r.walk(p.a, m, s, ["Run"])
+    r.chose(p.a, "what next", [("waits", [("tired", 0.5)]), ("bites", [("far", 0.9)])], 2)
+    assert r.all.len() == 2
+    assert r.all[0].file == "man.glb" && r.all[0].at == p.a.at && r.all[0].ago == 0
+    // the second recording has no name here
+    assert r.all[0].ways[0].0.starts_with("recording 1 at 0.")
+    assert r.all[0].ways[1].0.starts_with("Run at ")
+    assert r.all[1].what == "what next" && r.all[1].ago == 2 && r.all[1].ways[0].0 == "waits"
+}
