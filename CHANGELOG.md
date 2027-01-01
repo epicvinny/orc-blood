@@ -99,6 +99,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Outdoor High and Cinema keep contact at the feet of objects even in shade. Depth gaps over twelve centimetres do not count.
+
 - High branches now leave more sky light on the ground than a caster touching it, using the same depth samples as the soft edge.
 
 - On a clear day, nearby outdoor shadows now dim sky light on matt surfaces. A distant ridge still leaves the sky open.
