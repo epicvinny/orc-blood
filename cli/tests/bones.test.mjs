@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { carried, holdsSaid, turned } from '../lib/bones.mjs';
+import { carried, holdsSaid, speeds, turned } from '../lib/bones.mjs';
 import { drawn } from '../lib/bones-picture.mjs';
 import { systemClang } from '../lib/tools.mjs';
 import { block, glb } from './glb.mjs';
@@ -46,6 +46,16 @@ test('what it carries is read from one line, and a line that says too little is 
   assert.deepEqual(carried('sword.glb on arm.R.hand at 0.03,-0.07,-0.03 turn 0,90,0 edge 0,-1,0 in Cut,Guard'), { model: 'sword.glb', on: 'arm.R.hand', at: [0.03, -0.07, -0.03], turn: [0, 90, 0], edge: [0, -1, 0], clips: ['Cut', 'Guard'] });
   assert.deepEqual(carried('on haft'), { model: '', on: 'haft', at: [0, 0, 0], turn: [0, 0, 0], edge: [0, 0, 0], clips: [] });
   for (const [text, what] of [['sword.glb', /on which joint/], ['sword.glb on hand at 1,2', /no three numbers/], ['sword.glb beside hand', /can't be read at "beside"/], ['sword.glb on', /can't be read at "on"/], ['sword.glb on hand at 1,2,x', /no three numbers/]]) assert.throws(() => carried(text), what, text);
+});
+test('a reason for one turn excuses neither another joint, clip or fault nor a faster turn', () => {
+  const turn = { rule: 'fast', clip: 'On ice', joint: 'hips', most: 732, much: 980, second: 0.2 };
+  const others = [{ ...turn, joint: 'chest' }, { ...turn, clip: 'Bow' }, { ...turn, rule: 'jump' }, { ...turn, much: 980.01 }];
+  const ask = (...said) => speeds(said, ['On ice', 'Bow'], ['hips', 'chest'], [turn, ...others]);
+  const one = 'On ice on hips up to 980 because the dancer spins twice';
+  assert.deepEqual(ask(), { faults: [turn, ...others], allowed: [] });
+  assert.deepEqual(ask(one), { faults: others, allowed: [{ ...turn, limit: 980, why: 'the dancer spins twice' }] });
+  for (const bad of ['On ice on hips up to 980', one.replace('980', '0'), one.replace('980', 'NaN'), one.replace('hips', 'head'), one.replace('On ice', '*')]) assert.throws(() => ask(bad), /--allow-speed/);
+  assert.throws(() => ask(one, one), /two speed limits/);
 });
 test('degrees are turned about x, then y, then z', () => {
   const [s, c] = [Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)];

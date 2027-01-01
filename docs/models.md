@@ -233,6 +233,8 @@ turns.push(.Body(x, 0.0, z))
 
 ### Does it move as people can? orc bones
 
+For a turn meant to be faster than a person can turn, add `--allow-speed "Spin on hips up to 980 because the dancer turns on ice"`. Only this joint in this clip may go that fast, in degrees a second. The report shows the measured speed, the usual limit, the exception and the reason (`allowed` in JSON). A faster turn still fails. An abrupt jump or a weapon through the body always counts.
+
 `orc make` finds feet that slide and skin that tears. Whether an elbow bends the wrong way, a sword goes through the chest or a blow hits with its flat, `orc bones assets/NAME.glb` says: every clip, 60 moments a second, the worst first, with the second, the joint, by how much, and what to change. It is for whoever is built like a person. Its strip shows skeleton and volumes from the right and from ahead, red where something is wrong; `--clip Strike` shows one clip.
 
 What a figure carries is no part of its skin when the game puts it into the hand with `p.held`. So say it beside `moves`, with the same numbers, or nobody looks at the weapon:
