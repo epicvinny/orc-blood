@@ -276,6 +276,7 @@ export class Sounds {
       if (!made?.samples?.length && !made?.buffer?.length) { this.fail(s.name); return false; }
       if (this.closed) return false;
       this.ready.set(s.name, { ...made, ...s });
+      if (this.spare) this.buffer(s.name);
       // The very first one was asked for before it was there. A moment later it still belongs to what is seen.
       for (const [key, l] of this.late) if (l.a.name === s.name) {
         this.late.delete(key);
@@ -294,6 +295,20 @@ export class Sounds {
     for (let i = 0; i < this.list.length; i++) if (this.list[i].preload) want.push(this.load(i));
     return want;
   }
+  /** Opening the device can take several pictures. Do it while files come, only
+   *  for a game that asks for sound up front. Leave it unconnected until a key. */
+  prepare() {
+    if (this.ctx || this.spare || !this.Context || !this.list.some((s) => s.preload)) return;
+    this.safe(() => {
+      const ctx = this.spare = new this.Context({ latencyHint: 'interactive' });
+      const refused = () => {
+        if (this.spare !== ctx) return;
+        this.spare = null;
+        this.safe(() => ctx.close().catch(() => {}));
+      };
+      try { ctx.suspend().catch(refused); } catch { refused(); }
+    });
+  }
   begins(first) {
     this.used = true;
     const all = this.list.map((s, i) => ({ s, i })), is = ({ s }) => first.has(s.name);
@@ -309,17 +324,25 @@ export class Sounds {
   wake() {
     this.safe(() => {
       // Escape is a key and allows nothing: a browser would write a warning.
-      if (this.user?.hasBeenActive === false) return;
+      if (this.user?.hasBeenActive === false || this.page?.hidden) return;
+      const prepared = this.spare;
       if (!this.ctx && this.Context) {
-        const ctx = new this.Context({ latencyHint: 'interactive' }), end = ctx.createDynamicsCompressor(), out = ctx.createGain();
-        out.gain.value = this.off ? 0 : 0.9;
-        // Quiet things stay as they are, and many loud ones together don't clip.
-        for (const [k, v] of Object.entries(COMPRESSOR)) end[k].value = v;
-        out.connect(end);
-        end.connect(ctx.destination);
-        Object.assign(this, { ctx, out, ducked: false }, mixer(ctx, out, this.mixLevels, this.muffleHz));
+        const ctx = prepared ?? new this.Context({ latencyHint: 'interactive' });
+        this.spare = null;
+        try {
+          const end = ctx.createDynamicsCompressor(), out = ctx.createGain();
+          out.gain.value = this.off ? 0 : 0.9;
+          // Quiet things stay as they are, and many loud ones together don't clip.
+          for (const [k, v] of Object.entries(COMPRESSOR)) end[k].value = v;
+          out.connect(end);
+          end.connect(ctx.destination);
+          Object.assign(this, { ctx, out, ducked: false }, mixer(ctx, out, this.mixLevels, this.muffleHz));
+        } finally {
+          if (!this.ctx) this.safe(() => ctx.close().catch(() => {}));
+        }
       }
-      if (this.ctx && this.ctx.state !== 'running' && !this.page?.hidden) this.resumeSync();
+      // A very early key can arrive before suspend has finished.
+      if (this.ctx && (prepared || this.ctx.state !== 'running')) this.resumeSync();
     });
   }
   resumeSync() {
@@ -401,7 +424,7 @@ export class Sounds {
     this.ready.delete(name);      // whatever happens: one that can't be used isn't tried again at every step
     if (made.buffer) { this.buffers.set(name, made.buffer); return made.buffer; }
     try {
-      const { samples, channels = 1, rate = RATE } = made, n = samples.length / channels, b = this.ctx.createBuffer(channels, n, rate);
+      const { samples, channels = 1, rate = RATE } = made, n = samples.length / channels, b = (this.ctx ?? this.spare).createBuffer(channels, n, rate);
       for (let c = 0; c < channels; c++) { const to = b.getChannelData(c); if (channels === 1) to.set(samples); else for (let i = 0; i < n; i++) to[i] = samples[i * channels + c]; }
       this.buffers.set(name, b);
       return b;
@@ -552,6 +575,8 @@ export class Sounds {
     this.safe(() => { for (const v of [...this.held.values(), ...this.voices, ...this.notes]) this.end(v); this.held.clear(); this.voices.clear(); this.notes.clear(); this.updateDuck(); });
     this.loudOnPhones(false);
     const { ctx } = this;
+    if (this.spare) this.safe(() => this.spare.close().catch(() => {}));
+    this.spare = null;
     // no key and no sound that comes late opens another one
     Object.assign(this, { closed: true, Context: null, ctx: null, out: null, buses: null, ducks: null, filters: null, tune: null });
     for (const all of [this.buffers, this.ready, this.loading]) all.clear();

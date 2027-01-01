@@ -125,6 +125,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- When a game asks for a sound up front, the page opens a suspended device during loading. The first key or click still starts playback. A browser that refuses the device early gets another try then.
 - Diffuse light in shade takes the colours of the sky and horizon once. The sky overhead no longer tints all sides a second time.
 
 - The page reuses render target descriptions and keeps unchanged lines of the last sign when just one number moves.
