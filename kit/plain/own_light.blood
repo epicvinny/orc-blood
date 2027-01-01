@@ -49,6 +49,7 @@ fn choose_light<G: kit.Game, O: Others>(mut p: Painter, others: O, on: bool) {
     p.own_light.both = true
     p.own_light.again = true
     p.light_pipelines()
+    if G.mapped_meshes() { p.map_pipelines() }
     if p.seasons { p.leaf_pipelines() }
     if G.harms() { p.make_harms(p.harm_room.made) }
     if G.decals() && p.decal_room { p.decal_pipelines() }

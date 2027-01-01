@@ -27,6 +27,14 @@ test('wrong options are told before anything is built', async () => {
     assert.match(JSON.stringify(json), what);
   }
 });
+test('a wide screen fits within the same pixel limit', async () => {
+  // Stop at the next option, before asking for a real card.
+  for (const size of ['5120x1440', '4096x4096', '5121x720', '5120x4096', '720x4097', '63x720']) {
+    const { code, json } = await g.orc('speed', '--size', size, '--level', 'best', '--json');
+    assert.equal(code, 2);
+    assert.match(JSON.stringify(json), ['5120x1440', '4096x4096'].includes(size) ? /low, medium or high/ : /--size is written/, size);
+  }
+});
 test('software cards are refused before measuring begins', async () => {
   for (const card of [{ fallback: true, name: 'fake' }, { fallback: false, name: 'Google SwiftShader' }, { fallback: false, name: 'Mesa llvmpipe' }]) {
     const stage = { stands: true, do: async (k) => (k === 'card' ? card : null), problems: async () => [] };
