@@ -47,6 +47,8 @@ test('temporal pictures draw the preceding steps through the right camera, even 
   };
   const pair = await see('--at', '20', '--at', '23');
   assert.deepEqual(pair.looks.map((l) => [l.step, l.drawn.instances]), [[20, 17], [23, 20]]);
+  const strip = await see('--at', '20', '--for', '6', '--strip', '3');
+  assert.deepEqual([strip.pictures, strip.step, strip.drawn.instances], [3, 26, 23]);
   const end = await see('--from', 'eyes', '--from', '1,2,8', '--to', '0,0,0');
   assert.deepEqual(end.looks.map((l) => [l.step, l.drawn.instances, l.camera.eye[0]]), [[50, 17, 0], [50, 17, 1]]);
   assert.equal(end.expected.length, 5);
