@@ -12,6 +12,18 @@ blood build game --release --emit cdylib --target wasm32-unknown-unknown -o game
 
 Blood drops the `@export`s of a fetched package, so they stand in a small entry file in the game's own package, `game/web.blood`. `orc new` brings it.
 
+## Optional compute and indirect drawing
+
+Games with `Game.clusters()` can also send these little-endian word commands using the same lengths and object numbers as `render.Commands`.
+
+| Code | Words after the length | Where |
+|---|---|---|
+| 32 | object, shader, bindings in order | Make a compute pipeline and one group outside a pass. Entry point `cs`, layout from WGSL. A binding is a whole buffer, or a texture view with bit 31 set on its number. Free this object before the resources it uses. |
+| 33 | object, x, y, z | Run that many workgroups in their own timed compute pass outside render passes. Finish writes before later reads. |
+| 34 | argument buffer, byte offset | Inside a render pass, issue one indexed indirect draw. Read five aligned words (indices, copies, first index, signed base vertex, zero). The buffer needs usage 0x100. |
+
+The software browser runs the same commands. A host missing one must refuse the stream. A native host can use Vulkan draw-indexed-indirect or D3D12 ExecuteIndirect, with storage-to-indirect and storage-to-vertex barriers. Neither multi-draw nor nonzero first instance is needed. The draw count includes indirect calls. `indirect` counts these separately when present. Instance and triangle totals and item rankings count direct submissions only, avoiding synchronous card reads. With `speed --prices --whole`, `computeMs` is the median sum of compute pass timestamps in the accepted controls when present.
+
 ## How the calls work
 
 - `h` is the game: a `std.hot` box, `u64` in Blood and `BigInt` in JavaScript.

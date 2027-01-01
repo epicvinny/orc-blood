@@ -20,8 +20,14 @@ export const COMPARE = ['always', 'less', 'greater', 'greater-equal', 'equal'];
 export const SHAPES = ['float32x2', 'float32x3', 'float32x4', 'uint32', 'uint8x4', 'unorm16x4', 'snorm16x2'];
 export const NAMES = [, 'buffer', 'free', 'write_buffer', 'texture', , 'write_texture', 'sampler', 'shader', 'layout', 'group', 'pipeline', 'pass', 'use_pipeline', 'use_group', 'vertices', 'indices', 'draw', 'draw_indexed', 'end_pass', 'view', 'write_from_result', 'drop_result'];
 const LEAST = [, 3, 1, 3, 7, , 7, 5, 2, 1, 2, 13, 3, 1, 2, 3, 2, 4, 5, 0, 4, 8, 1];      // the fewest words after each code
-const IN_PASS = (op) => op >= 13 && op <= 19;
-const LIFECYCLE = new Set([1, 2, 4, 7, 8, 9, 10, 11, 20, 21, 22]);
+NAMES[32] = 'compute';
+NAMES[33] = 'dispatch';
+NAMES[34] = 'draw_indexed_indirect';
+LEAST[32] = 2;
+LEAST[33] = 4;
+LEAST[34] = 2;
+const IN_PASS = (op) => (op >= 13 && op <= 19) || op === 34;
+const LIFECYCLE = new Set([1, 2, 4, 7, 8, 9, 10, 11, 20, 21, 22, 32]);
 /** The first line of a shader whose pipelines nobody has to wait for: they are made beside the game, and until all of them are there each is drawn with the
  *  one whose number is so far from its own. That one is there already and has the same layouts, slots and targets. */
 const BESIDE = /^\/\/ beside: ([+-][1-9]\d*)\n/;
@@ -84,7 +90,7 @@ export function streamInfo(stream, countOnly = false) {
     const op = w[p], n = w[p + 1], a = p + 2;
     if (!NAMES[op] || !(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
     if (!countOnly && LIFECYCLE.has(op)) lifecycleOps.push(NAMES[op]);
-    if (op === 12) passes += 1;
+    if (op === 12 || op === 33) passes += 1;
     if (!countOnly && op === 13) usedPipelines.add(w[a]);
     p = a + n;
   }
@@ -395,6 +401,42 @@ export class Host {
             break;
           }
           case 22: this.results.delete(id); break;
+          case 32: {
+            const { module } = this.get(w[a + 1], 'shader');
+            const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'cs' } });
+            const entries = Array.from(w.subarray(a + 2, p), (key, binding) => {
+              const item = this.get(key & 0x7fffffff, key & 0x80000000 ? 'texture' : 'buffer');
+              return { binding, resource: item.view ?? { buffer: item.buffer } };
+            });
+            const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
+            this.put(id, { kind: 'compute', pipeline, group });
+            break;
+          }
+          case 33: {
+            const { pipeline, group } = this.get(id, 'compute');
+            const timestampWrites = timer && { querySet: timer.querySet, beginningOfPassWriteIndex: passIndex * 2, endOfPassWriteIndex: passIndex * 2 + 1 };
+            const compute = encoder.beginComputePass(timestampWrites ? { timestampWrites } : {});
+            compute.setPipeline(pipeline);
+            compute.setBindGroup(0, group);
+            compute.dispatchWorkgroups(w[a + 1], w[a + 2], w[a + 3]);
+            compute.end();
+            if (timer) (timer.compute ??= []).push(passIndex);
+            if (timer?.labels) timer.labels[passIndex] = 5;
+            passIndex += 1;
+            drawn.passes += 1;
+            break;
+          }
+          case 34: {
+            const { buffer } = this.get(id, 'buffer'), offset = w[a + 1];
+            if (offset % 4 || offset + 20 > buffer.size || !(buffer.usage & 0x100)) bad(`invalid indirect arguments at byte ${offset} of buffer ${id}`, 'Use five aligned words in an INDIRECT buffer.');
+            if (skipDraw && hasSlot0) drawn.skipped += 1;
+            else {
+              pass.drawIndexedIndirect(buffer, offset);
+              drawn.draws += 1;
+              drawn.indirect = (drawn.indirect ?? 0) + 1;
+            }
+            break;
+          }
         }
       }
       op = 0;
@@ -433,14 +475,16 @@ export class Host {
     if (!meta.passes) return { drawn: { passes: 0, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'no render passes' };
     if (meta.passes * 2 > 4096) return { drawn: { passes: meta.passes, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'too many render passes for GPU timestamp queries' };
     const timer = this.ensureTimer(meta.passes);
+    timer.compute = [];
     timer.labels = [];
     const drawn = this.run(stream, { ...opts, timestamp: timer });
     const bytes = drawn.passes * 2 * 8;
     await timer.readBuffer.mapAsync(GPUMapMode.READ, 0, bytes);
     try {
       const stamps = new BigUint64Array(timer.readBuffer.getMappedRange(0, bytes)).slice();
-      const totals = sumTimestamps(stamps, drawn.passes);
-      return { drawn, ...totals, ...(totals.valid && { groups: passTimes(stamps, timer.labels) }) };
+      const result = sumTimestamps(stamps, drawn.passes);
+      if (result.valid && timer.compute.length) result.computeMs = timer.compute.reduce((ms, i) => ms + Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6, 0);
+      return { drawn, ...result, ...(result.valid && { groups: passTimes(stamps, timer.labels) }) };
     } finally {
       timer.readBuffer.unmap();
     }

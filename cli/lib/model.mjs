@@ -24,6 +24,7 @@ const fault = (what) => Object.assign(stopped(what, 'This is a fault of the engi
 
 export const help = `orc model FILE.glb [--clip NAME | --quick] [--out SHEET.png] [--json]
 orc model --measure FILE.glb [FILE.glb ...] [--json]      only the measures, of many at once, in a moment
+orc model FILE.glb --clusters NEW.glb [--json]            add a tree of cheaper groups to one solid mesh
   Measures a model and says what is wrong with it and what to do: size in metres, which way up and forward, triangles and
   their order, holes, thin faces, normals, colours, pictures and parts. Then one sheet shows it from eight sides, drawn by
   the engine, and its outline in black from four. Look at the sheet: front has to be the front.
@@ -198,7 +199,10 @@ function sheetClips(figure, names, own, single) {
 
 /** `clips`: what orc make or orc move knows of the movements it has just written. */
 export async function model(argv, { clips: own = null } = {}) {
-  const { named, plain } = options(argv, { out: true, clip: true, quick: false, measure: false }), alone = named.clip !== undefined;
+  const { named, plain } = options(argv, { out: true, clip: true, quick: false, measure: false, clusters: true }), alone = named.clip !== undefined;
+  if (named.clusters !== undefined && (named.measure || named.out || alone || named.quick || !/\.glb$/i.test(named.clusters))) {
+    throw stopped('--clusters takes a new glb file and no sheet or measurements', 'Use orc model FILE.glb --clusters NEW.glb.');
+  }
   if (named.measure) for (const k of ['clip', 'quick', 'out']) if (named[k]) throw stopped(`--measure and --${k} don't go together`, '--measure draws nothing, so there is no sheet.');
   if (alone && named.quick) throw stopped('--clip and --quick don\'t go together', 'Use one of them.');
   if (named.measure ? !plain.length : plain.length !== 1) throw stopped(named.measure ? 'it needs a file' : 'it needs one file', plain.length > 1 ? 'One after the other, or only their measures: orc model --measure FILE.glb FILE.glb' : 'For example: orc model assets/ship.glb');
@@ -213,6 +217,10 @@ export async function model(argv, { clips: own = null } = {}) {
   if (named.measure) return onlyMeasure(plain.map((name) => ({ name, file: find(name) })));
   const file = find(plain[0]);
   const bytes = fs.readFileSync(file), name = path.basename(file).replace(/\.glb$/i, '');
+  if (named.clusters) {
+    const { packClusters } = await import('./cluster.mjs');
+    return packClusters(bytes, named.clusters);
+  }
   const missing = Object.keys(PARTS).map((p) => [PARTS[p].name, wrong(p)]).filter(([, w]) => w).map((x) => x.join(' ')).join(', ');
   let found = null, whole = null;
   try { const glb = readGlb(bytes); if (glb.json.skins?.length) whole = glb.json; else found = measure(glb); } catch (e) {
