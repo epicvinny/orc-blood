@@ -190,6 +190,32 @@ export class Words {
       }
     }));
   }
+  /** The browser can compile new drawing code for a map or a shadow on the
+   *  first sign. Paint the game's own sample before taking away the curtain. */
+  async prepare(text, width, height, curtain = null) {
+    if (!text || document.hidden) return;
+    if (readWords(text).some((w) => w.hands || w.file)) {
+      throw new GameError('orc_first_words gave a control or an image', 'Use only text, box and icon lines for the first signs.');
+    }
+    const previous = this.last?.lines.join('\n') ?? '', epoch = this.epoch;
+    const opacity = curtain?.style.opacity;
+    try {
+      // A fully opaque cover lets the browser skip painting underneath.
+      if (curtain) curtain.style.opacity = '0.996';
+      this.show(text, width, height);
+      await new Promise((done) => {
+        // A tab hidden between callbacks must not hold up loading.
+        let frame, left = 3;
+        const end = () => { cancelAnimationFrame(frame); clearTimeout(limit); done(); };
+        const limit = setTimeout(end, 250);
+        const next = () => { if (--left) frame = requestAnimationFrame(next); else end(); };
+        frame = requestAnimationFrame(next);
+      });
+    } finally {
+      if (curtain) curtain.style.opacity = opacity;
+      if (this.epoch === epoch) this.show(previous, width, height);
+    }
+  }
   show(text, width, height) {
     const { left, top, right: rim, bottom } = this.edges ?? { left: 0, top: 0, right: 0, bottom: 0 };
     const layout = `${width} ${height} ${left} ${top} ${rim} ${bottom} ${this.scale} ${this.contrast}`, key = `${layout} ${text}`;

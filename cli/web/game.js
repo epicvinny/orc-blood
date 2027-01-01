@@ -492,6 +492,7 @@ export class Game {
   receive(bytes) { if (bytes.length && bytes.length <= MOST_MESSAGE) this.i.send('orc_receive', bytes, this.h); }
   /** The message for the server after the last step, or null. */
   toSend() { const bytes = this.i.receive('orc_send', this.h); return bytes.length ? copyBytes(bytes, this.i, 'a message') : null; }
+  firstWords() { return this.i.has('orc_first_words') ? this.i.text('orc_first_words', this.h) : ''; }
   words() { return this.i.has('orc_words') ? this.i.text('orc_words', this.h) : ''; }
   /** Optional JSON stats from the last draw (for `orc see`), or null when absent or empty. */
   drawStats() {

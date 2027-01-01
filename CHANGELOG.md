@@ -13,6 +13,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` prepares the same signs before counting.
+
 - The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
 - `orc speed PLAY --walk` follows a play for up to a minute. It reports the slowest hundredth and thousandth, the worst interval and its moment, and estimated missed refreshes. `--json` includes each picture and its card time.
 - The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.

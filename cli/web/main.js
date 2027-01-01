@@ -860,6 +860,8 @@ function live(o, cover, again = false) {
       all = await settled();
     }
     if (!here()) return;
+    await words.prepare(game.firstWords(), view.width, view.height, document.querySelector('#loading'));
+    if (!here()) return;
     // No step has run yet. Once the curtain is gone, never risk the player's progress.
     const short = await host.device.popErrorScope();
     if (!here()) return;
@@ -959,6 +961,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
     card: () => card,
     async walk(steps) {
       const { walk } = await import('./walk.js');
+      await words.prepare(game.firstWords(), canvas.width, canvas.height);
       return walk({ game, player: this.player, host, words, settle, width: canvas.width, height: canvas.height }, steps);
     },
     /** For orc speed: plays on for so many seconds, one step and one picture at a time. `rate` 0 goes as fast as the card and the computer can,
