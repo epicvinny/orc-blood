@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>orc pose</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #12151b; color: #d6dce6; font: 13px/1.35 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
+  #all { display: grid; grid-template-rows: auto 1fr auto auto; height: 100%; }
+  header { display: flex; gap: 14px; align-items: baseline; padding: 7px 12px; white-space: nowrap; overflow: hidden; }
+  header b { font-size: 15px; } #words { color: #aeb6c4; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-variant-numeric: tabular-nums; }
+  #stage { position: relative; min-height: 0; } #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; } #over { pointer-events: none; }
+  #lanes { width: 100%; height: 190px; display: block; cursor: ew-resize; touch-action: none; }
+  #keys { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 6px 10px 8px; align-items: center; }
+  button { background: #222834; color: #c9d1de; border: 1px solid #ffffff14; border-radius: 5px; font: inherit; padding: 4px 9px; cursor: pointer; } button:hover { background: #2c3443; }
+  button[aria-pressed="true"] { background: #ffd166; color: #15181e; border-color: #ffd166; } kbd { opacity: .55; font: inherit; margin-left: 5px; } .gap { width: 10px; }
+  #no { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 20px; font-size: 16px; }
+</style>
+<div id="all">
+  <header><b id="title">orc pose</b><span id="words"></span></header>
+  <div id="stage"><canvas id="picture"></canvas><canvas id="over"></canvas></div>
+  <canvas id="lanes"></canvas>
+  <div id="keys"></div>
+</div>
+<script type="module" src="page.js"></script>
+</html>

@@ -68,6 +68,7 @@ cd my-game
 | `sense` | Says in words, without a browser, what the player has before them, and goes on with the player's own keys (`--at`, `--do "look round"`, `--find`, `--map`, `--try`) |
 | `play` | Plays written input from `plays/` (including optional `scene NAME`), twice to prove determinism, and checks `expect` lines (`--auto --write` records a play) |
 | `marks` | What somebody kept with F8 while they played in `orc open` with `?stats`: a picture, a word about it and all that they pressed. Says whether the game still does the same. `see` and `play` take a mark by its name |
+| `pose` | How a figure stands and moves, from ten sides in one picture, with the height of its hips, its knees and its feet below it: of a play, a mark or a clip, also beside another version or a recording. `--open` is a page to go through it |
 | `speed` | Measures pictures a second and the processor's share on this computer's real graphics card (`--scene` supported; `--prices` breaks down GPU cost by shader part and costliest drawn items on one frozen picture). Loads the card fully: ask the person first, and never run it on a stranger's game |
 | `sound` | Makes the game's sounds and measures them (plus `.png` and `.wav` for named sounds, showing non-`sfx` mixer channels); warns when `.preload(..)` exceeds 8 cues or 10 MB |
 | `make` | Makes a model, machine, or animated figure (`fn figure`) with baked pictures out of formulas in `models/`. Needs clang 16. Runs `models/` as a program: never in a stranger's game |

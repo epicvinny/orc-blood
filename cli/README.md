@@ -18,6 +18,7 @@ Every command answers in short text, or in JSON with `--json`. The exit code is 
 | `lib/talk.mjs`, `lib/voices.mjs`, `lib/door.mjs`, `lib/cards.mjs`, `lib/gateways.mjs`, `lib/purse.mjs` | A real voice for people who talk: the command, what is missing for it, the one door to it, cards, gateways, and the keys and the money |
 | `lib/open.mjs` | Serves a game for a person's own browser, and builds again when a file changes |
 | `lib/marks.mjs`, `web/diary.js`, `web/marks.js` | `orc marks`: what somebody kept with F8 while they played, and the page's side of it |
+| `lib/pose.mjs`, `lib/takes.mjs`, `studio/` | `orc pose`: takes what figures do out of a play or a clip as numbers, and a small page of its own draws them from all sides |
 | `lib/bones.mjs`, `lib/bones-picture.mjs` | `orc bones`: gives a figure and what it carries to the judge in `figure/judge.blood`, and draws the strip of what that saw |
 | `viewer/` | The two games that show a model or a figure for `orc model`, and answer for `orc bones` |
 | `CONTRACT.md` | What a game exports so that this command, the browser runner, or any other host can run it |
