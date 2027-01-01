@@ -1,0 +1,98 @@
+/// A packed model remains a normal model, including in shadows. In the main
+/// eye only, compact the triangles of a single solid into one index buffer.
+namespace plain
+
+@derive(Copy)
+struct DenseMesh { mesh: u32, base: u32, groups: u32, active: bool = false }
+
+priv fn tree_word(bytes: [u8], i: u64) -> u32 {
+    bytes[i].to_u32() | bytes[i + 1].to_u32() << 8 | bytes[i + 2].to_u32() << 16 | bytes[i + 3].to_u32() << 24
+}
+
+/// The tree comes from a file. Prove each range fits and the sum of all
+/// selected groups will fit even if every test in the shader says yes.
+fn tree_size(bytes: [u8], vertices: u64) -> (u64, u32) {
+    let n = bytes.len()
+    if n < 16 { return (0, 0) }
+    if tree_word(bytes, n - 8) != 0x5463726f || tree_word(bytes, n - 4) != 0x31656572 { return (0, 0) }
+    let bad = (0u64, 1u32)
+    let (nodes, size) = (tree_word(bytes, n - 16).to_u64(), tree_word(bytes, n - 12).to_u64())
+    if nodes < 1 || nodes > 65535 * 64 || size > 134217728 || size > n || size % 4 != 0 || size < 16 + nodes * 32 { return bad }
+    let base = n - size
+    let at = nodes * 8
+    for i in 0..nodes {
+        let p = base + i * 32
+        for k in 0..5u64 {
+            let v = std.f32.from_bits(tree_word(bytes, p + 4 * k))
+            if !v.is_finite() || (k >= 3 && v < 0.0) { return bad }
+        }
+        let parent = tree_word(bytes, p + 20)
+        if parent != std.u32.MAX && (parent.to_u64() <= i || parent.to_u64() >= nodes) { return bad }
+        let count = tree_word(bytes, p + 28).to_u64()
+        if tree_word(bytes, p + 24).to_u64() != at || count == 0 || count % 3 != 0 || count > 6144 { return bad }
+        at += count
+    }
+    if at * 4 + 16 != size { return bad }
+    for k in nodes * 8..at { if tree_word(bytes, base + k * 4).to_u64() >= vertices { return bad } }
+    (size, nodes.to_u32())
+}
+
+fn Painter.read_tree(mut p: Painter, file: u64, bytes: [u8]) {
+    if file >= p.models.len() || p.models[file].len() != 1 { return }
+    let mesh = p.models[file][0]
+    let m = mesh.to_u64()
+    let (size, count) = tree_size(bytes, p.vertex_caps[m] / CORNER_BYTES.to_u64())
+    if count == 0 { return }
+    if size == 0 || p.glassy[m] || p.cuts[m].is_some() || p.leafy[m] || p.forms[m].is_some() {
+        p.says("Model $file has an invalid cluster tree or a cutout. Use orc model --clusters on one solid part.")
+        return
+    }
+    let base = p.next
+    p.next += 6
+    p.out.shader(base, "$FRAME_WGSL$CLUSTER_MESH_WGSL")
+    p.out.buffer(base + 1, size, render.STORAGE)
+    p.out.write_buffer(base + 1, 0, bytes[bytes.len() - size..bytes.len()])
+    p.out.buffer(base + 2, THING_BYTES.to_u64(), render.UNIFORM | render.VERTEX)
+    p.out.buffer(base + 3, size, render.INDEX | render.STORAGE)
+    p.out.buffer(base + 4, 20, render.STORAGE | 0x100)
+    p.extra(32, [base + 5, base, FRAME, base + 1, base + 2, base + 3, base + 4])
+    p.clusters.models.push(DenseMesh { mesh, base, groups: (count + 63) / 64 })
+}
+
+fn Painter.pick_trees(mut p: Painter, mut shown: Vec<Draw>, bytes: [u8]) {
+    if p.clusters.models.is_empty() { return }
+    let direct: Vec<Draw> = []
+    for tree in mut p.clusters.models { tree.active = false }
+    for d in shown {
+        let k = p.clusters.models.view_of().find_index { t => t.mesh == d.mesh }
+        if d.count == 1 && !d.opens && !d.harmed && k is .Some(i) {
+            let tree = p.clusters.models[i]
+            let offset = d.first.to_u64() * THING_BYTES.to_u64()
+            p.out.write_buffer(tree.base + 2, 0, bytes[offset..offset + THING_BYTES.to_u64()])
+            p.out.write_buffer(tree.base + 4, 0, [0u8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            p.extra(33, [tree.base + 5, tree.groups, 1, 1])
+            p.clusters.models[i].active = true
+        } else { direct.push(d) }
+    }
+    shown = move direct
+}
+
+fn Painter.draw_trees(mut p: Painter, pass: u32) {
+    if pass == SHADE { return }
+    for i in 0..p.clusters.models.len() {
+        let tree = p.clusters.models[i]
+        if !tree.active { continue }
+        let m = tree.mesh.to_u64()
+        let base = if p.both[m] { BOTH } else { PIPELINES }
+        let painted = pass == THING && base == PIPELINES && p.has_normal(p.sets_of[m])
+        p.out.use_pipeline(p.lit_by(if painted { PAINTED } else { base + pass }))
+        if pass == THING {
+            p.out.use_group(2, if p.sets_of[m] is .Some(k) { p.sets[k].group } else { NO_PICTURES })
+            p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP })
+        }
+        p.out.vertices(0, MESHES + tree.mesh * 2, 0)
+        p.out.vertices(1, tree.base + 2, 0)
+        p.out.indices(tree.base + 3, 0)
+        p.extra(34, [tree.base + 4, 0])
+    }
+}

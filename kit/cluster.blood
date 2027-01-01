@@ -1,0 +1,18 @@
+/// A fixed copy of an own mesh, picked on the card along with all the others.
+/// Its cheaper shapes take their place as their error in metres falls below one pixel.
+namespace kit
+
+@derive(Copy)
+pub struct Cluster {
+    pub thing: Thing
+    pub middle: Option<(u32, f32)> = .None
+    pub far: Option<(u32, f32)> = .None
+    /// Fade out by lowering the local y scale between these distances on the ground.
+    pub fade: Option<(f32, f32)> = .None
+    /// Beyond this distance on the ground it casts no sun shadow.
+    pub shade: f32 = 100.0
+    /// Occlusion from the preceding picture. Only for a view of still solids.
+    pub occlusion: bool = false
+    /// Local height of an octahedral atlas for the last shape, or zero for an ordinary mesh.
+    pub crown: f32 = 0.0
+}

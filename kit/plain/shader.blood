@@ -295,6 +295,67 @@ fn part(uv: vec2f) -> vec4f {
 }
 "#
 
+pub const CLUSTER_CARD_WGSL: str = r#"// A planted far crown uses the same tile for the colour and depth passes.
+// The blue channel measures signed distance towards the eye, in tree heights.
+fn crown_corner(corner: vec3f, uv: vec2f, key: f32) -> vec3f {
+  if (key < 16777216.0 || textureDimensions(surface_picture).x < 2u) { return corner; }
+  let height = (textureSampleLevel(surface_picture, pictures, uv, 0.0).b * 255.0 - 128.0) / 192.0;
+  return corner + vec3f(0.0, 0.0, height);
+}
+
+fn crown_uv(uv: vec2f, key: f32) -> vec2f {
+  if (key < 16777216.0) { return uv; }
+  let cell = (u32(key) >> 2u) & 63u;
+  return uv + vec2f(f32(cell & 7u), f32(cell >> 3u)) / 16.0;
+}
+"#
+
+pub const CLUSTER_MESH_WGSL: str = r#"// A thread chooses one group, using the same test for itself as for its
+// parent. Their nested bounds and increasing errors make this a single cut.
+// The index buffer is rebuilt on the card. Vertices and materials stay put.
+struct Rows { x: vec4f, y: vec4f, z: vec4f, tint: vec4f, surface: vec4f }
+@group(0) @binding(1) var<storage, read> tree: array<u32>;
+@group(0) @binding(2) var<uniform> rows: Rows;
+@group(0) @binding(3) var<storage, read_write> indices: array<u32>;
+@group(0) @binding(4) var<storage, read_write> draw: array<atomic<u32>>;
+
+fn sphere(i: u32, scale: f32) -> vec4f {
+  let p = bitcast<vec4f>(vec4u(tree[i], tree[i + 1u], tree[i + 2u], tree[i + 3u]));
+  let c = vec4f(p.xyz, 1.0);
+  return vec4f(dot(c, rows.x), dot(c, rows.y), dot(c, rows.z), p.w * scale);
+}
+fn fits(i: u32, b: vec4f, pixels: f32) -> bool {
+  let error = bitcast<f32>(tree[i + 4u]);
+  return error == 0.0 || error * pixels <= dot(frame.ahead.xyz, b.xyz) - b.w;
+}
+
+@compute @workgroup_size(64)
+fn cs(@builtin(global_invocation_id) id: vec3u) {
+  let count = tree[arrayLength(&tree) - 4u];
+  if (id.x >= count) { return; }
+  let i = id.x * 8u;
+  let axes = transpose(mat3x3f(rows.x.xyz, rows.y.xyz, rows.z.xyz));
+  let scale = max(length(axes[0]), max(length(axes[1]), length(axes[2])));
+  let b = sphere(i, scale);
+  let pixels = scale * frame.size.y * 0.5 / length(frame.up.xyz);
+  if (!fits(i, b, pixels)) { return; }
+  let parent = tree[i + 5u];
+  if (parent < count && fits(parent * 8u, sphere(parent * 8u, scale), pixels)) { return; }
+  let m = transpose(frame.matrix);
+  let c = vec4f(b.xyz, 1.0);
+  for (var j = 0u; j < 2u; j++) {
+    let a = m[3] + m[j];
+    let d = m[3] - m[j];
+    if (dot(c, a) < -b.w * length(a.xyz) || dot(c, d) < -b.w * length(d.xyz)) { return; }
+  }
+  if (dot(c, m[3] - m[2]) < -b.w) { return; }
+  let src = tree[i + 6u];
+  let n = tree[i + 7u];
+  let first = atomicAdd(&draw[0], n);
+  for (var j = 0u; j < n; j++) { indices[first + j] = tree[src + j]; }
+}
+"#
+
 pub const CROWD_WGSL: str = r#"// Shared by the depth, light and shadow passes. Body coordinates count in heights from the middle.
 // The two w components hold the full height and width of a tile, including a clear rim.
 struct Sample { place: vec4f, normal: vec4f }
@@ -466,6 +527,165 @@ fn coat(p: MarchPoint) -> Coat {
   }
   let normal = rotated(n.xyz * 2.0 - n.w, p.turn.xy);
   return Coat(c.rgb * p.paint / max(c.a, 0.01), walk_unit(normal), d < -p.turn.w && c.a > 0.34);
+}
+"#
+
+pub const CULL_WGSL: str = r#"// One thread per planted shape. The two render passes read the very same list.
+// A sun caster may stand behind the eye. Never make it depend on a depth test.
+struct Copy {
+  x: vec4f, y: vec4f, z: vec4f, tint: vec4f, surface: vec4f,
+}
+struct Plant {
+  item: Copy,
+  ball: vec4f,
+  // First and last metre of fading, last metre of shadow, one for a static occlusion test.
+  reach: vec4f,
+  // First, middle, last mesh and the two errors in metres (last mesh in pick.z).
+  pick: vec4u,
+  error: vec4f,
+}
+struct View {
+  sides: array<vec4f, 5>,
+  full: vec4f,
+}
+struct Draw {
+  indices: u32, copies: atomic<u32>, first: u32, base: i32, start: u32,
+}
+@group(0) @binding(1) var<storage, read> plants: array<Plant>;
+@group(0) @binding(2) var<storage, read> offsets: array<u32>;
+@group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
+@group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
+@group(0) @binding(5) var<uniform> view: View;
+@group(0) @binding(6) var<storage, read> depth: array<f32>;
+
+// Greene, Kass and Miller, Hierarchical Z-Buffer Visibility. Infinite reverse Z:
+// the nearest point must be *behind the farthest* sample of every touched tile.
+// A hole, the near plane, a change of camera or an incomplete footprint keeps the object.
+fn hidden(at: vec3f, r: f32) -> bool {
+  if (view.full.z == 0.0) { return false; }
+  let clip = frame.matrix * vec4f(at, 1.0);
+  if (clip.w <= r + clip.z) { return false; }
+  let ndc = clip.xy / clip.w;
+  let scale = 1.0 / vec2f(length(frame.right.xyz), length(frame.up.xyz));
+  let halfsize = frame.size.xy * 0.5;
+  let middle = (vec2f(ndc.x, -ndc.y) + 1.0) * halfsize;
+  let pad = halfsize * (scale + abs(ndc)) * r / (clip.w - r) + 2.0;
+  if (any(middle < pad) || any(middle + pad >= frame.size.xy)) { return false; }
+  let big = max(pad.x, pad.y) >= 4.0;
+  let unit = select(8u, 64u, big);
+  let lo = vec2u(middle - pad) / unit;
+  let hi = vec2u(middle + pad) / unit;
+  if (any(hi - lo > vec2u(2u))) { return false; }
+  let size = vec2u(frame.size.xy);
+  let small = (size + 7u) / 8u;
+  let base = select(0u, small.x * small.y, big);
+  let row = (size.x + unit - 1u) / unit;
+  let nearest = clip.z / (clip.w - r) + 0.00001;
+  for (var y = lo.y; y <= hi.y; y++) {
+    for (var x = lo.x; x <= hi.x; x++) {
+      if (nearest >= depth[base + y * row + x]) { return false; }
+    }
+  }
+  return true;
+}
+
+fn emit(slot: u32, item: Copy) {
+  let i = atomicAdd(&draws[slot].copies, 1u);
+  visible[offsets[slot] + i] = item;
+}
+
+@compute @workgroup_size(64)
+fn cs(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= arrayLength(&plants)) { return; }
+  let root = vec3f(plants[i].item.x.w, plants[i].item.y.w, plants[i].item.z.w) - frame.eye.xyz;
+  let metres = length(root.xz);
+  let reach = plants[i].reach;
+  if (metres >= reach.y) { return; }
+  let bound = plants[i].ball;
+  let at = bound.xyz - frame.eye.xyz;
+  let z = dot(at, frame.ahead.xyz);
+  let r = bound.w + 0.002 + abs(z) * 0.0001;
+  let pixel = max(z - r, 0.0) / view.full.x;
+  var seen = r * 2.0 >= pixel * view.full.y;
+  for (var j = 0u; j < 5u; j++) {
+    if (dot(view.sides[j], vec4f(at, 1.0)) < -r) { seen = false; break; }
+  }
+  if (seen && reach.w > 0.0 && hidden(at, r)) { seen = false; }
+  let casts = metres < reach.z;
+  if (!seen && !casts) { return; }
+  let choice = plants[i].pick;
+  let error = plants[i].error;
+  let mesh = select(select(choice.x, choice.y, pixel >= error.x), choice.z, pixel >= error.y);
+  var item = plants[i].item;
+  item.x.w = root.x;
+  item.y.w = root.y;
+  item.z.w = root.z;
+  if (metres > reach.x) {
+    let fade = max(0.0001, 1.0 - smoothstep(reach.x, reach.y, metres));
+    item.x.y *= fade;
+    item.y.y *= fade;
+    item.z.y *= fade;
+    item.surface.w = f32((u32(f32(u32(item.surface.w) >> 7u) * fade) << 7u) | (u32(item.surface.w) & 127u));
+  }
+  if (error.z > 0.0 && mesh == choice.z) {
+    // The sun still sees the branches. A view-facing card would cast a thin line at noon.
+    if (casts) { emit(choice.y + 1u, item); }
+    if (!seen) { return; }
+    let height = error.z * length(vec3f(item.x.y, item.y.y, item.z.y));
+    let width = error.z * length(vec3f(item.x.x, item.y.x, item.z.x));
+    let centre = root + vec3f(0.0, height * 0.5, 0.0);
+    let eye = normalize(-centre);
+    let axis = normalize(vec3f(item.x.x, item.y.x, item.z.x));
+    let side = normalize(vec3f(item.x.z, item.y.z, item.z.z));
+    let dir = vec3f(dot(axis, eye), dot(side, eye), eye.y);
+    let folded = dir.xy / dot(abs(dir), vec3f(1.0));
+    let oct = select(folded, (1.0 - abs(folded.yx)) * sign(folded), dir.z < 0.0);
+    let tile = min(vec2u((oct + 1.0) * 4.0), vec2u(7u));
+    let right = normalize(vec3f(eye.z, 0.0, -eye.x) + vec3f(0.000001, 0.0, 0.0));
+    let up = cross(eye, right);
+    let draw = transpose(mat3x3f(width * right, height * up, width * eye));
+    item.x = vec4f(draw[0], centre.x);
+    item.y = vec4f(draw[1], centre.y);
+    item.z = vec4f(draw[2], centre.z);
+    item.surface.z = 16777216.0 + 4.0 * f32(tile.x + 8u * tile.y);
+    item.surface.w = f32(u32(item.surface.w) & 127u);
+    emit(mesh, item);
+    return;
+  }
+  if (seen) { emit(mesh, item); }
+  if (casts) { emit(mesh + 1u, item); }
+}
+"#
+
+pub const CULL_DEPTH_WGSL: str = r#"// Each group makes 64 minima of 8 by 8, then a minimum of 64 by 64.
+// The missing part of an edge tile is sky, as is a hole between leaves.
+@group(0) @binding(0) var source: texture_depth_2d;
+@group(0) @binding(1) var<storage, read_write> pyramid: array<f32>;
+var<workgroup> near_: array<f32, 64>;
+
+@compute @workgroup_size(8, 8)
+fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) i: u32, @builtin(workgroup_id) group: vec3u) {
+  let size = textureDimensions(source);
+  let small = (size + 7u) / 8u;
+  var far = 0.0;
+  if (all(id.xy * 8u + 7u < size)) {
+    far = 1.0;
+    for (var y = 0u; y < 8u; y++) {
+      for (var x = 0u; x < 8u; x++) {
+        far = min(far, textureLoad(source, id.xy * 8u + vec2u(x, y), 0));
+      }
+    }
+  }
+  if (all(id.xy < small)) { pyramid[id.y * small.x + id.x] = far; }
+  near_[i] = far;
+  for (var n = 32u; n > 0u; n >>= 1u) {
+    workgroupBarrier();
+    if (i < n) { near_[i] = min(near_[i], near_[i + n]); }
+  }
+  if (i == 0u) {
+    pyramid[small.x * small.y + group.y * ((size.x + 63u) / 64u) + group.x] = near_[0];
+  }
 }
 "#
 

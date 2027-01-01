@@ -127,17 +127,20 @@ async function pairedABBA(stage, variant, { rounds, reps, quiet, pause }) {
   let told = true, busy = false;
   for (let k = 0; k < rounds + EXTRA_BUSY && good.length < rounds; k++) {
     const before = await quiet(10);
-    const a1 = sampleMedian(await stage.do('priceRun', { reps, timed: true }));
+    const start = await stage.do('priceRun', { reps, timed: true });
+    const a1 = sampleMedian(start);
     const b1 = sampleMedian(await stage.do('priceRun', { ...variant, reps, timed: true }));
     const b2 = sampleMedian(await stage.do('priceRun', { ...variant, reps, timed: true }));
-    const a2 = sampleMedian(await stage.do('priceRun', { reps, timed: true }));
+    const end = await stage.do('priceRun', { reps, timed: true });
+    const a2 = sampleMedian(end);
     await pause(100);
     const after = await quiet(2);
     told &&= before !== null;
     if (![a1, b1, b2, a2].every((x) => x !== null)) continue;
     const idle = (before ?? 0) < IDLE && (after ?? 0) < IDLE;
     if (!idle) busy = true;
-    const rec = { a1, b1, b2, a2, counts: idle };
+    const compute = [start, end].flatMap((batch) => batch.samples.filter((s) => s.valid && Number.isFinite(s.computeMs)).map((s) => s.computeMs));
+    const rec = { a1, b1, b2, a2, counts: idle, compute };
     all.push(rec);
     if (idle) good.push(rec);
   }
@@ -146,6 +149,7 @@ async function pairedABBA(stage, variant, { rounds, reps, quiet, pause }) {
   return {
     deltas: abbaDeltas(picked),
     wholes: picked.flatMap((r) => [r.a1, r.a2]),
+    compute: picked.flatMap((r) => r.compute),
     validRounds: all.length,
     minRounds,
     enough,
@@ -221,10 +225,11 @@ export async function measurePrices(stage, { play, playName = null, asked = [], 
     const lines = [
       `${card.name}, ${size}, level ${level}, at ${moment / STEPS}s${control.counts ? '' : ' (card busy, does not count)'}`,
       `Frozen picture: ${round2(wholeMs)} ms on the card, noise ${round2(noiseMs)} ms.`,
+      ...(control.compute.length ? [`Compute passes: ${round2(median(control.compute))} ms on the card.`] : []),
       `Short sample: ${rate} pictures a second, step and draw together ${gameMs === null ? 'unavailable' : gameMs + ' ms'} (${run.gameTimes.length} steps).`,
     ];
     return { verdict: problems.length ? 'fail' : control.counts ? 'pass' : 'void', card: card.name, level, scene, size, seed: String(seed), play: playName, step: moment,
-      wholeMs: round2(wholeMs), noiseMs: round2(noiseMs), gameMs, steps: run.gameTimes.length, rate, problems, unchecked, lines };
+      wholeMs: round2(wholeMs), noiseMs: round2(noiseMs), ...(control.compute.length && { computeMs: round2(median(control.compute)) }), gameMs, steps: run.gameTimes.length, rate, problems, unchecked, lines };
   }
   let allCounted = control.counts, told = control.told;
   const problems = [];

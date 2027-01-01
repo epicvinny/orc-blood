@@ -147,6 +147,7 @@ struct Painter {
     finish: str = ""
     beam_room: BeamRoom = BeamRoom {}
     sign_room: SignRoom = SignRoom {}
+    clusters: Clusters = Clusters {}
     decal_room: bool = false
     harm_room: HarmRoom = HarmRoom {}
     /// What each mesh is made of by its material's name, for harm.
@@ -747,6 +748,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         return
     }
     if width != p.wide || height != p.high || inner != p.inner {
+        if G.clusters() { p.drop_depth() }
         p.resize(width, height, inner)
         frame.clear()
         let _ = frame_bytes_with(mut frame, picture, detail, p.glows, lamps, aspect, inner.0.to_f32(), inner.1.to_f32(), around_floats[0])
@@ -907,11 +909,13 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.buffer(THINGS, (p.room * THING_BYTES).to_u64(), render.VERTEX)
     }
     if first > 0 { p.out.write_buffer(THINGS, 0, bytes.view_of()) }
+    if G.clusters() { p.cull(picture, aspect) ; p.pick_trees(mut shown, bytes.view_of()) }
     for i in 0..shades.len() {
         p.light.begin(throws[i], mut p.out)
         p.out.use_group(0, FRAME_GROUP)
         if !shades[i].is_empty() { p.out.vertices(1, THINGS, 0) }
         p.draw_things(shades[i], SHADE)
+        if G.clusters() { p.draw_clusters(SHADE) }
         others.shade(View.Map(throws[i].from, picture.camera.at), mut p)
         p.out.end_pass()
     }
@@ -923,6 +927,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.begin_form()
         if !shown.is_empty() { p.out.vertices(1, THINGS, 0) }
         p.draw_things(shown, FORM)
+        if G.clusters() { p.draw_clusters(FORM) }
         others.form(camera, mut p)
         p.out.end_pass()
         if p.shared.want.pyramid { p.depth_ranges() }
@@ -956,11 +961,13 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.vertices(1, THINGS, 0)
     }
     light_things<G>(mut p, shown, THING, FRAME_GROUP, HARM_GROUP)
+    if G.clusters() { p.draw_clusters(THING) }
     others.light(camera, mut p)
     if G.monitors() && screens.0 > 0 { p.show_screens(screens.0) }
     // only where nothing else is
     p.paint_sky(sky)
     p.out.end_pass()
+    if G.clusters() { p.keep_depth() }
 
     if p.shared.want.pyramid && !p.has_form() { p.depth_ranges() }
     if G.decals() && !picture.decals.is_empty() { p.paint_decals(picture, camera) }

@@ -1,0 +1,44 @@
+namespace plain
+
+test "planted shapes share one copy for all views and keep shadow places separate" {
+    let p = ready([kit.box_mesh(), kit.plane_mesh()])
+    let tree = kit.Thing { shape: .Own(0), at: kit.AHEAD }
+    let seed = kit.Cluster { thing: tree, middle: .Some((1, 0.2)), occlusion: true }
+    p.out.clear()
+    p.plant([seed, kit.Cluster { thing: kit.Thing { casts: false, ..tree } }])
+    assert p.wrong.is_empty()
+    assert p.clusters.count == 2 && p.clusters.bins.len() == 4
+    assert p.clusters.bins[0].first == 0 && p.clusters.bins[1].first == 2
+    assert p.clusters.bins[2].first == 3 && p.clusters.bins[3].first == 4
+    let writes = of(read(p.out.bytes()), 3)
+    assert writes[0][2] == 288 && writes[1][2] == 16
+    p.out.clear()
+    let picture = a_picture()
+    p.inner = (641, 360)
+    p.cull(picture, 1.0)
+    p.draw_clusters(THING)
+    p.keep_depth()
+    let bytes: Vec<u8> = []
+    let n = p.clusters.send(mut bytes, p.out.bytes())
+    bytes = Vec.filled(n.to_u64(), 0u8)
+    assert p.clusters.send(mut bytes, p.out.bytes()) == n
+    let c = read(bytes)
+    assert of(c, 32).len() == 2
+    assert of(c, 33).len() == 2
+    assert of(c, 33)[1][1] == 11
+    assert of(c, 34).len() == 2 && of(c, 34)[1][1] == 40
+    p.clusters.clear()
+    assert p.clusters.added == 0 && p.clusters.extra.is_empty()
+    p.drop_depth()
+    assert !p.clusters.ready && p.clusters.last.is_empty()
+}
+
+test "a missing shape and decreasing errors stop before a dispatch" {
+    let p = ready([kit.box_mesh()])
+    let one = kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.UP } }
+    p.plant([kit.Cluster { middle: .Some((1, 0.1)), ..one }])
+    assert !p.wrong.is_empty() && p.clusters.count == 0
+    let q = ready([kit.box_mesh()])
+    q.plant([kit.Cluster { middle: .Some((0, 0.2)), far: .Some((0, 0.1)), ..one }])
+    assert !q.wrong.is_empty() && q.clusters.count == 0
+}

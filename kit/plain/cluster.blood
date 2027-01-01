@@ -1,0 +1,190 @@
+/// Fixed planting. The processor writes each transform once, even when the same shape
+/// appears in several sizes. Two bins per mesh keep the sun independent of the eye.
+namespace plain
+
+priv const CULL_INPUT: u32 = 810
+priv const CULL_OFFSETS: u32 = 811
+priv const CULL_OUTPUT: u32 = 812
+priv const CULL_ARGS: u32 = 813
+priv const CULL_VIEW: u32 = 814
+priv const CULL_SHADER: u32 = 815
+priv const CULL_RUN: u32 = 816
+priv const CULL_DEPTH: u32 = 817
+priv const CULL_DOWN: u32 = 818
+priv const CULL_PYRAMID: u32 = 819
+
+@derive(Copy)
+struct Bin { mesh: u32, first: u32, args: u32, shadow: bool }
+
+struct Clusters {
+    count: u32 = 0
+    bins: Vec<Bin> = []
+    models: Vec<DenseMesh> = []
+    reset: Vec<u8> = []
+    occlude: bool = false
+    card: str = ""
+    ready: bool = false
+    last: Vec<f32> = []
+    extra: Vec<(u64, std.bytes.Bytes)> = []
+    added: u64 = 0
+}
+
+fn Painter.cluster_files(p: Painter, models: u64, mut places: Vec<u64>) {
+    for b in p.clusters.bins {
+        if !b.shadow { mapped_file(.Own(b.mesh - BUILT_IN), p.maps, models, mut places) }
+    }
+}
+
+/// Bounds include all cheaper shapes and all positions between the full shape and its foot.
+priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes, mut seats: [u32]) -> bool {
+    let t = c.thing
+    let .Own(first) = t.shape else { return false }
+    let (middle, e) = c.middle ?? (first, 1.0e30f32)
+    let (last, f) = c.far ?? (middle, 1.0e30f32)
+    let (start, end) = c.fade ?? (1.0e29f32, 1.0e30f32)
+    if !e.is_finite() || !f.is_finite() || e <= 0.0 || f < e || (c.far.is_some() && !c.middle.is_some()) { return false }
+    if !c.shade.is_finite() || c.shade < 0.0 || !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start { return false }
+    if t.harm.shows() || t.glow != 0.0 || t.stuff != .Plain || !thing_bytes(mut b, t, kit.Vec3 {}) { return false }
+    if !c.crown.is_finite() || c.crown < 0.0 { return false }
+    if c.crown > 0.0 {
+        if !c.far.is_some() || last == first || last == middle || last >= p.own { return false }
+        let slot = (last + BUILT_IN).to_u64()
+        if slot >= p.maps.len() || !(p.maps[slot] is .Some(.Foliage(_))) { return false }
+        if p.clusters.card.is_empty() { p.clusters.card = CLUSTER_CARD_WGSL.clone() }
+    }
+    let shade = if t.casts { c.shade } else { 0.0 }
+    let centre = t.at
+    let radius = 0.0f32
+    let wind = wind_reach(kit.Wind { strong: 4.0 }, t.sway)
+    let previous = std.u32.MAX
+    for mesh in [first, middle, last] {
+        if mesh >= p.own { return false }
+        if mesh == previous { continue }
+        previous = mesh
+        let i = (mesh + BUILT_IN).to_u64()
+        if p.counts[i] == 0 { return false }
+        if t.opens && !(i < p.maps.len() && p.maps[i] is .Some(.Foliage(_))) { return false }
+        let box = block_of(t, p.boxes[i])
+        if mesh == first && !c.fade.is_some() { centre = box.middle }
+        let h = box.halves
+        let span = (h[0].dot(h[0]) + h[1].dot(h[1]) + h[2].dot(h[2])).sqrt()
+        radius = radius.max(box.middle.minus(centre).length() + span + if p.blows[i] { wind } else { 0.0 })
+        seats[mesh.to_u64() * 2] += 1
+        if shade > 0.0 { seats[mesh.to_u64() * 2 + 1] += 1 }
+    }
+    if c.crown > 0.0 {
+        let mid = t.at.plus(kit.UP.times(c.crown * t.size.y.abs() * 0.5))
+        radius = radius.max(mid.minus(centre).length() + c.crown * t.size.x.abs().max(t.size.y.abs()) * 1.2)
+    }
+    if !put(mut b, [centre.x, centre.y, centre.z, radius, start, end, shade, if c.occlusion { 1.0 } else { 0.0 }]) { return false }
+    for n in [first * 2, middle * 2, last * 2, 0] { b.push_u32_le(n) }
+    p.clusters.occlude = p.clusters.occlude || c.occlusion
+    put(mut b, [e, f, c.crown, 0.0])
+}
+
+fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
+    if all.is_empty() { return }
+    if all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return }
+    let seats = Vec.filled(p.own.to_u64() * 2, 0u32)
+    let b = std.bytes.Bytes.with_capacity(144 * all.len())
+    for i in 0..all.len() {
+        if !p.plant_one(all[i], mut b, mut seats) {
+            p.says("Check planted copy $i. Use nonempty own shapes, plain finish, finite growing errors and distances. Only mapped foliage can open.")
+            return
+        }
+    }
+    let offsets = std.bytes.Bytes.new()
+    let reset = std.bytes.Bytes.new()
+    let first = 0u32
+    for i in 0..seats.len() {
+        offsets.push_u32_le(first)
+        let m = BUILT_IN + (i / 2).to_u32()
+        reset.push_u32_le(p.counts[m.to_u64()])
+        for _ in 0..4 { reset.push_u32_le(0) }
+        if seats[i] == 0 { continue }
+        p.clusters.bins.push(Bin { mesh: m, first, args: i.to_u32() * 20, shadow: i % 2 == 1 })
+        first += seats[i]
+    }
+    let size = first.to_u64() * THING_BYTES.to_u64()
+    if size > 134217728 { p.says("Planted copies need over 128 MiB of visible places. Give fewer shapes or turn off distant shadows.") ; return }
+    p.clusters.reset = reset.into_vec()
+    p.clusters.count = all.len().to_u32()
+    p.out.shader(CULL_SHADER, "$FRAME_WGSL$CULL_WGSL")
+    if p.clusters.occlude { p.out.shader(CULL_DOWN, CULL_DEPTH_WGSL) }
+    p.out.buffer(CULL_INPUT, b.len(), render.STORAGE)
+    p.out.write_buffer(CULL_INPUT, 0, b.view_of())
+    p.out.buffer(CULL_OFFSETS, offsets.len(), render.STORAGE)
+    p.out.write_buffer(CULL_OFFSETS, 0, offsets.view_of())
+    p.out.buffer(CULL_OUTPUT, size, render.STORAGE | render.VERTEX)
+    p.out.buffer(CULL_ARGS, seats.len() * 20, render.STORAGE | 0x100)
+    p.out.buffer(CULL_VIEW, 96, render.UNIFORM)
+}
+
+fn Painter.drop_depth(mut p: Painter) {
+    if !p.clusters.ready { return }
+    p.out.free(CULL_RUN)
+    if p.clusters.occlude { p.out.free(CULL_DEPTH) }
+    p.out.free(CULL_PYRAMID)
+    p.clusters.ready = false
+    p.clusters.last.clear()
+}
+
+fn Painter.keep_depth(mut p: Painter) {
+    if !p.clusters.ready || !p.clusters.occlude { return }
+    p.extra(33, [CULL_DEPTH, (p.inner.0 + 63) / 64, (p.inner.1 + 63) / 64, 1])
+}
+
+fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
+    if p.clusters.count == 0 { return }
+    if !p.clusters.ready {
+        let (x, y) = p.inner
+        let size = ((x + 7) / 8) * ((y + 7) / 8) + ((x + 63) / 64) * ((y + 63) / 64)
+        p.out.buffer(CULL_PYRAMID, if p.clusters.occlude { size.to_u64() * 4 } else { 4 }, render.STORAGE)
+        if p.clusters.occlude { p.extra(32, [CULL_DEPTH, CULL_DOWN, 0x80000000 | DEPTH, CULL_PYRAMID]) }
+        p.extra(32, [CULL_RUN, CULL_SHADER, FRAME, CULL_INPUT, CULL_OFFSETS, CULL_OUTPUT, CULL_ARGS, CULL_VIEW, CULL_PYRAMID])
+        p.clusters.ready = true
+    }
+    p.out.write_buffer(CULL_ARGS, 0, p.clusters.reset.view_of())
+    let cam = picture.camera
+    let sight = sight_of(cam.matrix(aspect), cam.at)
+    let data = std.bytes.Bytes.new()
+    for s in sight.bounds { let _ = put(mut data, [s.way.x, s.way.y, s.way.z, s.off]) }
+    if sight.bounds.len() != 5 { p.says("Give the camera five finite sides for planted shapes.") ; return }
+    let same = p.clusters.last.len() == 11
+    if p.clusters.occlude {
+        let now = eleven(cam)
+        for i in 0..11u64 {
+            if same && now[i] != p.clusters.last[i] { same = false }
+        }
+        p.clusters.last = [a for a in now]
+    }
+    let pixels = p.inner.1.to_f32() * 0.5 / (cam.lens * 0.5).tan()
+    let _ = put(mut data, [pixels, 0.5, if same { 1.0 } else { 0.0 }, 0.0])
+    p.out.write_buffer(CULL_VIEW, 0, data.view_of())
+    p.extra(33, [CULL_RUN, (p.clusters.count + 63) / 64, 1, 1])
+}
+
+fn Painter.draw_clusters(mut p: Painter, pass: u32) {
+    p.draw_trees(pass)
+    if p.clusters.count == 0 { return }
+    if pass == THING { p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP }) }
+    let last = 0u32
+    for i in 0..p.clusters.bins.len() {
+        let bin = p.clusters.bins[i]
+        if bin.shadow != (pass == SHADE) { continue }
+        let m = bin.mesh.to_u64()
+        let leaves = m < p.maps.len() && p.maps[m] is .Some(.Foliage(_))
+        let tiled = m < p.maps.len() && p.maps[m] is .Some(.Layers(_, _)) && pass == THING
+        let base = if leaves { FOLIAGE } else if tiled { TILES } else { PIPELINES }
+        let pipeline = p.lit_by(base + pass)
+        if pipeline != last { p.out.use_pipeline(pipeline) ; last = pipeline }
+        if leaves || pass == THING {
+            let group = if p.sets_of[m] is .Some(k) { p.sets[k].group } else { NO_PICTURES }
+            p.out.use_group(if pass == FORM { 1 } else { 2 }, group)
+        }
+        p.out.vertices(0, MESHES + bin.mesh * 2, 0)
+        p.out.vertices(1, CULL_OUTPUT, bin.first * THING_BYTES)
+        p.out.indices(MESHES + bin.mesh * 2 + 1, 0)
+        p.extra(34, [CULL_ARGS, bin.args])
+    }
+}
