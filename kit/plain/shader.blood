@@ -3653,12 +3653,15 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let streak = mix(textureSample(stream, repeated, (first_at + fold) / vec2f(9.3, 2.71) + first_tile).w,
                    textureSample(stream, repeated, (second_at + fold) / vec2f(9.3, 2.71) + second_tile).w, second);
   let churn = max(r.runs.z, 0.87 * breaking);
-  let froth = max(churn, r.trail * 0.79);
+  // At the foot of the drop the crest itself breaks. Let narrow
+  // fingers of air ride the faster folds between the rocks.
+  let cap = smoothstep(0.33, 0.72, crests.z + 0.31 * m.z) * (1.0 - breaking);
+  let froth = max(max(churn, r.trail * 0.79), current * (0.31 + 0.51 * cap));
   let white = max(saturate(froth * (0.52 + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
   // Narrow seams with a crown of fine bubbles. Most of the pool is
   // open even below a drop. Keep the submerged air between the seams.
   let edges = 0.29 * streak + 0.11 * m.w + 0.32 * bubbles.r + 0.14 * bubbles.b + 0.14 * fine.w;
-  let web = saturate(mix(0.49 + 2.05 * (edges - 0.53), 0.47, smoothstep(0.08, 0.62, along)));
+  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current, 0.47, smoothstep(0.08, 0.62, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
   var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
@@ -5906,7 +5909,12 @@ struct Sheet {
   let gone = water.wind.xy * water.rest.w;
   let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
   let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
-  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  // The edge of a gust is shorter across the wind than along it.
+  let across = vec2f(-water.wind.y, water.wind.x) / max(0.01, length(water.wind.xy));
+  let stretch = (world - gone * 0.63);
+  let lanes = textureSampleLevel(lace, repeated, (stretch + across * dot(stretch, across) * 2.7) / 113.0, 1.0).b;
+  let gust_band = smoothstep(0.32, 0.65, wide * 0.39 + narrow * 0.32 + lanes * 0.29);
+  let gust = 1.0 + water.foam.y * (gust_band * 1.09 - 0.58);
   let far = max(length(place), 0.0001);
   let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
   let along = pixel / max(-place.y / far, 0.012);
@@ -5946,7 +5954,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
       if (i > 0u) { left_out += much; }
     }
   }
-  lean *= s.shore.w;
+  lean *= s.shore.w * mix(1.0, s.breeze.x, 0.27);
   white *= s.shore.w;
   if (s.shore.x < 9.0) {
     let surf = surf_at(s.shore.x, world);
@@ -5972,7 +5980,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
       bent += m * 0.022 / k.x;
     }
   }
-  lean += skin * gust;
+  lean += skin * gust * mix(0.54, 1.0, s.shore.w);
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
   lean += ring.xy;
@@ -5988,7 +5996,8 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // how high its ground is there, and how hard waves of this height break on what stands in it, now more, now less
   let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
   let wild = saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
-  let web = vec4f(world - water.wind.xy * 0.02 * water.rest.w, along, -1.0);
+  let trail = world - water.wind.xy * 0.02 * water.rest.w;
+  let web = vec4f(trail - s.shore.yz * (0.48 * sin(6.2831853 * (water.surf.w + s.shore.x * water.surf.z))), along, -1.0);
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
   let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
   // Over open water whole triangles see the sun. Look again at each pixel
@@ -6001,6 +6010,71 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // none in a boat
   light.a *= step(-1.0, ring.w);
   return light;
+}
+"#
+
+pub const WATER_DIVE_WGSL: str = r#"// Near the surface use the same net of light on overhanging faces.
+// When the eye goes under, trace to the bed or to the window into the air.
+// Behind water_light.wgsl. Only for a camera close to or below the water.
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(select(-1.0, 3.0, i == 1u), select(-1.0, 3.0, i == 2u), 1.0, 1.0);
+}
+
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let uv = at.xy * frame.size.zw;
+  let ray = frame.ahead.xyz + frame.right.xyz * (2.0 * uv.x - 1.0) + frame.up.xyz * (1.0 - 2.0 * uv.y);
+  let distance = min(metres_ahead(uv), 200.0);
+  let end = ray * distance;
+  let level = water.gravel.w;
+  let river = abs(level - water.rest.x) > max(0.45, water.rest.y);
+  let height = end.y - level;
+  let span = length(end.xz);
+  let normal = cross(dpdy(end), dpdx(end));
+  let fine = distance * length(frame.up.xyz) * 2.0 * frame.size.w;
+  let noon = saturate(sun.to_sun.y);
+  if (level <= 0.0) {
+    // An underside receives reflected sunlight only while it faces
+    // the water. Discard the sky, walls, tops and dry land first.
+    if (height <= 0.02 || height > 4.5 || span > select(17.0, 4.5, river) || normal.y >= 0.0 || noon == 0.0) { discard; }
+    let ground = textureSampleLevel(bed, soft_, water.bed.xy + end.xz * water.bed.zw, 0.0).x;
+    if (!river && ground >= water.foam.z) { discard; }
+    let facing = saturate(-normal.y / max(length(normal), 0.000001));
+    let focus = net_of_light(end.xz + sun.eye.xz, height, fine);
+    let strength = facing * (1.0 - smoothstep(0.3, 4.5, height)) * (1.0 - smoothstep(0.6, 1.0, span / select(17.0, 4.5, river)));
+    let colour = vec3f(0.24, 0.52, 0.48) * sun.sun_light.rgb * (noon / PI);
+    return vec4f(colour, strength * max(focus - 0.85, 0.0) * 0.046);
+  }
+
+  let air = level / max(ray.y, 0.0001);
+  let through = min(air, distance);
+  let view = normalize(ray);
+  let path = through * length(ray);
+  let day = ambient_from(vec3f(0.0, 1.0, 0.0)) + sun.sun_light.rgb * (noon / PI);
+  let green = vec3f(0.69, 1.47, 0.92);
+  let body = water.deep.rgb * green * day * exp(-level * 0.16);
+  let kept = exp(-water.absorbs.rgb * path * 0.61);
+  var seen = body;
+  if (air < distance && ray.y > 0.0) {
+    // Ripples tip the critical angle for total internal reflection.
+    let world = ray.xz * through + sun.eye.xz;
+    let t = water.rest.w;
+    let a = textureSampleLevel(stream, repeated, world / 3.9 - vec2f(0.042, 0.021) * t, 0.0).xy;
+    let b = textureSampleLevel(stream, repeated, world.yx / 1.19 + vec2f(0.033, 0.062) * t, 0.0).yx;
+    let lean = (a - 0.5) + (b - 0.5) * 0.46;
+    let up = normalize(vec3f(-lean.x, 1.0, -lean.y));
+    let window = smoothstep(0.643, 0.68, dot(view, up));
+    let bent = clamp(uv + lean * 0.13, vec2f(0.002), vec2f(0.998));
+    let outside = textureSampleLevel(scene, soft_, bent, 0.0).rgb;
+    let inside = textureSampleLevel(scene, soft_, vec2f(bent.x, 1.0 - bent.y), 1.0).rgb;
+    let reflection = mix(body, min(inside * green, day * 0.09), 0.36);
+    seen = mix(reflection, outside * vec3f(0.63, 0.91, 0.91), window);
+  } else if (path < 50.0) {
+    let light = net_of_light(end.xz + sun.eye.xz, max(-height, 0.0), fine);
+    let shade = sun_on(end, at.xy);
+    let share = saturate(shade.g * noon / max(day.g * PI, 0.0001));
+    seen = textureSampleLevel(scene, soft_, uv, 0.0).rgb * mix(1.0, light, share) * vec3f(0.68, 1.0, 0.81);
+  }
+  return vec4f(mix(body, seen, kept), 1.0);
 }
 "#
 
@@ -6189,6 +6263,16 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   let p = vec2f(dot(way, frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), dot(way, frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz)) / front;
   let end = p * vec2f(0.5, -0.5) + 0.5;
   var at = end;
+  // The far end of a reflected ray can miss a piling or the bow of
+  // a boat standing just above its foot. Check the nearer span first.
+  if (start < 25.0 && front > 0.1 && way.y > 0.04) {
+    let step_to = start + front * min(2.0, 0.49 / way.y);
+    let near_uv = mix(end, uv, start / step_to);
+    let near_depth = metres_ahead(near_uv);
+    if (near_depth > start && near_depth < step_to + 0.54) {
+      at = mix(end, uv, start / near_depth);
+    }
+  }
   for (var i = 0; i < i32(water.wind.w); i++) {
     let deep = metres_ahead(at);
     // something stands before the water there and hides what the water sees: then a far blurred look, without the thing's edge
@@ -6222,9 +6306,14 @@ fn net_of_light(world: vec2f, deep: f32, fine: f32) -> f32 {
   let at = world - sun.to_sun.xz / max(sun.to_sun.y, 0.4) * deep * 0.7;
   let size = log2(max(fine, 0.0001) * 200.0);
   let t = water.rest.w;
-  let a = textureSampleLevel(stream, repeated, at / 2.7 + vec2f(0.027, 0.017) * t, size).b;
-  let b = textureSampleLevel(stream, repeated, at.yx / 2.3 - vec2f(0.021, 0.030) * t + 0.37, size).b;
-  return 1.0 + much * (4.2 * pow(saturate((0.67 - max(a, b)) / 0.42), 1.5) - 1.0);
+  // Fold the two sets of ridges through one another, and narrow
+  // their sunward edge. Filter before a strand shrinks below a pixel.
+  let a = textureSampleLevel(stream, repeated, at / 2.7 + vec2f(0.027, 0.017) * t, size);
+  let b = textureSampleLevel(stream, repeated, at.yx / 2.3 - vec2f(0.021, 0.030) * t + 0.37 + (a.yx - 0.5) * 0.12, size);
+  let seams = min(abs(a.b + 0.19 * b.b - 0.32), abs(b.b - 0.24 * a.b - 0.17));
+  let strand = 1.0 - smoothstep(0.0, 0.057 + fine * 0.55, seams);
+  let broad = 1.0 - smoothstep(0.0, 0.15, seams);
+  return 1.0 + much * (1.83 * strand + 0.42 * broad - 0.46);
 }
 
 // How drops of rain make it lean: each square of the water has a ring that runs out, and begins anew at another place in it.
@@ -6329,11 +6418,13 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // Raised facets catch light above a dark bank. When that part of the
   // sky is outside the frame the last row of trees cannot stand for it.
   if (fresh > 0.0) {
-    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.14, 0.54, r.y) * 0.94);
+    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.20, 0.42, r.y) * 0.95);
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
-  let strength = mix(water.paint.w, 1.0 - pow(1.0 - water.paint.w, 5.0), fresh);
+  let margin = smoothstep(1.2, 14.0, p.bed);
+  let sea = water.paint.w * mix(0.82, 1.0, margin);
+  let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.0), fresh);
   let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * strength;
 
   // the sun in it
@@ -6697,7 +6788,7 @@ struct Water {
   stones: vec4f,
   // shade at the bank, foam at the beach, foam in the river and its small ripples
   banks: vec4f,
-  // tint of the river's bed above the reach of the sea
+  // tint of the river's bed and the local surface above a diving eye
   gravel: vec4f,
   // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
   lost: array<vec4f, 4>,
@@ -6745,7 +6836,7 @@ fn surf_at(shore: f32, at: vec2f) -> vec2f {
   let climb = sin(PI * sqrt(f));
   let high = many * (water.surf.x * smoothstep(9.0, 3.0, shore) * smoothstep(0.0, 1.2, shore) * crest + water.surf.y * smoothstep(2.0, 0.2, shore) * climb * climb);
   // it breaks when it comes near, and its foam lies behind it until the next one
-  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 2.6)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
+  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 7.3)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
   return vec2f(high, white);
 }
 "#

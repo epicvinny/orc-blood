@@ -384,6 +384,7 @@ let here = g.waves.at(g.man.at)
 | `damp`, `edge` | Wet another 0.07 m above the run or the local level of a river. Let the cuts reach the dry ground to show wet banks. Fade the picture over 0.12 m of depth. For no wet strip use `run_up: 0.0, damp: 0.0`. |
 | `color`, `bed_tint`, `absorbs`, `glow` | Deep colour, tint of wet stones, light lost per metre of red, green and blue (0.69 takes half), and low sun through the crests. Use white for a bed already painted wet. |
 | `river_bed` | Optional tint for the ground under a river. Set it to `.Some(kit.rgb(0xB8C5B0))` for clearer water over green stones. It fades to `bed_tint` at the mouth. |
+| `dive` | Off by default. A submerged camera sees light fade through water, a moving window into the air and the bed below. Within two metres above water it also sees reflected sunlight under low overhangs. `net` sets its strength. |
 | `foam`, `foam_color`, `foam_lasts` | Wind foam from 0 to 4 times the usual share, colour of froth and seconds to about a third of the foam, 0.2 to 20. River cells and wakes carry their own foam. |
 | `mirrors`, `land`, `net` | Reflection strength, share of the reflection taken by land in the picture, and strength of the sun's moving pattern on the bed. Each runs from 0 to 1. |
 | `gusts`, `rain` | Patches of wind and rings from rain, each from 0 to 1. Draw falling rain separately. |

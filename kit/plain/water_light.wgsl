@@ -71,6 +71,16 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   let p = vec2f(dot(way, frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), dot(way, frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz)) / front;
   let end = p * vec2f(0.5, -0.5) + 0.5;
   var at = end;
+  // The far end of a reflected ray can miss a piling or the bow of
+  // a boat standing just above its foot. Check the nearer span first.
+  if (start < 25.0 && front > 0.1 && way.y > 0.04) {
+    let step_to = start + front * min(2.0, 0.49 / way.y);
+    let near_uv = mix(end, uv, start / step_to);
+    let near_depth = metres_ahead(near_uv);
+    if (near_depth > start && near_depth < step_to + 0.54) {
+      at = mix(end, uv, start / near_depth);
+    }
+  }
   for (var i = 0; i < i32(water.wind.w); i++) {
     let deep = metres_ahead(at);
     // something stands before the water there and hides what the water sees: then a far blurred look, without the thing's edge
@@ -104,9 +114,14 @@ fn net_of_light(world: vec2f, deep: f32, fine: f32) -> f32 {
   let at = world - sun.to_sun.xz / max(sun.to_sun.y, 0.4) * deep * 0.7;
   let size = log2(max(fine, 0.0001) * 200.0);
   let t = water.rest.w;
-  let a = textureSampleLevel(stream, repeated, at / 2.7 + vec2f(0.027, 0.017) * t, size).b;
-  let b = textureSampleLevel(stream, repeated, at.yx / 2.3 - vec2f(0.021, 0.030) * t + 0.37, size).b;
-  return 1.0 + much * (4.2 * pow(saturate((0.67 - max(a, b)) / 0.42), 1.5) - 1.0);
+  // Fold the two sets of ridges through one another, and narrow
+  // their sunward edge. Filter before a strand shrinks below a pixel.
+  let a = textureSampleLevel(stream, repeated, at / 2.7 + vec2f(0.027, 0.017) * t, size);
+  let b = textureSampleLevel(stream, repeated, at.yx / 2.3 - vec2f(0.021, 0.030) * t + 0.37 + (a.yx - 0.5) * 0.12, size);
+  let seams = min(abs(a.b + 0.19 * b.b - 0.32), abs(b.b - 0.24 * a.b - 0.17));
+  let strand = 1.0 - smoothstep(0.0, 0.057 + fine * 0.55, seams);
+  let broad = 1.0 - smoothstep(0.0, 0.15, seams);
+  return 1.0 + much * (1.83 * strand + 0.42 * broad - 0.46);
 }
 
 // How drops of rain make it lean: each square of the water has a ring that runs out, and begins anew at another place in it.
@@ -211,11 +226,13 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // Raised facets catch light above a dark bank. When that part of the
   // sky is outside the frame the last row of trees cannot stand for it.
   if (fresh > 0.0) {
-    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.14, 0.54, r.y) * 0.94);
+    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.20, 0.42, r.y) * 0.95);
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
-  let strength = mix(water.paint.w, 1.0 - pow(1.0 - water.paint.w, 5.0), fresh);
+  let margin = smoothstep(1.2, 14.0, p.bed);
+  let sea = water.paint.w * mix(0.82, 1.0, margin);
+  let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.0), fresh);
   let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * strength;
 
   // the sun in it
