@@ -49,6 +49,8 @@ For those who change the engine: whoever changes something that a game notices w
 - A still can show water on the first picture after opening the game or changing the window size.
 - Stills read back the triangles and planted copies selected on the card, including matching shadow casters.
 - A still replaces the painter's local bounce and reflections with the light along its paths.
+
+- `orc see --json` reports whether a card or software drew a still or strip, including when the browser fell back to software.
 - A painter can build a triangle tree once with `plain.ray_tree`, update bounds on the card and look for hits in a shader. Nothing in the usual picture asks for a tree.
 - `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
 - Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.

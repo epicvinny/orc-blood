@@ -168,6 +168,11 @@ export function historyStep(step, until, last) {
   return step >= Math.max(0, until - HISTORY_STEPS) && step < until && step !== last;
 }
 
+// A request for the card can still land on a software adapter.
+export function pictureRenderer(card) {
+  return card.fallback || /swiftshader|llvmpipe/i.test(card.name) ? 'software' : 'card';
+}
+
 async function look(stage, { game, play, scene = null, seed = 1, eyes, width, height, level = 'medium', count, film, sound = false, soundEvents = undefined, plain, moments, long, out, inspect = false, debugModes = null, comparePath = null, diffOut = null, threshold = 0, target = null, ended }) {
   const taken = [], lines = [], empties = [], hints = [], inspectProblems = [], [eye] = eyes, at = moments[0] ?? null;
   const wantInspect = Boolean(inspect || debugModes);
@@ -257,6 +262,9 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
     return plain ? stage.bare() : stage.picture();
   };
   if (!stage.stands) return finish();
+  const adapter = await stage.do('card');
+  if (!adapter) return finish();
+  const drawnIn = pictureRenderer(adapter);
   if (play && !await stage.do('start', onPage(play))) return finish();
   if (film && (sound || soundEvents) && !await stage.do('listen', true)) return finish();
   if (eyes.length === 1 && eye && !await stage.do('look', ...eye)) return finish();
@@ -410,7 +418,7 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
       lines.push(...matchLines(matchInfo));
       if (target.packed) hints.push({ where: target.packed, what: 'the target lies in the game\'s assets/, and orc publish packs what lies there', fix: 'Put it outside of the game\'s folder and name it there: orc see --match ../target.jpg' });
     } else if (target) lines.push('match: not compared, for there is nothing to see in the game\'s picture');
-    return finish({ ...(several ? { looks } : looks[0]), width, height, pictures: looks.length, ...(compareInfo && { compare: compareInfo }), ...(matchInfo && { match: matchInfo }), problems: [...empties, ...compareProblems], drawnIn: 'software' });
+    return finish({ ...(several ? { looks } : looks[0]), width, height, pictures: looks.length, ...(compareInfo && { compare: compareInfo }), ...(matchInfo && { match: matchInfo }), problems: [...empties, ...compareProblems], drawnIn });
   } else {
     // How long it is shows only at its end: a play may wait for something. So a strip takes too many and drops some.
     const begin = at ?? 0, most = Math.min(begin + (long ?? Infinity), play ? longest(play) : begin + (long ?? 5 * STEPS));
@@ -532,5 +540,5 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
   }
   if (eventsFile) lines.push(`sound events: ${eventsFile}`);
   missing();
-  return finish({ file: short(game, file), step, seconds: round(step / STEPS), width, height, pictures: taken.length, ...(audioInfo && { sound: audioInfo }), ...(eventsFile && { soundEvents: eventsFile }), camera, drawn, look, numbers, problems: empty ? [{ where: `the picture after ${step} steps`, ...empty }] : empties, drawnIn: 'software' });
+  return finish({ file: short(game, file), step, seconds: round(step / STEPS), width, height, pictures: taken.length, ...(audioInfo && { sound: audioInfo }), ...(eventsFile && { soundEvents: eventsFile }), camera, drawn, look, numbers, problems: empty ? [{ where: `the picture after ${step} steps`, ...empty }] : empties, drawnIn });
 }
