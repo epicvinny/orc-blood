@@ -36,9 +36,23 @@ priv fn wash(points: [kit.RiverPoint], across: u64) -> Vec<f32> {
             let from = ((p.side - drift - points[first].side) * width.to_f32() / span.max(0.001)).clamp(0.0, width.to_f32())
             let j = from.to_u64()
             let supply = out[first + j].lerp(out[first + std.num.min(j + 1, width)], from - j.to_f32())
-            // Small bubbles disappear in still water first. Don't carry
-            // the source back upstream through a recirculating cell.
-            white = white.max(supply / (1.0 + run / (0.45 + 0.85 * speed).min(4.0)))
+            // Where the current slows or folds in on itself, it takes
+            // air with it. Estimate compression and the shear across
+            // the channel once on the mesh in metres and seconds.
+            let col = i % across
+            if col > 0 && col < width && before.cell.deep > 0.0 {
+                let a = points[i - 1]
+                let b = points[i + 1]
+                let span_here = (b.side - a.side).max(0.05)
+                let strain = (v.along - before.cell.along) / run.max(0.05)
+                let divergence = strain + (b.cell.aside - a.cell.aside) / span_here
+                let shear = (b.cell.along - a.cell.along).abs() / span_here
+                let fold = kit.soft(0.48, 2.1, -divergence + 0.32 * shear)
+                white = white.max(0.83 * fold * kit.soft(0.4, 1.8, speed))
+            }
+            // After two to four seconds only five percent remains.
+            let life = 2.0 + 2.0 * kit.soft(0.0, 4.0, speed)
+            white = white.max(supply * (-3.0 * run / (speed * life)).exp())
         }
         out.push(white)
     }

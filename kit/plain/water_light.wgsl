@@ -221,8 +221,9 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let lit_through = pow(saturate(dot(look.xz, normalize(sun.to_sun.xz + vec2f(0.0001, 0.0)))), 3.0) * p.crest * water.deep.w;
   let glow = water.deep.rgb * vec3f(0.9, 1.6, 1.25) * sunny / PI * lit_through * (1.0 - risen * 0.6);
   // where it has just broken it is full of air, and lighter
-  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.074 + 0.12 * p.web.y, fresh);
-  let inside = ground * kept + body + glow + airy;
+  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.054 + 0.068 * p.web.y, fresh);
+  let wash_light = fresh * smoothstep(0.41, 0.015, p.wild) * smoothstep(1.9, 0.2, p.bed);
+  let inside = (ground * kept + body) * mix(vec3f(1.0), vec3f(0.72, 1.49, 0.94), wash_light) + glow + airy;
 
   // what it mirrors, less where it is rough (Bruneton, Neyret and Holzschuch, "Real-time Realistic Ocean Lighting", 2010)
   let rough = clamp(sqrt(0.0012 + p.lost + water.more.y * 0.012), 0.03, 0.75);
@@ -236,11 +237,19 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     // A narrow gap between the banks can still show the brighter sky.
     // Use the reflected elevation of each fold. A flatter reflection
     // keeps the actual silhouette, including posts and passing feet.
+    // An unbroken patch in the pool and narrow bright crests where
+    // the steep short waves turn up towards a gap in the canopy.
+    let quiet = 1.0 - smoothstep(0.004, 0.22, p.wild);
     let ridge = r.y - max(view.y, 0.09) + (p.web.y - 0.34) * 0.28;
-    let open = smoothstep(0.046, 0.22, ridge) * smoothstep(0.12, 0.34, r.y);
+    let open = smoothstep(0.052, 0.186, ridge) * smoothstep(0.12, 0.34, r.y);
     let overhead = sky_along(r, rough);
     let clear = max(overhead, ambient_from(vec3f(0.0, 1.0, 0.0)) * vec3f(1.89, 2.21, 2.48));
-    sky = mix(sky, clear, fresh * open * (0.98 - 0.77 * smoothstep(0.18, 0.56, p.much)));
+    let gleam = smoothstep(0.15, 0.42, ridge) * smoothstep(0.40, 0.77, p.web.y) * (1.0 - smoothstep(0.03, 0.14, rough));
+    let tips = gleam * smoothstep(0.90, 0.52, view.y + 0.22 * p.much) * smoothstep(0.98, 0.65, r.y);
+    let cloud = 0.91 + smoothstep(0.08, 0.52, ridge) + 29.0 * tips;
+    let sheet = vec3f(0.43, 0.57, 0.78) * smoothstep(0.06, 0.35, r.y);
+    sky = mix(sky, clear * sheet, quiet * fresh * 0.41 * smoothstep(0.12, 0.73, p.bed));
+    sky = mix(sky, clear * cloud, fresh * open * (1.0 - 0.72 * smoothstep(0.16, 0.75, p.much)));
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
@@ -269,7 +278,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     if (web < 0.0) { web = threads(p.web.xy, p.web.z); }
     let cover = smoothstep(1.0 - much, 1.3 - much, web) * saturate(much * 3.0);
     let bubbles = mix(vec3f(1.0), vec3f(0.75, 0.87, 0.95) * (0.25 + 0.42 * web + 0.42 * p.web.x), fresh);
-    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n) * (1.0 + 0.48 * fresh)) * bubbles, cover * mix(0.94, 0.81, fresh));
+    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n) * (1.0 + fresh)) * bubbles, cover * mix(0.94, 0.92, fresh));
   }
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));

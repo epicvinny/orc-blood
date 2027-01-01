@@ -72,6 +72,40 @@ priv fn held_so(parts: [(u64, model.Quat)]) -> Vec<str> fails { Trouble } {
 priv fn wrongs(r: Judged) -> Vec<str> { [ "${f.rule} ${f.joint}" for f in r.faults] }
 priv fn has(all: [str], one: str) -> bool { all.any { x => x == one } }
 
+test "screen time adds the excess of each step, while the worst example keeps its own step" {
+    let r = Review {}
+    for i in 1..=60u64 {
+        r.screen = 0.5
+        r.limit(i, "hips", "tilt", 20.0, 0.0, 10.0, "degrees", "tilts")
+    }
+    r.screen = 0.0
+    r.limit(61, "hips", "tilt", 40.0, 0.0, 10.0, "degrees", "tilts")
+    assert r.faults.len() == 1 && r.faults[0].count == 61 && r.faults[0].step == 61
+    assert (r.faults[0].score - 0.5).abs() < 0.0001
+}
+
+test "a change of recording or a raised foot releases the mark even under a held support target" {
+    let b = of(doll(OURS, []))?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let pad = Support { at: model.Vec3 {}, up: p3(0.0, 1.0, 0.0), beat: 0.3 }
+    let all: Vec<Sample> = []
+    for i in 1..=3u64 {
+        let root = p3(0.0, 0.0, if i == 1 { 0.0 } else { 0.2 })
+        all.push(Sample { step: i, root, world: model.Trs { move_by: root }.to_affine(), size: 1.0, yaw: 0.0, cue: 1, second: 0.0, length: 1.0, still: false, feet: [pad, pad], plant: 1.0, air: 0.0, final_pose: rest.clone(), recording: rest.clone(), loads: [] })
+    }
+    let dragged = b.review(all, [])?
+    assert dragged.faults.any { f => f.rule == "slide" && f.joint == "leg.L.foot" && f.much > 0.19 }
+    all[1].cue = 2
+    let cut = b.review(all, [])?
+    assert !(cut.faults.any { f => f.rule == "slide" })
+    all[1].cue = 1
+    all[1].recording[11].m[7] += 0.12
+    all[1].final_pose[14].m[7] += 0.11
+    let lifted = b.review(all, [])?
+    assert !(lifted.faults.any { f => f.rule == "slide" })
+}
+
 test "in a play the planted hips and the recording can be far apart even when both sets of joints turn little" {
     let b = of(doll(OURS, []))?
     let rest: Vec<model.Affine> = []

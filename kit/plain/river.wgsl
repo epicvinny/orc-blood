@@ -85,9 +85,11 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let fine = mix(textureSample(stream, repeated, first_at.yx * 1.3 + first_tile.yx),
                  textureSample(stream, repeated, second_at.yx * 1.3 + second_tile.yx), second);
   // a pool is smooth, and the faster it runs the more it is torn
-  let current = smoothstep(0.1, 2.8, speed);
+  let current = smoothstep(0.34, 2.21, speed);
+  let fast = smoothstep(0.48, 1.39, speed);
+  let slack = 1.0 - smoothstep(0.23, 1.03, speed);
   let breaking = smoothstep(0.09, 0.55, -dot(r.down.xy, r.lies.xy)) * current;
-  let wild = (0.24 + 0.40 * current + 0.28 * r.trail) * water.banks.w;
+  let wild = (0.146 + 0.26 * current + 0.12 * r.trail * (1.0 - slack)) * water.banks.w;
   let crests = textureSample(stream, repeated, spot / vec2f(7.1, 8.6) + (m.xy - 0.5) * 0.028);
   let lean = ((m.xy - 0.5) * 2.32 + (fine.yx - 0.5) * 1.12
       + (crests.xy - 0.5) * vec2f(2.3, 1.74) * (0.4 + current)) * wild;
@@ -103,10 +105,19 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
                 0.25 * cos(r.down.z * 0.83 + r.down.w * 2.3 - t * 1.7));
   let tilt = vec2f(dot(h, vec3f(1.9, 3.7, 0.83)), dot(h, vec3f(1.17 * cos(bend), -1.7, 2.3)));
   slope += (way * tilt.x + vec2f(-way.y, way.x) * tilt.y) * r.runs.w;
+  // The fine slopes ride on the folds, with little of either in slack water.
+  // Only their unresolved part goes into the width of the reflected lobe.
+  let ripple = mix(textureSampleBias(stream, repeated, first_at * vec2f(3.4, 1.94) + first_tile, -0.42),
+                   textureSampleBias(stream, repeated, second_at * vec2f(3.4, 1.94) + second_tile, -0.42), second);
+  let small = smoothstep(0.068, 0.009, along);
+  let energy = (0.050 + 0.054 * current) * water.banks.w;
+  let short = (ripple.xy - 0.5) * (16.5 * energy * small);
+  slope = mix(r.lies.xy, slope, 1.0 - 0.43 * slack);
+  slope += way * short.x + vec2f(-way.y, way.x) * short.y;
   let ring = stirred(r.place.xz);
   slope += ring.xy;
   // what a pixel can't show any more
-  let lost = (0.006 + 0.085 * wild * wild) * (0.075 + 0.925 * smoothstep(0.018, 0.38, along));
+  let lost = (0.004 + 0.070 * wild * wild) * smoothstep(0.018, 0.38, along) + energy * energy * (1.0 - small);
   let toward = -normalize(r.place.xz + vec2f(0.0001, 0.0));
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
@@ -118,25 +129,25 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let first_web = textureSample(lace, repeated, (first_at + fold) / scale + first_tile);
   let second_web = textureSample(lace, repeated, (second_at + fold) / scale + second_tile);
   let bubbles = mix(first_web, second_web, second);
-  // The long folds carry a web too. Use the same fold as the
-  // surface slope so the seams stay on it as the current turns.
-  let streak = crests.w;
-  // Entrained air is densest along the steep face and in the
-  // recirculating pocket beside a stone. It thins after the lip.
-  let pocket = smoothstep(0.74, 1.0, r.runs.z) * (1.0 - smoothstep(0.1, 2.1, speed));
-  let head = max(breaking, pocket);
-  let churn = max(r.runs.z, 0.87 * breaking);
-  // At the foot of the drop the crest itself breaks. Let narrow
-  // fingers of air ride the faster folds between the rocks.
-  let cap = smoothstep(0.33, 0.72, crests.z + 0.31 * m.z) * (1.0 - breaking);
-  let froth = max(max(churn, r.trail * 0.79), current * (0.30 + 0.53 * cap));
-  let white = max(saturate(froth * (0.45 + 0.169 * head + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
-  // Narrow seams with a crown of fine bubbles. Most of the pool is
-  // open even below a drop. Keep the submerged air between the seams.
-  let edges = 0.17 * streak + 0.17 * m.w + 0.36 * bubbles.r + 0.14 * bubbles.b + 0.16 * fine.w;
-  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.035 * cap * current + 0.067 * head - 0.045, 0.47, smoothstep(0.08, 0.62, along)));
+  // White tongues under a drop and a thin line at a shallow sill.
+  // A line of bubbles travels with the local current, including the
+  // sideways motion round a stone. Calm water keeps its clear surface.
+  let head = max(breaking, smoothstep(0.66, 0.97, r.runs.z) * current);
+  let sill = smoothstep(0.5, 0.09, r.lies.w) * smoothstep(0.39, 1.18, speed);
+  let ribbon = station + bar * vec2f(0.76, 0.33) + (m.yx - 0.5) * vec2f(0.12, 0.157);
+  let lengthwise = vec2f(6.45, 1.54);
+  let f = mix(textureSample(stream, repeated, (ribbon - gone * (a - 0.5)) / lengthwise + first_tile),
+              textureSample(stream, repeated, (ribbon - gone * (b - 0.5)) / lengthwise + second_tile), second);
+  let line = 0.76 * f.w + 0.24 * m.w;
+  let jet = smoothstep(0.055, 0.50, max(r.trail, r.runs.z)) * fast;
+  let aerated = max(head * 0.65, jet * (0.74 - 0.15 * head + 0.16 * bar.y));
+  let churn = max(aerated, 0.68 * sill * (1.0 - 0.5 * head) + 0.21 * r.trail * current);
+  let white = max(saturate(churn * (0.89 + 0.25 * bar.x + 0.14 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
+  let seams = mix(0.64 * line + 0.19 * bubbles.r + 0.17 * fine.w,
+                  0.26 * line + 0.39 * bubbles.r + 0.16 * fine.w + 0.19 * bubbles.b, head);
+  let web = saturate(mix(0.39 + 1.87 * (seams - 0.51) + 0.068 * head, 0.43, smoothstep(0.068, 0.38, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
+  var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, mix(m.z, ripple.z, 0.38), 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;

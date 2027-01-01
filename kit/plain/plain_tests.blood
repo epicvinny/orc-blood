@@ -1,5 +1,14 @@
 namespace plain
 
+test "near and distant actors are ranked by their height on the screen, with zero outside the picture" {
+    let eye = kit.Camera { at: kit.UP }
+    let close = screen_share(eye, kit.vec3(0.0, 0.0, -4.0), 2.0, 1.0)
+    let far = screen_share(eye, kit.vec3(0.0, 0.0, -8.0), 2.0, 1.0)
+    assert close > 0.0 && (close - far * 2.0).abs() < 0.0001
+    assert screen_share(eye, kit.vec3(20.0, 0.0, -4.0), 2.0, 1.0) == 0.0
+    assert screen_share(eye, kit.vec3(0.0, 0.0, 4.0), 2.0, 1.0) == 0.0
+}
+
 priv const OP_BUFFER: u32 = 1
 priv const OP_FREE: u32 = 2
 priv const OP_WRITE_BUFFER: u32 = 3
