@@ -5,6 +5,7 @@ namespace figure
 pub struct Finding {
     pub step: u64, pub joint: str, pub rule: str, pub much: f32, pub least: f32, pub most: f32
     pub unit: str, pub what: str, pub over: f32, pub count: u64 = 1
+    pub score: f32 = 0.0
 }
 @derive(std.Json)
 pub struct Difference { pub joint: str, pub step: u64, pub degrees: f32 }
@@ -17,6 +18,7 @@ pub struct Review {
     pub speed: f32 = 0.0, pub speed_step: u64 = 0, pub jerk: f32 = 0.0, pub jerk_step: u64 = 0
     pub strides: Vec<StrideReading> = []
     pub knee: f32 = 1.0e9, pub knee_step: u64 = 0
+    screen: f32 = 1.0
 }
 
 /// Keep the worst example in each direction, with the number of steps on that side of the limit.
@@ -25,9 +27,12 @@ fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo:
     let bound = if value < lo { lo } else { hi }
     let least: f32 = if unit == "m" { 0.02 } else if unit == "degrees" { 10.0 } else { 0.1 }
     let over = 1.0 + (value - bound).abs() / bound.abs().max(least)
+    // One sample is 1/60 s. A brief peak must not stand in for every step of a long fault.
+    let score = (over - 1.0) * r.screen / 60.0
     for old in mut r.faults {
         if old.rule != rule || old.joint != joint || (old.much < old.least) != (value < lo) { continue }
         old.count += 1
+        old.score += score
         if over > old.over {
             old.over = over
             old.step = step
@@ -38,11 +43,12 @@ fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo:
         }
         return
     }
-    r.faults.push(Finding { step, joint: joint.clone(), rule: rule.clone(), much: value, least: lo, most: hi, unit: unit.clone(), what: what.clone(), over })
+    r.faults.push(Finding { step, joint: joint.clone(), rule: rule.clone(), much: value, least: lo, most: hi, unit: unit.clone(), what: what.clone(), over, score })
 }
 
 /// One picture. The matrices are in model space, so motion of the whole actor can be counted separately.
 pub struct Sample {
+    pub screen: f32 = 1.0
     pub step: u64, pub root: model.Vec3, pub world: model.Affine, pub size: f32, pub yaw: f32
     pub cue: u64, pub second: f32, pub length: f32, pub still: bool
     pub feet: Vec<Support>, pub plant: f32, pub air: f32
@@ -205,6 +211,7 @@ pub fn Body.review(b: Body, samples: [Sample], shapes: [CarriedShape]) -> Review
     let extra = j.extra_joints(b, mut r)
     for k in 0..samples.len() {
         let s = samples[k]
+        r.screen = s.screen.clamp(0.0, 1.0)
         let before = samples[if k == 0 { 0u64 } else { k - 1 }]
         if s.final_pose.len() != b.model.nodes.len() || s.recording.len() != b.model.nodes.len() || !(s.size > 0.0) || k > 0 && s.step != before.step + 1 {
             fail Trouble { what: "A step or a joint is missing in the list of poses.", fix: "Use the same figure and one pose at each step." }

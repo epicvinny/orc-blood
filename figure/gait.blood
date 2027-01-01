@@ -10,6 +10,7 @@ pub struct StrideReading {
 @derive(Copy)
 struct Print {
     down: bool = false, at: model.Vec3 = model.Vec3 {}, mark: model.Vec3 = model.Vec3 {}
+    fixed: bool = false, cue: u64 = 0, phase: f32 = -1.0
     since: u64 = 0, knee: f32 = 0.0, middle: u64 = 0
 }
 
@@ -71,10 +72,14 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
     let key = b.model.nodes[j.who.pieces[foot].node].name
     let knee = b.model.nodes[j.who.pieces[shin].node].name
     let ankle = now[foot]
+    let piece = j.who.pieces[foot]
+    let raw = b.turned_at(s.recording, piece.node)
+    let recorded = 1.0e9f32
     let (low, toe): (f32, f32) = (1.0e9, 1.0e9)
     let far = 0.0f32
     let mark = model.Vec3 {}
     for dot in j.soles[foot] {
+        recorded = recorded.min((raw.point(piece.axes.told(dot)).y - j.low) * s.size)
         let at = s.world.point(ankle.at.plus(ankle.axes.told(dot)))
         let h = s.height(at, side)
         if h < low { low = h ; mark = dot }
@@ -85,7 +90,11 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
     // While the body is in the air the targets may be frozen at take-off or already
     // anticipating the landing. Neither is a mark on which a foot still stands.
     let down = s.air < 0.2 && if tracked { phase >= 0.0 && phase < 1.0 } else { low <= 0.025 }
-    let out = Print { down, ..was }
+    // A planner can keep asking for support through a whole action. Its phase alone cannot keep a footprint alive.
+    let heel = s.height(s.world.point(ankle.at), side) - (piece.at.y - j.low) * s.size
+    let fixed = down && low <= 0.045 && heel <= 0.10 && (s.length <= 0.0 || recorded <= 0.025)
+    let holds = fixed && was.fixed && s.cue == was.cue && phase >= was.phase
+    let out = Print { down, fixed, cue: s.cue, phase, ..was }
     let k = s.height(s.world.point(now[shin].at), side)
     if s.air < 0.2 && k < r.knee { r.knee = k ; r.knee_step = s.step }
     if s.air < 0.2 && (s.feet.is_empty() || tracked) {
@@ -95,13 +104,15 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
         r.limit(s.step, key, "sole", low, -0.025, 1.0e9, "m", "sinks into the ground")
         r.limit(s.step, key, "toes", toe, -0.015, 1.0e9, "m", "puts the toes through the ground")
         if down && s.air < 0.2 {
-            if !was.down { out.mark = mark ; out.since = s.step }
+            if !was.down { out.since = s.step }
+            if !holds { out.mark = mark }
             let at = s.world.point(ankle.at.plus(ankle.axes.told(out.mark)))
-            if !was.down { out.at = at }
+            if !holds { out.at = at }
             if tracked && phase >= 0.15 && phase <= 0.85 {
                 r.limit(s.step, key, "float", low, -1.0e9, 0.04, "m", "floats while carrying weight")
             }
-            if was.down && (!tracked || phase <= 0.8) && s.height(at, side) <= 0.045 {
+            if s.height(at, side) > 0.045 { out.fixed = false }
+            if holds && out.fixed && (!tracked || phase <= 0.8) {
                 r.limit(s.step, key, "slide", level_distance(at.minus(out.at)), 0.0, 0.045, "m", "slides from the point of contact")
             }
         }

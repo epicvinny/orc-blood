@@ -91,11 +91,29 @@ test "a trail of bubbles follows a cross current, decays and ends on dry ground"
         }
     }
     let trail = wash(rows, 3)
-    assert trail[0] == 1.0 && trail[4] > 0.67 && trail[4] < 0.69 && trail[5] == 0.0
+    assert trail[0] == 1.0 && trail[4] > 0.60 && trail[4] < 0.61 && trail[5] == 0.0
     assert trail[4] > trail[7] && trail[7] > trail[10] && trail[10] > trail[13]
-    assert trail[9] == 0.0 && trail[13] > 0.20 && trail[13] < 0.23
+    assert trail[9] == 0.0 && trail[13] > 0.13 && trail[13] < 0.14
     assert trail[16] == 0.0 && trail[19] == 0.0
     assert rows[4].cell.white == 0.0
+}
+test "flowing together makes a white tongue that thins in the pool" {
+    let rows: Vec<kit.RiverPoint> = []
+    for i in 0..6u32 {
+        for j in 0..5u32 {
+            let side = j.to_f32() - 2.0
+            let cell = kit.RiverCell {
+                deep: 0.8, along: if i < 2 { 3.5 } else { 1.0 }
+                aside: if i == 2 { -0.7 * side } else { 0.0 }
+            }
+            rows.push(kit.RiverPoint { at: kit.vec3(i.to_f32(), 0.0, side), cell, down: kit.RIGHT, far: i.to_f32(), side, lean_x: 0.0, lean_z: 0.0 })
+        }
+    }
+    let air = wash(rows, 5)
+    assert air[7] == 0.0 && air[10] == 0.0 && air[12] > 0.8
+    assert air[17] > 0.1 && air[17] < air[12]
+    assert air[27] > 0.0 && air[27] < 0.03
+    assert rows[12].cell.white == 0.0
 }
 test "the sheet and the light follow the chosen water level without remaking the maps" {
     let p = Painter.new(2)

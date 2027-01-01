@@ -319,6 +319,29 @@ export class Host {
       return this.device.createBindGroupLayout({ entries: this.older ? entries.map((e) => this.older.olderEntry(e, this.device.limits)) : entries });
     });
   }
+  /** During loading let the driver make pipelines alongside the file workers.
+   *  Keep the order of the streams: the next one can use the last one's layouts.
+   *  Once play starts the host no longer needs the extra references. */
+  loading(here, wrong) {
+    this.kept = new Map();
+    let last = Promise.resolve();
+    return {
+      send: (stream) => {
+        last = last.then(async () => {
+          if (!here()) return;
+          await this.prepare(stream);
+          if (here()) this.run(stream);
+        }).catch(wrong);
+      },
+      end: async () => {
+        while (here()) {
+          const before = last;
+          await before;
+          if (before === last) break;
+        }
+      },
+    };
+  }
   /** Has the pipelines of a stream made side by side before it runs, where they are kept. Each takes the driver long, and `run` would have them one after the other. What can't be made is
    *  left to `run`, which says why. */
   async prepare(stream) {
@@ -329,9 +352,13 @@ export class Host {
         const op = w[p], n = w[p + 1], a = p + 2, id = w[a];
         p = a + n;
         if (!NAMES[op] || !(n >= LEAST[op]) || p > w.length) break;
-        if (op === 8) { const { made: module, key } = this.shaderOf(new TextDecoder().decode(stream.subarray((a + 2) * 4, (a + 2) * 4 + w[a + 1]))); here.set(id, { module, key }); }
+        if (op === 8) { const { made: module, key, code } = this.shaderOf(new TextDecoder().decode(stream.subarray((a + 2) * 4, (a + 2) * 4 + w[a + 1]))); here.set(id, { module, key, code }); }
         if (op === 9) { const { made: layout, key } = this.layoutOf(w.subarray(a + 1, p)); here.set(id, { layout, key }); }
         if (op !== 11) continue;
+        if (this.beside) {
+          const { code } = find(w[a + 1], 'shader');
+          if (BESIDE.test(code) || standsFor(code)?.has(id)) continue;
+        }
         const spec = w.subarray(a + 1, p), words = this.madeOf(spec, find);
         if (!this.kept.has(words)) waits.push(this.device.createRenderPipelineAsync(this.pipelineSpec(spec, null, find)).then((made) => { if (!this.kept.has(words)) this.kept.set(words, { made, key: this.kept.size + 1 }); }, () => {}));
       }
