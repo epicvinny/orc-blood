@@ -27,6 +27,7 @@ struct Sheet {
 
 // The sheet itself has no edge. Only the ground and boats cut it off.
 fn coverage(s: Sheet) -> f32 { return 1.0; }
+fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
 @fragment fn fs(s: Sheet) -> @location(0) vec4f {
   let far = max(length(s.place), 0.0001);
   let view = -s.place / far;
@@ -103,7 +104,7 @@ fn coverage(s: Sheet) -> f32 { return 1.0; }
   if (much > 0.01 || wild > 0.05) { web = threads(world - water.wind.xy * 0.02 * water.rest.w, along); }
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
   let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
-  var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild), s.at.xy);
+  var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild), s.at.xy, crossing(s, view));
   // none in a boat
   light.a *= step(-1.0, ring.w);
   return light;

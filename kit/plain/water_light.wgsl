@@ -138,7 +138,7 @@ struct Point {
   bed: f32,
   wild: f32,
 }
-fn water_light(p: Point, pixel: vec2f) -> vec4f {
+fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
   let far = max(length(p.place), 0.0001);
   let look = p.place / far;
   let view = -look;
@@ -154,7 +154,7 @@ fn water_light(p: Point, pixel: vec2f) -> vec4f {
   // how much water lies between this point and the ground behind it, along the look
   let uv = pixel * frame.size.zw;
   let through = max((metres_ahead(uv) / here - 1.0) * far, 0.0);
-  let deep = through * max(view.y, 0.15);
+  let deep = through * max(down, 0.15);
 
   // there is less water than over its ground: a stone stands there, a post or a boat, and the water breaks at it
   let much = max(p.much, smoothstep(0.34, 0.03, deep) * smoothstep(0.15, 0.55, p.bed) * p.wild);

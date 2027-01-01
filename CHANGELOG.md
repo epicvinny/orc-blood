@@ -65,6 +65,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- A waterfall keeps its foam and motion when seen from below. Its depth in the picture follows its slope.
+
 - Foam follows back eddies without a jump. Dry river cells leave the ground and its motion visible.
 
 - A running step throws a fan of drops that fall under gravity. Old wakes leave the picture after four seconds even in still water.

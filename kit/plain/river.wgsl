@@ -37,13 +37,18 @@ fn heave(far: f32, side: f32) -> f32 {
 
 // The game may have dry cells beside a bend. Fade according to the river's bed as well as the visible ground.
 fn coverage(r: Ribbon) -> f32 {
-  return smoothstep(0.0, water.absorbs.w, r.lies.w) * (1.0 - smoothstep(0.55, 1.0, r.lies.z));
+  return smoothstep(0.0, min(0.06, water.absorbs.w), r.lies.w) * (1.0 - smoothstep(0.55, 1.0, r.lies.z));
+}
+// Looking up at a fall can be square to its surface. Measure across the water, not straight up.
+fn crossing(r: Ribbon, view: vec3f) -> f32 {
+  return abs(dot(view, normalize(vec3f(-r.lies.x, 1.0, -r.lies.y))));
 }
 @fragment fn fs(r: Ribbon) -> @location(0) vec4f {
   let far = max(length(r.place), 0.0001);
   let view = -r.place / far;
   let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
-  let along = pixel / max(view.y, 0.05);
+  let down = crossing(r, view);
+  let along = pixel / max(down, 0.05);
   let speed = length(r.runs.xy);
   // The water carries its pattern with it. Because it runs faster in one place than in the other, the pattern would be drawn out for ever: so there are
   // two of it, each begins anew when the other is at its height (Vlachos, "Water Flow in Portal 2", 2010)
@@ -76,7 +81,7 @@ fn coverage(r: Ribbon) -> f32 {
   // what a pixel can't show any more
   let lost = (0.02 + 0.16 * wild * wild) * (0.25 + 0.75 * smoothstep(0.02, 0.5, along));
   let toward = -normalize(r.place.xz + vec2f(0.0001, 0.0));
-  slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, view.y);
+  slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
   let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), ring.w);
@@ -85,7 +90,7 @@ fn coverage(r: Ribbon) -> f32 {
   let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
   let web = mix(mix(m.w, mix(first_web, second_web, second), 0.5), 0.5, smoothstep(0.1, 0.9, along));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, web, 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy);
+  var light = water_light(Point(r.place, n, lost, white, web, 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down);
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;

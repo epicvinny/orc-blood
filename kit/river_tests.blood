@@ -43,6 +43,18 @@ test "it is white where it falls and breaks, and clear in its pools" {
     if rapid is .Some(h) { assert h.cell.white > 0.6 }
     if pool is .Some(h) { assert h.cell.white < 0.05 }
 }
+test "a horizontal look meets the face of a fall" {
+    let points = brook().points(0.5)
+    let face = false
+    for p in points {
+        if (p.at.x - 21.0).abs() < 0.3 && p.side.abs() < 0.4 {
+            let up = vec3(-p.lean_x, 1.0, -p.lean_z).unit()
+            assert up.dot(RIGHT) > 0.65 && p.cell.deep > 0.0
+            face = true
+        }
+    }
+    assert face
+}
 test "down a fall it runs along its surface" {
     let here = valley(brook()).at(vec3(21.0, 0.0, 0.0))
     assert here.flow.y < -1.0
