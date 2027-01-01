@@ -63,6 +63,61 @@ test('a game that is over gives the sound device and all its sounds back, and no
   assert.equal(await comes, false); assert.equal(t.ready.size, 0, 'one that comes late is not kept');
 });
 test('mute is kept, and a hidden page sleeps', async () => { const kept = new Map(), store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) }; const s = await ready({ store }); s.wake(); assert.equal(s.mute(), true); assert.equal((await ready({ store })).off, true); s.sleep(true); assert.equal(s.ctx.state, 'suspended'); });
+test('a preloaded sound and its device wait for a gesture even if the page comes back', async () => {
+  const user = { hasBeenActive: false }, calls = [];
+  class Device extends Fake {
+    constructor() { super(); this.state = 'running'; calls.push('open'); }
+    suspend() { calls.push('suspend'); return super.suspend(); }
+    resume() { calls.push('resume'); return super.resume(); }
+    createBuffer(...args) { calls.push('buffer'); return super.createBuffer(...args); }
+  }
+  const s = new Sounds([{ name: 'hit', preload: true }], make, { Context: Device, user });
+  const loading = s.preload();
+  s.prepare();
+  s.prepare();
+  await Promise.all(loading);
+  s.sleep(true); s.sleep(false); s.wake();
+  assert.deepEqual(calls, ['open', 'suspend', 'buffer']);
+  assert.equal(s.used, false);
+  assert.equal(s.ctx, null);
+  user.hasBeenActive = true;
+  s.wake();
+  s.hear('play hit 1 1', 1);
+  assert.deepEqual(calls, ['open', 'suspend', 'buffer', 'resume']);
+  assert.equal(s.report().started, 1);
+});
+test('a refused device can open on the key, and a spare is closed even without a key', async () => {
+  let opens = 0, closes = 0;
+  class Device extends Fake {
+    constructor() { super(); if (++opens === 1) throw Error('needs a key'); }
+    close() { closes++; return Promise.resolve(); }
+  }
+  const start = () => new Sounds([{ name: 'hit', preload: true }], make, { Context: Device });
+  const lazy = new Sounds(list, make, { Context: Device });
+  lazy.prepare();
+  assert.equal(opens, 0);
+  const s = start();
+  s.prepare();
+  assert.equal(opens, 1);
+  s.wake();
+  assert.equal(s.ctx.state, 'running');
+  const other = start();
+  other.prepare(); other.close(); other.wake();
+  assert.deepEqual([opens, closes], [3, 1]);
+});
+test('a browser that will not suspend gives back the device before the next key', async () => {
+  let closed = 0;
+  class Device extends Fake {
+    suspend() { return Promise.reject(Error('denied')); }
+    close() { closed++; return Promise.resolve(); }
+  }
+  const s = new Sounds([{ name: 'hit', preload: true }], make, { Context: Device });
+  s.prepare();
+  await Promise.resolve();
+  assert.equal(closed, 1);
+  s.wake();
+  assert.equal(s.ctx.state, 'running');
+});
 test('the same step varies the same', () => { assert.equal(varied(7), varied(7)); for (let i = 0; i < 999; i++) assert.ok(Math.abs(varied(i) - 1) <= 0.03 + 1e-9); });
 
 test('twice in a step is once, the louder as it is heard from here', async () => {

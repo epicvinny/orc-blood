@@ -33,7 +33,14 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let root = vec3f(plants[i].item.x.w, plants[i].item.y.w, plants[i].item.z.w) - frame.eye.xyz;
   let metres = length(root.xz);
   let reach = plants[i].reach;
-  if (metres >= reach.y) { return; }
+  let error = plants[i].error;
+  var distance_ = metres;
+  if (error.w > 0.0) {
+    if (view.full.w == 0.0) { return; }
+    distance_ /= view.full.w;
+    if (distance_ <= -error.z) { return; }
+  }
+  if (distance_ >= reach.y) { return; }
   let bound = plants[i].ball;
   let at = bound.xyz - frame.eye.xyz;
   let z = dot(at, frame.ahead.xyz);
@@ -47,14 +54,15 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let casts = metres < reach.z;
   if (!seen && !casts) { return; }
   let choice = plants[i].pick;
-  let error = plants[i].error;
   let mesh = select(select(choice.x, choice.y, pixel >= error.x), choice.z, pixel >= error.y);
   var item = plants[i].item;
   item.x.w = root.x;
   item.y.w = root.y;
   item.z.w = root.z;
-  if (metres > reach.x) {
-    let fade = max(0.0001, 1.0 - smoothstep(reach.x, reach.y, metres));
+  if (distance_ > reach.x || distance_ < error.w) {
+    var fade = 1.0 - smoothstep(reach.x, reach.y, distance_);
+    if (distance_ < error.w) { fade = smoothstep(-error.z, error.w, distance_); }
+    fade = max(0.0001, fade);
     item.x.y *= fade;
     item.y.y *= fade;
     item.z.y *= fade;

@@ -14,6 +14,9 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - `orc pack --gzip` optionally stores smaller level files while keeping the same blocks on the card.
+- Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
+- A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
+
 - The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
 - `orc speed PLAY --walk` follows a play for up to a minute. It reports the slowest hundredth and thousandth, the worst interval and its moment, and estimated missed refreshes. `--json` includes each picture and its card time.
 - The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.
@@ -133,10 +136,12 @@ For those who change the engine: whoever changes something that a game notices w
 - Nearby ground grain takes one extra pair of samples per contributing material. A game using only shared tiles skips the coating and parallax calculations.
 
 - A capture waits for the remaining picture sizes even if the last draw finished an upload.
+- When a game asks for a sound up front, the page opens a suspended device during loading. The first key or click still starts playback. A browser that refuses the device early gets another try then.
 - Diffuse light in shade takes the colours of the sky and horizon once. The sky overhead no longer tints all sides a second time.
 - Upright leaf cards with smoothed normals no longer catch a nearby lamp as if every blade were flat on the ground.
 
 - The page reuses render target descriptions and keeps unchanged lines of the last sign when just one number moves.
+- On uneven ground the hips take the weight of a two-foot landing gradually. The knees take the last fifth at contact. A lifting foot no longer pulls the hips down as if it were standing.
 - The sun skips work behind a ridge and on fully lit patches. Contact uses a slightly wider footprint and a single bounds check.
 - Outdoor High and Cinema keep contact at the feet of objects even in shade. Depth gaps over twelve centimetres do not count.
 

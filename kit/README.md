@@ -117,6 +117,15 @@ A struct called `Play` that implements `kit.Game`: `about`, `meshes`, `start`, `
 - Walkers keep their horizontal speed on ramps up to about 45 degrees. They slide down steeper faces and can follow a leaning wall along a banked floor.
 - A capsule has two round ends. `kit.capsule(at, 0.3, 1.8)` stands upright, 0.3 metres in radius and 1.8 metres high including its ends. At a diameter or less it is a ball. A longer capsule draws as three things, all painted by the same `p.of` and `p.old`.
 - **Boxes** up to 3 high are bars and marks and get round ends; dark ones from 5 high are panels, with an edge and depth. Everything else stays as it is.
+- **Preparing signs before play.** A map or a row of shadowed boxes can make the browser compile shaders on the first key. To paint them behind the loading screen, write `fn signs(g: Play) -> kit.Words` using the same text, boxes and icons as in play. Leave out controls and images. Return `kit.Words.new()` when there is nothing to prepare. Put this optional export in a file of your own in `game/`.
+
+```blood
+@export("orc_first_words")
+pub fn orc_first_words(h: u64, mut out: [u8]) -> u32 {
+    plain.first_words<Play>(h, mut out, signs)
+}
+```
+
 - **Icons and images:** `p.words.icon(corner, x, y, size, color, path)` draws a one-colour SVG path on a 100 by 100 field (only `MLHVCSQTAZ`, digits, space, comma, point and minus, up to 1,500 signs). `p.words.image(corner, x, y, w, h, file, dim)` draws a `.webp`, `.jpg` or `.png` below `assets/` fitted into a `w` by `h` box (`dim` 1.0 is full brightness; e.g. 0.35 dims and desaturates an unavailable skill). Every image file needs its line in `CREDITS.md`, and `orc see` waits until images have decoded and tells when an icon or image runs out of the picture.
 - **Words that float:** `p.float_text(at, size, color, text)` puts words without a ground at a place in the world, for example the damage of a blow that rises for half a second. They stay where they are and count among the ten labels.
 - **Labels over places in the world:** `p.label(at, size, color, text)` places words over a 3D point on a fitted dark ground, nearest first, moved up so they never overlap, ten at most, none behind the camera or off-screen.
@@ -1191,6 +1200,8 @@ fn planted(g: Self) -> Vec<kit.Cluster> {
 ```
 
 Here meshes 1 and 2 show the same shape more cheaply. Give each its error in world metres after scaling, in increasing order. It takes over below one pixel at the near side of the bounding sphere. For a tuft use `fade: .Some((12.0, 24.0))` to lower it gradually on its own y axis. Both fade and shade are distances in horizontal metres. For a fixed scene with still occluders only, `occlusion: true` tests the previous picture's depth after the camera has stood still. Leave it off with moving occluders.
+
+For a sparse layer beyond the near blades, give a copy `grow: .Some((8.0, 14.0))` and `fade: .Some((20.0, 38.0))`. It rises from its foot between 8 and 14 m, then sinks between 20 and 38 m. Finish growing before or at the start of the fade. Leave `crown` at zero. In draw, `p.grow_range` multiplies both pairs of distances for copies with `grow`. It starts at 1. Use 0 to hide the layer. The shadow distance stays in metres.
 
 Use plain, non-glowing, unharmed own shapes, fixed in size and geometry. A `.Model` with one solid part is also allowed, with no wind, opening or extra levels. Its file is requested from the start even if named in `.later`. A file that arrives after the first picture adds its own copies then. `orc check` fails if any are still missing after loading. Wind and mapped pictures work. Only mapped leaves can open. Main eye and sunlight only, no monitors, mirrors, lamp shadows or per-copy inspection. Up to 800,000 copies and 128 MiB of places on the card (80 bytes per copy per shape and again for casters). Requires compute and indexed indirect draws. Reported instances and triangles cover direct draws only.
 

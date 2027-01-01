@@ -8,7 +8,7 @@ import { Talks, VOICES } from './voice.js';
 export const ABI = 1;
 export const STEPS = 60;      // steps in a second of game time
 export const MUST = ['orc_abi', 'orc_about', 'orc_new', 'orc_step', 'orc_draw', 'orc_commands', 'orc_clear', 'orc_numbers', 'orc_camera', 'orc_problem', 'orc_free'];
-export const MAY = ['orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
+export const MAY = ['orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_first_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
 const PAIRS = [['orc_want', 'orc_file'], ['orc_job', 'orc_run_job'], ['orc_run_job', 'orc_job_done'], ['orc_job_done', 'orc_job'], ['orc_file', 'orc_want'], ['orc_sounds', 'orc_sound'], ['orc_sound', 'orc_heard'], ['orc_heard', 'orc_sounds'], ['orc_save', 'orc_load'], ['orc_load', 'orc_save'], ['orc_tell', 'orc_asks'], ['orc_asks', 'orc_tell'], ['orc_wire', 'orc_receive'], ['orc_receive', 'orc_send'], ['orc_send', 'orc_wire']];
 /** So many bytes a message between a game and its server may have, as in kit/game.blood. */
 export const MOST_MESSAGE = 1100;
@@ -492,6 +492,7 @@ export class Game {
   receive(bytes) { if (bytes.length && bytes.length <= MOST_MESSAGE) this.i.send('orc_receive', bytes, this.h); }
   /** The message for the server after the last step, or null. */
   toSend() { const bytes = this.i.receive('orc_send', this.h); return bytes.length ? copyBytes(bytes, this.i, 'a message') : null; }
+  firstWords() { return this.i.has('orc_first_words') ? this.i.text('orc_first_words', this.h) : ''; }
   words() { return this.i.has('orc_words') ? this.i.text('orc_words', this.h) : ''; }
   /** Optional JSON stats from the last draw (for `orc see`), or null when absent or empty. */
   drawStats() {

@@ -1,0 +1,10 @@
+namespace plain
+
+/// Let a game show the page the signs that come after its title. Borrow the
+/// game as drawing does. No step, drawing commands or change to the last view.
+pub fn first_words<G: kit.Game + std.Storable>(h: u64, mut out: [u8], signs: fn(G) -> kit.Words) -> u32 {
+    let s = std.hot.box_take<Stage<G>>(h)
+    let w = signs(s.run.game)
+    std.hot.box_put(h, move s)
+    give(mut out, std.bytes.of_str(w.lines()))
+}

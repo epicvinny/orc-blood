@@ -124,7 +124,7 @@ fn sole_up(floors: [Floor], at: model.Vec3, base: f32, limit: f32, ahead: model.
 
 /// The hips follow the lowest sole, within three tenths of a leg. A foot in the air samples ahead and behind too. `steps`: a foot is lifted as high as the clip has it,
 /// however low that is; else one that hardly leaves the floor stays on it.
-fn Figure.on_ground(mut f: Figure, b: Body, feet: Feet, floors: [Floor], steps: bool = false) {
+fn Figure.on_ground(mut f: Figure, b: Body, feet: Feet, floors: [Floor], steps: bool = false, share: f32 = 1.0) {
     let size = f.sized()
     if floors.is_empty() || feet.mark != b.mark || feet.legs.is_empty() || !(size > 0.000001) { return }
     let base = f.stood().y + feet.low * size
@@ -176,6 +176,8 @@ fn Figure.on_ground(mut f: Figure, b: Body, feet: Feet, floors: [Floor], steps: 
         drop = std.f32.min(drop, std.f32.max(-0.30 * long, sink))
         targets.push((wanted, model.Quat {}.slerp(tilt, down)))
     }
+    // When a plan takes over the feet it takes over the height of the hips too.
+    drop *= share
     for i in 0..f.places.len() { f.places[i].m[7] += drop }
     for i in 0..feet.legs.len() {
         let leg = feet.legs[i]
