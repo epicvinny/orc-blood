@@ -40,6 +40,7 @@ test('a measured play starts once, measures no more than one minute and stops at
   assert.equal(result.steps, 300);
   assert.equal(result.worst.step, 61);
   assert.equal(result.spans.under8_3, 1);
+  assert.equal(result.intervalTimer, 6);
   assert.equal(result.spans.p999, 5);
   assert.equal(result.completions.under8_3, 0);
   assert.equal(result.completions.max, 9);
@@ -52,6 +53,10 @@ test('the page keeps orders through a late picture and matches the overlapping c
   const frame = globalThis.requestAnimationFrame, used = new Set(), freed = new Set(), pending = [];
   let time = 0, pictures = 0, done = false;
   t.mock.method(performance, 'now', () => time);
+  t.mock.method(globalThis, 'setTimeout', (go, interval) => {
+    assert.equal(interval, 6);
+    go();
+  });
   globalThis.requestAnimationFrame = (go) => {
     time += pictures === 34 ? 45 : 6;
     go(time);
