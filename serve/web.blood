@@ -1,0 +1,99 @@
+/// WebSocket (RFC 6455), as much of it as a game needs: one message in one frame, no extensions. Pure: bytes in, bytes out.
+namespace serve
+
+const GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+/// So long may the head of a request be.
+pub const MOST_HEAD: u64 = 4096
+
+/// What the beginning of a connection says.
+pub enum Asked {
+    /// The head isn't whole yet.
+    More
+    /// Our answer, and how many bytes the request had.
+    Yes { answer: str, used: u64 }
+    /// It is something else, or comes from a page that isn't ours. The answer before the connection is closed.
+    No { answer: str }
+}
+
+/// The value of a line of the head, without regard to capitals. Twice the same name is none.
+priv fn head_of(lines: Vec<str>, name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for k in 1..lines.len() {
+        let colon = lines[k].find(":") ?? 0
+        if colon == 0 || !std.text.eq_ignore_ascii_case(lines[k][0..colon], name) { continue }
+        if found.is_some() { return .None }
+        found = .Some(lines[k][colon + 1..lines[k].len()].trim())
+    }
+    found
+}
+/// Whether a page from there may speak with us: only one from this computer. A browser writes the truth there, and without this any page on the web could play here.
+pub fn ours(origin: str) -> bool {
+    for begin in ["http://", "https://"] {
+        if !origin.starts_with(begin) { continue }
+        let rest = origin[begin.len()..origin.len()].clone()
+        let colon = rest.find(":") ?? rest.len()
+        let host = rest[0..colon]
+        for c in rest[colon..rest.len()].chars() { if c != 58 && (c < 48 || c > 57) { return false } }
+        return host == "127.0.0.1" || host == "localhost"
+    }
+    false
+}
+pub fn asked(bytes: [u8]) -> Asked {
+    let end = std.bytes.find(bytes, 0, bytes.len(), "\r\n\r\n")
+    if end == bytes.len() { return if bytes.len() > MOST_HEAD { refuses("431 Request Header Fields Too Large") } else { .More } }
+    if end > MOST_HEAD { return refuses("431 Request Header Fields Too Large") }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes[0..end]) else { return refuses("400 Bad Request") }
+    let lines = text.split("\r\n")
+    if !lines[0].starts_with("GET /") || !lines[0].ends_with(" HTTP/1.1") { return refuses("400 Bad Request") }
+    if !std.text.eq_ignore_ascii_case(head_of(lines, "upgrade") ?? "", "websocket") || head_of(lines, "sec-websocket-version") != .Some("13") { return refuses("426 Upgrade Required") }
+    if !ours(head_of(lines, "origin") ?? "") { return refuses("403 Forbidden") }
+    let key = head_of(lines, "sec-websocket-key") ?? ""
+    if key.len() != 24 { return refuses("400 Bad Request") }
+    let sum = std.crypto.sha1(std.bytes.of_str("$key$GUID"))
+    .Yes { answer: "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${std.enc.base64_str(sum, .Standard)}\r\n\r\n", used: end + 4 }
+}
+priv fn refuses(why: str) -> Asked { .No { answer: "HTTP/1.1 $why\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" } }
+
+/// A frame that came from a page.
+@derive(Copy, Eq, Show)
+pub enum Frame {
+    More
+    /// A message: it stands from `at` on in the buffer, `long` bytes, unmasked. `used` bytes of the buffer are done.
+    Message { at: u64, long: u64, used: u64 }
+    Ping { at: u64, long: u64, used: u64 }
+    /// A pong: nothing to do.
+    Nothing { used: u64 }
+    Close
+    /// Nothing a page of ours would send: text, pieces, no mask, too long.
+    Bad
+}
+/// Reads the first frame and takes the mask off in place.
+pub fn frame(mut b: [u8], most: u64) -> Frame {
+    if b.len() < 2 { return .More }
+    let (first, second) = (b[0].to_u64(), b[1].to_u64())
+    if first & 0x70 != 0 || second & 0x80 == 0 { return .Bad }
+    let (op, whole) = (first & 15, first & 0x80 != 0)
+    if !whole { return .Bad }
+    let (long, head) = (second & 127, 2u64)
+    if long == 126 {
+        if b.len() < 4 { return .More }
+        long = (b[2].to_u64() << 8) | b[3].to_u64()
+        head = 4
+        if long < 126 { return .Bad }
+    } else if long == 127 { return .Bad }
+    if long > most || (op >= 8 && long > 125) { return .Bad }
+    if b.len() < head + 4 + long { return .More }
+    let at = head + 4
+    for k in 0..long { b[at + k] = b[at + k] ^ b[head + (k & 3)] }
+    if op == 2 { .Message { at, long, used: at + long } }
+    else if op == 8 { .Close }
+    else if op == 9 { .Ping { at, long, used: at + long } }
+    else if op == 10 { .Nothing { used: at + long } }
+    else { .Bad }
+}
+/// A frame to a page: 2 is a message, 10 the answer to a ping, 8 the end.
+pub fn push_frame(mut out: std.bytes.Bytes, op: u8, bytes: [u8]) {
+    out.push_byte(128 | op)
+    if bytes.len() < 126 { out.push_byte(bytes.len().to_u8()) } else { out.push_byte(126) ; out.push_byte((bytes.len() >> 8 & 255).to_u8()) ; out.push_byte((bytes.len() & 255).to_u8()) }
+    out.push_bytes(bytes)
+}

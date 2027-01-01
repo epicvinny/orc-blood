@@ -1,0 +1,369 @@
+/// A player's side. It makes each step at once, as the server will make it, and mends itself when the server says something else; and it shows the others where they are now and not
+/// where they were.
+///
+///     c.hear(bytes)                                   // whatever came over the line
+///     c.step(net.order(i.now.held, yaw, tilt))        // once in a step of the game
+///     if c.say(mut out) { .. }                         // and then what goes out
+///     c.world                                          // everybody, where they are to be drawn. The own body: at its place plus c.slip
+namespace net
+
+@derive(Copy, Eq, Show)
+pub enum Standing {
+    /// Asks for a seat.
+    Knocks
+    Plays
+    /// Nothing came for two seconds. It goes on asking.
+    Lost
+    /// It wasn't let in, and doesn't ask again.
+    Refused(Why)
+}
+
+/// One of the others, as the line tells of him.
+priv struct Sample { clock: u32, row: Row }
+priv struct Track {
+    id: u32
+    /// The newest last, 8 at most. `clock` counts his own steps: along these he moves evenly, however unevenly his orders reach the server.
+    samples: Vec<Sample> = []
+    /// Where on that count he is shown, and how far ahead of ours it runs: on average, and how much that swings.
+    play: f64 = 0.0
+    ahead: f64 = 0.0
+    swing: f64 = 0.0
+    fresh: bool = true
+    /// What was wrong with the place he was shown at, on its way to nothing.
+    off: [f32; 32] = [0.0f32; 32]
+}
+
+@derive(Copy)
+priv struct Seen { id: u32, at: u32, clock: u32, row: Row }
+priv struct Shot { tick: u32 = 0, seen: Vec<Seen> = [] }
+
+/// What was measured on the way.
+@derive(Copy)
+pub struct Felt {
+    /// Times the own body was not where the server had it, and by how much: the last time, the most, and all together, metres.
+    pub mended: u32 = 0
+    pub last: f32 = 0.0
+    pub most: f32 = 0.0
+    pub sum: f32 = 0.0
+    /// Views that came, that came too late, and that built on one we don't have.
+    pub came: u32 = 0
+    pub old: u32 = 0
+    pub baseless: u32 = 0
+    pub bad: u32 = 0
+}
+
+/// How much of an error is left after each step: a tenth after a sixth of a second. Above `JUMP` metres nobody would believe the glide.
+const FADES: f32 = 0.80
+const OFF_FADES: f32 = 0.84
+const JUMP: f32 = 3.0
+/// So many steps past the last news somebody goes on as he went, and then he stands.
+const GOES_ON: f32 = 6.0
+const KEPT: u32 = 128
+/// Orders that the server hasn't confirmed: more than that, and the page waits.
+const MOST_OPEN: u32 = 100
+
+pub struct Client<W> {
+    pub world: W
+    pub standing: Standing = .Knocks
+    /// The number of the own body.
+    pub me: u32 = 0
+    /// To be added to the own body's place in the picture: what is left of the last correction.
+    pub slip: kit.Vec3 = kit.Vec3 {}
+    pub felt: Felt = Felt {}
+    priv name: u32
+    priv key: Key = Key {}
+    priv answer: u64 = 0
+    priv hurries: bool = false
+    priv forms: Forms
+    /// The number of the last order, and of the last one that the server has carried out.
+    priv number: u32 = 0
+    priv done: u32 = 0
+    priv orders: Vec<Order>
+    priv sums: Vec<u32>
+    priv shots: Vec<Shot>
+    priv newest: u32 = 0
+    /// The newest view was built on one that isn't here: a whole one has to come.
+    priv blind: bool = true
+    priv asks: bool = false
+    priv tracks: Vec<Track> = []
+    /// Steps since the beginning, and since anything came.
+    pub steps: u32 = 0
+    priv quiet: u32 = 0
+    /// The zone's step against ours, on average.
+    priv ahead: f64 = 0.0
+    priv swing: f64 = 0.0
+    priv r: Reader
+    priv b: Bits
+    priv next: Vec<Seen> = []
+}
+
+pub fn client<W: World + std.Storable>(seed: u64) -> Client<W> {
+    let w = World.begin<W>(seed, false)
+    let f = Fields.learning()
+    w.seen(0, mut f)
+    let shots: Vec<Shot> = []
+    for _ in 0..VIEWS { shots.push(Shot {}) }
+    Client { world: w, name: sum_of_text(World.rules<W>()), forms: f.learned(), orders: Vec.filled<Order>(KEPT.to_u64(), Order {}), sums: Vec.filled<u32>(KEPT.to_u64(), 0), shots, r: Reader.new(), b: Bits.new() }
+}
+/// The line was opened anew. With the key of before it asks for the same body.
+pub fn Client.again<W: World + std.Storable>(mut c: Client<W>) { if !(c.standing is .Refused(_)) { c.standing = if c.number > 0 { .Lost } else { .Knocks } ; c.quiet = 0 ; c.hurries = true } }
+/// The line is broken: nothing more comes over it. What is seen stands still until it is there again.
+pub fn Client.breaks<W: World + std.Storable>(mut c: Client<W>) { if c.standing == .Plays { c.standing = .Lost } }
+/// The zone's step as far as we can know it: for what is to happen for everybody at the same moment.
+pub fn Client.tick<W: World + std.Storable>(c: Client<W>) -> u32 { (c.steps.to_f64() + c.ahead).max(0.0).to_u32() }
+/// Orders on their way.
+pub fn Client.open<W: World + std.Storable>(c: Client<W>) -> u32 { c.number - c.done }
+
+/// One step of the page: the own body by this order, and all others one step on. It does nothing for the own body while it has none, or while the server is silent for too long.
+pub fn Client.step<W: World + std.Storable>(mut c: Client<W>, o: Order) {
+    c.steps += 1
+    c.quiet += 1
+    c.world.forget()
+    c.slip = c.slip.times(FADES)
+    if c.standing == .Plays && c.quiet > 120 { c.standing = .Lost }
+    if c.standing != .Plays && c.standing != .Lost { return }
+    c.shows()
+    if c.number - c.done >= MOST_OPEN || c.standing == .Lost { return }
+    c.number += 1
+    c.orders[(c.number % KEPT).to_u64()] = Order { back: 0, ..o }
+    c.acts(c.number)
+}
+priv fn Client.acts<W: World + std.Storable>(mut c: Client<W>, n: u32) {
+    c.world.act(c.me, c.orders[(n % KEPT).to_u64()])
+    let e = Exact {}
+    c.world.own(c.me, mut e)
+    c.sums[(n % KEPT).to_u64()] = e.sum()
+}
+
+/// What is to go over the line after this step, into an empty `out`. `false`: nothing now.
+pub fn Client.say<W: World + std.Storable>(mut c: Client<W>, mut out: std.bytes.Bytes) -> bool {
+    out.clear()
+    c.b.clear()
+    if c.standing is .Refused(_) { return false }
+    if c.standing != .Plays || c.number == 0 {
+        // four times a second until somebody answers
+        if c.steps % 15 != 1 && !c.hurries { return false }
+        c.hurries = false
+        c.b.put(KNOCK, 3)
+        c.b.put(LINE_VERSION, 16)
+        c.b.put(c.name, 32)
+        c.b.put((c.answer & 4294967295).to_u32(), 32)
+        c.b.put((c.answer >> 32).to_u32(), 32)
+        c.b.flag(c.key != (Key {}))
+        if c.key != (Key {}) { c.b.key(c.key) }
+    } else {
+        let many = std.num.clamp(c.number - c.done, 1, std.num.min(MOST_ORDERS, c.number))
+        c.b.put(ORDERS, 3)
+        c.b.put(c.number & 65535, 16)
+        c.b.flag(!c.blind)
+        c.b.put(c.newest & 65535, 16)
+        c.b.put((c.newest.to_f64() - c.shown_tick() + 16.0).round().clamp(0.0, 63.0).to_u32(), 6)
+        c.b.flag(c.asks)
+        c.b.put(many - 1, 5)
+        let was = Order {}
+        for n in c.number - many + 1..=c.number { let o = c.orders[(n % KEPT).to_u64()] ; c.b.order(o, was) ; was = o }
+    }
+    out.push_bytes(c.b.bytes())
+    true
+}
+/// So that the seat is free for somebody else soon.
+pub fn Client.says_bye<W: World + std.Storable>(mut c: Client<W>, mut out: std.bytes.Bytes) {
+    c.b.clear()
+    c.b.put(BYE, 3)
+    out.clear()
+    out.push_bytes(c.b.bytes())
+}
+
+/// A message that came over the line.
+pub fn Client.hear<W: World + std.Storable>(mut c: Client<W>, bytes: [u8]) {
+    if bytes.is_empty() || bytes.len() > MOST_BYTES { c.felt.bad += 1 ; return }
+    c.r.load(bytes)
+    let kind = c.r.take(3)
+    let fine = if kind == SHOT { c.looks_at() } else if kind == WELCOME { c.welcomed() } else if kind == NO { c.refused() } else if kind == RIDDLE { c.riddled() } else { false }
+    if fine { c.quiet = 0 } else { c.felt.bad += 1 }
+}
+/// It knocks with the number at once, and not only at the next turn.
+priv fn Client.riddled<W: World + std.Storable>(mut c: Client<W>) -> bool {
+    let (low, high) = (c.r.take(32), c.r.take(32))
+    if !c.r.whole() { return false }
+    c.answer = low.to_u64() | (high.to_u64() << 32)
+    c.hurries = c.standing == .Knocks
+    true
+}
+priv fn Client.refused<W: World + std.Storable>(mut c: Client<W>) -> bool {
+    let why = c.r.take(2)
+    if !c.r.whole() { return false }
+    if why == 2 { if c.standing != .Knocks { c.again() } } else { c.standing = .Refused(if why == 0 { .Full } else { .Other }) }
+    true
+}
+priv fn Client.welcomed<W: World + std.Storable>(mut c: Client<W>) -> bool {
+    let (me, tick, top) = (c.r.take(12), c.r.take(32), c.r.take(32))
+    let key = read_key(mut c.r)
+    if !c.r.whole() || me >= World.bodies<W>() { return false }
+    // it comes again until the server has heard an order
+    if c.standing == .Plays && key == c.key { return true }
+    for t in c.tracks { c.world.leave(t.id) }
+    c.tracks.clear()
+    if c.number > 0 || c.standing == .Lost { c.world.leave(c.me) }
+    c.me = me
+    c.key = key
+    c.number = top
+    c.done = top
+    c.newest = 0
+    c.blind = true
+    c.asks = false
+    c.slip = kit.Vec3 {}
+    c.ahead = tick.to_f64() - c.steps.to_f64()
+    c.swing = 0.0
+    c.world.enter(me)
+    c.standing = .Plays
+    true
+}
+
+priv fn Client.looks_at<W: World + std.Storable>(mut c: Client<W>) -> bool {
+    if c.standing != .Plays && c.standing != .Lost { return true }
+    // the first one is near the step that the welcome told of
+    let tick = unwrapped(c.r.take(16), if c.newest == 0 { c.tick() } else { c.newest })
+    let age = c.r.take(5)
+    let done = unwrapped(c.r.take(16), c.done)
+    let whole = c.r.flag()
+    let words = if whole { c.r.take(7).to_u64() } else { 0 }
+    if words > MOST_WORDS { return false }
+    let own = if whole { c.r.exact(Exact {}, words) } else { Exact {} }
+    let sum = if whole { own.sum_of(words) } else { c.r.take(16) }
+    if c.newest != 0 && tick <= c.newest { c.felt.old += 1 ; return true }
+    if done > c.number || done < c.done { return false }
+    c.next.clear()
+    if age > 0 {
+        let slot = ((tick - age) % VIEWS).to_u64()
+        if c.shots[slot].tick != tick - age { c.felt.baseless += 1 ; c.blind = true ; return true }
+        for i in 0..c.shots[slot].seen.len() {
+            let s = c.shots[slot].seen[i]
+            let old = tick.wrapping_sub(s.at)
+            if !c.r.flag() { c.next.push(Seen { id: s.id, at: tick, clock: s.clock.wrapping_add(old), row: c.forms.carried(s.row, old) }) ; continue }
+            if c.r.flag() { if !c.r.flag() { c.next.push(s) } ; continue }
+            let passed = c.r.near().to_u32().wrapping_add(old)
+            let .Some(row) = c.r.row(s.row, passed, c.forms) else { return false }
+            c.next.push(Seen { id: s.id, at: tick, clock: s.clock.wrapping_add(passed), row })
+        }
+    }
+    while c.r.flag() {
+        if c.next.len() >= MOST_SEEN { return false }
+        let (id, clock) = (c.r.take(12), c.r.take(16))
+        let .Some(row) = c.r.whole_row(c.forms) else { return false }
+        if id >= World.bodies<W>() || id == c.me { return false }
+        for s in c.next { if s.id == id { return false } }
+        c.next.push(Seen { id, at: tick, clock, row })
+    }
+    if !c.r.whole() { return false }
+
+    // now all of it is believed
+    c.standing = .Plays
+    c.felt.came += 1
+    let slot = (tick % VIEWS).to_u64()
+    c.shots[slot].tick = tick
+    c.shots[slot].seen.clear()
+    for s in c.next { c.shots[slot].seen.push(s) }
+    let first = c.newest == 0
+    c.newest = tick
+    c.blind = false
+    let now = tick.to_f64() - c.steps.to_f64()
+    if first { c.ahead = now ; c.swing = 0.0 } else { c.swing += ((now - c.ahead).abs() - c.swing) * 0.05 ; c.ahead += (now - c.ahead) * 0.05 }
+    c.others(tick)
+    c.done = done
+    if whole { c.asks = false ; c.mends(own.back(), sum) } else if c.sums[(done % KEPT).to_u64()] != sum { c.asks = true }
+    true
+}
+/// The server's word on the own body, after the order `done`. If it is what we had, nothing happens. If not, the orders since then are carried out again on top of it.
+priv fn Client.mends<W: World + std.Storable>(mut c: Client<W>, own: Exact, sum: u32) {
+    if c.sums[(c.done % KEPT).to_u64()] == sum && c.done > 0 { return }
+    let was = c.world.at(c.me).plus(c.slip)
+    let e = own
+    c.world.own(c.me, mut e)
+    c.sums[(c.done % KEPT).to_u64()] = sum
+    for n in c.done + 1..=c.number { c.world.forget() ; c.acts(n) }
+    c.world.forget()
+    let gap = was.minus(c.world.at(c.me))
+    let far = gap.length()
+    c.slip = if far < JUMP { gap } else { kit.Vec3 {} }
+    // the first place isn't a correction
+    if c.felt.came <= 1 || !(far > 0.0005) { return }
+    c.felt.mended += 1
+    c.felt.last = far
+    c.felt.most = c.felt.most.max(far)
+    c.felt.sum += far
+}
+
+/// What the view says of the others.
+priv fn Client.others<W: World + std.Storable>(mut c: Client<W>, tick: u32) {
+    for t in mut c.tracks { t.fresh = false }
+    for i in 0..c.next.len() {
+        let s = c.next[i]
+        let k = c.track_of(s.id)
+        let here = k < c.tracks.len()
+        // the same number may belong to somebody else by now: a body that was gone begins anew
+        if !here { c.world.enter(s.id) ; c.tracks.push(Track { id: s.id }) }
+        c.tracks[k].fresh = true
+        if s.at == tick { c.tracks[k].news(s, c.steps, c.forms) }
+    }
+    let n: u64 = 0
+    while n < c.tracks.len() {
+        if c.tracks[n].fresh { n += 1 ; continue }
+        c.world.leave(c.tracks[n].id)
+        let _ = try c.tracks.remove(n)
+    }
+}
+priv fn Client.track_of<W: World + std.Storable>(c: Client<W>, id: u32) -> u64 { for k in 0..c.tracks.len() { if c.tracks[k].id == id { return k } } ; c.tracks.len() }
+priv fn Track.news(mut t: Track, s: Seen, steps: u32, forms: Forms) {
+    // where he would be shown now by what we knew, and by what we know
+    let first = t.samples.is_empty()
+    let was = if first { Shown {} } else { t.at(t.play, forms) }
+    if !first && s.clock.wrapping_sub(t.samples[t.samples.len() - 1].clock).to_i32() <= 0 {
+        // his orders are late, and he stands still on the server: what can change all the same is what others did to him
+        let last = t.samples.len() - 1
+        t.samples[last].row = s.row
+    } else {
+        if t.samples.len() >= 8 { let _ = try t.samples.remove(0) }
+        t.samples.push(Sample { clock: s.clock, row: s.row })
+    }
+    let now = s.clock.to_f64() - steps.to_f64()
+    if first { t.ahead = now ; t.play = s.clock.to_f64() ; return }
+    t.swing += ((now - t.ahead).abs() - t.swing) * 0.05
+    t.ahead += (now - t.ahead) * 0.05
+    let (off, far) = forms.gap(was, t.at(t.play, forms))
+    t.off = if far < JUMP { off } else { [0.0f32; 32] }
+}
+/// Him at a moment of his own count: between two samples, or past the last one as he went.
+priv fn Track.at(t: Track, play: f64, forms: Forms) -> Shown {
+    let last = t.samples.len() - 1
+    let newest = t.samples[last].clock.to_f64()
+    let s = if play >= newest {
+        if last == 0 { t.samples[0].row.shown() } else {
+            // speed over some steps, for one alone is rough with rounding
+            let k = if last >= 3 { last - 3 } else { 0 }
+            forms.beyond(t.samples[k].row, t.samples[last].row, (newest - t.samples[k].clock.to_f64()).to_f32(), (play - newest).to_f32().min(GOES_ON))
+        }
+    } else {
+        let k = last
+        while k > 0 && t.samples[k - 1].clock.to_f64() > play { k -= 1 }
+        if k == 0 { t.samples[0].row.shown() } else {
+            let (a, b) = (t.samples[k - 1].clock.to_f64(), t.samples[k].clock.to_f64())
+            forms.between(t.samples[k - 1].row, t.samples[k].row, ((play - a) / (b - a)).to_f32())
+        }
+    }
+    // what he does is shown as soon as it is known, and from its own middle
+    forms.latest(s, t.samples[last].row, (play - newest).to_f32().min(GOES_ON))
+}
+/// The zone's step at which the others are shown.
+priv fn Client.shown_tick<W: World + std.Storable>(c: Client<W>) -> f64 { (c.steps.to_f64() + c.ahead + 1.0 - c.swing * 1.5).min(c.newest.to_f64() + GOES_ON.to_f64()) }
+/// Everybody else one step on, into the world.
+priv fn Client.shows<W: World + std.Storable>(mut c: Client<W>) {
+    for t in mut c.tracks {
+        let goal = c.steps.to_f64() + t.ahead + 1.0 - t.swing * 1.5
+        let gap = goal - t.play - 1.0
+        t.play = if gap.abs() > 12.0 { goal } else { t.play + 1.0 + (gap * 0.1).clamp(-0.5, 0.5) }
+        for x in mut t.off { x = x * OFF_FADES }
+        let f = Fields.reading(c.forms.off(t.at(t.play, c.forms), t.off))
+        c.world.seen(t.id, mut f)
+    }
+}
