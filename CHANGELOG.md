@@ -55,6 +55,16 @@ For those who change the engine: whoever changes something that a game notices w
 - Packed models and figures can bring in sharper pictures as they get nearer. Pass `?no-surfaces` to keep the small previews.
 
 - Run `orc pack` on a model, PNG or JPEG for a small preview and all the sizes in BC or ETC2 blocks. See [Pictures in blocks](docs/packed-pictures.md).
+- `orc see --truth` gathers a still from the visible kit surfaces. In `orc open` add `?truth=64` to the address and use F8 to stop and gather or to play on.
+- Stills include extra shadow casters of a known mesh, use the slope of the triangle to start rays and take sunlight through leaves.
+- A still follows the camera's subpixel shift, gathers without motion blur and keeps the game's moving light history separate.
+- Large stills gather in short passes. Their running averages no longer have to fit in a single storage binding.
+- A still can show water on the first picture after opening the game or changing the window size.
+- Stills read back the triangles and planted copies selected on the card, including matching shadow casters.
+- A still replaces the painter's local bounce and reflections with the light along its paths.
+
+- `orc see --json` reports whether a card or software drew a still or strip, including when the browser fell back to software.
+- A painter can build a triangle tree once with `plain.ray_tree`, update bounds on the card and look for hits in a shader. Nothing in the usual picture asks for a tree.
 - `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
 - Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.
 - Reflections use the shared roughness and leave out leaves and distant crowd forms.
