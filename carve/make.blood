@@ -18,13 +18,15 @@ pub fn made<F: Shape + std.Copy>(f: F, size: u64, many: u32) -> Made needs { std
     let n = all.mul(1.0 / cell)
     if high(n.x, high(n.y, n.z)) > 1000.0 { fail wrong("its grain is too fine for its room: at most 1000 looks along the longest side, so at least ${at_least(longest / 1000.0)} m") }
     let (bones, names): (Vec<Bone>, str) = (f.bones(), f.names())
-    let (tracks, arms): (Vec<Track>, Vec<u64>) = ([], [])
+    let (tracks, arms, holds): (Vec<Track>, Vec<u64>, Vec<Carry>) = ([], [], [])
     if f.figure() is .Some(c) {
         if bones.len() > 0 || names.len() > 0 { fail wrong("it has a figure and bones or names as well: orc makes those out of the figure's lines, so leave them out") }
         let r = rig(c)?
+        all_there(r, c)?
         tracks = all_moved(r, c.moves.view_of())?
         bones = r.bones.clone()
         arms = arms_in(r)
+        holds = c.holds.clone()
         for i in 0..r.names.len() { names = if i == 0 { r.names[i].clone() } else { "$names ${r.names[i]}" } }
     }
     if bones.len() > 256 { fail wrong("it has ${bones.len()} joints: at most 256") }
@@ -55,7 +57,7 @@ pub fn made<F: Shape + std.Copy>(f: F, size: u64, many: u32) -> Made needs { std
         [apart_of(p, f.body(at3(0.0, p.y, p.z))) for p in part.positions]
     } else { [] }
     Made {
-        part: if bones.len() == 0 { in_bytes(part, size, art) } else { in_bytes_worn(part, size, art, bones, [f.zone(p) for p in part.positions], names, moves_in_bytes(f, names, tracks, arms), apart) }
+        part: if bones.len() == 0 { in_bytes(part, size, art) } else { in_bytes_worn(part, size, art, bones, [f.zone(p) for p in part.positions], names, moves_in_bytes(f, names, tracks, arms, holds), apart) }
         said: "${made.mesh.indices.len() / 3} triangles made into ${part.indices.len() / 3}, a look every ${brief(cell)} m"
     }
 }

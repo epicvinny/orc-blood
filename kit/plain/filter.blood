@@ -25,8 +25,8 @@ priv const COLOURS: str = r#"  // a bright drop over a bright place must not shi
 
 /// Before `prepare`, which makes the shader.
 fn Painter.has_filters(mut p: Painter) { p.finish = filtered_finish() }
-fn filtered_finish() -> str {
-    let out = FINISH_WGSL.clone()
+fn filtered_finish(base: str = FINISH_WGSL) -> str {
+    let out = base.clone()
     for (mark, text) in [("drops", DROPS), ("night", NIGHT), ("light in the drops", DROP_LIGHT), ("colours", COLOURS)] { out = out.replace("  // filter: $mark\n", text) }
     out = out.replace("@fragment fn fs(", "$FILTER_WGSL@fragment fn fs(")
     out

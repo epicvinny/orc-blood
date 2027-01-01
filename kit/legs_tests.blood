@@ -1,0 +1,257 @@
+namespace kit
+
+fn strides() -> Legs { Legs { rest: "Idle", gaits: [Gait { clip: "Walk", speed: 2.0, long: 1.0, rounds: 1.06, down: 0.52, apart: 0.19 }, Gait { clip: "Run", speed: 4.0, long: 0.667, rounds: 1.47, down: 0.28, apart: 0.09, behind: 0.04 }] } }
+fn plate() -> Vec<Solid> { [block(vec3(0.0, -0.5, 0.0), vec3(200.0, 1.0, 200.0))] }
+/// A walker with weight and somebody who goes after him over `land`.
+struct Pair { w: Walker, a: Actor, land: Vec<Solid> }
+fn pair_on(move land: Vec<Solid>) -> Pair {
+    let w = walker(Vec3 {})
+    w.steer = Steer { speed: 4.0, push: 11.0, brake: 20.0, against: 20.0, swerve: 5.0, gravity: 9.8, jump_high: 1.25, ..Steer {} }
+    let p = Pair { w, a: actor("man.glb", 1.8, Vec3 {}).with_legs(strides()), land }
+    p.goes(Vec3 {}, AHEAD, 10)
+    p
+}
+fn pair() -> Pair { pair_on(plate()) }
+fn Pair.step(mut p: Pair, want: Vec3, way: Vec3, jumps: bool) {
+    p.w.step(want, jumps, true, p.land)
+    p.a.treads(p.w, want, way, p.land)
+}
+/// How many times a foot came down in so many steps.
+fn Pair.goes(mut p: Pair, want: Vec3, way: Vec3, steps: u32) -> u64 {
+    let n = 0u64
+    for _ in 0..steps { p.step(want, way, false) ; n += p.a.footfalls().len() }
+    n
+}
+fn Pair.legs(p: Pair) -> SeenLegs { if p.a.seen(1.0).legs is .Some(l) { l } else { Strider { legs: strides() }.seen(1.0, 1.8, 0.0, 0.0) } }
+test "a foot that is down stays exactly where it is, whatever he does" {
+    let p = pair()
+    let (falls, was) = (0u64, p.legs())
+    for k in 0..600u32 {
+        let want = if k < 120 { AHEAD } else if k < 200 { AHEAD.times(-1.0) } else if k < 320 { RIGHT } else if k < 400 { Vec3 {} } else { RIGHT.turned(0.02 * k.to_f32()) }
+        falls += p.goes(want, want, 1)
+        let now = p.legs()
+        // one that came down in this step was somewhere else before
+        if p.a.footfalls().is_empty() { for (x, y) in [(was.left, now.left), (was.right, now.right)] { if x.beat < 1.0 && y.beat < 1.0 { assert x.at == y.at } } }
+        was = now
+    }
+    assert falls > 12
+}
+test "who stops out of a run is at rest after three steps, and then his feet don't move any more" {
+    let p = pair()
+    let _ = p.goes(AHEAD, AHEAD, 120)
+    let falls = p.goes(Vec3 {}, AHEAD, 72)
+    assert falls >= 2
+    assert falls <= 4
+    let l = p.legs()
+    assert l.left.beat < 1.0 && l.right.beat < 1.0
+    assert p.goes(Vec3 {}, AHEAD, 120) == 0
+    assert l.left.at == p.legs().left.at
+    // both on their own side of him, near under him
+    let (one, two) = (l.left.at.minus(p.a.at), l.right.at.minus(p.a.at))
+    assert one.x < 0.0
+    assert two.x > 0.0
+    assert one.level().length() < 0.35
+    assert two.level().length() < 0.35
+}
+test "turned on the spot he steps round, and stands" {
+    let p = pair()
+    let falls = p.goes(Vec3 {}, RIGHT, 90)
+    assert falls >= 2
+    assert falls <= 5
+    let l = p.legs()
+    assert turn_between(l.left.yaw, yaw_of(RIGHT)).abs() < 0.3
+    assert turn_between(l.right.yaw, yaw_of(RIGHT)).abs() < 0.3
+    assert p.goes(Vec3 {}, RIGHT, 60) == 0
+}
+test "a little turn of the head is no reason to step" {
+    let p = pair()
+    assert p.goes(Vec3 {}, way_of(0.3, 0.0), 90) == 0
+}
+test "a run takes as many steps as its gait says" {
+    let p = pair()
+    let _ = p.goes(AHEAD, AHEAD, 120)
+    let falls = p.goes(AHEAD, AHEAD, 300)
+    // 1.47 rounds a second, a step of each foot in each, for five seconds
+    assert falls >= 14
+    assert falls <= 15
+}
+test "on a stair every foot stands on a step, with room for its toes" {
+    let land = plate()
+    for k in 0..12u64 { let n = k.to_f32() ; land.push(block(vec3(0.0, 0.08 * (n + 1.0), -4.0 - 0.34 * n), vec3(4.0, 0.16 * (n + 1.0), 0.34))) }
+    let p = pair_on(land)
+    let (on, last) = (0u64, p.a.at.y)
+    for _ in 0..150u32 {
+        p.step(AHEAD, AHEAD, false)
+        // the hips go up evenly and not by steps
+        assert (p.a.place().y - last).abs() < 0.07
+        last = p.a.place().y
+        for f in p.a.footfalls() {
+            if f.at.z > -4.3 || f.at.z < -7.9 { continue }
+            on += 1
+            let n = (f.at.y / 0.16).round()
+            assert (f.at.y - 0.16 * n).abs() < 0.001
+            // the front of the step above it
+            assert f.at.z - (-4.0 - 0.34 * n + 0.17) > 0.11
+        }
+    }
+    assert on >= 2
+}
+test "on a hill the feet lie as it lies, and he goes lower and leans up it" {
+    let p = pair()
+    let _ = p.goes(AHEAD, AHEAD, 150)
+    let flat = p.legs()
+    let rise = 0.35f32
+    let .Some(land) = heightfield(vec3(-50.0, 0.0, -50.0), 2.0, 51, 51, [(50.0 - 2.0 * (k / 51).to_f32()) * rise for k in 0..2601u64], Surface {}) else { assert false ; return }
+    let (w, a) = (walker(vec3(0.0, 0.0, 0.0)), actor("man.glb", 1.8, Vec3 {}).with_legs(strides()))
+    w.steer = p.w.steer
+    for _ in 0..150u32 { w.step_on(AHEAD, false, false, [], land) ; a.treads_on(w, AHEAD, AHEAD, [], land) }
+    let .Some(l) = a.seen(1.0).legs else { assert false ; return }
+    for f in [l.left, l.right] { if f.beat < 1.0 { assert (f.at.y + f.at.z * rise).abs() < 0.01 ; assert f.up.z > 0.25 } }
+    assert l.low > flat.low + 0.03
+    assert l.lean.length() > flat.lean.length() + 0.05
+}
+test "in a leap the clip of the air has him, and his feet are down where he lands" {
+    let p = pair()
+    let _ = p.goes(AHEAD, AHEAD, 120)
+    p.step(AHEAD, AHEAD, true)
+    let (up, low) = (1u32, 9.0f32)
+    while !p.w.on_ground() && up < 100 { p.step(AHEAD, AHEAD, false) ; up += 1 ; low = low.min(p.legs().much) }
+    assert low < 0.01
+    let l = p.legs()
+    // at once, and not when the clip has faded
+    assert l.much > 0.9
+    assert l.left.at.y.abs() < 0.001 || l.right.at.y.abs() < 0.001
+    assert p.a.footfalls().len() >= 1
+    // his knees take it
+    let deep = 0.0f32
+    for _ in 0..30u32 { p.step(AHEAD, AHEAD, false) ; deep = deep.max(p.legs().low) }
+    assert deep > 0.10
+}
+test "what he does in the air goes by how fast he rises, so a low leap shows all of the clip, too" {
+    for high in [0.4f32, 1.6] {
+        let p = pair()
+        p.a = actor("man.glb", 1.8, Vec3 {}).with_legs(Legs { air: "Air", aloft: 0.5, ..strides() })
+        p.w.steer.jump_high = high
+        let _ = p.goes(Vec3 {}, AHEAD, 5)
+        p.step(Vec3 {}, AHEAD, true)
+        let (first, last) = (9.0f64, 0.0f64)
+        for _ in 0..120u32 {
+            p.step(Vec3 {}, AHEAD, false)
+            if p.w.on_ground() { break }
+            for c in p.a.seen(1.0).clips { if c.clip == "Air" { first = first.min(c.at) ; last = last.max(c.at) } }
+        }
+        assert first < 0.06
+        assert last > 0.44
+    }
+}
+test "who goes aside turns his hips that way, and his chest stays where he looks" {
+    for (want, sign) in [(RIGHT, -1.0f32), (RIGHT.times(-1.0), 1.0), (RIGHT.minus(AHEAD.times(1.5)).unit(), 1.0)] {
+        let p = pair()
+        let _ = p.goes(want, AHEAD, 90)
+        assert p.a.yaw.abs() < 0.01
+        assert p.legs().twist * sign > 0.4
+        let _ = p.goes(Vec3 {}, AHEAD, 90)
+        assert p.legs().twist.abs() < 0.01
+    }
+}
+test "turned right round, hips and chest go the same way" {
+    for first in [AHEAD, RIGHT, AHEAD.times(-1.0)] {
+        let p = pair()
+        let _ = p.goes(first, first, 90)
+        for _ in 0..60u32 { p.step(first.times(-1.0), first.times(-1.0), false) ; assert p.legs().twist.abs() < 0.01 }
+    }
+}
+test "a lift carries his feet along with him, and that is no step" {
+    let p = pair()
+    let was = p.legs()
+    for k in 0..40u32 {
+        p.land = [block(vec3(0.01 * k.to_f32(), -0.5, 0.0), vec3(200.0, 1.0, 200.0))]
+        p.step(Vec3 {}, AHEAD, false)
+        assert p.a.footfalls().is_empty()
+    }
+    assert (p.legs().left.at.x - was.left.at.x - 0.39).abs() < 0.01
+}
+test "who is shoved steps after it, and his feet don't slide" {
+    let p = pair()
+    let was = p.legs()
+    p.w.at.x += 0.3
+    p.step(Vec3 {}, AHEAD, false)
+    // the body comes after softly
+    assert p.a.place().x < 0.1
+    assert p.legs().left.at == was.left.at || p.legs().right.at == was.right.at
+    assert p.goes(Vec3 {}, AHEAD, 90) >= 2
+    assert (p.a.place().x - 0.3).abs() < 0.01
+}
+test "an act has all of him where the walker is, and then his feet go on from how he stands" {
+    let p = pair()
+    let _ = p.goes(AHEAD, AHEAD, 60)
+    p.a.stance(0.3, 0.4, 0.1)
+    for k in 0..40u32 { p.w.step(AHEAD, false, false, plate()) ; p.a.act("Blow", k) ; p.a.treads(p.w, AHEAD, AHEAD, plate()) }
+    let l = p.legs()
+    assert l.shows == 0.0
+    assert p.a.place().far_from(p.w.at) < 0.01
+    assert (l.right.at.z - l.left.at.z - 0.4).abs() < 0.001
+    assert l.left.beat < 1.0 && l.right.beat < 1.0
+    let _ = p.goes(AHEAD, AHEAD, 40)
+    assert p.legs().shows == 1.0
+}
+test "afoot, a clip has all of him but his feet, and those step where he is carried" {
+    let (p, falls) = (pair(), 0u64)
+    let was = p.legs()
+    for k in 0..50u32 {
+        p.w.step(AHEAD, false, false, plate())
+        p.a.act("Blow", k)
+        p.a.afoot()
+        p.a.treads(p.w, AHEAD, AHEAD, plate())
+        falls += p.a.footfalls().len()
+    }
+    let (s, l) = (p.a.seen(1.0), p.legs())
+    assert s.clips.len() == 1 && s.clips[0].clip == "Blow"
+    assert l.shows == 1.0 && l.much == 1.0
+    assert falls >= 2
+    assert l.left.at.z < was.left.at.z - 1.0
+    // how he leans and how deep he goes is the clip's
+    assert l.lean.length() == 0.0 && l.low == 0.0
+    // without the word the clip gets his feet, too, and that takes as long as a clip takes to come
+    for k in 50..53u32 { p.w.step(Vec3 {}, false, false, plate()) ; p.a.act("Blow", k) ; p.a.treads(p.w, Vec3 {}, AHEAD, plate()) }
+    assert p.legs().shows > 0.5 && p.legs().shows < 1.0
+    for k in 53..70u32 { p.w.step(Vec3 {}, false, false, plate()) ; p.a.act("Blow", k) ; p.a.treads(p.w, Vec3 {}, AHEAD, plate()) }
+    assert p.legs().shows == 0.0
+}
+test "who is halted is the same at every moment between two steps, and then goes on" {
+    let p = pair()
+    let _ = p.goes(AHEAD, RIGHT, 50)
+    p.a.halt()
+    let (x, y) = (p.a.seen(0.0), p.a.seen(1.0))
+    assert x.at == y.at && x.yaw == y.yaw
+    for i in 0..x.clips.len() { assert x.clips[i].at == y.clips[i].at ; assert x.clips[i].share == y.clips[i].share }
+    let (.Some(a), .Some(b)) = (x.legs, y.legs) else { assert false ; return }
+    assert a.left.at == b.left.at && a.right.at == b.right.at && a.left.beat == b.left.beat && a.lean == b.lean && a.low == b.low && a.twist == b.twist
+    assert p.goes(AHEAD, RIGHT, 30) >= 1
+}
+test "how he stands can change, and he steps into it" {
+    let p = pair()
+    p.a.stance(0.4, 0.5, 0.1)
+    assert p.goes(Vec3 {}, AHEAD, 90) >= 1
+    let l = p.legs()
+    assert l.right.at.z - l.left.at.z > 0.35
+    assert (l.low - 0.1).abs() < 0.01
+}
+test "the same steps give the same feet, to the bit" {
+    let (p, q) = (pair(), pair())
+    for k in 0..400u32 {
+        let want = way_of(0.05 * k.to_f32(), 0.0).times(if k % 90 < 60 { 1.0 } else { 0.0 })
+        p.step(want, want, k % 130 == 100)
+        q.step(want, want, k % 130 == 100)
+        let (a, b) = (p.legs(), q.legs())
+        assert a.left.at == b.left.at && a.right.at == b.right.at && a.lean == b.lean && a.low == b.low && a.left.beat == b.left.beat
+    }
+}
+test "legs that can't be say why, and whoever has them stands all the same" {
+    for (wrong, why) in [(Legs { rest: "Idle", gaits: [] }, "without a gait"), (Legs { rest: "Idle", gaits: [Gait { clip: "Run", speed: 4.0, long: 0.7 }, Gait { clip: "Walk", speed: 2.0, long: 1.0 }] }, "from the slowest"), (Legs { rest: "Idle", gaits: [Gait { clip: "Walk", speed: 2.0, long: 0.0 }] }, "`long`"), (Legs { rest: "Idle", gaits: [Gait { clip: "Walk", speed: 2.0, long: 1.0, down: 1.0 }] }, "`down`")] {
+        let a = actor("man.glb", 1.8, Vec3 {}).with_legs(wrong)
+        a.treads(walker(vec3(1.0, 0.0, 0.0)), AHEAD, AHEAD, plate())
+        assert std.text.contains(a.odd(), why)
+        assert a.at == vec3(1.0, 0.0, 0.0)
+    }
+}

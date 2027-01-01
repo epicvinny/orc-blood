@@ -11,7 +11,7 @@ priv const RANGE_SHADER: u32 = 98004
 priv const RANGE_PASS: u32 = 98006
 priv const HISTORY_SHADER: u32 = 98008
 priv const HISTORY_PASS: u32 = 98009
-priv const OLD_FRAME: u32 = 98010
+const OLD_FRAME: u32 = 98010
 priv const OLD_THINGS: u32 = 98011
 priv const OLD_JOINTS: u32 = 98012
 priv const MOVE_LAYOUT: u32 = 98013
@@ -27,7 +27,9 @@ struct SharedFrame {
     valid: bool = false
     eye: kit.Camera = kit.Camera { at: kit.UP }
     before: Vec<u8> = []
-    things: Vec<kit.Thing> = []
+    things: Vec<(kit.Shape, u32)> = []
+    offsets: Vec<u64> = []
+    places: Vec<u8> = []
     room: u64 = 0
     joints: u64 = 0
 }

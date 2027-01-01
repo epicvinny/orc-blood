@@ -21,7 +21,7 @@ test('the middle one is told, and of two the slower', () => {
   assert.deepEqual(all.map((x) => x.perSecond), [90, 60, 80], 'the list stays as it was');
 });
 test('wrong options are told before anything is built', async () => {
-  for (const [args, what] of [[['a', 'b'], /one play at a time/], [['--size', '20'], /--size is written/], [['--level', 'best'], /low, medium or high/], [['--least', '-3'], /--least is a number/], [['--at', 'soon'], /is no time/]]) {
+  for (const [args, what] of [[['a', 'b'], /one play at a time/], [['--size', '20'], /--size is written/], [['--level', 'best'], /low, medium, high or cinema/], [['--least', '-3'], /--least is a number/], [['--at', 'soon'], /is no time/]]) {
     const { code, json } = await g.orc('speed', ...args, '--json');
     assert.equal(code, 2);
     assert.match(JSON.stringify(json), what);
@@ -32,7 +32,7 @@ test('a wide screen fits within the same pixel limit', async () => {
   for (const size of ['5120x1440', '4096x4096', '5121x720', '5120x4096', '720x4097', '63x720']) {
     const { code, json } = await g.orc('speed', '--size', size, '--level', 'best', '--json');
     assert.equal(code, 2);
-    assert.match(JSON.stringify(json), ['5120x1440', '4096x4096'].includes(size) ? /low, medium or high/ : /--size is written/, size);
+    assert.match(JSON.stringify(json), ['5120x1440', '4096x4096'].includes(size) ? /low, medium, high or cinema/ : /--size is written/, size);
   }
 });
 test('software cards are refused before measuring begins', async () => {
