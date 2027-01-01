@@ -556,7 +556,7 @@ struct Draw {
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 @group(0) @binding(5) var<uniform> view: View;
-@group(0) @binding(6) var<storage, read> depth: array<f32>;
+@group(0) @binding(6) var depth: texture_2d<f32>;
 
 // Greene, Kass and Miller, Hierarchical Z-Buffer Visibility. Infinite reverse Z:
 // the nearest point must be *behind the farthest* sample of every touched tile.
@@ -571,19 +571,17 @@ fn hidden(at: vec3f, r: f32) -> bool {
   let middle = (vec2f(ndc.x, -ndc.y) + 1.0) * halfsize;
   let pad = halfsize * (scale + abs(ndc)) * r / (clip.w - r) + 2.0;
   if (any(middle < pad) || any(middle + pad >= frame.size.xy)) { return false; }
-  let big = max(pad.x, pad.y) >= 4.0;
-  let unit = select(8u, 64u, big);
-  let lo = vec2u(middle - pad) / unit;
-  let hi = vec2u(middle + pad) / unit;
+  // The first level is half size. Map by the actual size, including odd edges.
+  let level = min(u32(ceil(log2(max(pad.x, pad.y)))), textureNumLevels(depth) - 1u);
+  let scale_uv = vec2f(textureDimensions(depth, level)) / frame.size.xy;
+  let lo = vec2u((middle - pad) * scale_uv);
+  let hi = vec2u((middle + pad) * scale_uv);
   if (any(hi - lo > vec2u(2u))) { return false; }
-  let size = vec2u(frame.size.xy);
-  let small = (size + 7u) / 8u;
-  let base = select(0u, small.x * small.y, big);
-  let row = (size.x + unit - 1u) / unit;
-  let nearest = clip.z / (clip.w - r) + 0.00001;
+  // The shared minimum is binary16. Leave one rounding step, even below 2^-14.
+  let nearest = (clip.z / (clip.w - r)) * 1.001 + 0.00000012;
   for (var y = lo.y; y <= hi.y; y++) {
     for (var x = lo.x; x <= hi.x; x++) {
-      if (nearest >= depth[base + y * row + x]) { return false; }
+      if (nearest >= textureLoad(depth, vec2u(x, y), level).x) { return false; }
     }
   }
   return true;
@@ -655,37 +653,6 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   }
   if (seen) { emit(mesh, item); }
   if (casts) { emit(mesh + 1u, item); }
-}
-"#
-
-pub const CULL_DEPTH_WGSL: str = r#"// Each group makes 64 minima of 8 by 8, then a minimum of 64 by 64.
-// The missing part of an edge tile is sky, as is a hole between leaves.
-@group(0) @binding(0) var source: texture_depth_2d;
-@group(0) @binding(1) var<storage, read_write> pyramid: array<f32>;
-var<workgroup> near_: array<f32, 64>;
-
-@compute @workgroup_size(8, 8)
-fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) i: u32, @builtin(workgroup_id) group: vec3u) {
-  let size = textureDimensions(source);
-  let small = (size + 7u) / 8u;
-  var far = 0.0;
-  if (all(id.xy * 8u + 7u < size)) {
-    far = 1.0;
-    for (var y = 0u; y < 8u; y++) {
-      for (var x = 0u; x < 8u; x++) {
-        far = min(far, textureLoad(source, id.xy * 8u + vec2u(x, y), 0));
-      }
-    }
-  }
-  if (all(id.xy < small)) { pyramid[id.y * small.x + id.x] = far; }
-  near_[i] = far;
-  for (var n = 32u; n > 0u; n >>= 1u) {
-    workgroupBarrier();
-    if (i < n) { near_[i] = min(near_[i], near_[i + n]); }
-  }
-  if (i == 0u) {
-    pyramid[small.x * small.y + group.y * ((size.x + 63u) / 64u) + group.x] = near_[0];
-  }
 }
 "#
 

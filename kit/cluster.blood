@@ -1,4 +1,4 @@
-/// A fixed copy of an own mesh, picked on the card along with all the others.
+/// A fixed copy of an own mesh or a solid model, picked on the card along with all the others.
 /// Its cheaper shapes take their place as their error in metres falls below one pixel.
 namespace kit
 

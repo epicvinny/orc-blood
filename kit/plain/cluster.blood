@@ -9,16 +9,18 @@ priv const CULL_ARGS: u32 = 813
 priv const CULL_VIEW: u32 = 814
 priv const CULL_SHADER: u32 = 815
 priv const CULL_RUN: u32 = 816
-priv const CULL_DEPTH: u32 = 817
-priv const CULL_DOWN: u32 = 818
-priv const CULL_PYRAMID: u32 = 819
+priv const CULL_MARK: u32 = 817
+priv const CULL_TRAVEL: u32 = 818
 
 @derive(Copy)
 struct Bin { mesh: u32, first: u32, args: u32, shadow: bool }
 
 struct Clusters {
+    motion: bool = false
     count: u32 = 0
     bins: Vec<Bin> = []
+    waiting: Vec<kit.Cluster> = []
+    files: Vec<u64> = []
     models: Vec<DenseMesh> = []
     reset: Vec<u8> = []
     occlude: bool = false
@@ -30,15 +32,55 @@ struct Clusters {
 }
 
 fn Painter.cluster_files(p: Painter, models: u64, mut places: Vec<u64>) {
+    for file in p.clusters.files { places.push(file) }
     for b in p.clusters.bins {
         if !b.shadow { mapped_file(.Own(b.mesh - BUILT_IN), p.maps, models, mut places) }
     }
 }
 
+/// Model slots are assigned in order of arrival. Wait until all their
+/// geometry is known, including a file the game said could come later.
+fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64) {
+    for c in all {
+        if c.thing.shape is .Model(n) {
+            let i = n.to_u64()
+            if i >= models { p.says("The planted model $i is missing from about.") ; return }
+            if !p.clusters.files.contains(i) { p.clusters.files.push(i) }
+        }
+    }
+    if p.clusters.files.is_empty() { p.plant(all) ; return }
+    for m in p.maps {
+        if m is .Some(map) {
+            let n = file_of_map(map)
+            if n < models && !p.clusters.files.contains(n) { p.clusters.files.push(n) }
+        }
+    }
+    if (all.any { c => c.crown > 0.0 }) { p.clusters.card = CLUSTER_CARD_WGSL.clone() }
+    p.clusters.waiting = std.mem.replace(mut all, [])
+}
+
+fn Painter.loaded_roots(mut p: Painter) {
+    if p.clusters.waiting.is_empty() { return }
+    let waiting = std.mem.replace(mut p.clusters.waiting, [])
+    p.plant(waiting)
+}
+
 /// Bounds include all cheaper shapes and all positions between the full shape and its foot.
 priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes, mut seats: [u32]) -> bool {
     let t = c.thing
-    let .Own(first) = t.shape else { return false }
+    let first = 0u32
+    let model_shape = false
+    if t.shape is .Own(shape) {
+        first = shape
+    } else if t.shape is .Model(file) {
+        if c.middle.is_some() || c.far.is_some() || t.opens || t.sway != 0.0 { return false }
+        let n = file.to_u64()
+        if n >= p.models.len() || p.models[n].len() != 1 { return false }
+        let slot = p.models[n][0].to_u64()
+        if slot < BUILT_IN.to_u64() || p.glassy[slot] || p.cuts[slot].is_some() || p.leafy[slot] || p.forms[slot].is_some() { return false }
+        first = slot.to_u32() - BUILT_IN
+        model_shape = true
+    } else { return false }
     let (middle, e) = c.middle ?? (first, 1.0e30f32)
     let (last, f) = c.far ?? (middle, 1.0e30f32)
     let (start, end) = c.fade ?? (1.0e29f32, 1.0e30f32)
@@ -58,7 +100,7 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes
     let wind = wind_reach(kit.Wind { strong: 4.0 }, t.sway)
     let previous = std.u32.MAX
     for mesh in [first, middle, last] {
-        if mesh >= p.own { return false }
+        if !model_shape && mesh >= p.own { return false }
         if mesh == previous { continue }
         previous = mesh
         let i = (mesh + BUILT_IN).to_u64()
@@ -85,11 +127,11 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes
 fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     if all.is_empty() { return }
     if all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return }
-    let seats = Vec.filled(p.own.to_u64() * 2, 0u32)
+    let seats = Vec.filled((p.counts.len() - BUILT_IN.to_u64()) * 2, 0u32)
     let b = std.bytes.Bytes.with_capacity(144 * all.len())
     for i in 0..all.len() {
         if !p.plant_one(all[i], mut b, mut seats) {
-            p.says("Check planted copy $i. Use nonempty own shapes, plain finish, finite growing errors and distances. Only mapped foliage can open.")
+            p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Only mapped foliage can open.")
             return
         }
     }
@@ -110,7 +152,6 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     p.clusters.reset = reset.into_vec()
     p.clusters.count = all.len().to_u32()
     p.out.shader(CULL_SHADER, "$FRAME_WGSL$CULL_WGSL")
-    if p.clusters.occlude { p.out.shader(CULL_DOWN, CULL_DEPTH_WGSL) }
     p.out.buffer(CULL_INPUT, b.len(), render.STORAGE)
     p.out.write_buffer(CULL_INPUT, 0, b.view_of())
     p.out.buffer(CULL_OFFSETS, offsets.len(), render.STORAGE)
@@ -118,30 +159,25 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     p.out.buffer(CULL_OUTPUT, size, render.STORAGE | render.VERTEX)
     p.out.buffer(CULL_ARGS, seats.len() * 20, render.STORAGE | 0x100)
     p.out.buffer(CULL_VIEW, 96, render.UNIFORM)
+    if p.clusters.motion {
+        // One vec4 marks rooted rows. An ordinary list has at least four.
+        p.out.buffer(CULL_MARK, 16, render.STORAGE)
+        p.out.group(CULL_TRAVEL, MOVE_LAYOUT, [(.Uniform, FRAME), (.Storage, CULL_MARK), (.Uniform, OLD_FRAME)])
+    }
 }
 
 fn Painter.drop_depth(mut p: Painter) {
     if !p.clusters.ready { return }
     p.out.free(CULL_RUN)
-    if p.clusters.occlude { p.out.free(CULL_DEPTH) }
-    p.out.free(CULL_PYRAMID)
     p.clusters.ready = false
     p.clusters.last.clear()
-}
-
-fn Painter.keep_depth(mut p: Painter) {
-    if !p.clusters.ready || !p.clusters.occlude { return }
-    p.extra(33, [CULL_DEPTH, (p.inner.0 + 63) / 64, (p.inner.1 + 63) / 64, 1])
 }
 
 fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
     if p.clusters.count == 0 { return }
     if !p.clusters.ready {
-        let (x, y) = p.inner
-        let size = ((x + 7) / 8) * ((y + 7) / 8) + ((x + 63) / 64) * ((y + 63) / 64)
-        p.out.buffer(CULL_PYRAMID, if p.clusters.occlude { size.to_u64() * 4 } else { 4 }, render.STORAGE)
-        if p.clusters.occlude { p.extra(32, [CULL_DEPTH, CULL_DOWN, 0x80000000 | DEPTH, CULL_PYRAMID]) }
-        p.extra(32, [CULL_RUN, CULL_SHADER, FRAME, CULL_INPUT, CULL_OFFSETS, CULL_OUTPUT, CULL_ARGS, CULL_VIEW, CULL_PYRAMID])
+        let image = if p.clusters.occlude { PYRAMID } else { WHITE }
+        p.extra(32, [CULL_RUN, CULL_SHADER, FRAME, CULL_INPUT, CULL_OFFSETS, CULL_OUTPUT, CULL_ARGS, CULL_VIEW, 0x80000000 | image])
         p.clusters.ready = true
     }
     p.out.write_buffer(CULL_ARGS, 0, p.clusters.reset.view_of())
@@ -150,7 +186,7 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
     let data = std.bytes.Bytes.new()
     for s in sight.bounds { let _ = put(mut data, [s.way.x, s.way.y, s.way.z, s.off]) }
     if sight.bounds.len() != 5 { p.says("Give the camera five finite sides for planted shapes.") ; return }
-    let same = p.clusters.last.len() == 11
+    let same = p.clusters.last.len() == 11 && (!(p.shared.want.motion || p.shared.want.history) || p.shared.valid)
     if p.clusters.occlude {
         let now = eleven(cam)
         for i in 0..11u64 {
@@ -167,6 +203,7 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
 fn Painter.draw_clusters(mut p: Painter, pass: u32) {
     p.draw_trees(pass)
     if p.clusters.count == 0 { return }
+    if pass == FORM && p.clusters.motion { p.out.use_group(0, CULL_TRAVEL) }
     if pass == THING { p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP }) }
     let last = 0u32
     for i in 0..p.clusters.bins.len() {
@@ -175,8 +212,9 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32) {
         let m = bin.mesh.to_u64()
         let leaves = m < p.maps.len() && p.maps[m] is .Some(.Foliage(_))
         let tiled = m < p.maps.len() && p.maps[m] is .Some(.Layers(_, _)) && pass == THING
-        let base = if leaves { FOLIAGE } else if tiled { TILES } else { PIPELINES }
-        let pipeline = p.lit_by(base + pass)
+        let base = if leaves { FOLIAGE } else if tiled { TILES } else if pass != SHADE && p.both[m] { BOTH } else { PIPELINES }
+        let painted = pass == THING && base == PIPELINES && p.has_normal(p.sets_of[m])
+        let pipeline = p.lit_by(if painted { PAINTED } else { base + pass })
         if pipeline != last { p.out.use_pipeline(pipeline) ; last = pipeline }
         if leaves || pass == THING {
             let group = if p.sets_of[m] is .Some(k) { p.sets[k].group } else { NO_PICTURES }
@@ -187,4 +225,13 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32) {
         p.out.indices(MESHES + bin.mesh * 2 + 1, 0)
         p.extra(34, [CULL_ARGS, bin.args])
     }
+    if pass == FORM && p.clusters.motion { p.out.use_group(0, MOVE_GROUP) }
+}
+
+/// The card compacts in a different order every time. A planted shape has a
+/// fixed root, so the old camera and wind suffice. A view-facing crown turns
+/// with the new eye. Leave its history empty for this frame.
+fn cluster_motion(body: str) -> str {
+    let old = "out.old = last_corner(instance, c, mark_of(uv.y, shine.x));"
+    body.replace(old, "if (arrayLength(&last_things) == 1u) { let shift = frame.eye.xyz - before.eye.xyz; let old_wind = last_swayed(c.xyz, foot + shift, still.y - foot.y, mark_of(uv.y, shine.x), sway_of(surface.w)); out.old = select(before.matrix * vec4f(still + shift + old_wind.xyz, 1.0), vec4f(0.0), surface.z >= 16777216.0); } else { $old }")
 }

@@ -25,7 +25,7 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       ? route.fulfill({ contentType: 'text/javascript', body: read('../web/host.js') })
       : route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
     await page.goto('http://127.0.0.1/');
-    const result = await page.evaluate(async ([code, down]) => {
+    const result = await page.evaluate(async ([code, mesh]) => {
       const { Host: Runner } = await import('/host.js');
       const gpu = await navigator.gpu.requestAdapter();
       const device = await gpu.requestDevice();
@@ -65,15 +65,16 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       sides.set([-1, 0, -1, 0, 1, 0, -1, 0]);
       sides.set([100, 0.5, 1, 0], 20);
       buffer(6, 96, u, sides);
-      buffer(7, 65 * 4, s);
-      const texture = device.createTexture({ size: [64, 64], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+      const texture = device.createTexture({ size: [32, 32], mipLevelCount: 6, format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
       host.put(8, { kind: 'texture', texture, view: texture.createView() });
       const enc = device.createCommandEncoder();
-      enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: texture.createView(), depthLoadOp: 'clear', depthClearValue: 0.5, depthStoreOp: 'store' } }).end();
+      for (let i = 0; i < 6; i++) {
+        const view = texture.createView({ baseMipLevel: i, mipLevelCount: 1 });
+        enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0.5, 0.75, 0, 0] }] }).end();
+      }
       device.queue.submit([enc.finish()]);
       host.shader(9, code);
-      host.shader(10, down);
-      const commands = [32, 4, 11, 10, 0x80000008, 7, 32, 9, 12, 9, 1, 2, 3, 4, 5, 6, 7, 33, 4, 11, 1, 1, 1, 33, 4, 12, Math.ceil(n / 64), 1, 1];
+      const commands = [32, 9, 12, 9, 1, 2, 3, 4, 5, 6, 0x80000008, 33, 4, 12, Math.ceil(n / 64), 1, 1];
       host.run(new Uint8Array(new Uint32Array(commands).buffer));
       const copy = device.createCommandEncoder();
       const out = device.createBuffer({ size: 120, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
@@ -81,12 +82,43 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       device.queue.submit([copy.finish()]);
       await out.mapAsync(GPUMapMode.READ);
       const counts = [...new Uint32Array(out.getMappedRange())].filter((_, i) => i % 5 === 1);
+      // The near cut keeps both children. At distance the parent alone must win.
+      const words = new Uint32Array(24 + 9 + 4), reals = new Float32Array(words.buffer);
+      for (let i = 0; i < 3; i++) {
+        reals.set([0, 0, 0, i === 2 ? 1 : 0.5, i === 2 ? 0.25 : 0], 8 * i);
+        words.set([i === 2 ? 0xffffffff : 2, 24 + i * 3, 3], 8 * i + 5);
+      }
+      words.set([0, 1, 2, 2, 1, 3, 0, 1, 3, 3, words.byteLength], 24);
+      host.shader(13, mesh);
+      buffer(14, words.byteLength, s, words);
+      const transform = buffer(15, 80, u);
+      const indices = buffer(16, 36, s | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC);
+      const command = buffer(17, 20, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+      host.run(new Uint8Array(new Uint32Array([32, 7, 18, 13, 1, 14, 15, 16, 17]).buffer));
+      async function cut(z) {
+        device.queue.writeBuffer(transform, 0, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z]));
+        device.queue.writeBuffer(command, 0, new Uint32Array([0, 1, 0, 0, 0]));
+        host.run(new Uint8Array(new Uint32Array([33, 4, 18, 1, 1, 1]).buffer));
+        const encoder = device.createCommandEncoder();
+        const answer = device.createBuffer({ size: 40, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        encoder.copyBufferToBuffer(command, 0, answer, 0, 4);
+        encoder.copyBufferToBuffer(indices, 0, answer, 4, 36);
+        device.queue.submit([encoder.finish()]);
+        await answer.mapAsync(GPUMapMode.READ);
+        const found = new Uint32Array(answer.getMappedRange());
+        return [...found.slice(1, 1 + found[0])];
+      }
+      const near = await cut(-3), far = await cut(-20), behind = await cut(5);
       const error = await device.popErrorScope();
       if (error) errors.push(error.message);
       device.destroy();
-      return { counts, errors };
-    }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull.wgsl'), read('../../kit/plain/cull_depth.wgsl')]);
+      return { counts, near, far, behind, errors };
+    }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull.wgsl'),
+      read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cluster_mesh.wgsl')]);
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.counts, [1, 1, 1, 0, 1, 0]);
+    assert.deepEqual(result.near.sort(), [0, 1, 1, 2, 2, 3]);
+    assert.deepEqual(result.far, [0, 1, 3]);
+    assert.deepEqual(result.behind, []);
   } finally { await browser.close(); }
 });

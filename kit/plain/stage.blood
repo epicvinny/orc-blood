@@ -37,6 +37,9 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let run = kit.run<G>(seed, l)
     let painter = Painter.new(l)
     painter.require_frame(G.frame_targets())
+    if G.clusters() { painter.clusters.motion = painter.shared.want.motion }
+    let roots: Vec<kit.Cluster> = if G.clusters() { run.game.planted() } else { [] }
+    if G.clusters() && (roots.any { c => c.occlusion }) { painter.require_frame(kit.FrameTargets { pyramid: true }) }
     // shaders take seconds on a first visit: only those of the light that the game opens with
     painter.own_light.first = run.preview(1.0).painted_light
     if G.harms() { painter.has_harms() }
@@ -47,7 +50,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
         painter.map_shapes(shapes, about.models().len())
         painter.prepare(shapes)
     } else { painter.prepare(G.meshes(l)) }
-    if G.clusters() { painter.plant(run.game.planted()) }
+    if G.clusters() { painter.roots(mut roots, about.models().len()) }
     if G.mapped_meshes() { painter.map_pipelines() }
     painter.reflections_are(about.reflections())
     painter.skies_are(about.skies())
@@ -82,6 +85,7 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     s.order.shows(places)
     // It would have a hole. What came goes to the card all the same, and the page keeps the picture before.
     if !s.order.lacks.is_empty() { return }
+    if G.clusters() { s.painter.loaded_roots() }
     s.has_drawn = true
     s.drawn_camera = p.camera
     s.drawn_labels = p.labels.clone()

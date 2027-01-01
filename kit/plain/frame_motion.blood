@@ -25,6 +25,7 @@ fn Painter.form_text(p: Painter, text: str, skin: bool = false, leaf: bool = fal
             .replace("WIND_MARK", "LAST_WIND_MARK").replace("mark_of(", "last_mark_of(").replace("sway_of(", "last_sway_of(")
         body = "$waves$FRAME_THING_WGSL$body".replace("// travel input", "@builtin(instance_index) instance: u32,")
             .replace("// travel corner", "out.old = last_corner(instance, c, mark_of(uv.y, shine.x));")
+        if p.clusters.motion { body = cluster_motion(body) }
     }
     "$FRAME_MOTION_WGSL${p.travel_output(body, "travel(p.at.xy, p.old)")}"
 }

@@ -24,7 +24,7 @@ struct Draw {
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 @group(0) @binding(5) var<uniform> view: View;
-@group(0) @binding(6) var<storage, read> depth: array<f32>;
+@group(0) @binding(6) var depth: texture_2d<f32>;
 
 // Greene, Kass and Miller, Hierarchical Z-Buffer Visibility. Infinite reverse Z:
 // the nearest point must be *behind the farthest* sample of every touched tile.
@@ -39,19 +39,17 @@ fn hidden(at: vec3f, r: f32) -> bool {
   let middle = (vec2f(ndc.x, -ndc.y) + 1.0) * halfsize;
   let pad = halfsize * (scale + abs(ndc)) * r / (clip.w - r) + 2.0;
   if (any(middle < pad) || any(middle + pad >= frame.size.xy)) { return false; }
-  let big = max(pad.x, pad.y) >= 4.0;
-  let unit = select(8u, 64u, big);
-  let lo = vec2u(middle - pad) / unit;
-  let hi = vec2u(middle + pad) / unit;
+  // The first level is half size. Map by the actual size, including odd edges.
+  let level = min(u32(ceil(log2(max(pad.x, pad.y)))), textureNumLevels(depth) - 1u);
+  let scale_uv = vec2f(textureDimensions(depth, level)) / frame.size.xy;
+  let lo = vec2u((middle - pad) * scale_uv);
+  let hi = vec2u((middle + pad) * scale_uv);
   if (any(hi - lo > vec2u(2u))) { return false; }
-  let size = vec2u(frame.size.xy);
-  let small = (size + 7u) / 8u;
-  let base = select(0u, small.x * small.y, big);
-  let row = (size.x + unit - 1u) / unit;
-  let nearest = clip.z / (clip.w - r) + 0.00001;
+  // The shared minimum is binary16. Leave one rounding step, even below 2^-14.
+  let nearest = (clip.z / (clip.w - r)) * 1.001 + 0.00000012;
   for (var y = lo.y; y <= hi.y; y++) {
     for (var x = lo.x; x <= hi.x; x++) {
-      if (nearest >= depth[base + y * row + x]) { return false; }
+      if (nearest >= textureLoad(depth, vec2u(x, y), level).x) { return false; }
     }
   }
   return true;

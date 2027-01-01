@@ -967,7 +967,6 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     // only where nothing else is
     p.paint_sky(sky)
     p.out.end_pass()
-    if G.clusters() { p.keep_depth() }
 
     if p.shared.want.pyramid && !p.has_form() { p.depth_ranges() }
     if G.decals() && !picture.decals.is_empty() { p.paint_decals(picture, camera) }

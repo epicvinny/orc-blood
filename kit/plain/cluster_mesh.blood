@@ -65,7 +65,9 @@ fn Painter.pick_trees(mut p: Painter, mut shown: Vec<Draw>, bytes: [u8]) {
     for tree in mut p.clusters.models { tree.active = false }
     for d in shown {
         let k = p.clusters.models.view_of().find_index { t => t.mesh == d.mesh }
-        if d.count == 1 && !d.opens && !d.harmed && k is .Some(i) {
+        // A compact draw starts at instance zero. Keep a moving model's
+        // original row when the velocity pass needs some other index.
+        if (!p.clusters.motion || d.first == 0) && d.count == 1 && !d.opens && !d.harmed && k is .Some(i) {
             let tree = p.clusters.models[i]
             let offset = d.first.to_u64() * THING_BYTES.to_u64()
             p.out.write_buffer(tree.base + 2, 0, bytes[offset..offset + THING_BYTES.to_u64()])
