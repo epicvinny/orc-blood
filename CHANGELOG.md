@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Water reports the wetness of a bank and its deep colour. A game can set the time between breakers, their run up a beach, the wet strip, the soft edge and the tint of the bed.
+
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 

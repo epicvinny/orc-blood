@@ -37,6 +37,8 @@ struct Water {
   more: vec4f,
   // how far the camera has come since then, and the seconds
   past: vec4f,
+  // tint of submerged ground, then metres wetted above the highest run
+  stones: vec4f,
   // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
   lost: array<vec4f, 4>,
   // for each row: metres from the camera, metres to the next, how many waves it can follow
@@ -75,7 +77,8 @@ fn surf_at(shore: f32, at: vec2f) -> vec2f {
   // no beach is straight, and no wave comes to all of it at once
   let turn = water.surf.w + shore * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
   let f = fract(turn);
-  let many = 0.72 + 0.28 * of_turn(floor(turn) * 0.3876953 + 0.011 * at.x - 0.017 * at.y).x;
+  let wave = floor(turn) + smoothstep(0.55, 0.90, f);
+  let many = 0.72 + 0.28 * of_turn(wave * 0.3876953125 + 0.011 * at.x - 0.017 * at.y).x;
   // steep before its crest and long behind it
   let behind = f / 0.20; let before = (1.0 - f) / 0.085;
   let crest = exp(-behind * behind) + exp(-before * before);

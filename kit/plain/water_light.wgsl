@@ -174,7 +174,7 @@ fn water_light(p: Point, pixel: vec2f) -> vec4f {
   let kept = exp(-water.absorbs.rgb * (path + path * max(view.y, 0.15) * 0.9));
   var ground = vec3f(0.0);
   if (max(kept.r, max(kept.g, kept.b)) > 0.003) {
-    ground = textureSampleLevel(scene, soft_, under, 0.0).rgb;
+    ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * water.stones.rgb;
     // only the sun's part of its light goes together in a net
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
     ground *= mix(1.0, net_of_light((p.place + look * path).xz + sun.eye.xz, path * max(-look.y, 0.0), (far + path) * length(frame.up.xyz) * 2.0 * frame.size.w), sun_part);

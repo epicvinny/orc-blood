@@ -184,7 +184,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     p.out.write_buffer(WATER_ROWS, 0, corners.view_of())
     p.prepare_rivers(level)
 }
-priv const WATER_BYTES: u64 = 15952
+priv const WATER_BYTES: u64 = 15968
 priv const TERMS_BYTES: u64 = 18944
 
 /// What the picture's mark for its group was made with may be gone: the depth and the small copy of the light are as large as the light.
@@ -389,12 +389,14 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     let _ = put(mut b, [
         surf.high, surf.up, surf.rate, surf.beat,
         wind.x, wind.z, work.shadow_looks.to_f32(), work.looks.to_f32(),
-        w.absorbs.x.clamp(0.0, 50.0), w.absorbs.y.clamp(0.0, 50.0), w.absorbs.z.clamp(0.0, 50.0), 0.12,
+        w.absorbs.x.clamp(0.0, 50.0), w.absorbs.y.clamp(0.0, 50.0), w.absorbs.z.clamp(0.0, 50.0), w.edge.clamp(0.01, 2.0),
         deep.x, deep.y, deep.z, w.glow.clamp(0.0, 10.0),
         paint.x, paint.y, paint.z, w.mirrors.clamp(0.0, 1.0),
         w.net.clamp(0.0, 1.0), w.rain.clamp(0.0, 1.0), if p.shared.want.motion && p.shared.valid { 1.0 } else { 0.0 }, w.land.clamp(0.0, 1.0),
         came.x, came.y, came.z, (time - p.water.then).clamp(0.0, 0.1),
     ])
+    let tint = w.bed_tint.light()
+    let _ = put(mut b, [tint.x, tint.y, tint.z, w.damp.clamp(0.0, 1.0)])
     p.water.then = time
     let _ = put(mut b, p.water.lost.view_of())
     for i in 0..ROWS_ROOM.to_u64() {
@@ -439,7 +441,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     if view.is_some() {
         p.out.indices(WATER_ROWS, 0)
         // first the ground that it has made wet
-        if cols > 0 {
+        if cols > 0 && (surf.up > 0.0 || w.damp > 0.0) {
             p.out.use_pipeline(WATER_PIPELINES + 6)
             p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
         }

@@ -4216,7 +4216,7 @@ fn water_light(p: Point, pixel: vec2f) -> vec4f {
   let kept = exp(-water.absorbs.rgb * (path + path * max(view.y, 0.15) * 0.9));
   var ground = vec3f(0.0);
   if (max(kept.r, max(kept.g, kept.b)) > 0.003) {
-    ground = textureSampleLevel(scene, soft_, under, 0.0).rgb;
+    ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * water.stones.rgb;
     // only the sun's part of its light goes together in a net
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
     ground *= mix(1.0, net_of_light((p.place + look * path).xz + sun.eye.xz, path * max(-look.y, 0.0), (far + path) * length(frame.up.xyz) * 2.0 * frame.size.w), sun_part);
@@ -4471,13 +4471,11 @@ struct Film {
   let angle = water.sheet.x + water.sheet.y * f32(v >> 1u);
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
-  let place = vec3f(rest.x, water.rest.x + water.surf.y + FILM, rest.y);
+  let place = vec3f(rest.x, water.rest.x + water.surf.y + water.stones.w, rest.y);
   // a triangle that is folded at one corner only is bent out of its place, so they fold well outside of where anything is to be seen
   if (under.y > 9.0 || under.y < -14.0 || row.x > 300.0) { return Film(vec4f(0.0, 0.0, -1.0, 1.0), place, 99.0); }
   return Film(frame.matrix * vec4f(place, 1.0), place, under.y);
 }
-// So much higher than the highest run the ground is wet by what soaks up.
-const FILM = 0.07;
 
 @fragment fn fs(f: Film) -> @location(0) vec4f {
   let here = dot(f.place, frame.ahead.xyz);
@@ -4487,7 +4485,7 @@ const FILM = 0.07;
   // how far under the highest run it lies, 0 to 1, with an uneven edge
   let uneven = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 9.0, 0.0).b;
   let under = f.place.y - ground.y;
-  let wet = smoothstep(0.0, 0.5, under / (water.surf.y + FILM) - uneven * 0.35) * smoothstep(4.0, 1.5, f.shore) * smoothstep(-8.0, -5.0, f.shore) * smoothstep(300.0, 220.0, here) * smoothstep(0.5, 0.75, abs(n.y)) * step(under, 2.5);
+  let wet = smoothstep(0.0, 0.5, under / max(water.surf.y + water.stones.w, 0.001) - uneven * 0.35) * smoothstep(4.0, 1.5, f.shore) * smoothstep(-8.0, -5.0, f.shore) * smoothstep(300.0, 220.0, here) * smoothstep(0.5, 0.75, abs(n.y)) * step(under, 2.5);
   // Wet grains scatter less light. A grazing look gives back a little of their own light.
   // Mirroring the open sky here would paint a bright line even along a bank in shadow.
   let across = 1.0 - abs(dot(normalize(ground), n));
@@ -4579,6 +4577,8 @@ struct Water {
   more: vec4f,
   // how far the camera has come since then, and the seconds
   past: vec4f,
+  // tint of submerged ground, then metres wetted above the highest run
+  stones: vec4f,
   // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
   lost: array<vec4f, 4>,
   // for each row: metres from the camera, metres to the next, how many waves it can follow
@@ -4617,7 +4617,8 @@ fn surf_at(shore: f32, at: vec2f) -> vec2f {
   // no beach is straight, and no wave comes to all of it at once
   let turn = water.surf.w + shore * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
   let f = fract(turn);
-  let many = 0.72 + 0.28 * of_turn(floor(turn) * 0.3876953 + 0.011 * at.x - 0.017 * at.y).x;
+  let wave = floor(turn) + smoothstep(0.55, 0.90, f);
+  let many = 0.72 + 0.28 * of_turn(wave * 0.3876953125 + 0.011 * at.x - 0.017 * at.y).x;
   // steep before its crest and long behind it
   let behind = f / 0.20; let before = (1.0 - f) / 0.085;
   let crest = exp(-behind * behind) + exp(-before * before);
