@@ -192,6 +192,16 @@ pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: 
         // who is low in his knees lifts his feet less, or they would come up to his hips
         let less = 1.0 - part(1.5 * t.low / size / std.f32.max(0.5 * feet.tall, 0.000001))
         let goals = [f.goal(feet, w.left, one, t.left, t.left.near() * stands, t.lift / size, less, back, size), f.goal(feet, w.right, two, t.right, t.right.near() * stands, t.lift / size, less, back, size)]
+        if t.left.beat > 1.0 || t.right.beat > 1.0 {
+            let hips = spot_of(f.places[feet.legs[w.left.leg].hip]).minus(spot_of(f.places[feet.legs[w.right.leg].hip])).slide(UPRIGHT)
+            let heels = goals[0].ankle.minus(goals[1].ankle)
+            let (one_by, other_by) = shin_room(hips, heels, t.left.near(), t.right.near())
+            for i in 0..2u64 {
+                let by = if i == 0 { one_by } else { other_by }
+                goals[i].ankle = goals[i].ankle.plus(by)
+                goals[i].ball = goals[i].ball.plus(by)
+            }
+        }
         // the hips go down for a leg that is too short, also with its heel up; a foot in the air is waited for only near the ground
         let drop = std.f32.max(t.left.sunk(f.lacking(feet, w.left, goals[0]), size), t.right.sunk(f.lacking(feet, w.right, goals[1]), size)) * stands * much
         if drop > 0.0 { for i in 0..f.places.len() { f.places[i].m[7] -= drop } }
@@ -362,6 +372,21 @@ priv fn Figure.lacking(f: Figure, feet: Feet, s: Sole, g: Goal) -> f32 {
     // further off than the leg is long: as low as it makes sense, and the foot is drawn along
     std.f32.clamp(d.y - std.f32.max(reach * reach - flat, 0.0).sqrt(), 0.0, SINKS * reach)
 }
+/// A sudden turn can put the swinging heel on the far side of the standing
+/// shin. Pass it on its own side. Share the clearance only between feet
+/// in flight, and leave a long stride alone.
+fn shin_room(hips: model.Vec3, heels: model.Vec3, left: f32, right: f32) -> (model.Vec3, model.Vec3) {
+    let still = (model.Vec3 {}, model.Vec3 {})
+    if !is_way(hips) || left >= 1.0 && right >= 1.0 { return still }
+    let (width, side) = (hips.length(), hips.normalized())
+    let across = side.dot(heels)
+    if across >= 0.42 * width { return still }
+    let along = UPRIGHT.cross(side).dot(heels).abs()
+    let pass = soft(2.8 * width, 1.2 * width, along) * soft(0.42 * width, -0.45 * width, across)
+    let by = side.times((0.68 * width - across) * pass / std.f32.max(1.0, 2.0 - left - right))
+    (by.times(1.0 - left), by.times(right - 1.0))
+}
+
 /// Keep a swinging heel below the hip as it passes underneath. Projecting
 /// a nearly zero offset onto a sphere can send it across the leg in one step.
 fn clear_hip(offset: model.Vec3, near: f32, bears: f32) -> model.Vec3 {

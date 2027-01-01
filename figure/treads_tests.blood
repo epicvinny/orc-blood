@@ -239,3 +239,18 @@ test "the knee returns to the bend of the recording as the step fades" {
     assert half.x > 0.7 && half.z > 0.7
     assert step_pole(down, bent, down, goal, 1.0).z > 0.999
 }
+
+test "in a turn only a swinging heel goes round the other shin" {
+    let hips = v3(0.2, 0.0, 0.0)
+    let heels = v3(-0.3, 0.04, 0.1)
+    let (a, b) = shin_room(hips, heels, 0.0, 1.0)
+    assert b.length() < 0.00001 && heels.plus(a).x > 0.12
+    let (c, d) = shin_room(hips, heels, 1.0, 0.0)
+    assert c.length() < 0.00001 && heels.minus(d).x > 0.12
+    let (e, f) = shin_room(hips, heels, 0.0, 0.0)
+    assert e.plus(f).length() < 0.00001 && heels.plus(e).minus(f).x > 0.12
+    let (g, h) = shin_room(hips, heels, 1.0, 1.0)
+    assert g.length() + h.length() < 0.00001
+    let (i, j) = shin_room(hips, v3(-0.1, 0.0, 0.8), 1.0, 0.0)
+    assert i.length() + j.length() < 0.00001
+}

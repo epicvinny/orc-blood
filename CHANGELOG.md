@@ -8,6 +8,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- During a pivot a swinging heel gives the standing shin room to pass. The foot carrying the weight stays put.
 - A reaching arm swings into place without a change of roll throwing the elbow across the body. A swinging heel stays clear of the hip and the knee returns to its recorded bend as a step ends.
 
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
