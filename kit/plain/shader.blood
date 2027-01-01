@@ -299,14 +299,14 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   var light = vec3f(0.0);
   var covered = 0.0;
   let view = normalize(place);
-  let thickness = mix(0.28, 0.055, leaf);
+  let thickness = mix(0.32, 0.055, leaf);
   for (var i = 0u; i < ways; i++) {
     let a = (f32(i) + 0.19) * (6.2831853 / f32(ways));
     let axis = vec2f(cos(a), sin(a));
     var mask = 0u;
     for (var j = 1u; j <= steps; j++) {
       let s = f32(j) / f32(steps);
-      let p = pixel + vec2i(round(axis * (1.0 + s * s * radius)));
+      let p = pixel + vec2i(round(axis * (1.0 + s * s * s * radius)));
       if (any(p < vec2i(0)) || any(p >= vec2i(frame.size.xy))) { break; }
       let z = metres(p);
       if (abs(z - far) > 1.8) { continue; }
@@ -318,7 +318,10 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       if (front <= 0.055) { continue; }
       let back = delta + view * thickness;
       let end = dot(n, back) * inverseSqrt(max(1e-6, dot(back, back)));
-      let low = u32(16.0 * saturate(min(front, end) - 0.055));
+      // At grazing angles a foot touches its floor even where the back edge projects
+      // above the front. Keep a short contact band on the solid side of such a silhouette.
+      let band = (1.0 - leaf) * 0.46 * (1.0 - smoothstep(0.002, 0.08, r2));
+      let low = u32(16.0 * saturate(min(front - band, end) - 0.055));
       let high = u32(ceil(16.0 * saturate(front - 0.055)));
       let bands = ((1u << high) - 1u) & ~((1u << low) - 1u);
       let fresh = countOneBits(bands & ~mask);
@@ -344,16 +347,18 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let n = unpack_normal(surface.zw);
   let place = ray_at(pixel) * far;
   let base = max(textureLoad(lit, pixel, 0).rgb, vec3f(0.0));
-  let close = gather(pixel, place, n, far, surface.y);
+  var close = vec4f(0.0);
+  if (local.amount.x + local.amount.y > 0.0) { close = gather(pixel, place, n, far, surface.y); }
   var world = vec4f(0.0);
-  if (local.amount.x > 0.0) { world = from_field(place, n); }
+  if (local.amount.x > 0.0 || (local.amount.z > 0.0 && surface.x < 0.72)) { world = from_field(place, n); }
   // HDR is already lit. Estimate the paint from it without giving bright emitters any extra light.
   let tint = clamp(base / (0.20 + 1.7 * dot(base, vec3f(0.25, 0.65, 0.1))), vec3f(0.015), vec3f(0.7));
   let amount = local.amount.x;
-  let indirect = (close.rgb * 0.82 + world.rgb * (1.0 - close.a)) * tint * amount;
-  let blocked = min(0.73, close.a * local.amount.y * 1.25 + world.a * 0.23 * amount);
+  let indirect = (close.rgb * 0.66 + world.rgb * (1.0 - close.a)) * tint * amount;
+  let blocked = min(0.73, close.a * local.amount.y * mix(1.55, 0.80, surface.y) + world.a * 0.105 * amount);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
-  return vec4f(indirect, blocked) * fade;
+  let mirror = mirror_light(place, n, surface, far, world);
+  return vec4f(indirect + mirror.rgb, blocked + mirror.a * (1.0 - blocked)) * fade;
 }
 "#
 
@@ -461,7 +466,7 @@ pub const BOUNCE_ON_WGSL: str = r#"// Joint bilateral upsampling. Test the plane
     let normal = unpack_normal(textureLoad(form, p, 0).zw);
     let plane = abs(dot(n, ray_at(p) * depth - place));
     let away = max(plane, abs(depth - z) * 0.14) / (0.018 + 0.006 * z);
-    let axis = 1.0 - abs(fract(q) - vec2f(o));
+    let axis = 0.86 - 0.72 * abs(fract(q) - vec2f(o));
     let w = axis.x * axis.y * saturate(1.4 * dot(normal, n)) * saturate(1.0 - away * away);
     sum += textureLoad(lit, tap, 0) * w;
     weight += w;
@@ -2276,6 +2281,81 @@ struct LeafPoint {
 
 @fragment fn fs(p: LeafPoint) {
   if (!leaf_shades(p.uv, p.leaf)) { discard; }
+}
+"#
+
+pub const MIRROR_TRACE_WGSL: str = r#"// Screen-space ray tracing after McGuire and Mara (2014). A point on the reflected ray projects
+// back into the same view as the depth. Do not let an off-screen point wrap to the far edge.
+fn project_eye(point: vec3f) -> vec2f {
+  let clip = frame.matrix * vec4f(point, 1.0);
+  return (clip.xy / max(clip.w, 0.0001)) * vec2f(0.5, -0.5) + 0.5;
+}
+fn inside_eye(uv: vec2f) -> bool {
+  return all(uv >= vec2f(0.0)) && all(uv < vec2f(1.0));
+}
+
+// Colour and confidence. A miss keeps the reflection of the sky or the room already in the surface.
+// The cone grows with squared roughness. Four deterministic taps keep a still floor still.
+fn reflected(place: vec3f, n: vec3f, view: vec3f, rough: f32, far: f32) -> vec4f {
+  let way = reflect(-view, n);
+  let origin = place + n * (0.016 + far * 0.0008);
+  let slope = dot(way, frame.ahead.xyz);
+  let count = u32(local.work.y) * 4u;
+  let reach = min(22.0, (far - frame.matrix[3].z) / max(0.0001, -slope));
+  let start = dot(origin, frame.ahead.xyz);
+  var last = 0.0;
+  var before = true;
+  for (var i = 1u; i <= count; i++) {
+    let part = f32(i) / f32(count);
+    let step_m = (0.14 + 0.007 * far) + part * part * reach;
+    let point = origin + step_m * way;
+    let uv = project_eye(point);
+    if (!inside_eye(uv) || start + slope * step_m <= frame.matrix[3].z) { break; }
+    let behind = start + slope * step_m - metres(vec2i(uv * frame.size.xy));
+    if (before && behind >= 0.0) {
+      var lo = last;
+      var hi = step_m;
+      for (var j = 0; j < 4; j++) {
+        let mid = 0.5 * (lo + hi);
+        let p = vec2i(project_eye(origin + mid * way) * frame.size.xy);
+        if (start + slope * mid < metres(p)) { lo = mid; } else { hi = mid; }
+      }
+      let hit = project_eye(origin + hi * way);
+      let pixel = vec2i(hit * frame.size.xy);
+      let error = abs(start + slope * hi - metres(pixel));
+      let edge = min(hit, 1.0 - hit);
+      let facing = -dot(way, unpack_normal(textureLoad(form, pixel, 0).zw));
+      let thick = 0.045 + 0.012 * far + 0.034 * (step_m - last);
+      let confidence = smoothstep(0.0, 0.08, min(edge.x, edge.y)) * smoothstep(0.04, 0.30, facing)
+          * (1.0 - smoothstep(0.3 * thick, thick, error)) * smoothstep(0.09, 0.30, hi);
+      if (confidence > 0.0) {
+        let w = clamp(rough * rough * hi / max(far, 0.2) * frame.size.y * 0.11, 0.0, 8.0);
+        let delta = w * frame.size.zw;
+        var colour = vec3f(0.0);
+        for (var k = 0; k < 4; k++) {
+          let offset = vec2f(f32(k & 1), f32(k >> 1)) * 2.0 - 1.0;
+          colour += textureSampleLevel(lit, soft_, hit + offset * delta, 0.0).rgb;
+        }
+        return vec4f(min(colour * 0.25, vec3f(3.0)), confidence);
+      }
+    }
+    before = behind < 0.0;
+    last = step_m;
+  }
+  return vec4f(0.0);
+}
+
+fn mirror_light(place: vec3f, normal: vec3f, surface: vec4f, far: f32, world: vec4f) -> vec4f {
+  let rough = surface.x;
+  if (rough >= 0.72 || surface.y > 0.5 || local.amount.z <= 0.0) { return vec4f(0.0); }
+  let view = normalize(-place);
+  let facing = saturate(dot(normal, view));
+  if (facing < 0.02) { return vec4f(0.0); }
+  let reflected_light = reflected(place, normal, view, rough, far);
+  let fresnel = 0.055 + 0.945 * pow(1.0 - facing, 5.0);
+  let amount = min(0.7, fresnel * local.amount.z) * (1.0 - smoothstep(0.08, 0.72, rough));
+  let fallback = world.rgb * (1.0 - reflected_light.a);
+  return vec4f(reflected_light.rgb * reflected_light.a + fallback, reflected_light.a) * amount;
 }
 "#
 

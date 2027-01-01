@@ -4,6 +4,7 @@ namespace kit
 pub struct Indirect {
     pub bounce: f32 = 1.0
     pub corners: f32 = 1.0
+    pub mirrors: f32 = 1.0
     /// A coarser shape for what lies outside the picture. Up to 48 boxes near the eye, including ground and roofs.
     pub blocks: Vec<LightBlock> = []
     /// Use the finest sampling even on a host whose highest level is high.

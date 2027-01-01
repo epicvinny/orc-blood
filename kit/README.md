@@ -963,7 +963,9 @@ node kit/example/play.mjs              # after it: plays it without a screen, an
 
 ## Looks
 
-**Local light.** Say `fn indirect() -> bool { true }` in the game's impl and set `p.indirect = .Some(kit.Indirect {})`. On solid surfaces this replaces the usual corner shade with a half-size visibility mask and light from nearby parts of the picture. Set `corners` and `bounce` separately from 0 to 2 (1 as given). Leave out `p.indirect` for the usual picture. With `cinema: true` it looks along ten spokes instead of four on low and medium or eight on high. It reads depth and normals even on low.
+**Local light.** Say `fn indirect() -> bool { true }` in the game's impl and set `p.indirect = .Some(kit.Indirect {})`. On solid surfaces this replaces the usual corner shade with a half-size visibility mask and light from nearby parts of the picture. Set `corners` and `bounce` separately from 0 to 2 (1 as given). Leave out `p.indirect` for the usual picture. With `cinema: true` it looks along eight spokes instead of four on low and medium or six on high. It reads depth and normals even on low.
+
+Set `mirrors` from 0 to 2 for nearby reflections on smooth solid surfaces. Roughness widens the reflection and above 0.72 only the usual environment remains. Where a ray misses the picture, the field and the existing reflection of the surroundings remain. Glass, sprites and the sea come later and stay out of these reflections.
 
 For light from behind the camera give `blocks: [kit.LightBlock { at, size, color: kit.rgb(0x908478) }]` to `kit.Indirect`. World axes, whole sizes in metres. Give the bare colour of each wall, floor or crown. A crown can have `cover: 0.6`. Keep up to 48 near the eye, even those out of sight. A field of probes follows the eye and samples them in six directions, with sunlight, shade and nearby lamps. These boxes never show or change the rules. Thin walls can leak light and the field sees only the shapes given to it.
 

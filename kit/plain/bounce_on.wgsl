@@ -18,7 +18,7 @@
     let normal = unpack_normal(textureLoad(form, p, 0).zw);
     let plane = abs(dot(n, ray_at(p) * depth - place));
     let away = max(plane, abs(depth - z) * 0.14) / (0.018 + 0.006 * z);
-    let axis = 1.0 - abs(fract(q) - vec2f(o));
+    let axis = 0.86 - 0.72 * abs(fract(q) - vec2f(o));
     let w = axis.x * axis.y * saturate(1.4 * dot(normal, n)) * saturate(1.0 - away * away);
     sum += textureLoad(lit, tap, 0) * w;
     weight += w;

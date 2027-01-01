@@ -33,14 +33,14 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   var light = vec3f(0.0);
   var covered = 0.0;
   let view = normalize(place);
-  let thickness = mix(0.28, 0.055, leaf);
+  let thickness = mix(0.32, 0.055, leaf);
   for (var i = 0u; i < ways; i++) {
     let a = (f32(i) + 0.19) * (6.2831853 / f32(ways));
     let axis = vec2f(cos(a), sin(a));
     var mask = 0u;
     for (var j = 1u; j <= steps; j++) {
       let s = f32(j) / f32(steps);
-      let p = pixel + vec2i(round(axis * (1.0 + s * s * radius)));
+      let p = pixel + vec2i(round(axis * (1.0 + s * s * s * radius)));
       if (any(p < vec2i(0)) || any(p >= vec2i(frame.size.xy))) { break; }
       let z = metres(p);
       if (abs(z - far) > 1.8) { continue; }
@@ -52,7 +52,10 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       if (front <= 0.055) { continue; }
       let back = delta + view * thickness;
       let end = dot(n, back) * inverseSqrt(max(1e-6, dot(back, back)));
-      let low = u32(16.0 * saturate(min(front, end) - 0.055));
+      // At grazing angles a foot touches its floor even where the back edge projects
+      // above the front. Keep a short contact band on the solid side of such a silhouette.
+      let band = (1.0 - leaf) * 0.46 * (1.0 - smoothstep(0.002, 0.08, r2));
+      let low = u32(16.0 * saturate(min(front - band, end) - 0.055));
       let high = u32(ceil(16.0 * saturate(front - 0.055)));
       let bands = ((1u << high) - 1u) & ~((1u << low) - 1u);
       let fresh = countOneBits(bands & ~mask);
@@ -78,14 +81,16 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let n = unpack_normal(surface.zw);
   let place = ray_at(pixel) * far;
   let base = max(textureLoad(lit, pixel, 0).rgb, vec3f(0.0));
-  let close = gather(pixel, place, n, far, surface.y);
+  var close = vec4f(0.0);
+  if (local.amount.x + local.amount.y > 0.0) { close = gather(pixel, place, n, far, surface.y); }
   var world = vec4f(0.0);
-  if (local.amount.x > 0.0) { world = from_field(place, n); }
+  if (local.amount.x > 0.0 || (local.amount.z > 0.0 && surface.x < 0.72)) { world = from_field(place, n); }
   // HDR is already lit. Estimate the paint from it without giving bright emitters any extra light.
   let tint = clamp(base / (0.20 + 1.7 * dot(base, vec3f(0.25, 0.65, 0.1))), vec3f(0.015), vec3f(0.7));
   let amount = local.amount.x;
-  let indirect = (close.rgb * 0.82 + world.rgb * (1.0 - close.a)) * tint * amount;
-  let blocked = min(0.73, close.a * local.amount.y * 1.25 + world.a * 0.23 * amount);
+  let indirect = (close.rgb * 0.66 + world.rgb * (1.0 - close.a)) * tint * amount;
+  let blocked = min(0.73, close.a * local.amount.y * mix(1.55, 0.80, surface.y) + world.a * 0.105 * amount);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
-  return vec4f(indirect, blocked) * fade;
+  let mirror = mirror_light(place, n, surface, far, world);
+  return vec4f(indirect + mirror.rgb, blocked + mirror.a * (1.0 - blocked)) * fade;
 }
