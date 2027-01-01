@@ -248,6 +248,7 @@ What a figure carries is no part of its skin when the game puts it into the hand
 - `edge` is the side that cuts, in the thing's own axes. With it the thing is a weapon, and a clip in which its point goes faster than four times the figure's height a second is a blow. `clips` are the moves in which it is carried so; without them, all.
 - A weapon that is a line of the figure needs only its joint: `carve.Carry { on: "haft", edge: (0.0, -1.0, 0.0) }`.
 - **A blow that is one:** the point is fastest before the figure, arm and weapon reach out to at least six tenths of their length, the edge looks where it goes, the hips turn first, then the chest, then the arm, and both feet are down with the weight between them. `orc bones` measures each of these, and tells the step at which it hits, for the game's damage.
+- Two things that one learns from it: a lift that is faster than its blow takes the blow's place as the fastest moment, so give it time; and where the game carries a figure on while its foot is down, that foot slides. Let it step and be carried until the blow lands, and stand from there on.
 - The limits are what healthy adults reach and 15 degrees more. A monster may go beyond: then its alarms are meant so.
 
 ### A file with a skeleton of its own: orc move

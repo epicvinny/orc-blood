@@ -21,7 +21,8 @@ export const help = `orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.
   second, joint, by how much, and what to change.
     joints    an elbow or a knee that bends the wrong way or sideways, a shoulder, wrist, hip, back or neck turned further than people turn it, an arm that is wrung,
               a joint faster than in the hardest throw, one that turns over at once
-    itself    a hand, a forearm, a shin, or what it carries, that goes into its own body: how deep, and where
+    itself    a hand, a forearm, a shin, or what it carries, that goes into its own body: how deep, and where;
+              and a sword in one hand that goes through the shield in the other
     blows     where the point of a weapon is fastest: whether that is before it and within reach, whether the edge leads, whether hips and chest drive the arm in that
               order, and whether both feet carry it
   WHAT IT CARRIES it can't see in the file by itself. A figure of orc make says so in its own file, models/NAME.blood, in carve.Figure:
