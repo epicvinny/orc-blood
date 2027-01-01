@@ -249,6 +249,23 @@ The built-in browser runner sees to this by itself, and a game isn't told of it:
 - When the graphics card is lost, or the game ends in a trap or a problem after its first step, a published page calls `orc_new` again and gives the new game its save (`orc_load`), at most twice in a row; a minute of play clears the count. Without a save the game begins at its beginning. Then, or when the save itself is to blame, the page says that the game stopped. Under `orc open` it says so at once.
 - When a model, a font, a sound of the beginning or the game itself is gone (404 or 410) and the page that is now at the address names other files than this one, the page is loaded again, once for each upload. In the middle of play only when the game has a save that was kept.
 
+### What was played, for whoever makes the game
+
+With `?stats` in its address the built-in browser runner writes down all that goes into the game from its first step on: the input of each step, `orc_tell`, `orc_wire`, `orc_receive` and the save. Nothing of it reaches the game, and without `?stats` nobody writes. F8 hands it over with a picture, unless an action of the game has that key or `?truth` is there. Under `orc open` and `orc serve` it goes to `orc-mark` on the same address and lies in `.orc/marks/` as a play; from any other host the browser saves it as a file. The same calls in the same order give the same game to the bit, and a sum of `orc_numbers` for each second shows whether they did.
+### Reading final poses
+
+For inspection pictures only, mode 4 plus the actor index asks for a bare studio with this actor and its loads until mode 0. Hide the words separately. The flat floor marks the actor origin and may differ from the actual ground. Mode 0xffffffff takes a UTF-8 clip name in the byte buffer. Until mode 0 it replaces the comparison clip of mode 3 at its own cue time if playing, otherwise at the dominant cue time. A clip length of zero means there was no recording to show.
+
+Mode 3 of `orc_inspect` poses every actor of the current step at 1, without drawing. If it returns zero while `orc_waits` is positive, supply the missing files and ask again at the same step. Older hosts can leave it out. The page and tools read it in `web/poses.js`.
+
+Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Matrices have three rows of four numbers, translation last in each row. The header holds three counts, version 1, crowd lists (reported separately) and actors. In picture order each actor has
+
+- File string and node count. Zero nodes means the pose failed and ends this actor.
+- World x y z at the feet, yaw, scale, file bottom and height, then a matrix from file to world.
+- A count, 0 or 1. With legs, 1 and three numbers (share on own feet, weight of planting, share aloft), then left and right foot with a target xyz, up xyz, beat, flat and sink.
+- Strongest body clip string, second, length, share and still flag as four numbers. For each node in file order its name, parent index plus one (zero for a root), final matrix and clip matrix, both in model space. Without a clip the second matrix is rest.
+- A count of 1 before each thing it holds, ending with 0. Joint and model strings (empty for a shape), world xyz, quaternion xyzw, size xyz. This includes the journey between two joints.
+
 ## What `orc sense` says
 `orc sense --json` has every statement of its text as data, for programs that use or check it. These names stay.
 
