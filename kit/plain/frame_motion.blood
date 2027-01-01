@@ -1,0 +1,87 @@
+/// The depth pass already knows which corner survived the mask and the wind.
+namespace plain
+
+/// Add only the varyings and outputs that have a reader. Keep the same entry points
+/// for cutouts, two-sided meshes, figures and the ordinary depth pass.
+fn Painter.form_text(p: Painter, text: str, skin: bool = false, leaf: bool = false) -> str {
+    let body = text.clone()
+    let normals = p.shared.want.normal_rough
+    let move_it = p.shared.want.motion
+    if normals {
+        let kind = if leaf { "1.0" } else { "f32((u32(surface.w) & 31u) == 14u || mark_of(uv.y, shine.x) <= WIND_MARK)" }
+        body = body.replace("// surface varying", "@location(3) finish: vec2f,")
+            .replace("// surface input", "@location(3) paint: vec4f,")
+            .replace("// surface corner", "out.finish = vec2f(clamp(select(paint.a, surface.x % 2.0, paint.a < 0.0), 0.045, 1.0), $kind);")
+            .replace("// surface figure", "out.finish = vec2f(clamp(paint.a, 0.045, 1.0), 0.0);")
+            .replace("0.0, 0.0, pack_normal", "p.finish, pack_normal")
+    }
+    if !move_it { return body }
+    body = body.replace("// travel varying", "@location(4) old: vec4f,")
+    if skin {
+        body = "$FRAME_FIGURE_WGSL$body".replace("// travel figure", "out.old = old_skin(figure, joints, weights, c.place);")
+    } else {
+        // Re-evaluate precisely the same waves with the previous wind, origin and time.
+        let waves = WIND_WGSL.replace("frame.", "before.").replace("swayed(", "last_swayed(").replace("wind_at(", "last_wind_at(")
+            .replace("WIND_MARK", "LAST_WIND_MARK").replace("mark_of(", "last_mark_of(").replace("sway_of(", "last_sway_of(")
+        body = "$waves$FRAME_THING_WGSL$body".replace("// travel input", "@builtin(instance_index) instance: u32,")
+            .replace("// travel corner", "out.old = last_corner(instance, c, mark_of(uv.y, shine.x));")
+    }
+    "$FRAME_MOTION_WGSL${p.travel_output(body, "travel(p.at.xy, p.old)")}"
+}
+
+fn Painter.travel_output(p: Painter, text: str, delta: str) -> str {
+    if !p.shared.want.motion { return text.clone() }
+    let start = if p.shared.want.normal_rough && !text.contains("MarchPoint") { "return vec4f(p.finish, pack_normal" } else { "return vec4f(0.0, 0.0, pack_normal" }
+    if !p.has_normals() {
+        return text.replace(start, "return $delta; //")
+    }
+    let pair = "struct Pair { @location(0) surface: vec4f, @location(1) motion: vec4f }\n"
+    let body = text.replace("-> @location(0) vec4f {", "-> Pair {").replace(start, "return Pair(vec4f(${if p.shared.want.normal_rough && !text.contains("MarchPoint") { "p.finish" } else { "0.0, 0.0" }}, pack_normal")
+        .replace("pack_normal(normalize(p.normal)));", "pack_normal(normalize(p.normal))), $delta);")
+        .replace("pack_normal(s.normal));", "pack_normal(s.normal)), $delta);")
+    "$pair$body"
+}
+
+/// The indices of the culled run need not be the original sorted indices.
+/// Track by position in the game's list, never by position on the card.
+fn Painter.last_places(mut p: Painter, picture: kit.Picture, frame: [u8], whose: [u64]) {
+    let valid = p.shared.valid && !p.shared.before.is_empty()
+    if valid { p.out.write_buffer(OLD_FRAME, 0, p.shared.before) } else { p.out.write_buffer(OLD_FRAME, 0, frame) }
+    p.shared.before = [x for x in frame]
+    let places = std.bytes.Bytes.with_capacity(whose.len() * 64)
+    let one = std.bytes.Bytes.with_capacity(80)
+    for i in whose {
+        if valid && i < p.shared.things.len() && i < picture.things.len() {
+            let t = p.shared.things[i]
+            if t.shape == picture.things[i].shape && t.seed == picture.things[i].seed {
+                one.clear()
+                if thing_bytes(mut one, t, p.shared.eye.at) {
+                    places.push_bytes(one.view_of()[0..48])
+                    let _ = put(mut places, [(t.sway.clamp(0.0, 100.0) * 1000.0).to_u32().to_f32() * 0.001, 0.0, 0.0, 0.0])
+                    continue
+                }
+            }
+        }
+        let _ = put(mut places, [0.0; 12])
+        let _ = put(mut places, [-1.0, 0.0, 0.0, 0.0])
+    }
+    p.shared.things = picture.things.clone()
+    if p.shared.room == 0 || places.len() > p.shared.room {
+        if p.shared.room > 0 { p.out.free(MOVE_GROUP) ; p.out.free(OLD_THINGS) }
+        p.shared.room = std.num.max(places.len() * 2, 64)
+        p.out.buffer(OLD_THINGS, p.shared.room, render.STORAGE)
+        p.out.group(MOVE_GROUP, MOVE_LAYOUT, [(.Uniform, FRAME), (.Storage, OLD_THINGS), (.Uniform, OLD_FRAME)])
+    }
+    if places.len() > 0 { p.out.write_buffer(OLD_THINGS, 0, places.view_of()) }
+}
+
+fn Painter.last_joints(mut p: Painter, crew: figure.Crew, mut prior: figure.Previous) {
+    let bytes = crew.previous(mut prior)
+    if p.shared.joints == 0 || bytes.len() > p.shared.joints {
+        if p.shared.joints > 0 { p.out.free(POSE_GROUP) ; p.out.free(OLD_JOINTS) }
+        p.shared.joints = std.num.max(bytes.len(), 16)
+        p.out.buffer(OLD_JOINTS, p.shared.joints, render.STORAGE)
+        p.out.group(POSE_GROUP, POSE_LAYOUT, [(.Uniform, FRAME), (.Storage, crew.joints()), (.Uniform, OLD_FRAME), (.Storage, OLD_JOINTS)])
+    }
+    p.out.write_buffer(OLD_JOINTS, 0, bytes.view_of())
+}

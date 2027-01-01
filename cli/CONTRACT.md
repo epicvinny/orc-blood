@@ -257,3 +257,11 @@ AGENTS.md
 ```
 
 A starter in this repository is the same without `engine/`.
+
+### Optional main camera attachments
+
+These are ordinary commands. They require no new host operation. A native Vulkan or D3D12 host can use the same passes and sampled attachment views, with transitions between draws and barriers between mip levels. It can also use compute reduction, descriptor indexing or hardware ray queries when available. None is assumed by this stream. Software drawing runs the same shaders.
+
+- `FRAME_DEPTH` is the main reverse depth (Depth32, near 1, sky 0). After depth, `PYRAMID` holds min and max in RG16Float, starting at half size rounded down, ending at 1 by 1. Odd reductions overlap. Allow for half precision before using it for rejection.
+- `NORMAL_ROUGH` has the base roughness, the foliage flag and the two signed octahedral components of the world normal (the lens layout). Both this and `MOTION` are RGBA16Float, the size of depth. Add motion.xy to the current top-left UV to look into the last picture. Motion.z is the reverse depth expected there. Ignore it if w is zero or the frame was cut. Coverage is for opaque geometry, including cutouts. A figure uses the last joints and the current morph. Distant crowd cards have no motion.
+- `HISTORY` has the last linear HDR light and reverse depth in alpha. Check `p.shared.valid` before reading. A resize or a camera cut starts over. Read before `keep_frame`, which runs after transparencies and before glow. Only the main eye owns this history.

@@ -27,6 +27,8 @@ pub trait Game {
     fn monitors() -> bool { false }
     /// ... and for colours and drops over the whole picture (`Picture.filter`).
     fn filters() -> bool { false }
+    /// Main camera targets for additional passes. Each can be requested independently.
+    fn frame_targets() -> FrameTargets { FrameTargets {} }
     /// A new game. `level` is only for the picture: 0 low, 1 medium, 2 high.
     fn start(seed: u64, level: u32) -> Self
     /// 1/60 s of the game. `s` takes what is to be heard: `s.play(.Pass, kit.How {})`. It is empty when a step begins.

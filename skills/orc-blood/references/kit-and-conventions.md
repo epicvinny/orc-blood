@@ -108,3 +108,5 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 When model and figure textures exceed the graphics budget, the least recently seen files keep only a copy up to 64 pixels across. Returning to a room brings the full textures back automatically. If a file can't be loaded then, its small copy stays, the game goes on, and it is tried again later.
 If the current picture alone goes over budget, the largest textures lose detail first, down to 512 pixels on the long side. A page at default quality may retry once at low before play if the card runs out of memory. It never restarts in play or with an explicit level.
+
+For a new drawing pass, request only the main camera attachments it reads with `fn frame_targets() -> kit.FrameTargets { kit.FrameTargets { motion: true, history: true } }`. Other flags are `pyramid` and `normal_rough`. Keep a stable order of actors and things for reprojection. See the kit README for limits.

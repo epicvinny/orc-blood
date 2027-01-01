@@ -53,7 +53,7 @@ fn foliage_shadow() -> str {
 fn Painter.map_pipelines(mut p: Painter) {
     if p.maps.is_empty() { return }
     let slots: Vec<render.VertexSlot> = [corner_slot(), thing_slot()]
-    let before = p.seen.is_some()
+    let before = p.has_form()
     for leaves in [false, true] {
         if leaves && !(p.maps.any { m => m is .Some(.Foliage(_)) }) { continue }
         if !leaves && !(p.maps.any { m => m is .Some(.Layers(_, _)) }) { continue }
@@ -66,8 +66,8 @@ fn Painter.map_pipelines(mut p: Painter) {
         }
         if !leaves || p.own_light.again { continue }
         if before {
-            p.out.shader(FOLIAGE_FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${foliage_form()}")
-            p.out.pipeline(FOLIAGE + FORM, render.Pipeline { shader: FOLIAGE_FORM, layouts: [FRAME_LAYOUT, SURFACE_LAYOUT], slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(.Greater), cull: 0 })
+            p.out.shader(FOLIAGE_FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${p.form_text(foliage_form(), false, true)}")
+            p.out.pipeline(FOLIAGE + FORM, render.Pipeline { shader: FOLIAGE_FORM, layouts: [p.form_layout(), SURFACE_LAYOUT], slots: slots.clone(), targets: p.form_targets(), depth: .Some(.Greater), cull: 0 })
         }
         for pass in [SHADE, LAMP_SHADE] {
             let cast = if pass == SHADE { FOLIAGE_SUN } else { FOLIAGE_LAMP }
