@@ -173,6 +173,9 @@ struct Painter {
     seasons: bool = false
     own_light: OwnLight = OwnLight {}
     sets: Vec<PictureSet>
+    coats: Coats = Coats {}
+    sheets: Vec<Sheet> = []
+    requests: std.bytes.Bytes
     adjusted: bool = false
     store: Store
     saved: Vec<Option<Saved>> = []
@@ -224,11 +227,11 @@ fn Painter.new(level: u32, shadows: kit.Shadows = .Usual) -> Painter {
     let out = render.Commands.new()
     let light = if shadows == .Usual { sun_of(level, mut out) } else { outdoor_sun(shadows, mut out) }
     let seen: Option<lens.Occlusion> = if level > 0 { .Some(lens.Occlusion.new(LENS, mut out)) } else { .None }
-    Painter { out, level, light, seen, shadows, clusters: Clusters { added: std.bytes.Bytes.new() }, image: Image { choice: kit.level(level) }, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
+    Painter { out, level, light, seen, requests: std.bytes.Bytes.new(), shadows, clusters: Clusters { added: std.bytes.Bytes.new() }, image: Image { choice: kit.level(level) }, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
 }
 
 /// The pictures of one material by their numbers, and the group that shows them.
-struct PictureSet { pictures: [u32; 4], group: u32, painted: bool = false }
+struct PictureSet { pictures: [u32; 4], group: u32, painted: bool = false, sheet: u64 = 0, coat: u32 = 0 }
 
 priv const PAINTED_SHADER: u32 = 120
 priv const PAINTED: u32 = 121
@@ -266,7 +269,9 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     p.out.sampler(SMOOTH, true, false, .None, 1)
     p.out.buffer(FRAME, FRAME_BYTES, render.UNIFORM)
     p.out.group(FRAME_GROUP, FRAME_LAYOUT, [(.Uniform, FRAME)])
-    p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler])
+    if p.coats.empty == 0 { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler]) }
+    else if p.coats.shared { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler, .Uniform, .Texture, .Texture, .Sampler]) }
+    else { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler, .Uniform]) }
     p.out.sampler(REPEAT, true, true, .None, if level == 0 { 2 } else { 8 })
     for (id, color) in [(WHITE, [255u8, 255, 255, 255]), (STRAIGHT, [128u8, 128, 255, 255])] {
         p.out.texture(id, 1, 1, 1, 1, .Rgba8, render.SAMPLED)
@@ -354,7 +359,8 @@ priv fn pack_shape(m: kit.Mesh) -> std.bytes.Bytes {
     }
     b
 }
-fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4]) {
+fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4], coat: u32 = 0) {
+    if p.coats.empty != 0 { p.coated(id, pictures, coat, SURFACE_LAYOUT, REPEAT, WHITE) ; return }
     p.out.group(id, SURFACE_LAYOUT, [(.Texture, pictures[0]), (.Texture, pictures[1]), (.Texture, pictures[2]), (.Texture, pictures[3]), (.Sampler, REPEAT)])
 }
 /// Gives it to the card and says which one it is.
@@ -608,12 +614,18 @@ fn Painter.set_for(mut p: Painter, m: model.Model, material: u64, asker: u64, mu
     let level = p.level
     let id = p.next
     p.next += 1
-    p.sets.push(PictureSet { pictures: [WHITE, STRAIGHT, WHITE, WHITE], group: id })
-    p.surface_group(id, [WHITE, STRAIGHT, WHITE, WHITE])
+    let coat = p.coating(asker, m.materials[material].name)
+    p.sets.push(PictureSet { pictures: [WHITE, STRAIGHT, WHITE, WHITE], group: id, coat })
+    p.surface_group(id, [WHITE, STRAIGHT, WHITE, WHITE], coat)
     let set = p.sets.len() - 1
+    if p.coats.shared {
+        if p.coats.source == coat { p.coats.atlas = id }
+        if p.coats.readers.contains(coat) { p.attach_sheet(set) }
+    }
     let wanted = pictures_of(m, material)
     for place in 0..4u64 {
         let .Some(i) = wanted[place] else { continue }
+        p.sheet(set, place, m.images[i].bytes)
         let way = if place == 1 { 1u64 } else if place == 2 { 2 } else { 0 }
         if tickets[i * 3 + way] is .None {
             let ticket = p.tickets.len()
@@ -933,6 +945,12 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     // each look draws only what it can see. The lamps' shadows, and all that was asked of the picture before, go by the full list
     let seen = seen_among(camera, blocks)
     p.thing_count = count_things(seen, whose, picture.things.len())
+    if !p.sheets.is_empty() {
+        p.measure_sheets(draws, seen, blocks, picture.camera)
+        p.measure_sheets(panes, seen, blocks, picture.camera)
+        if G.clusters() { p.planted_sheets() }
+        p.send_sheets(height, picture.camera.lens, SURFACE_LAYOUT)
+    }
     if p.want_inspect {
         let inspected_actors = others.inspect_actors(picture.actors, picture.between, camera)
         p.inspect_json = p.build_inspect_json(picture, aspect, all_lights, light_order, lamp_count.kept, slots, blocks, whose, whose_mesh, seen, inspected_actors)

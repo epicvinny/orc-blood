@@ -11,6 +11,12 @@ In-game canonical docs: `engine/docs/first-page.md` and `engine/kit/README.md`.
 
 ## Coordinates, units, and rendering rules
 
+For a check on light in a plain game, compare `orc see --truth --samples 16` to a still at the same step with `--no-words`. Opaque meshes, cutouts and extra shadow instances of those meshes can block a ray. Later hits use a smaller colour sheet and face normals. Water, glass and the finish stay as drawn. Read `drawn.truth` and the kit guide for limits. Use F8 on an `orc open` page with `?truth=64` to gather or play on.
+
+A still uses the camera's current subpixel shift without mixing earlier pictures or motion blur into the gathered light. The game keeps its own history. `drawn.truth.indirectTriangles` counts the visible triangles selected on the card for planted copies and clustered models. Paths replace local bounce and mirrors and sample the main lamp list only.
+
+A custom painter can use `plain.ray_tree` and `plain.RAYS_WGSL` for opaque triangles, with `plain.RAYS_REFIT_WGSL` for moving corners. See the buffer layout and dispatch order in the kit guide. The ordinary game pays for none of these.
+
 | Rule | Exact convention |
 |---|---|
 | **Axes** | Right-handed: **`+Y` is up (`kit.UP`)**, **`-Z` is ahead (`kit.AHEAD`)**, **`+X` is right (`kit.RIGHT`)**. Yaw `0` looks ahead (`-Z`), positive `yaw` turns **left**, positive `tilt`/`pitch` looks **up**. |
@@ -35,6 +41,7 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
    - `fn numbers(g: Self, mut n: kit.Numbers)` emits the same keys in the same order every step (`n.number`, `n.count`, `n.flag`, `n.word`, `n.place`). Non-finite numbers (`NaN`/infinity) become a problem report.
    - Include a restart action in `about()` so plays can test win, loss, and restart.
 5. **Step order:** move level solids first (keep the same list order every step so `Walker` rides platforms), then `hero.step(...)`, then `eye.step(...)`, then actors (`actor.step(...)`), then rules/win/loss.
+   When replacing a list of fixed solids, call `hero.relists(old, new)` on each walker. To restore a step, put back the place and velocity, then use `hero.stands_as(foot, solids, land)` with `foot` from `hero.footing()` and the same ordered list and ground.
 
 ## `kit` modules at a glance
 
@@ -65,6 +72,8 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
 | `shots.blood` | Cuts, glides, looking around and chasing a moving target | `kit.shots()`, `director.play([kit.shot_cut(..), kit.shot_home(..)])`, `director.step_looking(cam, anchor, look_x, look_y)`, `director.chase(name, eye, target, lens, land_steps)`, `director.skip(20)`, `director.seen(cam, p.between, p.calm)` |
 | `inspect.blood` | Turn a thing in the hand and look closer | `kit.Inspect`, `kit.inspect(weight, flat)`, `view.step(i.now, held, home)`, `view.seen(p.between, p.calm)` |
 | `mesh.blood` | Custom triangle meshes | `m.quad(a, b, c, d)`, `m.corner`, `m.painted`, `kit.ball_mesh(10)` |
+| `plain/surface_sizes.blood` | Packed pictures | `orc pack art/wall.glb --out built-wall`. Copy its model and surfaces/ to assets/. Small pictures come first. Keep the originals. Limit a desktop pack with `--family bc --max 1024`. For shared grain in metres see the nine-tile layout in `docs/packed-pictures.md`. |
+| `surface_layer.blood` | Finishes on pictures | `fn surface_layers() -> Vec<kit.SurfaceLayer> { [kit.SurfaceLayer { file: "wall.glb", kind: .Moss, slope: 0.8 }] }` in the game. Up to three per material, bottom to top. Reserve detail for repeating UVs or ground tiles. |
 | `mesh.blood` | Pictures on own shapes | `fn mapped_meshes() -> bool { true }`, `m.mapping = .Some(.Foliage(model))` for two-sided cutouts or `.Some(.Layers(model, metres))` for four tiles. Use `m.mapped(at, normal, light, coordinates)` throughout. See kit/README.md for the two pictures and channels. |
 | `cluster.blood` | Static planting on the card | `fn clusters() -> bool { true }`, `fn planted(g: Self) -> Vec<kit.Cluster>` after start. Own shapes, growing error in metres, optional fade. A model with one solid part can arrive separately. Its copies alone wait for it. Check that all are ready with `orc check`. Main camera and sun only. Outdoor shadows take `.All` or `.Near`. Use `crown` for 64 views of an upright tree. `orc model FILE.glb --clusters NEW.glb` adds detail levels for one solid model in the main camera. Only for fixed occluders, enable `cluster_depth()` to omit hidden groups while the camera stands still. |
 | `leaves.blood` | Real leaf foliage | `kit.leaves_on(body, leaf, seed)`, `kit.ivy_along(...)`, `kit.tuft(...)` |
@@ -91,6 +100,7 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
 | `radar.blood` | Map and hit directions | `kit.Radar`, `radar.project(target, true)`, `kit.damage_angle(at, yaw, source)`, `kit.damage_offset(at, yaw, source, radius)` |
 | `lock.blood` | Keypad, dial, and lockpick widgets | `kit.keypad("0451")`, `kit.dial_lock(40, [8, 32, 4])`, `kit.pin_lock(seed, "safe", 0.5, 3)` (`Keypad`, `DialLock`, `PinLock`, `LockState`) |
 | `talk.blood` | People who talk | `kit.Talk`, `kit.talk("baker")`, `g.baker.ask(moment, said, line)`, `g.baker.step()`, `g.baker.says()`, `g.baker.line()`, `g.baker.waiting()`, `g.baker.voiced()`, `g.baker.remember(name)`, `g.baker.forget(name)`; hand on `told` and `asks` in `impl kit.Game`; `g.baker.save("baker", mut s)`, `g.baker.load("baker", s)`; `g.baker.sensed(name, at, USE)`, `g.baker.meet()`, `g.baker.end()`, `g.baker.is_open()`, `g.baker.ends_beyond(far, most)` |
+| `engine/net` | Many players in one world | `fn online() -> bool { true }`, `fn wire`, `fn from_server`, `fn to_server` in `impl kit.Game`; `net.Online<W>`, `net.online<W>(seed)`, `us.step(net.order(held, yaw, tilt))`, `net.World`, `net.Fields`, `net.Exact`, `net.Past`; in a play `wire 80ms jitter 20ms loss 5%`. Read `engine/net/README.md` first |
 | `sound.blood`, `tone.blood` | Procedural + file audio | `s.play(.Hit, kit.How {})`, `s.hush(who)`, `s.hold(.Engine, kit.How { ... })`, `s.mix(.Music, 0.5)`, `s.muffle(.Sfx, 650.0)`, `.retune`, `.sound`, `.sound_file`, `.loop_file`, `.loop_part`, `.preload`, `.channel`, `.priority("hit", 2)` for one-shots. Also in `kit.How`: `side`, `below`, `above`, `ring`, `fade_in`, `fade_out`, `late`, `long`, `who`; `s.note(...)` for music and chords, `s.scatter(.Own(DROP), 20.0, kit.How {}, kit.Spread {})` for so many a second |
 | `heard.blood` | Sound through a wall or a partly open door | `kit.heard(ear, at, walls, open).from(kit.How { loud: 0.6 })` |
 | `recipe.blood` | The game's own sounds out of numbers, no recording | `.recipe("motor", kit.loop_of(2.0).hum(kit.Hum { hz: 58.0 }).rush(kit.Rush { hz: 900.0, beat: 58.0 }))`, `kit.once(0.1).strike(kit.Strike { of: .Stone, hz: 900.0 })`, layers `slide`, `air`, `strike`, `grains`, `hum`, `rush`, then `.loud`, `.room`, `.seed`, `.rate(.Half)` |
@@ -124,6 +134,7 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 - **Saves:** `.saves("my-game", 1)` in `about()`, then `fn save(g: Self, mut s: kit.Save) { s.count("level", g.level.to_i64()) }` and `fn load(mut g: Self, s: kit.Saved) -> bool { g.level = (s.count("level", 1, 9) ?? 1).to_u32() ; true }`. The page keeps it in the player's browser, in two copies, and one tab at a time. `.save_link()` after `.saves(..)` lets the player copy their progress as a link (keep the save short). Never trust a save or a link: choose limits that the game can bear, and write values right after a restart too. Plays and all of `orc` begin without a save (`engine/kit/README.md`, "Saves").
 - **Diagnosing black frames:** run `orc see --json` first to inspect shader/GPU errors, missing files, camera pose, light counts (`drawn.lights`), and draw count.
 
+The texture allowance is 250 MB on Low, 450 MB on Medium, 750 MB on High and 1000 MB on Cinema. This is a limit on what the game keeps, with no memory set aside up front.
 When model and figure textures exceed the graphics budget, the least recently seen files keep only a copy up to 64 pixels across. Returning to a room brings the full textures back automatically. If a file can't be loaded then, its small copy stays, the game goes on, and it is tried again later.
 If the current picture alone goes over budget, the largest textures lose detail first, down to 512 pixels on the long side. A page at default quality may retry once at low before play if the card runs out of memory. It never restarts in play or with an explicit level.
 

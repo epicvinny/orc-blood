@@ -1,0 +1,21 @@
+namespace plain
+
+test "a ray tree keeps a short last leaf, equal centres and a way past every branch" {
+    let faces: Vec<RayTriangle> = []
+    assert ray_tree(faces.view_of()).is_none()
+    for i in 0..9 {
+        let at = kit.RIGHT.times((8 - i).to_f32())
+        faces.push(RayTriangle { a: at, b: at.plus(kit.UP), c: at.plus(kit.AHEAD), id: i.to_u32() })
+    }
+    let .Some(tree) = ray_tree(faces.view_of()) else { assert false ; return }
+    assert tree.triangles.len() == 9 * 48
+    assert tree.nodes.len() == 5 * 32
+    let packed = tree.triangles.view_of()
+    for i in 0..9 { assert packed[i * 48 + 12] == (8 - i).to_u8() }
+    let nodes = tree.nodes.view_of()
+    // 0 -> 1 -> 3 -> 4 -> 2 -> done
+    assert nodes[32 + 12] == 2 && nodes[3 * 32 + 12] == 4 && nodes[4 * 32 + 12] == 2 && nodes[2 * 32 + 12] == 0
+    for t in mut faces { t.a = kit.RIGHT ; t.b = kit.UP ; t.c = kit.AHEAD }
+    let .Some(tied) = ray_tree(faces.view_of()) else { assert false ; return }
+    for i in 0..9 { assert tied.triangles.view_of()[i * 48 + 12] == i.to_u8() }
+}

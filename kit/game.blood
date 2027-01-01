@@ -25,6 +25,8 @@ pub trait Game {
     fn harms() -> bool { false }
     /// Whether own shapes use pictures from models (Mesh.mapping).
     fn mapped_meshes() -> bool { false }
+    /// Finishes on the materials of models and figures. Bottom to top, up to three per material.
+    fn surface_layers() -> Vec<SurfaceLayer> { [] }
     /// Static copies chosen on the card. Asked once after start, before scene.
     fn clusters() -> bool { false }
     fn planted(g: Self) -> Vec<Cluster> { [] }
@@ -76,6 +78,15 @@ pub trait Game {
     fn told(mut g: Self, _text: str) {}
     /// What the game wants from outside: `g.baker.question()`. "" for nothing.
     fn asks(g: Self) -> str { "" }
+    /// Whether others play in it, over a line to a server. As with `figures`, a game that doesn't say so has nothing of the three below. The package `net` does the work:
+    /// `g.us.wire(how)`, `g.us.hear(bytes)` and `g.us.say(mut out)`, see net/README.md.
+    fn online() -> bool { false }
+    /// Who is at the other end: told when it changes, between two steps. Until then the game is alone.
+    fn wire(mut g: Self, _how: Wire) {}
+    /// A message from the server, between two steps. It is an input like a key. Never trust it.
+    fn from_server(mut g: Self, _bytes: [u8]) {}
+    /// After each step: what goes to the server, 1100 bytes at most, into an empty list. Left empty it is nothing.
+    fn to_server(mut g: Self, mut _out: std.bytes.Bytes) {}
     /// What its things are, what state they are in and what one can do with them, for `orc sense`: `s.thing(kit.sensed("cellar door", DOOR, 2.0))`.
     /// Only asked when a tool wants to know. It can't change the game. See `kit.Senses`.
     fn senses(g: Self, mut _s: Senses) {}
@@ -97,6 +108,19 @@ pub enum Mouse {
     /// The arrow stays, and `point_x`, `point_y` tell where it is.
     Point
 }
+
+/// The line of a game for many, as its host tells of it.
+@derive(Copy, Eq, Show)
+pub enum Wire {
+    /// There is no server: the game makes all of it itself, as if behind a line with this delay and jitter one way, in milliseconds, and so much lost, 0 to 1.
+    Alone { delay: f32, jitter: f32, loss: f32 }
+    /// A server is there, and nothing was said yet.
+    Open
+    /// It was there, and isn't now. The host goes on trying, and says `Open` again.
+    Broken
+}
+/// So many bytes a message may have, both ways: it goes whole through every line there is.
+pub const MOST_MESSAGE: u64 = 1100
 
 /// What a sound is made of.
 pub enum Made {
@@ -267,7 +291,7 @@ pub fn About.action(move a: About, name: str, keys: [str]) -> About {
 /// For the host (cli/CONTRACT.md, "Actions").
 pub fn About.json(a: About) -> str { a.json_with_scenes([]) }
 /// The same with named scenes; omitted when the list is empty so games without scenes stay unchanged.
-pub fn About.json_with_scenes(a: About, scenes: [str], temporal: bool = false) -> str {
+pub fn About.json_with_scenes(a: About, scenes: [str], temporal: bool = false, online: bool = false) -> str {
     let w = std.json.Writer.new()
     w.begin_object()
     w.key("name") ; w.str(a.name)
@@ -299,6 +323,7 @@ pub fn About.json_with_scenes(a: About, scenes: [str], temporal: bool = false) -
     // a version that can't be is told by a name that can't be, and the host refuses it
     if a.saves is .Some(id) { w.key("saves") ; w.str(if a.version < 1 { "" } else { id }) }
     if a.link { w.key("link") ; w.bool(true) }
+    if online { w.key("online") ; w.bool(true) }
     if !scenes.is_empty() {
         w.key("scenes")
         w.begin_array()
@@ -423,13 +448,15 @@ pub struct Run<G> {
     /// The version of its save. 0: `about` names none, or one that can't be.
     priv keeps: u32
     priv calm: bool = false
+    /// What goes to the server after the last step.
+    priv post: std.bytes.Bytes
     /// What the last step asked to be heard.
     pub sound: Sound
 }
 
 pub fn run<G: Game>(seed: u64, level: u32) -> Run<G> {
     let told = G.about()
-    Run { game: G.start(seed, level), own_letters: told.own_font().is_some(), keeps: if told.saves.is_some() { told.version } else { 0 }, steps: 0, before: 0, free: .None, camera: Camera { at: vec3(0.0, 5.0, 10.0) }, seen: 0, wrong: "", sound: Sound.new(told) }
+    Run { game: G.start(seed, level), own_letters: told.own_font().is_some(), keeps: if told.saves.is_some() { told.version } else { 0 }, steps: 0, before: 0, free: .None, camera: Camera { at: vec3(0.0, 5.0, 10.0) }, seen: 0, wrong: "", post: std.bytes.Bytes.new(), sound: Sound.new(told) }
 }
 /// Sets up a named scene once, right after `run`, before the first step. Keeps any error noted before it.
 pub fn Run.scene<G: Game>(mut r: Run<G>, name: str) {
@@ -444,7 +471,22 @@ pub fn Run.step<G: Game>(mut r: Run<G>, now: Moves) {
     r.game.step(Input { now: input, before: r.before }, mut r.sound)
     r.before = now.held
     r.steps += 1
+    // asked like this the compiler leaves it out of a game for one
+    if G.online() {
+        r.post.clear()
+        r.game.to_server(mut r.post)
+        if r.post.len() > MOST_MESSAGE { r.note("A message to the server has ${r.post.len()} bytes, and 1100 are the most. Say less in `to_server`, or in several steps.") ; r.post.clear() }
+    }
 }
+/// Who is at the other end of the line now.
+pub fn Run.wire<G: Game>(mut r: Run<G>, how: Wire) {
+    r.game.wire(match how { .Alone { delay, jitter, loss } => .Alone { delay: no_more(delay, 5000.0), jitter: no_more(jitter, 5000.0), loss: no_more(loss, 1.0) }, _ => how })
+}
+priv fn no_more(x: f32, most: f32) -> f32 { if x.is_finite() { x.clamp(0.0, most) } else { 0.0 } }
+/// A message from the server. One that is longer than any may be never reaches the game.
+pub fn Run.from_server<G: Game>(mut r: Run<G>, bytes: [u8]) { if !bytes.is_empty() && bytes.len() <= MOST_MESSAGE { r.game.from_server(bytes) } }
+/// What goes to the server after the last step. Reading it changes nothing.
+pub fn Run.to_server<G: Game>(r: Run<G>) -> [u8] { r.post }
 /// Words from outside. More than 4000 bytes, or what isn't text, never reaches the game.
 pub fn Run.told<G: Game>(mut r: Run<G>, bytes: [u8]) {
     if bytes.len() > 4000 { return }

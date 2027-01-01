@@ -64,6 +64,7 @@ The software browser runs the same commands. A host missing one must refuse the 
 - `"later": true`: some of the game's files may come while one plays. Then `orc_waits` has to be there, and without it the game is refused. Without the entry nothing changes.
 - `"saves": "three-moons"`: the game keeps something between two visits, under this name: 1 to 64 small letters, digits and `-`. It then has `orc_save` and `orc_load`, see "Saves". Without the entry nothing is kept, and the page never looks for a save.
 - `"link": true` beside `saves`: the player can take their progress along as a link, see "Saves". Without the entry nothing changes, and such a link is passed over.
+- `"online": true`: others play in it, over a line to a server. It then has `orc_wire`, `orc_receive` and `orc_send`, see "Others, over a line". Without the entry nothing changes, and the page never looks for a server.
 - `"scenes": ["crowd", "boss"]`: optional list of named scenes for looking, measuring and testing. At most 32 unique names, each 1 to 64 printable characters with single spaces inside, no space at either end and no `#`. Without the entry nothing changes.
 - `wheel` is in notches, up is positive.
 - Starting again is an action of the game, so that a written play can test it.
@@ -115,8 +116,11 @@ The tools look whether they are there.
 | `orc_load(h, bytes: [u8]) -> u32` | The same back, once, before the first step. 1: taken. 0: refused, and then the host goes on with a new game that hears nothing of it |
 | `orc_asks(h, out: [u8]) -> u32` | What the game wants from outside, see "Words from outside". Nothing when it wants nothing. Reading it changes nothing |
 | `orc_tell(h, text: [u8])` | Words from outside, between two steps. They are an input of the step that follows |
+| `orc_wire(h, how: u32, delay: f32, jitter: f32, loss: f32)` | The line of a game for many, between two steps, when it changes. 0: there is no server, and the game makes all of it itself, as if behind a line with this delay and jitter one way, in milliseconds, and so much lost, 0 to 1. 1: a server is there, and nothing was said yet. 2: the line is broken |
+| `orc_receive(h, bytes: [u8])` | One message from the server, between two steps. It is an input of the step that follows |
+| `orc_send(h, out: [u8]) -> u32` | The message to the server after the last step, or nothing. It stays until the next step, and reading it changes nothing |
 
-A game has all three for sound or none of them. One without is silent. It has both for saves or neither, and both for words from outside.
+A game has all three for sound or none of them. One without is silent. It has both for saves or neither, and both for words from outside. It has all three for a line or none.
 
 ### Sound
 
@@ -199,6 +203,18 @@ For people in a game who talk (`kit/talk.blood`). The game never reaches out its
 - `wrong WHY` never comes to the host: the kit makes a sentence of it for `orc_problem`.
 - Who answers is the host's affair. The tools have a pretended voice, which answers 60 steps after the question with the game's own line and "(pretended)", so a play is the same every time. `voice silent` in a play lets nobody answer, and `tell answer WHO ID WORDS` is then an answer of its own; `voice none` is as on a published page. `type WHO WORDS` and `leave WHO` are the player's; the pretended voice says that it can't answer what was typed. On a published page nobody speaks, and each question gets an answer without words at once.
 - Under `orc open` a real voice may answer. The page then sends `who`, `moment`, `said`, `knows`, a random name for this talk and the question's `id` to `orc-talk` on the same address, with the token of this run in the head `x-orc-talk`; `unsaid` is the `id` of the question before, when the player walked away from it, for its answer may have come and was never heard. It gets `{"text": ".."}` or `{"why": ".."}`. Key, model, cards and limits stay in `orc`: `line` isn't sent, and nothing else that comes is read. The page waits 8.5 seconds, the server part ends after 7.5.
+
+### Others, over a line
+
+For a game that says `"online": true`. What the messages mean is between the game and its server; the engine's package `net` writes and reads them on both sides. The host only carries them.
+
+- A message has 1 to 1100 bytes, both ways. It arrives whole or not at all, perhaps twice, perhaps after a later one. The host never repeats one: the next one says what counts then. So a line that never loses anything, such as a WebSocket, does as well as one that does, and the quicker one is the better one.
+- Before each step the host hands over everything that came since the last one, in the order in which it came (`orc_receive`), and a change of the line before that (`orc_wire`). After the step it takes the message that goes out (`orc_send`) and sends it at once, before the picture. One that can't leave within three steps or so is thrown away.
+- A game begins alone, without `orc_wire` having been called. `orc_wire` 1 may come at any time, and again after each 2. The host goes on trying to open a broken line, and never tells the game 0 once there was a server.
+- **Nothing that comes over the line is to be trusted**, by the game no more than by the server. The game passes over what makes no sense.
+- The built-in browser runner opens a WebTransport (datagrams) if the server has one and the browser can, else a WebSocket with binary messages. It reads the server's address from the page itself (`<script type="application/json" id="orc-server">`: `web`, a `ws:` or `wss:` address; `fast`, an `https:` address for WebTransport; `sum`, the SHA-256 of that one's certificate in base64, for a short-lived one that nobody signed), never from the page's own address. At most 64 messages wait for a step; a hidden page makes none, and gets the newest when it is seen again.
+- Another host, such as a native one, may carry the same messages as UDP datagrams, one in each.
+- The tools have no server. In `orc play` and `orc see` the game is alone, and `wire 80ms jitter 20ms loss 5%` in a play is `orc_wire` 0 with these numbers: so a play on a bad line is the same every time.
 
 ### Text, boxes, icons and images
 
@@ -283,3 +299,15 @@ These are ordinary commands. They require no new host operation. A native Vulkan
 The optional boolean `temporal` in the description says that this game can resolve successive jittered pictures. Quality 3 selects cinema. The host still supplies the final screen dimensions. The kit keeps two screen-size linear HDR pictures with reverse depth in alpha, distinct from the optional inner-size raw light history. A first picture or a camera cut has no history weight. The same passes run in software. Before a still or the beginning of a strip or film the tool draws up to sixteen preceding steps. It uses the actual inputs of those steps and never steps solely to fill history at the beginning. Speed measurements do not do this.
 
 On a live page with no fixed level, prefer the sum of GPU pass durations in milliseconds as the work argument of `orc_took` for these games. Read timestamps asynchronously, skip unavailable samples and use queue completion time on devices without queries. Never send wall time into a written play. Timer 3 groups the scaler, film and glow in the default painter, timer 4 the requested depth ranges and raw light copy. A native host can keep a ring of timestamp buffers and read older completed frames. The timer totals exclude the time between passes and the desktop compositor.
+
+## Optional compressed pictures
+
+A model made by `orc pack` carries small PNGs. The normal texture and group commands create complete, drawable resources for them. In a game with such models, the kit appends **42 (surface)** after the passes, once per packed material or material reading a shared atlas. This is a replayable hint of 32 words following the opcode and length, 33 with a shared atlas, or 34 with temporal pictures. A host that skips it draws the PNGs.
+
+- Words 0 through 3 are group id, layout id, optional uniform buffer id (zero if absent), and the estimated longest extent on screen in pixels, zero when out of sight.
+- With 34 words, word 33 is the current texture level (0 through 3), plus 4 for a shared atlas. In that case read word 32 as below, otherwise it is zero. This choice is the same for the whole picture. Apply it to the size cap, sampler and pool on the next submission. Shorter hints use the host level.
+- Four records of seven words follow in binding order, base colour, normal, material data and emission. Each gives the texture id of the preview and the 24 bytes of the PNG hint described in [Pictures in blocks](../docs/packed-pictures.md), or 24 zero bytes for an ordinary map. The sampler is linear and repeats at binding 4. When present, the uniform goes at 5. Retain the preview group. Drop all associated requests and resources on free, including when the same number is reused.
+- With 33 words the layout also carries atlas colour at binding 6, relief at 7 and a sampler at 8. Word 32 gives the group number to borrow from, zero when unused. Gather the hints first. Use the maximum of the source and borrowed screen sizes. Bind the source’s current views 0 and 2 and sampler 4 for every reader, including after a change of size. Drop these bindings before freeing the source. A reader never needs to copy the texture or download the same blocks again. The initial groups use a white pixel in both extra slots.
+- Start at the first size up to 256 and fetch finer sizes, one at a time, when the projected size calls for them. Use one supported family. Upload whole physical blocks even where the logical size is below four. Change the group only between submissions. Its previous views must remain valid for all outstanding commands. Recover the normal's positive z from xy when the texture supplies only two channels.
+- The built-in page caps at 512, 1024, 2048 and 4096 on levels 0 to 3, with 2, 4, 8 and 16 times anisotropy. The pool counts blocks and the previous allocation during a change against 250, 450, 750 and 1250 MB less other sampled textures. In play it sends at most 512 KiB of new blocks per picture and eases in a sharper level over eight pictures. The tools wait for the requested sizes before capturing or timing a fixed view. With `?no-surfaces` the previews stay. A failed delivery reports the missing file and keeps the last complete material.
+- A Vulkan host could use sparse images where supported, and a D3D12 host reserved resources and tile mappings. Neither is required. Ordinary sampled textures with copies of the retained mip levels work on WebGPU. A native host must honour the same block layout and give the game no access to download timing.

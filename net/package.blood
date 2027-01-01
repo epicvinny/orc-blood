@@ -1,0 +1,7 @@
+/// Many players in one game: what goes over a line, the zone that decides, and the page that plays ahead. Bytes go in and out and time is counted in steps, so there is no
+/// clock, no socket and no chance in here, and all of it runs in a unit test. See README.md.
+Package {
+    name: "net"
+    caps: []
+    deps: [Dep { name: "kit" }]
+}

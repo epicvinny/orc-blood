@@ -1,6 +1,8 @@
 // Plays the command stream of packages/render/commands.blood on the browser's WebGPU. It knows nothing about games. Each command is
 // little-endian 32-bit words: code, how many words follow, and those words; object numbers are the game's own, 0 is the
 // screen. A stream that makes no sense is refused with a reason and never guessed at.
+import { SurfacePool } from './surfaces.js';
+
 export const FORMATS = [null, 'rgba8unorm', 'rgba8unorm-srgb', 'rgba16float', 'depth32float', 'r8unorm', 'rg16float', 'r16float'];
 const FORMAT_BYTES = { rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, rgba16float: 8, depth32float: 4, r8unorm: 1, rg16float: 4, r16float: 2 };
 function mipBytes(width, height, layers, mips, format) {
@@ -23,9 +25,11 @@ const LEAST = [, 3, 1, 3, 7, , 7, 5, 2, 1, 2, 13, 3, 1, 2, 3, 2, 4, 5, 0, 4, 8, 
 NAMES[32] = 'compute';
 NAMES[33] = 'dispatch';
 NAMES[34] = 'draw_indexed_indirect';
+NAMES[42] = 'surface';
 LEAST[32] = 2;
 LEAST[33] = 4;
 LEAST[34] = 2;
+LEAST[42] = 32;
 const IN_PASS = (op) => (op >= 13 && op <= 19) || op === 34;
 const LIFECYCLE = new Set([1, 2, 4, 7, 8, 9, 10, 11, 20, 21, 22, 32]);
 /** The first line of a shader whose pipelines nobody has to wait for: they are made beside the game, and until all of them are there each is drawn with the
@@ -232,6 +236,7 @@ export class Host {
   }
   free(id) {
     const o = this.get(id);
+    if (this.surfaces?.groups.has(id)) this.surfaces.drop(this.surfaces.groups.get(id));
     o.buffer?.destroy();
     if (o.own) o.texture.destroy();
     this.objects.delete(id);
@@ -244,6 +249,7 @@ export class Host {
   }
   /** Frees all that a game made. The next one gives the same numbers again. */
   clear() {
+    this.surfaces?.clear();
     this.runId += 1;
     this.freeTimer();
     for (const id of [...this.objects.keys()]) this.free(id);
@@ -260,12 +266,16 @@ export class Host {
     this.oom = false;
   }
   /** Live GPU memory: `textureBytes` (model/sampled pictures), `screenBytes` (render targets: depth, shadows, glow, reflections), `bufferBytes`, and `peakWaitingBytes` (largest command-stream hand-over). */
-  memory() { return { textureBytes: this.textureBytes, screenBytes: this.screenBytes, bufferBytes: this.bufferBytes, textureCount: this.textureCount, bufferCount: this.bufferCount, peakWaitingBytes: this.peakWaitingBytes }; }
+  memory() { return { textureBytes: this.textureBytes + (this.surfaces?.bytes ?? 0), screenBytes: this.screenBytes, bufferBytes: this.bufferBytes, textureCount: this.textureCount, bufferCount: this.bufferCount, peakWaitingBytes: this.peakWaitingBytes }; }
   format(code) { return code === 0 ? this.screenFormat : FORMATS[code] ?? bad(`there is no texture format ${code}`); }
   layer(id, layer, mip = 0) {
     const o = this.get(id, 'texture');
     if (!o.texture || layer >= o.texture.depthOrArrayLayers || mip >= o.texture.mipLevelCount) bad(`texture ${id} has no layer ${layer} of size ${mip}`);
-    return o.texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
+    // A pass often draws into the same layer every frame. Keep its view with
+    // the texture, so a resize can reuse the number without finding an old view.
+    if (o.own && o.texture.depthOrArrayLayers === 1 && o.texture.mipLevelCount === 1) return o.view;
+    const views = o.layers ??= [];
+    return views[layer * o.texture.mipLevelCount + mip] ??= o.texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
   }
   shader(id, code) {
     if (this.older) code = this.older.olderShader(code);
@@ -295,7 +305,11 @@ export class Host {
         p = a + n;
         const payload = (at) => { if (w[at] > (a + n - at - 1) * 4) bad('its bytes are cut off'); return stream.subarray((at + 1) * 4, (at + 1) * 4 + w[at]); };
         switch (op) {
-          case 1: this.put(id, { kind: 'buffer', buffer: device.createBuffer({ size: w[a + 1], usage: w[a + 2] | GPUBufferUsage.COPY_DST }), bytes: w[a + 1] }); break;
+          case 1: {
+            const usage = w[a + 2] | GPUBufferUsage.COPY_DST | (this.rays?.reads(w[a + 2]) ? GPUBufferUsage.COPY_SRC : 0);
+            this.put(id, { kind: 'buffer', buffer: device.createBuffer({ size: w[a + 1], usage }), bytes: w[a + 1] });
+            break;
+          }
           case 2: this.free(id); break;
           case 3: {
             const data = payload(a + 2), { buffer } = this.get(id, 'buffer');
@@ -437,6 +451,10 @@ export class Host {
             }
             break;
           }
+          case 42:
+            if (n < 32 || n > 34) bad('a surface needs 32 to 34 words');
+            if (this.surfaceSettings) (this.surfaces ??= new SurfacePool(this, this.surfaceSettings)).ask(w.subarray(a, p));
+            break;
         }
       }
       op = 0;
@@ -450,6 +468,8 @@ export class Host {
       encoder.copyBufferToBuffer(timer.resolveBuffer, 0, timer.readBuffer, 0, passIndex * 2 * 8);
     }
     device.queue.submit([encoder.finish()]);
+    if (drawn.passes && this.surfaces) this.surfaces.tick();
+    this.rays?.record(stream);
     return drawn;
   }
   /** Sample a live frame without ever waiting for a readback in the animation loop. */

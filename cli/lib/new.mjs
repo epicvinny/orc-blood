@@ -76,7 +76,7 @@ const read = (...f) => { try { return fs.readFileSync(path.join(REPO, ...f), 'ut
 /** What the game in `from` gets of this engine: { names, files, lock }. `files` is what lies in its engine/, path to bytes;
  *  `lock` its package.lock, or null when nothing has to be fetched. */
 export function engineFor(from) {
-  const have = packages(), engine = new Map(), ask = needs(path.join(from, 'game')), files = new Map();
+  const have = packages(), engine = new Map(), ask = ['game', 'server'].filter((d) => fs.existsSync(path.join(from, d, 'package.blood'))).flatMap((d) => needs(path.join(from, d))).filter((p) => p !== 'game'), files = new Map();
   // Packages that the game has made for itself, beside game/.
   const beside = fs.readdirSync(from, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && !['engine', 'game'].includes(e.name)), its = packagesIn(beside.map((e) => path.join(from, e.name)));
   for (let p; (p = ask.pop());) {

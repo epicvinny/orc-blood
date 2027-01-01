@@ -20,15 +20,15 @@ async function round(gpu, ask, older) {
 }
 
 /** Asks for a card and its device until there is one, or the pauses are used up. `older()` gives older.js, or null where the page goes without.
- *  `extra`: a feature that is nice to have. Gives { adapter, device, older }, or null when the browser has no card for the page. */
+ *  `extra`: a feature or list of features that are nice to have. Gives { adapter, device, older }, or null when the browser has no card for the page. */
 export async function findCard(gpu, ask, { older, extra = null, pauses = [], wait = (ms) => new Promise((done) => { setTimeout(done, ms); }), on = () => true }) {
   for (let n = 0; ; n++) {
     let fault = null;
     try {
       const found = await round(gpu, ask, older);
       if (found) {
-        const { adapter, wants } = found, make = (o) => adapter.requestDevice(o), more = extra && adapter.features.has(extra);
-        const device = await (more ? make({ ...wants, requiredFeatures: [...wants.requiredFeatures ?? [], extra] }).catch(() => make(wants)) : make(wants));
+        const { adapter, wants } = found, make = (o) => adapter.requestDevice(o), more = [extra].flat().filter((f) => f && adapter.features.has(f));
+        const device = await (more.length ? make({ ...wants, requiredFeatures: [...wants.requiredFeatures ?? [], ...more] }).catch(() => make(wants)) : make(wants));
         return { adapter, device, older: found.older };
       }
     } catch (e) { fault = e; }      // the process can also go between the card and its device

@@ -1,0 +1,37 @@
+/// A pretended line: delay, jitter and loss out of a seed, the same every time. It carries datagrams between a zone and its clients in tests, in `orc play`, and in a game that is
+/// played without a server.
+namespace net
+
+/// How a line behaves, one way. Times in milliseconds.
+@derive(Copy, Eq, Show)
+pub struct Like {
+    pub delay: f32 = 0.0
+    /// Each datagram takes up to so much longer, evenly spread. So some overtake others, as on a real line.
+    pub jitter: f32 = 0.0
+    /// 0 to 1: how many are lost.
+    pub loss: f32 = 0.0
+}
+priv struct Parcel { due: u64, bytes: Vec<u8> }
+pub struct Line { pub like: Like, priv dice: std.rand.Rng, priv way: Vec<Parcel> = [], pub sent: u64 = 0, pub lost: u64 = 0, pub bytes: u64 = 0 }
+pub fn line(seed: u64, name: str, like: Like) -> Line { Line { like, dice: kit.dice(seed, name) } }
+
+/// Puts a datagram on its way. `now` in microseconds, of whatever clock the caller counts.
+pub fn Line.send(mut l: Line, now: u64, bytes: [u8]) {
+    l.sent += 1
+    l.bytes += bytes.len()
+    // asked for each one, lost or not, so that one setting doesn't change the chances of the other
+    let (gone, late) = (l.dice.unit_f32(), l.dice.unit_f32())
+    if gone < l.like.loss { l.lost += 1 ; return }
+    if l.way.len() >= 4096 { l.lost += 1 ; return }
+    l.way.push(Parcel { due: now + ((l.like.delay.max(0.0) + late * l.like.jitter.max(0.0)) * 1000.0).to_u64(), bytes: bytes.to_vec() })
+}
+/// The next one that has arrived by now, the earliest first. `.None`: nothing more.
+pub fn Line.next(mut l: Line, now: u64) -> Option<Vec<u8>> {
+    let first: Option<u64> = .None
+    let due: u64 = now + 1
+    for k in 0..l.way.len() { if l.way[k].due < due { due = l.way[k].due ; first = .Some(k) } }
+    let .Some(k) = first else { return .None }
+    let Parcel { bytes, .. } = try { l.way.remove(k)? } catch { std.NotFound {} => return .None }
+    .Some(bytes)
+}
+pub fn Line.clear(mut l: Line) { l.way.clear() }

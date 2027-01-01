@@ -74,3 +74,9 @@ pub fn orc_tell(h: u64, bytes: [u8]) { plain.tell<Play>(h, bytes) }
 pub fn orc_asks(h: u64, mut out: [u8]) -> u32 { plain.asks<Play>(h, mut out) }
 @export("orc_senses")
 pub fn orc_senses(h: u64, mut out: [u8]) -> u32 { plain.senses<Play>(h, mut out) }
+@export("orc_wire")
+pub fn orc_wire(h: u64, how: u32, delay: f32, jitter: f32, loss: f32) { plain.wire<Play>(h, how, delay, jitter, loss) }
+@export("orc_receive")
+pub fn orc_receive(h: u64, bytes: [u8]) { plain.receive<Play>(h, bytes) }
+@export("orc_send")
+pub fn orc_send(h: u64, mut out: [u8]) -> u32 { plain.send<Play>(h, mut out) }

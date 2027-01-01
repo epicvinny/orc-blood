@@ -1,0 +1,18 @@
+/// What the server measures of itself.
+namespace serve
+
+/// Times in microseconds, counted in boxes, so that a day of them takes no more room than a second.
+pub struct Times { priv boxes: Vec<u32>, pub many: u64 = 0, pub most: u64 = 0 }
+pub fn times() -> Times { Times { boxes: Vec.filled<u32>(1024, 0) } }
+/// Exact below 64 microseconds; above that a box is a thirty-second part of its time wide.
+priv fn box_of(us: u64) -> u64 { if us < 64 { return us } ; let up = 63 - us.leading_zeros() - 5 ; std.num.min((up + 1) * 32 + (us >> up) - 32, 1023) }
+priv fn time_of(k: u64) -> u64 { if k < 64 { return k } ; let up = k / 32 - 1 ; (k % 32 + 33 << up) - 1 }
+pub fn Times.add(mut t: Times, us: u64) { t.boxes[box_of(us)] += 1 ; t.many += 1 ; t.most = std.num.max(t.most, us) }
+/// The time that so many of a hundred don't go beyond.
+pub fn Times.at(t: Times, hundredth: f64) -> u64 {
+    let (goal, sum) = ((t.many.to_f64() * hundredth / 100.0).ceil().to_u64(), 0u64)
+    for k in 0..t.boxes.len() { sum += t.boxes[k].to_u64() ; if sum >= goal && sum > 0 { return std.num.min(time_of(k), t.most) } }
+    t.most
+}
+pub fn Times.clear(mut t: Times) { for n in mut t.boxes { n = 0 } ; t.many = 0 ; t.most = 0 }
+pub fn Times.json(t: Times) -> str { "{\"p50\":${t.at(50.0)},\"p99\":${t.at(99.0)},\"most\":${t.most}}" }

@@ -2747,6 +2747,7 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
     let step_ = rate * 0.4375;
     base[i] = textureSampleGrad(color_picture, pictures, uv, dx * step_, dy * step_).rgb;
     detail[i] = textureSampleGrad(surface_picture, pictures, uv, dx * step_, dy * step_);
+    // finish tiles
     raised[i] = shares[i] + 0.52 * (detail[i].b - 0.5);
   }
   // A high stone shows through before the dirt beside it. At zero share a tile always contributes zero.
@@ -3327,6 +3328,93 @@ fn painted_over(light: vec3f, way: vec3f, fine: bool) -> vec3f {
 }
 "#
 
+pub const RAYS_WGSL: str = r#"// Use the exact binding sizes from ray_tree. Each skip goes to the next sibling or out of the tree.
+// A stack per lane spills on deep trees. This walk visits a fixed side first, even for rays from behind.
+struct RayBox { low: vec3f, skip: u32, high: vec3f, spare: u32 }
+struct RayTriangle { a: vec3f, id: u32, b: vec3f, pad: u32, c: vec3f, spare: u32 }
+struct RayHit { t: f32, id: u32, uv: vec2f, found: bool }
+@group(0) @binding(0) var<storage, read> ray_boxes: array<RayBox>;
+@group(0) @binding(1) var<storage, read> ray_faces: array<RayTriangle>;
+
+fn ray_hit(origin: vec3f, direction: vec3f, near: f32, far: f32) -> RayHit {
+  var hit = RayHit(far, 0u, vec2f(0.0), false);
+  let still = direction == vec3f(0.0);
+  let inverse = 1.0 / select(direction, vec3f(1.0), still);
+  let first = arrayLength(&ray_boxes) / 2u;
+  var i = 0u;
+  loop {
+    let box = ray_boxes[i];
+    let a = (box.low - origin) * inverse;
+    let b = (box.high - origin) * inverse;
+    // A parallel ray on a face is inside the slab, including one of zero width.
+    let lo = select(min(a, b), vec3f(near), still);
+    let hi = select(max(a, b), vec3f(hit.t), still);
+    let outside = any(still & ((origin < box.low) | (origin > box.high)));
+    if (!outside && max(max(lo.x, lo.y), max(lo.z, near)) <= min(min(hi.x, hi.y), min(hi.z, hit.t))) {
+      if (i < first) { i = 2u * i + 1u; continue; }
+      let start = 4u * (i - first);
+      let end = min(start + 4u, arrayLength(&ray_faces));
+      for (var j = start; j < end; j++) {
+        // Möller and Trumbore (1997), both sides. Keep the caller's id after sorting.
+        let tri = ray_faces[j];
+        let e = tri.b - tri.a;
+        let f = tri.c - tri.a;
+        let p = cross(direction, f);
+        let det = dot(e, p);
+        if (det == 0.0) { continue; }
+        let s = origin - tri.a;
+        let q = cross(s, e);
+        let uv = vec2f(dot(s, p), dot(direction, q)) / det;
+        let t = dot(f, q) / det;
+        if (min(uv.x, uv.y) >= 0.0 && uv.x + uv.y <= 1.0 && t >= near && t < hit.t) {
+          hit = RayHit(t, tri.id, uv, true);
+        }
+      }
+    }
+    i = box.skip;
+    if (i == 0u) { break; }
+  }
+  return hit;
+}
+"#
+
+pub const RAYS_REFIT_WGSL: str = r#"// For a moving mesh, keep faces in the original spatial order. Dispatch once per row, deepest first.
+// A dispatch boundary makes the children's writes visible even across workgroups. Rebuild the order
+// when parts change neighbours. Nodes and faces have exactly the layout of rays.wgsl.
+struct RayBox { low: vec3f, skip: u32, high: vec3f, spare: u32 }
+struct RayTriangle { a: vec3f, id: u32, b: vec3f, pad: u32, c: vec3f, spare: u32 }
+@group(0) @binding(0) var<storage, read_write> boxes: array<RayBox>;
+@group(0) @binding(1) var<storage, read> faces: array<RayTriangle>;
+@group(0) @binding(2) var<uniform> row_start: u32;
+
+@compute @workgroup_size(64)
+fn refit(@builtin(global_invocation_id) thread: vec3u) {
+  let i = row_start + thread.x;
+  if (thread.x > row_start || i >= arrayLength(&boxes)) { return; }
+  let first = arrayLength(&boxes) / 2u;
+  var lo: vec3f;
+  var hi: vec3f;
+  if (i >= first) {
+    let start = 4u * (i - first);
+    lo = faces[start].a;
+    hi = lo;
+    for (var j = start; j < min(start + 4u, arrayLength(&faces)); j++) {
+      let f = faces[j];
+      lo = min(lo, min(f.a, min(f.b, f.c)));
+      hi = max(hi, max(f.a, max(f.b, f.c)));
+    }
+  } else {
+    let l = boxes[2u * i + 1u];
+    let r = boxes[2u * i + 2u];
+    lo = min(l.low, r.low);
+    hi = max(l.high, r.high);
+  }
+  var next = i;
+  while (next != 0u && (next & 1u) == 0u) { next = (next - 1u) / 2u; }
+  boxes[i] = RayBox(lo, select(next + 1u, 0u, next == 0u), hi, 0u);
+}
+"#
+
 pub const RIVER_WGSL: str = r#"// Rivers: ribbons that lie over their beds (kit/river.blood). Behind water_light.wgsl. After a change: node kit/plain/make-shader.mjs
 
 struct Ribbon {
@@ -3890,7 +3978,9 @@ fn atmosphere(way: vec3f, fine: bool) -> vec3f {
   let clear = cloud.a * up;
   sky += frame.sun_color.rgb * (light * clear);
   if (fine && frame.more.x > 0.0) {
-    let stars = stars_on(way, 410.0, 0.09, 0.36, 0) + stars_on(way, 170.0, 0.06, 1.3, 1) + stars_on(way, 48.0, 0.025, 4.0, 2);
+    // About five hundred stars per cube face on a clear night. The
+    // atmosphere hides the faintest layer. Fade the same points at dusk.
+    let stars = stars_on(way, 170.0, 0.016, 0.37, 1) + stars_on(way, 48.0, 0.019, 1.9, 2);
     sky += stars * (frame.more.x * clear * (1.0 - disc) * smoothstep(0.0, 0.18, way.y));
   }
   return sky;
@@ -4604,6 +4694,261 @@ fn bumped(n: vec3f, across: vec3f, down: vec3f, by_x: f32, by_y: f32) -> vec3f {
 }
 "#
 
+pub const SURFACE_COATS_WGSL: str = r#"// Up to three ordered finishes. Coat light uses Schlick's Fresnel approximation and
+// an isotropic GGX lobe (Walter et al.). The base still sees every lamp and shadow.
+struct FinishLayer { type_: vec4f, tint: vec4f, site: vec4f, fine: vec4f }
+@group(2) @binding(5) var<uniform> finishes: array<FinishLayer, 3>;
+struct FinishLight { coat: f32, rough: f32, sheen: f32, through: f32 }
+
+fn finish_base(p: Point, dx: vec2f, dy: vec2f, right: vec3f, down: vec3f) -> vec2f {
+  let depth = finishes[0].fine.y;
+  if (TILED_FINISH || FINISH_DETAIL < 2u || depth <= 0.0 || length(p.place) > 6.0) { return p.uv; }
+  let eye = normalize(-p.place);
+  let n = normalize(p.normal);
+  let facing = dot(n, eye);
+  let plane = cross(right, down);
+  let area = dot(plane, n);
+  if (abs(area) < 1e-12 || facing < 0.14) { return p.uv; }
+  // Project onto the actual tangent frame, including mirrored islands.
+  let tangent = (dx * dot(cross(down, n), eye) + dy * dot(cross(n, right), eye)) / area;
+  let ray = tangent * depth / max(0.3, facing) * smoothstep(0.14, 0.45, facing)
+          * (1.0 - smoothstep(2.0, 6.0, length(p.place)));
+  let height = textureSampleGrad(surface_picture, pictures, p.uv, dx, dy).r;
+  let top = textureSampleGrad(surface_picture, pictures, p.uv + ray * (height - 0.5), dx, dy).r;
+  return p.uv + ray * (0.5 * (height + top) - 0.5);
+}
+
+// A triangular lattice of translated examples, following Heitz and Neyret (2018).
+// Derivatives belong to the unwrapped tile. The same shifts drive colour and relief.
+struct Example { offsets: array<vec2f, 3>, weights: vec3f }
+fn examples(uv: vec2f) -> Example {
+  let skew = vec2f(uv.x - uv.y * 0.57735027, uv.y * 1.15470054);
+  let cell = floor(skew);
+  let f = fract(skew);
+  let a = 1.0 - f.x - f.y;
+  let diagonal = cell + select(vec2f(1.0), vec2f(0.0), a >= 0.0);
+  let weights = select(vec3f(-a, 1.0 - f.y, 1.0 - f.x), vec3f(a, f.x, f.y), a >= 0.0);
+  let squared = weights * weights;
+  return Example(array<vec2f, 3>(three(vec3i(vec2i(diagonal), 7)).xy,
+    three(vec3i(vec2i(cell) + vec2i(1, 0), 7)).xy, three(vec3i(vec2i(cell) + vec2i(0, 1), 7)).xy),
+    squared / dot(squared, vec3f(1.0)));
+}
+
+fn finer(s: ptr<function, Surface>, p: Point, dx: vec2f, dy: vec2f, across: vec3f, down: vec3f) {
+  let rate = finishes[0].fine.x;
+  let fine = 1.0 - smoothstep(0.006, 0.045, rate * max(length(dx), length(dy)));
+  if (rate < 1.0 || fine <= 0.0 || FINISH_DETAIL == 0u) { return; }
+  let uv = p.uv * rate;
+  let e = examples(uv);
+  var color = vec3f(0.0);
+  var tilt = vec2f(0.0);
+  let count = select(1u, 3u, FINISH_DETAIL == 2u);
+  for (var k = 0u; k < count; k++) {
+    let at = uv + select(vec2f(0.0), e.offsets[k], count == 3u);
+    let weight = select(1.0, e.weights[k], count == 3u);
+    color += weight * textureSampleGrad(color_picture, pictures, at, dx * rate, dy * rate).rgb;
+    tilt += weight * (textureSampleGrad(normal_picture, pictures, at, dx * rate, dy * rate).xy * 2.0 - 1.0);
+  }
+  let normal = (*s).normal;
+  let u = across * dy.y - down * dx.y;
+  let v = across * dy.x - down * dx.x;
+  let m = max(1e-10, max(length(u), length(v)));
+  (*s).normal = normalize(normal + (u * tilt.x + v * tilt.y) * (0.32 * fine / m) * sign(dx.x * dy.y - dx.y * dy.x));
+  // A ratio keeps the mean pigment instead of multiplying two dark albedos together.
+  let grain = clamp((color + 0.03) / ((*s).albedo + 0.03), vec3f(0.55), vec3f(1.65));
+  (*s).albedo *= mix(vec3f(1.0), grain, fine * 0.27);
+}
+
+fn dress(s: ptr<function, Surface>, p: Point, data: vec4f, dx: vec2f, dy: vec2f, across: vec3f, down: vec3f, footprint: f32) -> FinishLight {
+  var light = FinishLight(0.0, 0.0, 0.0, 0.0);
+  if (finishes[0].type_.x == 0.0 || p.surface.y < 0.0) { return light; }
+  // part: texture grain =>
+  if (!TILED_FINISH) { finer(s, p, dx, dy, across, down); }
+  // end: texture grain
+  if (finishes[0].type_.x == 10.0 && finishes[1].type_.x == 0.0) { return light; }
+  let local = p.within;
+  let world = p.place + sun.eye.xyz;
+  let close = 1.0 - smoothstep(0.003, 0.038, footprint);
+  let grain = cloudy(local * 2.9);
+  var fibre = vec3f(0.0);
+  if (close > 0.0 && FINISH_DETAIL > 0u) {
+    let f = local * 37.0;
+    fibre = vec3f(cloudy(f), cloudy(f + 19.0), cloudy(f + 71.0)) - 0.5;
+  }
+  let up = normalize(p.normal).y;
+  for (var i = 0u; i < 3u; i++) {
+    let l = finishes[i];
+    let kind = u32(l.type_.x);
+    if (kind == 0u) { break; }
+    let slope = mix(1.0, smoothstep(-0.2, 0.75, up * sign(l.site.x)), abs(l.site.x));
+    let height = select(1.0, smoothstep(-0.5, 0.5, (world.y - l.site.y) * l.site.z), l.site.z != 0.0);
+    let low = mix(1.0, 1.0 - smoothstep(0.30, 0.99, data.r), l.site.w);
+    let mask = mix(1.0, data.a, l.tint.a);
+    var amount = l.type_.y * slope * height * low * mask;
+    if (kind == 1u || kind == 2u || kind == 4u || kind == 5u) {
+      amount *= smoothstep(0.04, 0.69, grain + amount * 0.52 + 0.10 * fibre.x - 0.23);
+    }
+    if (kind == 9u) { amount *= smoothstep(0.2, 0.8, (*s).metallic); }
+    if (kind == 7u) { amount *= 1.0 - smoothstep(0.10, 0.65, (*s).metallic); }
+    if (amount <= 0.0) { continue; }
+    light.coat *= 1.0 - amount;
+    light.sheen *= 1.0 - amount;
+    light.through *= 1.0 - amount;
+    let base = (*s).albedo;
+    var grain_normal = fibre;
+    var color = base;
+    var rough = 0.85;
+    var slope_ = 0.12;
+    var metal = 0.0;
+    switch kind {
+      case 1u: { color = vec3f(0.052, 0.103, 0.064) * (0.52 + grain + fibre.z * 0.4); slope_ = 0.39; rough = 0.95; }
+      case 2u: { color = vec3f(0.24, 0.21, 0.18) * (0.8 + grain * 0.35); }
+      case 3u, 6u: {
+        // A transparent upper interface darkens or tints the substrate and adds its own reflection.
+        color *= select(1.0, 0.63, kind == 3u);
+        light.coat += amount;
+        light.rough = select(select(0.19, 0.095, kind == 3u), l.type_.z, l.type_.z >= 0.0);
+        (*s).albedo = mix(base, color * l.tint.rgb, amount);
+        (*s).normal = normalize(mix((*s).normal, normalize(p.normal), amount * 0.30 * l.type_.w));
+        continue;
+      }
+      case 4u: { color = vec3f(0.19, 0.057, 0.022) * (0.48 + grain); slope_ = 0.33; }
+      case 5u: { color = vec3f(0.74, 0.81, 0.87) * (0.93 + grain * 0.12); rough = 0.78; }
+      case 7u: { light.sheen += amount; slope_ = 0.17; rough = 0.89; }
+      case 8u: { light.through += amount; rough = 0.76; }
+      case 9u: {
+        // Only the metal takes the linked highlights. The footprint limits their frequency.
+        let weave = sin(local.x * 410.0) * cos(local.y * 585.0);
+        let distinct = 1.0 - smoothstep(0.002, 0.008, footprint);
+        color *= 1.0 + 0.23 * weave * distinct;
+        grain_normal += vec3f(weave * distinct, 0.0, 0.0);
+        metal = 0.94;
+        rough = mix(0.51, 0.33, distinct);
+      }
+      default: { metal = (*s).metallic; rough = (*s).roughness; }
+    }
+    (*s).albedo = mix(base, color * l.tint.rgb, amount);
+    (*s).roughness = mix((*s).roughness, max(0.045, select(rough, l.type_.z, l.type_.z >= 0.0)), amount);
+    (*s).metallic = mix((*s).metallic, metal, amount);
+    let lean = p.side_x * grain_normal.x + p.side_y * grain_normal.y + p.side_z * grain_normal.z;
+    (*s).normal = normalize((*s).normal + lean * slope_ * close * amount * l.type_.w);
+  }
+  return light;
+}
+
+fn finish_light(color: vec3f, l: FinishLight, s: Surface, view: vec3f, shade: f32) -> vec3f {
+  if (l.coat + l.sheen + l.through <= 0.0) { return color; }
+  let facing = saturate(dot(s.normal, view));
+  let grazing = pow(1.0 - facing, 5.0);
+  let behind = saturate(-dot(s.normal, sun.to_sun.xyz));
+  let light = sun.sun_light.rgb * shade;
+  var result = color + l.sheen * s.albedo * frame.sky.rgb * grazing * 0.55
+            + l.through * s.albedo * light * behind * 0.31;
+  if (l.coat > 0.0) {
+    var clear = s;
+    clear.albedo = vec3f(0.0);
+    clear.metallic = 0.0;
+    clear.roughness = max(0.07, l.rough);
+    let fresnel = 0.04 + 0.96 * grazing;
+    let half_ = normalize(view + sun.to_sun.xyz + vec3f(0.0, 0.00001, 0.0));
+    let h = saturate(dot(half_, s.normal));
+    let a2 = pow(clear.roughness, 4.0);
+    let d = h * h * (a2 - 1.0) + 1.0;
+    let shine = min(4.0, 0.04 * a2 / (PI * d * d * 4.0 * max(0.12, facing)));
+    let coat = from_everywhere(clear, view) + light * (shine * smoothstep(0.0, 0.2, dot(s.normal, sun.to_sun.xyz)));
+    result = result * (1.0 - fresnel * l.coat) + coat * l.coat;
+  }
+  return result;
+}
+"#
+
+pub const SURFACE_METRIC_WGSL: str = r#"// A repeating scan in the object's own metres. The original atlas of the model
+// still supplies broad colour, worn edges, cavities, cutouts and the metal mask.
+@group(2) @binding(6) var tile_colour: texture_2d<f32>;
+@group(2) @binding(7) var tile_relief: texture_2d<f32>;
+@group(2) @binding(8) var tile_sampler: sampler;
+
+fn lay_tile(s: ptr<function, Surface>, p: Point, right: vec3f, down: vec3f, pixel: f32) {
+  let layer = finishes[0];
+  if (layer.fine.z < 1.0 || p.surface.y < 0.0 || textureDimensions(tile_colour).x <= 128u) { return; }
+  let repeat = 1.0 / layer.fine.w;
+  let near = (1.0 - smoothstep(0.014, 0.085, pixel * repeat))
+           * (1.0 - smoothstep(9.0, 19.0, length(p.place)));
+  if (near <= 0.0) { return; }
+
+  // The same three directions as laid_on. Use the smooth mesh normal for the
+  // weights so that the old normal map cannot choose between projections.
+  let n = normalize(p.normal);
+  let sides = abs(vec3f(dot(n, p.side_x), dot(n, p.side_y), dot(n, p.side_z)));
+  let axes = sides * sides * sides;
+  let weights = max(axes * axes - 0.002, vec3f(0.0));
+  let blend = weights / dot(weights, vec3f(1.0));
+  let index = u32(layer.fine.z) - 1u;
+  let start = vec2f(f32(index % 3u), f32(index / 3u)) * (1344.0 / 4096.0) + 96.0 / 4096.0;
+  let span = 1216.0 / 4096.0;
+  let pos = p.within * repeat;
+  let dx = right * (repeat * span);
+  let dy = down * (repeat * span);
+  let count = select(1u, 3u, FINISH_DETAIL == 2u);
+  var color = vec3f(0.0);
+  var lean = vec3f(0.0);
+  var surface = vec2f(0.0);
+  for (var axis = 0u; axis < 3u; axis++) {
+    if (blend[axis] == 0.0) { continue; }
+    let u = select(0u, 2u, axis == 0u);
+    let v = select(1u, 2u, axis == 1u);
+    let sign_v = select(-1.0, 1.0, axis == 1u);
+    let uv = vec2f(pos[u], pos[v] * sign_v);
+    let across = vec2f(dx[u], dx[v] * sign_v);
+    let below = vec2f(dy[u], dy[v] * sign_v);
+    let e = examples(uv);
+    for (var k = 0u; k < count; k++) {
+      let shifted = uv + select(vec2f(0.0), e.offsets[k], count == 3u);
+      let weight = blend[axis] * select(1.0, e.weights[k], count == 3u);
+      let at = start + span * fract(shifted);
+      let detail = textureSampleGrad(tile_relief, tile_sampler, at, across, below);
+      color += weight * textureSampleGrad(tile_colour, tile_sampler, at, across, below).rgb;
+      surface += weight * detail.zw;
+      lean[u] += weight * (detail.x * 2.0 - 1.0);
+      lean[v] -= weight * (detail.y * 2.0 - 1.0) * sign_v;
+    }
+  }
+  let amount = layer.type_.y * near;
+  let gain = clamp(color * 4.25, vec3f(0.18), vec3f(2.4));
+  (*s).albedo *= mix(vec3f(1.0), gain, amount);
+  (*s).roughness = mix((*s).roughness, surface.y, 0.52 * amount);
+  (*s).occlusion *= 1.0 + min(0.0, surface.x - 0.5) * amount * 0.39;
+  let local = p.side_x * lean.x + p.side_y * lean.y + p.side_z * lean.z;
+  let slope = local - n * dot(local, n);
+  (*s).normal = normalize((*s).normal + slope * amount * layer.type_.w);
+}
+"#
+
+pub const SURFACE_TILES_WGSL: str = r#"    // part: texture grain =>
+    // UV here means a position inside one padded tile. Never cross into a neighbour.
+    // Keep the broad shapes of the layer, and vary the grain only where it fits the pixel.
+    let scale = finishes[0].fine.x;
+    let amount = (1.0 - smoothstep(0.003, 0.026, footprint * rate * scale))
+               * (1.0 - smoothstep(5.0, 12.0, distance_));
+    if (FINISH_DETAIL > 0u && scale >= 1.0 && amount > 0.0) {
+      let small = here * (rate * scale);
+      let e = examples(small);
+      var pigment = vec3f(0.0);
+      var slopes = vec4f(0.0);
+      let count = select(1u, 3u, FINISH_DETAIL == 2u);
+      for (var k = 0u; k < count; k++) {
+        let shifted = small + select(vec2f(0.0), e.offsets[k], count == 3u);
+        let weight = select(1.0, e.weights[k], count == 3u);
+        let coord = (offset + 0.0625 + fract(shifted) * 0.875) * 0.5;
+        pigment += weight * textureSampleGrad(color_picture, pictures, coord, dx * step_ * scale, dy * step_ * scale).rgb;
+        slopes += weight * textureSampleGrad(surface_picture, pictures, coord, dx * step_ * scale, dy * step_ * scale);
+      }
+      base[i] = mix(base[i], pigment, 0.48 * amount);
+      detail[i] = mix(detail[i], slopes, vec4f(0.36, 0.36, 0.42, 0.28) * amount);
+    }
+    // end: texture grain
+"#
+
 pub const TEMPORAL_WGSL: str = r#"// Jittered reconstruction. Variance clipping in YCoCg follows Salvi (2016) and
 // Karis (2014). Compress hot lights before computing bounds so they cannot
 // open the whole gamut for a dark twig beside them.
@@ -5020,6 +5365,7 @@ fn light_at(p: Point) -> vec4f {
   let within_right = dpdx(p.within); let within_down = dpdy(p.within);
   let size_of_pixel = abs(within_right) + abs(within_down);
   let uv_across = dpdx(p.uv); let uv_down = dpdy(p.uv);
+  // finish base
   let paint = textureSample(color_picture, pictures, p.uv);
   let bump = textureSample(normal_picture, pictures, p.uv).xyz * 2.0 - 1.0;
   let more = textureSample(surface_picture, pictures, p.uv);
@@ -5036,7 +5382,10 @@ fn light_at(p: Point) -> vec4f {
     let t = normalize(flat_right);
     let top = -(down * uv_across.x - across * uv_down.x) * sign(area);
     let b = cross(n, t);
-    n = normalize(t * bump.x + b * select(-1.0, 1.0, dot(b, top) > 0.0) * bump.y + n * max(bump.z, 0.05));
+    // BC5 and EAC have no blue channel. Keep the stored z of ordinary normals.
+    var up = bump.z;
+    if (up == -1.0) { up = sqrt(max(0.0, 1.0 - dot(bump.xy, bump.xy))); }
+    n = normalize(t * bump.x + b * select(-1.0, 1.0, dot(b, top) > 0.0) * bump.y + n * max(up, 0.05));
   }
   if (p.kind.x == BOX || p.kind.x == CYLINDER) { n = worn(p, n); }
   // what it is made of. Whatever brings normals of its own has said that already
@@ -5105,6 +5454,7 @@ fn light_at(p: Point) -> vec4f {
 
   // the mirror's eye is as far below the floor as the camera is above it
   let view = normalize(eye - p.place);
+  // finish surface
   // part: wet floor shading =>
   if (frame.wet.y > 0.0 && !in_mirror && abs(p.place.y - frame.wet.x) < 0.03 && normalize(p.normal).y > 0.95) {
     // water stands where the floor is lowest, and in soft spots a few steps wide
@@ -5168,6 +5518,7 @@ fn light_at(p: Point) -> vec4f {
     return vec4f(min(in_haze((mix(bare, painted, 0.35) * tint + bare * (1.0 - tint)) / cover + shine_of_its_own, p.place), vec3f(20000.0)), cover);
   }
   var c = light_on(s, even, view, p.place, shade, mix(1.0, s.occlusion, 0.35), flat_, turn);
+  // finish light
   if (kind == LEAF) {
     // the sun shines through a leaf, warm and yellow green, most where one looks towards it
     let through = 0.55 * saturate(-dot(n, sun.to_sun.xyz)) + 0.75 * pow(saturate(-dot(view, sun.to_sun.xyz)), 5.0);

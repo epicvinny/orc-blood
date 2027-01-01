@@ -10,6 +10,14 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
+- ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
+- `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
+- A walker's `footing()` and `stands_as(foot, solids, land)` keep the ground and the timing of jumps across a correction.
+
+- `orc serve --server-port N` chooses the game's port beside the page's `--port`. The server only binds a datagram socket with `--udp`. A port given to the native server then holds for both protocols.
+
+- `net.Fields.restores()` and `net.Exact.restores()` tell a game when to put a view or a correction back into a body. `net.snapshot` lets tests compare the whole state of a player to the bit.
 - `Actor.shown_as(file)` draws the same pose on another model. One actor can now walk for several levels of detail.
 - `orc bones` measures speed through the last key even when the clip ends between thirtieths of a second.
 - `orc bones` draws the recent paths of hands and weapon points, reports the peak angular jerk of each clip in `--json`, and checks a foot on its print with `--plant` and both wrists on a shaft with `--grip`.
@@ -47,6 +55,23 @@ For those who change the engine: whoever changes something that a game notices w
 - Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+- The picture packing tests measure the two axes of a normal separately from colour and masks, in BC5 and EAC RG.
+
+- A game can give a pictured material up to three surface layers. Moss, dust, rust and snow gather on selected parts. Clear wet and varnish layers reflect over the base. Cloth, leaves and mail take the light differently. Fine pigment and normals use a second scale, including on ground tiles.
+
+- Packed models and figures can bring in sharper pictures as they get nearer. Pass `?no-surfaces` to keep the small previews.
+
+- Run `orc pack` on a model, PNG or JPEG for a small preview and all the sizes in BC or ETC2 blocks. See [Pictures in blocks](docs/packed-pictures.md).
+- `orc see --truth` gathers a still from the visible kit surfaces. In `orc open` add `?truth=64` to the address and use F8 to stop and gather or to play on.
+- Stills include extra shadow casters of a known mesh, use the slope of the triangle to start rays and take sunlight through leaves.
+- A still follows the camera's subpixel shift, gathers without motion blur and keeps the game's moving light history separate.
+- Large stills gather in short passes. Their running averages no longer have to fit in a single storage binding.
+- A still can show water on the first picture after opening the game or changing the window size.
+- Stills read back the triangles and planted copies selected on the card, including matching shadow casters.
+- A still replaces the painter's local bounce and reflections with the light along its paths.
+
+- `orc see --json` reports whether a card or software drew a still or strip, including when the browser fell back to software.
+- A painter can build a triangle tree once with `plain.ray_tree`, update bounds on the card and look for hits in a shader. Nothing in the usual picture asks for a tree.
 - `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
 - Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.
 - Reflections use the shared roughness and leave out leaves and distant crowd forms.
@@ -69,6 +94,8 @@ For those who change the engine: whoever changes something that a game notices w
 - A game can choose outdoor shadows with `Game.shadows(level)`. The sun keeps its detail through turns, blends the maps at their edges and can keep a separate map of distant ground. See `ShadowRange` in the kit.
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.
 - `orc speed --size` accepts wide screens up to 5120 pixels across, with the same limit on the total number of pixels. `orc speed --prices --whole` times a whole picture on the card and samples the game's step and draw without going through each shader and item.
+- **A game for many.** The new package `net` holds a server's zone, a page's player and the messages between them: what one does oneself is there at once and is put right only when it was wrong, and others are shown as soon as their message is there. Orders are repeated until they are confirmed, so a lost message costs nothing. `serve` is the server program around it, all in Blood, for 127.0.0.1 only. `orc serve` builds it, starts it and opens a window for each player. Start with `engine/net/README.md`.
+- For such a game `kit.Game` has `fn online()`, `fn wire`, `fn from_server` and `fn to_server`, the contract `orc_wire`, `orc_receive` and `orc_send`, and a play the order `wire 80ms jitter 20ms loss 5%`. A game without `fn online` has nothing to change and costs what it did.
 - Run `node tools/check-all.mjs` for seven checks of the engine. Use `--fast` for a shorter run.
 - `orc open --window` opens the game in a Chrome window of its own, for when it can't start in your browser: WebGPU is switched on there also where Chrome holds it back, as it often does on Linux. It has its own profile, reaches nothing but this computer, and your browser stays as it is. When a game can't start, `orc open` says why and offers it.
 - Games should run on more older Android phones, in Chrome 146 or newer: where the browser finds no chip for all of WebGPU, the page asks for WebGPU's compatibility mode and draws the same picture there. Nobody has tried it on a real older phone yet. Some of those chips can't draw games with figures or crowds; then the page says so. Not in a page made with `--one-file`.
@@ -81,6 +108,24 @@ For those who change the engine: whoever changes something that a game notices w
 ### Mended
 
 - On uneven ground the hips take the landing a little at a time. They no longer take the full weight of the old stance when a foot begins to lift.
+- When a bar appears or disappears, the page keeps the unchanged labels and boxes that follow it in place.
+
+- Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
+
+- Planted shapes can stream packed pictures. Their requests follow all compute and draw commands.
+
+- `orc speed --prices` can time a shared tile in metres and the layers over it separately.
+- Packed pictures follow live changes to the texture setting in a temporal game, including the filter when the size stays the same.
+- Cinema can keep 1000 MB of model and figure textures from the first load. This avoids loading a file twice when it fits at that level.
+
+- When a label moves, the page leaves the styles of unchanged words and boxes alone.
+
+- Drawing into the same texture layer again reuses its view on the card.
+
+- A quality menu now sees the same measured level as the picture behind it.
+
+- A page playing with others keeps at most two pictures on their way to the graphics card. A busy card no longer gets a long queue of old pictures while the players fight. Orders still go out every step.
+- A walker who stood on a stone was carried to another solid when a game made its list of solids anew with other things before the stone, as a large map does that only keeps what is near. Call `walker.relists(old, new)` after each new list: it finds the stone again. A game whose list keeps its order needs nothing.
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
 - A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
 - A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.
@@ -111,6 +156,7 @@ For those who change the engine: whoever changes something that a game notices w
 - The height of the cloud layer and the detail of the water can be set independently.
 - A cluster of flames keeps a tall core while smaller tongues curl away from it.
 - Fog and lit particles follow the same overlapping shadows and distant ground as the surfaces.
+- At night the scattering sky shows fewer, fainter stars. The ordinary sky is unchanged.
 - Thin overcast moves with the lower clouds and fades into the distant haze.
 - Sky and fog now follow changes of the display preset unless the picture overrides their level.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.

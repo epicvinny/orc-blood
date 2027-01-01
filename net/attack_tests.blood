@@ -1,0 +1,197 @@
+/// What somebody can try who writes his own messages. Each of these stood open once in a server of ours, or might have.
+namespace net
+
+const MINE: Key = Key { a: 11, b: 12 }
+priv fn knock(name: u32, key: Option<Key>) -> Vec<u8> {
+    let b = Bits.new()
+    b.put(KNOCK, 3) ; b.put(LINE_VERSION, 16) ; b.put(name, 32) ; b.put(0, 32) ; b.put(0, 32) ; b.flag(key.is_some())
+    if key is .Some(k) { b.key(k) }
+    b.bytes().to_vec()
+}
+priv fn yard() -> u32 { sum_of_text("yard 1") }
+/// Orders up to `newest`, all alike.
+priv fn orders(newest: u32, many: u32, o: Order, ack: u32, behind: u32) -> Vec<u8> {
+    let b = Bits.new()
+    b.put(ORDERS, 3) ; b.put(newest & 65535, 16) ; b.flag(ack > 0) ; b.put(ack & 65535, 16) ; b.put(behind, 6) ; b.flag(false) ; b.put(many - 1, 5)
+    let was = Order {}
+    for _ in 0..many { b.order(o, was) ; was = o }
+    b.bytes().to_vec()
+}
+priv fn inside() -> Zone<Yard> {
+    let z = zone<Yard>(1, 2)
+    assert z.hear(0, knock(yard(), .None), MINE) == .Fine
+    assert z.hear(0, orders(1, 1, Order {}, 0, 16), Key {}) == .Fine
+    z.step()
+    z
+}
+const RUN: Order = Order { held: 1 }
+
+test "without a seat nobody is heard" {
+    let z = zone<Yard>(1, 2)
+    assert z.hear(0, orders(1, 1, RUN, 0, 16), Key {}) == .No(.Stranger)
+    assert z.hear(5, knock(yard() + 1, .None), MINE) == .No(.Other)
+    z.step()
+    assert !z.world.here(0)
+}
+test "an order counts once, however often it comes" {
+    let z = inside()
+    for _ in 0..50u32 { let _ = z.hear(0, orders(4, 4, RUN, 0, 16), Key {}) }
+    for _ in 0..8u32 { z.step() }
+    assert z.counts.orders == 4
+    // and an old one again changes nothing
+    let at = z.world.at(0)
+    for n in 1..4u32 { let _ = z.hear(0, orders(n, 1, Order { held: 1, turn: 32768 }, 0, 16), Key {}) }
+    z.step()
+    assert z.counts.orders == 4
+    assert z.world.all[0].yaw == 0.0
+    let _ = at
+}
+test "more messages don't buy more steps" {
+    let z = inside()
+    let n: u32 = 1
+    for _ in 0..600u32 { for _ in 0..5u32 { n += 1 ; let _ = z.hear(0, orders(n, 1, RUN, 0, 16), Key {}) } ; z.step() }
+    // ten seconds: 600 steps, what the bank had, and one more a second
+    assert z.counts.orders <= 620
+    assert z.world.at(0).length() < 4.4 * 10.4
+}
+test "a pause buys no more than the bank holds" {
+    let z = inside()
+    for _ in 0..9u32 { z.step() }
+    let _ = z.hear(0, orders(25, 24, RUN, 0, 16), Key {})
+    for _ in 0..20u32 { z.step() }
+    assert z.counts.orders <= 1 + 8 + 1
+    assert z.counts.dropped >= 14
+}
+test "there is no word for a place, a hit or a time: what is behind the last order is refused" {
+    let z = inside()
+    let whole = orders(2, 1, RUN, 0, 16)
+    whole.push(0)
+    assert z.hear(0, whole, Key {}) == .Bad
+    let marked = orders(2, 1, RUN, 0, 16)
+    marked[marked.len() - 1] |= 128
+    assert z.hear(0, marked, Key {}) == .Bad
+    assert z.counts.orders == 1
+}
+test "a jump in the numbers is refused, a hole in them is not" {
+    let z = inside()
+    assert z.hear(0, orders(900, 1, RUN, 0, 16), Key {}) == .Bad
+    assert z.hear(0, orders(40, 24, RUN, 0, 16), Key {}) == .Fine
+    z.step()
+    assert z.world.here(0)
+}
+test "nobody looks back further than his line is long, nor than seven steps" {
+    let z = inside()
+    let out = std.bytes.Bytes.new()
+    let n: u32 = 1
+    // he says each time that he sees the others 47 steps late, and answers at once: his line is short
+    for _ in 0..100u32 { let _ = z.say(0, mut out) ; n += 1 ; let _ = z.hear(0, orders(n, 1, RUN, z.tick, 63), Key {}) ; z.step() ; assert z.world.all[0].back <= 3 }
+    // now he answers late, to look like somebody with a long line: seven steps, and no more
+    for _ in 0..200u32 { let _ = z.say(0, mut out) ; n += 1 ; let _ = z.hear(0, orders(n, 1, RUN, z.tick - 25, 63), Key {}) ; z.step() ; assert z.world.all[0].back <= 7 }
+    assert z.world.all[0].back == 7
+}
+test "an answer to a view that never was, or is still to come, changes nothing" {
+    let z = inside()
+    for ack in [1u32, 77, 30000, 65535] { let _ = z.hear(0, orders(2, 1, RUN, ack, 16), Key {}) ; assert z.seats[0].acked == 0 }
+}
+test "a seat that nobody uses is free again, and a full zone says so" {
+    let z = zone<Yard>(1, 2)
+    for line in 0..2u32 { assert z.hear(line, knock(yard(), .None), Key { a: 5 + line.to_u64(), b: 1 }) == .Fine }
+    assert z.hear(2, knock(yard(), .None), MINE) == .No(.Full)
+    // nobody of them stands in the world yet
+    assert !z.world.here(0) && !z.world.here(1)
+    for _ in 0..121u32 { z.step() }
+    assert z.hear(2, knock(yard(), .None), MINE) == .Fine
+}
+test "the same knock twice gets the same seat" {
+    let z = zone<Yard>(1, 2)
+    for _ in 0..5u32 { assert z.hear(0, knock(yard(), .None), MINE) == .Fine }
+    assert z.hear(1, knock(yard(), .None), MINE) == .Fine
+    assert z.body_of(0) == .Some(0) && z.body_of(1) == .Some(1)
+}
+test "a key brings one back once, and the one before it only until the new one was used" {
+    let z = inside()
+    z.lost(0)
+    // a wrong one is a newcomer
+    assert z.hear(1, knock(yard(), .Some(Key { a: 99, b: 99 })), Key { a: 1, b: 1 }) == .Fine
+    assert z.body_of(1) == .Some(1)
+    let second = Key { a: 21, b: 22 }
+    assert z.hear(2, knock(yard(), .Some(MINE)), second) == .Fine
+    assert z.body_of(2) == .Some(0)
+    // the answer was lost: with the old key from another line once more
+    let third = Key { a: 31, b: 32 }
+    assert z.hear(3, knock(yard(), .Some(MINE)), third) == .Fine
+    assert z.body_of(3) == .Some(0) && z.body_of(2).is_none()
+    assert z.hear(3, orders(2, 1, RUN, 0, 16), Key {}) == .Fine
+    // from now on the old one is worth nothing
+    assert z.hear(4, knock(yard(), .Some(MINE)), Key { a: 41, b: 1 }) == .No(.Full)
+    assert z.body_of(3) == .Some(0)
+}
+test "the key goes over the line with the welcome and never again" {
+    let z = zone<Yard>(1, 2)
+    let key = Key { a: 0x1122334455667788, b: 0x99AABBCCDDEEFF01 }
+    let _ = z.hear(0, knock(yard(), .None), key)
+    let out = std.bytes.Bytes.new()
+    let b = Bits.new()
+    b.key(key)
+    let secret = b.bytes().to_vec()
+    for n in 1..40u32 {
+        let _ = z.hear(0, orders(n, 1, RUN, 0, 16), Key {})
+        z.step()
+        assert z.say(0, mut out)
+        // whole bytes of it, at any place and any bit
+        let r = read_bits(out)
+        for from in 0..out.len() * 8 { let at = read_bits(out) ; let _ = r ; for _ in 0..from { let _ = at.take(1) } ; if from + 32 <= out.len() * 8 { assert at.take(32) != (key.a & 4294967295).to_u32() } ; if from > 200 { break } }
+    }
+    let _ = secret
+}
+test "without a player a body stands five seconds, and then isn't there to be struck" {
+    let z = inside()
+    z.lost(0)
+    for _ in 0..299u32 { z.step() }
+    assert z.world.here(0)
+    for _ in 0..3u32 { z.step() }
+    assert !z.world.here(0)
+    for _ in 0..1600u32 { z.step() }
+    assert z.players() == 0
+}
+test "saying goodbye saves nobody from a blow" {
+    let z = inside()
+    let b = Bits.new()
+    b.put(BYE, 3)
+    assert z.hear(0, b.bytes(), Key {}) == .Fine
+    for _ in 0..200u32 { z.step() }
+    assert z.world.here(0)
+    for _ in 0..102u32 { z.step() }
+    assert z.players() == 0
+}
+test "whatever is cut off or turned over is refused, and the zone goes on" {
+    let z = inside()
+    let good = orders(12, 11, order(1, 2.0, 0.3), 1, 20)
+    for n in 0..good.len() { assert z.hear(0, good[0..n], Key {}) != .Fine }
+    let r = kit.dice(9, "bytes")
+    for k in 0..20000u32 {
+        let long = r.below(60)
+        let bytes = [r.below(256).to_u8() for _ in 0..long]
+        // most of them as orders or knocks, or nearly all would fail at the first bits
+        if long > 0 && k % 4 != 0 { bytes[0] = (bytes[0] & 0xF8) | (1 + r.below(3)).to_u8() }
+        let _ = z.hear((r.below(4)).to_u32(), bytes, Key { a: k.to_u64() + 100, b: 7 })
+        if k % 16 == 0 { z.step() ; let out = std.bytes.Bytes.new() ; for line in 0..4u32 { let _ = z.say(line, mut out) ; assert out.len() <= MOST_BYTES } }
+    }
+    for n in 0..2u32 { assert z.world.at(n).is_finite() }
+}
+test "nor does a page fall over a server's nonsense" {
+    let p = party<Yard>(3, 4)
+    for n in 0..2u64 { let _ = p.joins(Like { delay: 10.0 }, n * 4000) }
+    p.until(2000000, { n, c => strolls(n, c.steps) })
+    let out = std.bytes.Bytes.new()
+    assert p.zone.say(0, mut out)
+    let (real, r) = (out.view_of().to_vec(), kit.dice(10, "bytes"))
+    for _ in 0..20000u32 {
+        let bytes = real.clone()
+        for _ in 0..1 + r.below(4) { let at = r.below(bytes.len()) ; bytes[at] = r.below(256).to_u8() }
+        let long = bytes.len() - r.below(3)
+        p.guests[0].c.hear(bytes[0..long])
+    }
+    p.guests[0].c.step(RUN)
+    assert p.guests[0].c.world.at(0).is_finite()
+}

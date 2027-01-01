@@ -14,7 +14,10 @@ const TAP = /^tap (tl|tr|bl|br|[tlcrb]) (-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+) 
 const finite = (...ns) => ns.every(Number.isFinite);
 
 export function readWords(text) {
-  return text.split('\n').filter(Boolean).map((line) => {
+  return readLines(text.split('\n').filter(Boolean));
+}
+function readLines(lines) {
+  return lines.map((line) => {
     let m = BOX.exec(line);
     if (m && finite(+m[2], +m[3], +m[4], +m[5], +m[6])) return { corner: m[1], x: +m[2], y: +m[3], w: +m[4], h: +m[5], round: +m[6], colour: `#${m[7]}` };
     m = TEXT.exec(line);
@@ -46,6 +49,26 @@ export const kindOf = ({ h, colour }) => {
   return h <= 3 ? 'strip' : h >= 5 && r * 0.3 + g * 0.59 + b * 0.11 < 90 ? 'panel' : 'box';
 };
 
+// A bar can come and go above a whole menu. Keep the unchanged end of its
+// pool in place on the page, so the browser need not paint all of it again.
+function keepEnd(pool, used, lines, kind, painted) {
+  const next = lines.filter((line) => line.startsWith(kind));
+  const change = next.length - used;
+  if (!change) return;
+  let end = 0;
+  while (end < used && end < next.length && painted.get(pool[used - end - 1]) === next.at(-end - 1)) end++;
+  if (!end) return;
+  if (change < 0) {
+    for (const e of pool.splice(next.length - end, -change)) { e.remove(); pool.push(e); }
+  } else {
+    // Make a gap with spare elements, leaving any missing ones for takeBox and friends.
+    const spare = pool.slice(used, next.length);
+    pool.length = Math.max(pool.length, next.length);
+    pool.copyWithin(next.length - end, used - end, used);
+    for (let i = 0; i < change; i++) pool[used - end + i] = spare[i];
+  }
+}
+
 /** Shows them in `place`. Nothing changes on the page while the words stay the same, and DOM elements are reused across pictures. */
 export class Words {
   constructor(place, { url = (f) => `assets/${f}`, note = () => {} } = {}) {
@@ -68,6 +91,7 @@ export class Words {
     this.place.replaceChildren();
     this.hands.clear();
     this.shown = '';
+    this.counts = null;
     this.boxes.length = 0;
     this.texts.length = 0;
     this.icons.length = 0;
@@ -161,12 +185,19 @@ export class Words {
     }));
   }
   show(text, width, height) {
-    const { left, top, right: rim, bottom } = this.edges ?? { left: 0, top: 0, right: 0, bottom: 0 }, key = `${width} ${height} ${left} ${top} ${rim} ${bottom} ${this.scale} ${this.contrast} ${text}`;
+    const { left, top, right: rim, bottom } = this.edges ?? { left: 0, top: 0, right: 0, bottom: 0 };
+    const layout = `${width} ${height} ${left} ${top} ${rim} ${bottom} ${this.scale} ${this.contrast}`, key = `${layout} ${text}`;
     if (key === this.shown) return;
+    if (layout !== this.layout) { this.layout = layout; this.painted = new WeakMap(); }
     const unit = Math.min(width, height) / 100;
     this.place.style.setProperty('--unit', `${unit}px`);
     let boxN = 0, textN = 0, iconN = 0;
-    const imgUsed = new Map(), nodes = [], all = readWords(text);
+    const imgUsed = new Map(), nodes = [], lines = text.split('\n').filter(Boolean), all = readLines(lines);
+    if (this.counts && this.counts.total !== lines.length) {
+      keepEnd(this.boxes, this.counts.boxes, lines, 'box ', this.painted);
+      keepEnd(this.texts, this.counts.texts, lines, 'text ', this.painted);
+      keepEnd(this.icons, this.counts.icons, lines, 'icon ', this.painted);
+    }
     const put = (s, w) => {
       const [right, down] = CORNERS[w.corner];
       // Inwards from an edge, and past a notch there; from a middle to the right and down, where the picture is what it is.
@@ -175,7 +206,8 @@ export class Words {
       s.transform = `translate(${right === 0.5 ? -50 : 0}%, ${down === 0.5 ? -50 : 0}%)`;
     };
     this.hands.lay(all.find((w) => w.hands === 'field') ?? null, all.filter((w) => w.hands === 'tap'), put, { unit, scale: this.scale, width, height, edges: { left, top, right: rim, bottom } });
-    for (const w of all) {
+    for (let i = 0; i < all.length; i++) {
+      const w = all[i];
       if (w.hands) continue;
       const [right] = CORNERS[w.corner];
       let e;
@@ -192,6 +224,10 @@ export class Words {
       } else {
         e = this.takeText(textN++);
       }
+      // A moving label need not restyle every box behind it. Follow the
+      // element, not its place in the list: the order can change too.
+      nodes.push(e);
+      if (this.painted.get(e) === lines[i]) continue;
       const s = e.style;
       put(s, w);
       if (w.file !== undefined) {
@@ -223,7 +259,7 @@ export class Words {
         e.className = w.size >= 7 ? 'text title' : 'text';
         if (e.textContent !== w.says) e.textContent = w.says;
       }
-      nodes.push(e);
+      this.painted.set(e, lines[i]);
     }
     for (let i = 0; i < nodes.length; i++) {
       const cur = this.place.children[i];
@@ -244,6 +280,7 @@ export class Words {
     if (this.boxes.length > boxN + 32) this.boxes.length = boxN + 32;
     if (this.texts.length > textN + 32) this.texts.length = textN + 32;
     if (this.icons.length > iconN + 32) this.icons.length = iconN + 32;
+    this.counts = { total: lines.length, boxes: boxN, texts: textN, icons: iconN };
     this.shown = key;      // last, so that a line that can't be read is told again
   }
 }

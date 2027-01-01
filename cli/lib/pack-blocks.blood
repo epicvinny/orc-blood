@@ -1,0 +1,198 @@
+/// Four by four, as in the Khronos Data Format Specification, chapters on BPTC, RGTC and ETC2.
+/// Only the encoder runs here. The card reads the blocks without a second copy.
+namespace blocks
+
+fn byte_range(n: i32) -> i32 { std.num.min(255i32, std.num.max(0i32, n)) }
+
+struct Tile { p: [[i32; 4]; 16] }
+
+/// RGTC1, eight shades between the two ends, with the ends themselves numbered 0 and 1.
+fn Tile.red(t: Tile, c: u64) -> u64 {
+    let (lo, hi) = (255i32, 0i32)
+    for p in t.p { lo = std.num.min(lo, p[c]) ; hi = std.num.max(hi, p[c]) }
+    let bits = hi.to_u64() | (lo.to_u64() << 8)
+    if hi == lo { return bits }
+    for i in 0..16u64 {
+        let n = ((hi - t.p[i][c]) * 7 + (hi - lo) / 2) / (hi - lo)
+        let k = if n == 7 { 1i32 } else if n == 0 { 0 } else { n + 1 }
+        bits |= k.to_u64() << (16 + 3 * i)
+    }
+    bits
+}
+
+fn Tile.farthest(t: Tile, from: u64) -> u64 {
+    let (best, at) = (-1i32, 0u64)
+    for i in 0..16u64 {
+        let d = 0i32
+        for c in 0..4u64 { let a = t.p[i][c] - t.p[from][c] ; d += a * a }
+        if d > best { best = d ; at = i }
+    }
+    at
+}
+
+/// BC7 mode 6. Fit a line through the tile, then solve for the two ends by least squares.
+/// Each end has one low bit shared by all channels. Keep opaque and clear alpha exact.
+fn Tile.rgba(t: Tile, mut out: std.bytes.Bytes) {
+    let start = t.farthest(0)
+    let ends = [t.p[start], t.p[t.farthest(start)]]
+    let indices: [i32; 16] = [0; 16]
+    for pass in 0..2u64 {
+        let norm = 0i32
+        let axis: [i32; 4] = [0; 4]
+        for c in 0..4u64 {
+            axis[c] = ends[1][c] - ends[0][c]
+            norm += axis[c] * axis[c]
+        }
+        if norm == 0 { break }
+        let (sum, squares) = (0i32, 0i32)
+        for i in 0..16u64 {
+            let along = 0i32
+            for c in 0..4u64 { along += (t.p[i][c] - ends[0][c]) * axis[c] }
+            let k = std.num.min(15i32, std.num.max(0i32, (along * 15 + norm / 2) / norm))
+            indices[i] = k
+            sum += k
+            squares += k * k
+        }
+        let d = 16 * squares - sum * sum
+        if pass == 0 && d > 0 {
+            for c in 0..4u64 {
+                let (total, weighted) = (0i32, 0i32)
+                for i in 0..16u64 { total += t.p[i][c] ; weighted += indices[i] * t.p[i][c] }
+                let a = total * squares - weighted * sum
+                let b = a + 15 * (16 * weighted - total * sum)
+                ends[0][c] = byte_range((a + d / 2) / d)
+                ends[1][c] = byte_range((b + d / 2) / d)
+            }
+        }
+    }
+    // The anchor has only three bits. Turn the line round if it points the other way.
+    let flip = if indices[0] >= 8 { 1u64 } else { 0 }
+    let bits = 64u64
+    for c in 0..4u64 {
+        for j in 0..2u64 {
+            bits |= (ends[j ^ flip][c].to_u64() >> 1) << (7 + c * 14 + j * 7)
+        }
+    }
+    out.push_u64_le(bits | ((ends[flip][3].to_u64() & 1) << 63))
+    let high = ends[1 - flip][3].to_u64() & 1
+    for i in 0..16u64 {
+        let k = if flip == 1 { 15 - indices[i] } else { indices[i] }
+        high |= k.to_u64() << (if i == 0 { 1u64 } else { i * 4 })
+    }
+    out.push_u64_le(high)
+}
+
+/// EAC. Table 15 is close to a uniform ramp. Table 0 reaches both limits with
+/// a multiplier of nine, so a cut-out needn't lose its clear or solid pixels.
+fn Tile.eac(t: Tile, c: u64) -> u64 {
+    let (lo, hi) = (255i32, 0i32)
+    for p in t.p { lo = std.num.min(lo, p[c]) ; hi = std.num.max(hi, p[c]) }
+    let middle = (hi + lo + 1) / 2
+    let wide = hi - lo > 170
+    let steps: [i32; 8] = if wide { [-3i32, -6, -9, -15, 2, 5, 8, 14] } else { [-3i32, -5, -7, -9, 2, 4, 6, 8] }
+    let span = if wide { 29i32 } else { 17 }
+    let mul = (hi - lo + span / 2) / span
+    let base = std.num.min(255i32, middle + mul / 2)
+    let bits = (base.to_u64() << 56) | (mul.to_u64() << 52) | (if wide { 0u64 } else { 15u64 << 48 })
+    for i in 0..16u64 {
+        let (best, code) = (1000i32, 0u64)
+        for k in 0..8u64 {
+            let error = (byte_range(base + steps[k] * mul) - t.p[i][c]).abs()
+            if error < best { best = error ; code = k }
+        }
+        bits |= code << (45 - 3 * ((i % 4) * 4 + i / 4))
+    }
+    bits
+}
+
+/// ETC2 individual and differential modes. Try both ways of splitting a block.
+/// A selector moves red, green and blue together. Count the errors separately so
+/// changes in hue and the distinct channels of a material map influence the split.
+fn Tile.etc(t: Tile) -> u64 {
+    let small = [2i32, 5, 9, 13, 18, 24, 33, 47]
+    let large = [8i32, 17, 29, 42, 60, 80, 106, 183]
+    let (least, result) = (10000000i32, 0u64)
+    for flip in 0..2u64 {
+        let sums: [[i32; 3]; 2] = [[0; 3]; 2]
+        let index: [u64; 16] = [0; 16]
+        for j in 0..16u64 {
+            let i = if flip == 0 { (j / 8) * 2 + j % 2 + (j % 8) / 2 * 4 } else { j }
+            index[j] = i
+            for c in 0..3u64 { sums[j / 8][c] += t.p[i][c] }
+        }
+        for mode in 0..2u64 {
+            let bits = (mode * 2 + flip) << 32
+            let colors: [[i32; 3]; 2] = [[0; 3]; 2]
+            let fits = true
+            for c in 0..3u64 {
+                if mode == 0 {
+                    let a = (sums[0][c] + 68) / 136
+                    let b = (sums[1][c] + 68) / 136
+                    bits |= (a * 16 + b).to_u64() << (56 - c * 8)
+                    colors[0][c] = a * 17
+                    colors[1][c] = b * 17
+                } else {
+                    let a = (sums[0][c] * 31 + 1020) / 2040
+                    let b = (sums[1][c] * 31 + 1020) / 2040
+                    let delta = b - a
+                    if delta < -4 || delta > 3 { fits = false ; break }
+                    bits |= (a * 8 + (delta + 8) % 8).to_u64() << (56 - c * 8)
+                    colors[0][c] = a * 8 + a / 4
+                    colors[1][c] = b * 8 + b / 4
+                }
+            }
+            if !fits { continue }
+            let total = 0i32
+            for half in 0..2u64 {
+                let mean = colors[half]
+                let (best, choice) = (10000000i32, 0u64)
+                for table in 0..8u64 {
+                    let codes = table << (37 - 3 * half)
+                    let cost = 0i32
+                    for j in 0..8u64 {
+                        let i = index[half * 8 + j]
+                        let p = t.p[i]
+                        let v = p[0] + p[1] + p[2] - mean[0] - mean[1] - mean[2]
+                        let at = (i % 4) * 4 + i / 4
+                        let big = v.abs() * 2 > (small[table] + large[table]) * 3
+                        if v < 0 { codes |= 1u64 << (16 + at) }
+                        if big { codes |= 1u64 << at }
+                        let step = if big { large[table] } else { small[table] }
+                        let shift = if v < 0 { -step } else { step }
+                        for c in 0..3u64 {
+                            let error = byte_range(mean[c] + shift) - p[c]
+                            cost += error * error
+                        }
+                        if cost >= best { break }
+                    }
+                    if cost < best { best = cost ; choice = codes }
+                }
+                bits |= choice
+                total += best
+                if total >= least { break }
+            }
+            if total < least { least = total ; result = bits }
+        }
+    }
+    result
+}
+
+fn encode(pixels: [u8], width: u64, height: u64, channels: u8, etc: bool, mut out: std.bytes.Bytes) {
+    let t = Tile { p: [[0; 4]; 16] }
+    for y in 0..((height + 3) / 4) {
+        for x in 0..((width + 3) / 4) {
+            for i in 0..16u64 {
+                let j = (std.num.min(height - 1, y * 4 + i / 4) * width + std.num.min(width - 1, x * 4 + i % 4)) * 4
+                for c in 0..4u64 { t.p[i][c] = pixels[j + c].to_i32() }
+            }
+            if channels == 4 {
+                if etc { out.push_u64_be(t.eac(3)) ; out.push_u64_be(t.etc()) }
+                else { t.rgba(mut out) }
+            } else {
+                for c in 0..channels.to_u64() {
+                    if etc { out.push_u64_be(t.eac(c)) } else { out.push_u64_le(t.red(c)) }
+                }
+            }
+        }
+    }
+}

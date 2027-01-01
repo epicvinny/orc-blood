@@ -92,6 +92,8 @@ test('a person with a stick: what goes through the belly is a fault, and the str
   const { code, json } = await g.orc('bones', 'assets/man.glb', '--json'), told = JSON.stringify(json);
   assert.equal(code, 1, told);
   assert.deepEqual([json.verdict, json.clips, json.strip], ['fail', ['Idle', 'Poke'], '.orc/see/bones-man.png']);
+  const jerk = json.jerks.find((j) => j.clip === 'Poke');
+  assert.ok(jerk.degrees_per_second_cubed > 0 && jerk.stop_from_limit > 0, told);
   assert.ok(json.faults.every((f) => f.clip === 'Poke') && json.faults.some((f) => f.rule === 'into' && /^the stick goes \d+ cm into /.test(f.what)), told);
   assert.ok(json.faults.every((f, i, all) => !i || f.over <= all[i - 1].over), 'the worst first');
   assert.ok(fs.readFileSync(g.file('.orc/see/bones-man.png')).length > 5000);

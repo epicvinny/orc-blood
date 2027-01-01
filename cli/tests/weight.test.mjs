@@ -283,6 +283,14 @@ test('Host.memory counts buffers, sampled textures, render-attachment screenByte
       [20, 4, 4, 2, 0, 0],
     );
     host.run(bigStream);
+    assert.equal(host.layer(3, 0), host.get(3).view);
+    assert.equal(host.layer(2, 0), host.get(4).view);
+    const last = host.layer(2, 1, 2);
+    assert.equal(host.layer(2, 1, 2), last);
+    assert.notEqual(host.layer(2, 0, 2), last);
+    assert.notEqual(host.layer(2, 1, 1), last);
+    assert.throws(() => host.layer(2, 0, 3), /has no layer/);
+    assert.throws(() => host.layer(2, 2), /has no layer/);
     const expectedTex = (64 * 64 + 32 * 32 + 16 * 16) * 2 * 4;
     const expectedScreen = 128 * 64 * 1 * 8;
     assert.deepEqual(host.memory(), {
@@ -306,6 +314,9 @@ test('Host.memory counts buffers, sampled textures, render-attachment screenByte
       peakWaitingBytes: bigStream.byteLength,
     });
 
+    // A new texture under the same number cannot use any of the old views.
+    host.run(streamOf([2, 1, 2], [4, 7, 2, 64, 64, 2, 3, 1, 0x04]));
+    assert.notEqual(host.layer(2, 1, 2), last);
     // 3) Every non-null entry in FORMATS plus code 0 (bgra8unorm) counts exact expected nonzero bytes.
     const expectedBpp = { rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, rgba16float: 8, depth32float: 4, r8unorm: 1, rg16float: 4, r16float: 2 };
     let runningTex = expectedTex;
