@@ -1,0 +1,383 @@
+/// Feet that somebody planned: the plan says where in the world each foot of somebody on two legs stands or goes, the clips say how high it is there and
+/// how it rolls from the heel to the toes. Arithmetic for one picture, and nothing is kept.
+///
+/// A foot that is down has one place that doesn't move: the heel while the toes are still up, the ball of the foot from then on. Everything above it
+/// gives way, in this order: the heel lifts when the leg gets too long, then the hips go down.
+namespace figure
+
+/// A foot. `at`: the ground under its ball, in the world. `turn`: how the figure is turned that it stands for, `up` the way out of the ground there. `beat`: from 0 when it
+/// comes down to 1 when it lifts, and from there to 2 through the air. `flat`: how much of its rolling is left out, 1 for somebody who only stands.
+@derive(Copy)
+pub struct Tread { pub at: model.Vec3, pub turn: model.Quat, pub up: model.Vec3 = model.Vec3 { y: 1.0 }, pub beat: f32, pub flat: f32 = 0.0 }
+/// Both, and what the trunk does over them. `gaits`: the clips whose steps these are, with their shares. `much`: how much of the plan counts against where the clips have
+/// the feet. `aloft`: from 0 on the ground to 1 in the air, where no leg has to reach what is under it. `lift`: so many metres a foot goes up at least. `lean`: the way the
+/// trunk leans in the world, as long as the angle in radians. `low`: so many metres the hips are lower. `twist`: so far they are turned to their
+/// left, and the back turns what is above them to the front again, radians.
+pub struct Treads { pub left: Tread, pub right: Tread, pub gaits: Vec<(str, f32)>, pub much: f32 = 1.0, pub aloft: f32 = 0.0, pub lift: f32 = 0.0, pub lean: model.Vec3 = model.Vec3 {}, pub low: f32 = 0.0, pub twist: f32 = 0.0 }
+
+/// What of a body bears planned feet: once for a body. `left` and `right` are places in `Feet.legs`.
+pub struct Walks { priv left: Sole, priv right: Sole, priv hips: u64, priv spine: Vec<u64>, priv neck: Vec<u64>, priv spans: Vec<Span> }
+/// Heel, ball and tip of a foot on the ground at rest, each as it hangs on its joint; the joints below the ankle, parents first; and all those that lead to them.
+struct Sole { leg: u64, toes: u64, heel: model.Vec3, ball: model.Vec3, tip: model.Vec3, tail: Vec<u64>, chain: Vec<u64>, long: f32 }
+/// When each foot is down in a clip: from when and for how long, as parts of its round.
+struct Span { clip: u64, left: (f32, f32), right: (f32, f32) }
+
+priv const UPRIGHT: model.Vec3 = model.Vec3 { y: 1.0 }
+/// A leg is never quite straight, and a heel lifts by so much before the hips give way, radians.
+priv const NEARLY: f32 = 0.992
+priv const HEEL: f32 = 1.05
+/// And they go down by so much of a leg at most; a foot that is still out of reach then is drawn along.
+priv const SINKS: f32 = 0.24
+/// An ankle comes no nearer to its hip than this part of the leg: a knee bends by 130 degrees and no further.
+priv const FOLDS: f32 = 0.43
+/// How much of a lean is in the hips; the back has the rest, and the neck takes so much of it back: whoever leans still looks where he goes.
+priv const IN_HIPS: f32 = 0.35
+priv const LOOKS_UP: f32 = 0.60
+
+/// The turn that an affine makes of directions, without what it stretches.
+fn turning(a: model.Affine) -> model.Quat {
+    let (y, z) = (along(a, UPRIGHT), along(a, model.Vec3 { z: 1.0 }))
+    let side = y.cross(z)
+    if !is_way(z) || !is_way(side) { return model.Quat {} }
+    let (x, f) = (side.normalized(), z.normalized())
+    let u = f.cross(x)
+    // the largest of the four first, so that nothing is divided by next to nothing
+    let (a0, b0, c0) = (x.x, u.y, f.z)
+    let t = a0 + b0 + c0
+    if t > 0.0 { let s = (t + 1.0).sqrt() * 2.0 ; return model.Quat { x: (u.z - f.y) / s, y: (f.x - x.z) / s, z: (x.y - u.x) / s, w: 0.25 * s } }
+    if a0 > b0 && a0 > c0 { let s = (1.0 + a0 - b0 - c0).sqrt() * 2.0 ; return model.Quat { x: 0.25 * s, y: (u.x + x.y) / s, z: (f.x + x.z) / s, w: (u.z - f.y) / s } }
+    if b0 > c0 { let s = (1.0 + b0 - a0 - c0).sqrt() * 2.0 ; return model.Quat { x: (u.x + x.y) / s, y: 0.25 * s, z: (f.y + u.z) / s, w: (f.x - x.z) / s } }
+    let s = (1.0 + c0 - a0 - b0).sqrt() * 2.0
+    model.Quat { x: (f.x + x.z) / s, y: (f.y + u.z) / s, z: 0.25 * s, w: (x.y - u.x) / s }
+}
+priv fn about(axis: model.Vec3, angle: f32) -> model.Quat { let h = angle * 0.5 ; model.Quat { x: axis.x * h.sin(), y: axis.y * h.sin(), z: axis.z * h.sin(), w: h.cos() } }
+priv fn soft(from: f32, to: f32, x: f32) -> f32 { let t = part((x - from) / (to - from)) ; t * t * (3.0 - 2.0 * t) }
+
+/// Which way is its left, for a figure that looks along `front`.
+priv fn left_side(front: model.Vec3) -> model.Vec3 { UPRIGHT.cross(front) }
+
+/// What `Figure.treading` needs of a body. None when it hasn't two legs side by side whose feet tell.
+pub fn Body.walks(b: Body, feet: Feet, front: model.Vec3) -> Option<Walks> {
+    if feet.mark != b.mark || feet.legs.len() != 2 { return .None }
+    let rest = Figure.new(b).places
+    let (one, two) = (spot_of(rest[feet.legs[0].hip]), spot_of(rest[feet.legs[1].hip]))
+    let wide = two.minus(one).dot(left_side(front))
+    if wide.abs() < 0.01 * feet.tall { return .None }
+    let (l, r): (u64, u64) = if wide > 0.0 { (1, 0) } else { (0, 1) }
+    let (.Some(left), .Some(right)) = (b.sole_of(feet, l, rest, front), b.sole_of(feet, r, rest, front)) else { return .None }
+    // the joint that both legs hang on
+    let hips = feet.legs[l].hip
+    while b.model.nodes[hips].parent is .Some(p) { hips = p ; if b.model.branch(hips)[feet.legs[r].hip] { break } }
+    if !b.model.branch(hips)[feet.legs[r].hip] { return .None }
+    // from there to the top of the figure: the back as far as something else hangs on it, such as arms, and then the neck
+    let (top, high) = (hips, -std.f32.MAX)
+    let over = b.model.branch(hips)
+    for i in 0..rest.len() { if over[i] && rest[i].m[7] > high { high = rest[i].m[7] ; top = i } }
+    let way: Vec<u64> = []
+    let at = top
+    while at != hips { way.push(at) ; let .Some(p) = b.model.nodes[at].parent else { break } ; at = p }
+    let forks = Vec.filled(b.model.nodes.len(), 0u64)
+    for n in b.model.nodes { if n.parent is .Some(p) { forks[p] += 1 } }
+    let chest = way.len()
+    for i in 0..way.len() { if forks[way[i]] > 1 { chest = i ; break } }
+    if chest == way.len() { chest = way.len() / 2 }
+    let (spine, neck): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..way.len() { let j = way[way.len() - 1 - i] ; if way.len() - 1 - i >= chest { spine.push(j) } else { neck.push(j) } }
+    .Some(Walks { left, right, hips, spine, neck, spans: [] })
+}
+priv fn Body.sole_of(b: Body, feet: Feet, leg: u64, rest: [model.Affine], front: model.Vec3) -> Option<Sole> {
+    let l = feet.legs[leg]
+    if l.knee.is_none() { return .None }
+    let low = b.model.branch(l.ankle)
+    // where its sole reaches, along the front
+    let (back, ahead, aside, n) = (std.f32.MAX, -std.f32.MAX, 0.0f32, 0.0f32)
+    let left = left_side(front)
+    let toes = l.ankle
+    for s in feet.soles {
+        let (p, most, of) = (model.Vec3 {}, 0.0f32, l.ankle)
+        for (j, w, at) in s { p = p.plus(rest[j].point(at).times(w)) ; if w > most { most = w ; of = j } }
+        if !low[of] { continue }
+        back = std.f32.min(back, p.dot(front))
+        ahead = std.f32.max(ahead, p.dot(front))
+        aside += p.dot(left)
+        n += 1.0
+        // the joint furthest from the ankle that bears some of the sole: the toes
+        if of > toes { toes = of }
+    }
+    if n < 2.0 || !(ahead - back > 0.02 * feet.tall) { return .None }
+    let mid = left.times(aside / n).plus(UPRIGHT.times(feet.low))
+    let bends = if toes == l.ankle { back + 0.72 * (ahead - back) } else { std.f32.clamp(spot_of(rest[toes]).dot(front), back + 0.4 * (ahead - back), ahead) }
+    let (.Some(to_ankle), .Some(to_toes)) = (b.back[l.ankle], b.back[toes]) else { return .None }
+    let (heel, ball, tip) = (mid.plus(front.times(back)), mid.plus(front.times(bends)), mid.plus(front.times(ahead)))
+    let (tail, chain): (Vec<u64>, Vec<u64>) = ([], [])
+    for j in 0..low.len() { if low[j] && j != l.ankle { tail.push(j) } }
+    let up: Option<u64> = .Some(l.ankle)
+    while up is .Some(j) { chain.push(j) ; up = b.model.nodes[j].parent }
+    for j in tail { chain.push(j) }
+    chain.sort_by { (x: u64, y: u64) -> std.Ordering => x.cmp(y) }
+    .Some(Sole { leg, toes, tail, chain, long: bends - back, heel: along(to_ankle, heel.minus(spot_of(rest[l.ankle]))), ball: along(to_toes, ball.minus(spot_of(rest[toes]))), tip: along(to_toes, tip.minus(spot_of(rest[toes]))) })
+}
+
+/// Learns when the feet are down in these clips, each once.
+pub fn Walks.learns(mut w: Walks, b: Body, feet: Feet, clips: [(str, f32)]) {
+    for (name, _) in clips {
+        let .Some(c) = b.model.find_clip(name) else { continue }
+        if (w.spans.any { s => s.clip == c }) { continue }
+        let many = 96u64
+        let (pose, places): (model.Pose, Vec<model.Affine>) = (b.model.rest_pose(), [])
+        let (one, two): (Vec<f32>, Vec<f32>) = ([], [])
+        for k in 0..many {
+            b.model.pose_clip(c, b.model.clips[c].length * k.to_f64() / many.to_f64(), mut pose)
+            b.model.places(pose, mut places)
+            one.push(w.left.height(feet, places))
+            two.push(w.right.height(feet, places))
+        }
+        w.spans.push(Span { clip: c, left: down_in(one, feet.tall), right: down_in(two, feet.tall) })
+    }
+}
+priv fn Sole.height(s: Sole, feet: Feet, places: [model.Affine]) -> f32 { std.f32.min(places[feet.legs[s.leg].ankle].point(s.heel).y, places[s.toes].point(s.ball).y) - feet.low }
+/// The longest time for which a foot that goes round is down: where it begins and how long it is, as parts of the round.
+priv fn down_in(high: [f32], tall: f32) -> (f32, f32) {
+    // as high as it is for the lowest fifth of the round: a heel that comes down may dip below that for a moment
+    let (n, all) = (high.len(), high.to_vec())
+    all.sort_by { (x: f32, y: f32) -> std.Ordering => if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+    let line = all[n / 5] + 0.006 * tall
+    let (best, first) = (0u64, 0u64)
+    for i in 0..n {
+        if high[i] > line || high[(i + n - 1) % n] <= line { continue }
+        let k = 1u64
+        while k < n && high[(i + k) % n] <= line { k += 1 }
+        if k > best { best = k ; first = i }
+    }
+    // one that never lifts, or never comes down
+    if best == 0 { return (0.0, 0.6) }
+    // between two moments it crosses the line somewhere
+    let (before, after) = ((first + n - 1) % n, (first + best) % n)
+    let (into, out) = ((line - high[first]) / (high[before] - high[first]), (line - high[(after + n - 1) % n]) / (high[after] - high[(after + n - 1) % n]))
+    let from = first.to_f32() - part(into)
+    let long = (best - 1).to_f32() + part(into) + part(out)
+    (std.f32.rem_euclid(from / n.to_f32(), 1.0), std.f32.clamp(long / n.to_f32(), 0.05, 0.95))
+}
+
+/// A foot as the gaits have it at its own moment: in the axes of the figure, over the ground at `feet.low`. `out`: how far its knee points aside from where a knee
+/// points by itself, radians about the leg.
+priv struct Shown { ankle: model.Affine, tail: Vec<model.Affine>, high: f32, heel: model.Vec3, ball: model.Vec3, lowest: f32, out: f32 }
+/// To where a knee points by itself when the foot lies `way` from the hip, for hips that look to `front`: ahead under him, up where the foot is ahead of him, down where
+/// it is thrown up behind.
+fn knee_way(way: model.Vec3, front: model.Vec3) -> model.Vec3 { if is_way(way) { swing(UPRIGHT.negated(), way, front).turned(front) } else { front } }
+
+/// As `act`, with the feet where `t` says. The clips of `a` move everything else.
+pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: Treads) {
+    if f.mark != b.mark || feet.mark != b.mark { return }
+    f.clips_of(b, a, true)
+    let (size, much) = (f.sized(), part(t.much))
+    let back = f.turned().inverse()
+    if size > 0.000001 { f.sways(b, w, back.turned(t.lean), t.low / size, t.twist) }
+    if size > 0.000001 && much > 0.0 {
+        let stands = 1.0 - part(t.aloft)
+        let one = f.shown(b, feet, w, w.left, t.left, t.gaits, true)
+        let two = f.shown(b, feet, w, w.right, t.right, t.gaits, false)
+        // who is low in his knees lifts his feet less, or they would come up to his hips
+        let less = 1.0 - part(1.5 * t.low / size / std.f32.max(0.5 * feet.tall, 0.000001))
+        let goals = [f.goal(feet, w.left, one, t.left, t.left.near() * stands, t.lift / size, less, back, size), f.goal(feet, w.right, two, t.right, t.right.near() * stands, t.lift / size, less, back, size)]
+        // the hips go down for a leg that is too short, also with its heel up; a foot in the air is waited for only near the ground
+        let drop = std.f32.max(f.lacking(feet, w.left, goals[0]) * t.left.bears(), f.lacking(feet, w.right, goals[1]) * t.right.bears()) * stands * much
+        if drop > 0.0 { for i in 0..f.places.len() { f.places[i].m[7] -= drop } }
+        f.stands_on(b, feet, w.left, one, goals[0], much)
+        f.stands_on(b, feet, w.right, two, goals[1], much)
+    }
+    f.gazing(b, a.gazes)
+    f.reaching(b, a.reaches)
+}
+
+/// How much a foot has to do with the ground: in the air only just after it left it and just before it is back.
+priv fn Tread.near(t: Tread) -> f32 { if t.beat <= 1.0 { 1.0 } else { 1.0 - soft(1.0, 1.25, t.beat) + soft(1.80, 2.0, t.beat) } }
+/// How much the hips go down for it. Not for one that is about to lift: it lifts a moment sooner, and the hips go on evenly.
+priv fn Tread.bears(t: Tread) -> f32 { 1.0 - soft(0.72, 1.05, t.beat) + soft(1.80, 2.0, t.beat) }
+/// The trunk leans and sinks, whatever the clips have it do.
+priv fn Figure.sways(mut f: Figure, b: Body, w: Walks, lean: model.Vec3, low: f32, twist: f32) {
+    let angle = lean.length()
+    if low != 0.0 { for i in 0..f.places.len() { f.places[i].m[7] -= low } }
+    if twist.abs() > 0.0005 && !w.spine.is_empty() {
+        f.turns_branch(b, w.hips, about(UPRIGHT, twist))
+        for j in w.spine { f.turns_branch(b, j, about(UPRIGHT, -twist / w.spine.len().to_f32())) }
+    }
+    if !(angle > 0.0005) { return }
+    let axis = UPRIGHT.cross(lean.over(angle))
+    let in_back = if w.spine.is_empty() { 0.0f32 } else { 1.0 - IN_HIPS }
+    f.turns_branch(b, w.hips, about(axis, angle * (1.0 - in_back)))
+    for j in w.spine { f.turns_branch(b, j, about(axis, angle * in_back / w.spine.len().to_f32())) }
+    for j in w.neck { f.turns_branch(b, j, about(axis, -angle * LOOKS_UP / w.neck.len().to_f32())) }
+}
+fn Figure.turns_branch(mut f: Figure, b: Body, joint: u64, by: model.Quat) {
+    let at = spot_of(f.places[joint])
+    let (turn, all) = (about_place(by, at, at), b.model.branch(joint))
+    for j in joint..all.len() { if all[j] { f.places[j] = turn.times(f.places[j]) } }
+}
+
+/// The foot out of the gaits, at the moment in each that its beat means.
+priv fn Figure.shown(mut f: Figure, b: Body, feet: Feet, w: Walks, s: Sole, t: Tread, gaits: [(str, f32)], left: bool) -> Shown {
+    f.mix.clear(b.model)
+    let share = 0.0f32
+    for (name, x) in gaits {
+        let .Some(c) = b.model.find_clip(name) else { continue }
+        let span = (0.0f32, 0.6f32)
+        for q in w.spans { if q.clip == c { span = if left { q.left } else { q.right } } }
+        let (from, long) = span
+        let at = if t.beat < 1.0 { from + part(t.beat) * long } else { from + long + part(t.beat - 1.0) * (1.0 - long) }
+        let layer = f.mix.add_as(b.model, c, b.model.clips[c].length * (at - at.floor()).to_f64(), 0.0, true)
+        f.mix.set(layer, s.chain, part(x))
+        share += part(x)
+    }
+    f.mix.apply(b.model, .Sum, mut f.pose)
+    // from the root down to the toes
+    let places: Vec<(u64, model.Affine)> = []
+    let flat = if share > 0.0 { part(t.flat) } else { 1.0 }
+    let leg = feet.legs[s.leg]
+    let (hip, knee, rolled) = (model.Vec3 {}, model.Vec3 {}, 0.0f32)
+    let ankle = model.Affine.identity()
+    let tail: Vec<model.Affine> = []
+    for j in s.chain {
+        let above = if b.model.nodes[j].parent is .Some(p) { placed(places, p) } else { model.Affine.identity() }
+        let own = f.pose.local[j]
+        if j > leg.ankle { own.turn = own.turn.slerp(b.model.nodes[j].rest.turn, flat).normalized() }
+        let here = above.times(own.to_affine())
+        if j == leg.hip { hip = spot_of(here) }
+        if leg.knee == .Some(j) { knee = spot_of(here) }
+        if j == leg.ankle {
+            rolled = here.point(s.heel).y
+            if flat > 0.0 {
+                // turned back to how it lies at rest
+                if b.back[j] is .Some(rest) { here = about_place(model.Quat {}.slerp(turning(here.times(rest)).inverse(), flat), spot_of(here), spot_of(here)).times(here) }
+            }
+            ankle = here
+        } else if j > leg.ankle { tail.push(here) }
+        places.push((j, here))
+    }
+    let toes = if s.toes == leg.ankle { ankle } else { placed(places, s.toes) }
+    let (heel, ball) = (ankle.point(s.heel), toes.point(s.ball))
+    let lowest = std.f32.min(std.f32.min(heel.y, ball.y), toes.point(s.tip).y)
+    let end = spot_of(ankle)
+    let (line, out) = (end.minus(hip), 0.0f32)
+    if is_way(line) {
+        let along_leg = line.normalized()
+        let (bends, by_itself) = (knee.minus(hip).slide(along_leg), knee_way(line, f.fronts()))
+        // a leg that is nearly straight doesn't tell
+        let sure = part(bends.length() / (0.10 * line.length()))
+        out = std.f32.atan2(by_itself.cross(bends).dot(along_leg), by_itself.dot(bends)) * sure
+    }
+    Shown { ankle, tail: move tail, high: std.f32.max(std.f32.min(rolled, lowest) - feet.low, 0.0) * (1.0 - flat), heel, ball, lowest, out: std.f32.clamp(out, -0.9, 0.9) }
+}
+priv fn placed(all: [(u64, model.Affine)], joint: u64) -> model.Affine { for (j, a) in all { if j == joint { return a } } ; model.Affine.identity() }
+
+/// Where the ankle has to be, in the axes of the figure, and how the foot is turned from how the gaits have it. `grip`: the place on the ground that it
+/// turns about, `bears`: how much it has to do with the ground. `front`: where the hips look for this leg, and `out` as in `Shown`.
+@derive(Copy)
+priv struct Goal { ankle: model.Vec3, turn: model.Quat, ball: model.Vec3, aside: model.Vec3, bears: f32, front: model.Vec3, out: f32 }
+priv fn Figure.goal(f: Figure, feet: Feet, s: Sole, x: Shown, t: Tread, bears: f32, lift: f32, less: f32, back: model.Quat, size: f32) -> Goal {
+    let yaw = back.times(t.turn).normalized()
+    let tilt = within(model.arc(UPRIGHT, back.turned(t.up)), 0.7)
+    let turn = tilt.times(yaw).normalized()
+    // the ground under the ball, and the heel behind it as it lies when it is flat
+    let ground = back.turned(t.at.minus(f.stood())).over(size)
+    let rolls = x.ball.minus(x.heel)
+    let level = model.Vec3 { x: rolls.x, z: rolls.z }
+    let ahead = if is_way(level) { level.normalized() } else { f.fronts() }
+    let toes_up = x.ball.y > x.heel.y
+    let high = if t.beat <= 1.0 { 0.0f32 } else {
+        // it leaves the ground and comes back to it softly, whatever the clip has there
+        let u = part(t.beat - 1.0)
+        let bump = (u * std.f32.PI).sin()
+        // a heel is thrown up so high over the ground under him, and not over the step that it is on its way to
+        let high = x.high * less * soft(0.0, 0.10, u) * soft(1.0, 0.95, u)
+        let over = ground.y * (1.0 - (-high / std.f32.max(0.13 * feet.tall, 0.000001)).exp())
+        std.f32.max(high - over, lift * bump * bump)
+    }
+    let (grip, from) = if toes_up { (ground.minus(turn.turned(ahead.times(s.long))), x.heel) } else { (ground, x.ball) }
+    // in the air no part of it goes through the ground, not the tip of the toes either
+    if t.beat > 1.0 { from.y = x.lowest }
+    let ankle = grip.plus(UPRIGHT.times(high)).plus(turn.turned(spot_of(x.ankle).minus(from)))
+    // a knee goes half way with a foot that is turned against the hips
+    let half = model.Quat {}.slerp(yaw, 0.5)
+    Goal { ankle, turn, ball: ground.plus(UPRIGHT.times(high)), aside: turn.turned(UPRIGHT.cross(ahead)), bears, front: half.turned(f.fronts()), out: x.out }
+}
+/// How long the leg is, a little bent.
+priv fn Figure.reach_of(f: Figure, feet: Feet, s: Sole) -> f32 {
+    let l = feet.legs[s.leg]
+    let .Some(k) = l.knee else { return 0.0 }
+    let knee = spot_of(f.places[k])
+    (spot_of(f.places[l.hip]).minus(knee).length() + spot_of(f.places[l.ankle]).minus(knee).length()) * NEARLY
+}
+/// By how much the heel has to come up about the ball for the leg to reach, and the ankle there.
+priv fn heel_up(hip: model.Vec3, g: Goal, reach: f32) -> (f32, model.Vec3) {
+    if g.ankle.minus(hip).length() <= reach { return (0.0, g.ankle) }
+    let (r, d) = (g.ankle.minus(g.ball), hip.minus(g.ball))
+    let n = g.aside
+    let (flat, off) = (r.slide(n), n.times(r.dot(n)))
+    let round = n.cross(flat)
+    let (p, q) = (d.dot(flat), d.dot(round))
+    let all = (p * p + q * q).sqrt()
+    if !(all > 1.0e-9) { return (0.0, g.ankle) }
+    let need = 0.5 * (r.dot(r) + d.dot(d) - reach * reach) - d.dot(off)
+    let middle = std.f32.atan2(q, p)
+    let wide = model.acos(std.f32.clamp(need / all, -1.0, 1.0))
+    // the smaller of the two turns that lift the heel
+    let angle = middle - wide
+    if angle < 0.0 { angle = middle + wide }
+    angle = std.f32.clamp(angle, 0.0, HEEL)
+    (angle, g.ball.plus(about(n, angle).turned(r)))
+}
+/// By how much the hips have to go down for this foot, with its heel as high as it goes.
+priv fn Figure.lacking(f: Figure, feet: Feet, s: Sole, g: Goal) -> f32 {
+    let (hip, reach) = (spot_of(f.places[feet.legs[s.leg].hip]), f.reach_of(feet, s))
+    let (_, ankle) = heel_up(hip, g, reach)
+    let d = hip.minus(ankle)
+    if d.length() <= reach { return 0.0 }
+    let flat = d.x * d.x + d.z * d.z
+    // further off than the leg is long: as low as it makes sense, and the foot is drawn along
+    std.f32.clamp(d.y - std.f32.max(reach * reach - flat, 0.0).sqrt(), 0.0, SINKS * reach)
+}
+/// Bends the leg, and lays the foot where it belongs.
+priv fn Figure.stands_on(mut f: Figure, b: Body, feet: Feet, s: Sole, x: Shown, g: Goal, much: f32) {
+    let l = feet.legs[s.leg]
+    let .Some(k) = l.knee else { return }
+    let (hip, knee, ankle) = (spot_of(f.places[l.hip]), spot_of(f.places[k]), spot_of(f.places[l.ankle]))
+    let reach = f.reach_of(feet, s)
+    let (angle, to) = heel_up(hip, g, reach)
+    if g.bears < 1.0 {
+        // in the air nothing holds the foot where a leg can't reach
+        angle *= g.bears
+        to = g.ball.plus(about(g.aside, angle).turned(g.ankle.minus(g.ball)))
+        let d = to.minus(hip)
+        let near = FOLDS * reach / NEARLY
+        if d.length() < near { to = hip.plus((if is_way(d) { d.normalized() } else { UPRIGHT.negated() }).times(near)) }
+    }
+    let rises = about(g.aside, angle)
+    let was = f.places[l.ankle]
+    let old: Vec<model.Affine> = [f.places[j] for j in s.tail]
+    let goes = if much < 1.0 { ankle.lerp(to, much) } else { to }
+    let leads = goes.minus(hip)
+    let pole = if is_way(leads) { about(leads.normalized(), g.out).turned(knee_way(leads, g.front)) } else { g.front }
+    if bend_leg(hip, knee, ankle, goes, f.fronts(), .Some(pole)) is .Some(turn) {
+        f.fold(b, l.hip, k, turn, 1.0)
+        // the foot as the gaits have it, turned to where it stands; its toes stay on the ground when the heel comes up
+        let from = spot_of(x.ankle)
+        let set = about_place(rises.times(g.turn), from, turn.tip)
+        let toes = about_place(g.turn, x.ball, set.point(x.ball))
+        let (now, tail) = (set.times(x.ankle), [if angle > 0.0 && b.model.branch(s.toes)[s.tail[i]] && s.toes != l.ankle { toes.times(x.tail[i]) } else { set.times(x.tail[i]) } for i in 0..s.tail.len()])
+        if much < 1.0 {
+            // on the way to or from a clip that has the feet elsewhere
+            let here = about_place(model.Quat {}, ankle, turn.tip)
+            f.places[l.ankle] = between(here.times(was), now, much)
+            for i in 0..s.tail.len() { f.places[s.tail[i]] = between(here.times(old[i]), tail[i], much) }
+        } else {
+            f.places[l.ankle] = now
+            for i in 0..s.tail.len() { f.places[s.tail[i]] = tail[i] }
+        }
+    }
+}
+/// A joint part of the way from one place to another; what stretches it stays.
+priv fn between(a: model.Affine, b: model.Affine, k: f32) -> model.Affine {
+    let q = turning(b).times(turning(a).inverse()).normalized()
+    about_place(model.Quat {}.slerp(q, k), spot_of(a), spot_of(a).lerp(spot_of(b), k)).times(a)
+}
