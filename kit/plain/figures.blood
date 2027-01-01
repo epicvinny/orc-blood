@@ -64,6 +64,7 @@ struct Cast {
     aspect: f32 = 1.7777778
     crew: figure.Crew
     roles: Vec<Role>
+    takes: Vec<Take> = []
     looks: Vec<f32>
     /// So many figures the buffer of looks has room for.
     room: u32
@@ -125,6 +126,7 @@ fn Cast.comes(mut c: Cast, n: u64, ok: bool, bytes: [u8], asker: u64, mut p: Pai
     if n >= c.roles.len() || !c.roles[n].guest.is_empty() { return }
     let name = c.roles[n].file.clone()
     if !ok { p.says("The figure assets/$name didn't come. Put the file there, or take it out of `figures`.") ; return }
+    if (c.takes.view_of().find_index { t => t.index == n }) is .Some(k) { c.take_file(k, bytes, asker, mut p) ; return }
     match try figure.load(bytes) {
         .Ok(b) => c.enters(n, move b, asker, mut p)
         .Err(t) => p.says("The figure assets/$name can't be used. ${t.what} ${t.fix}")
@@ -197,7 +199,10 @@ priv fn Cast.knows(c: Cast, a: kit.Actor, more: [str], mut p: Painter) {
     if !p.wrong.is_empty() { return }
     let file = a.seen(1.0).file
     let .Some(n) = c.role(file) else { p.says("The picture shows the figure \"$file\", and the game's `figures` doesn't name it. Put it into that list.") ; return }
-    if c.roles[n].guest.is_empty() { return }
+    if c.roles[n].guest.is_empty() {
+        if (c.takes.any { t => t.index == n && t.library }) { p.says("$file holds only clips. Show its figure instead.") }
+        return
+    }
     let trouble = c.roles[n].guest[0].body.lacks_names(a.clip_names(), a.joint_names(), "assets/$file")
     if trouble.is_none() { trouble = c.roles[n].guest[0].body.lacks_names([], more, "assets/$file") }
     if trouble.is_none() { trouble = c.roles[n].guest[0].body.lacks_morphs(a.morph_names(), "assets/$file") }
@@ -324,6 +329,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
             pole: if r.pole is .Some(d) { .Some(m3(axes.apply(d))) } else { .None }
         } for r in s.reaches]
         cues: cues_of(s.clips)
+        cuts: [figure.Cut { from: d.from.clone(), at: d.at, before: d.before, to: d.to.clone(), start: d.start, after: d.after, ago: d.ago, seconds: d.seconds } for d in s.cuts]
         over: [figure.Over { from: l.joint.clone(), cues: cues_of(l.clips), shows: l.shows, fade: s.fade.to_f64() } for l in s.limbs]
         gazes: [figure.Gaze { joint: l.joint.clone(), tip: l.tip.clone(), most: if l.tip.is_some() { std.f32.PI } else { 1.2 }, to: m3(l.to), much: l.much } for l in s.looks]
         morphs: [figure.Morph { name: m.name.clone(), weight: m.weight } for m in s.morphs]
@@ -334,7 +340,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
 }
 /// Stands as others do in this moment, if it only plays one clip. The first of them works the pose out.
 priv fn Guest.shares(mut g: Guest, s: kit.Seen) -> bool {
-    if s.clips.len() != 1 || !s.limbs.is_empty() || !s.looks.is_empty() || !s.reaches.is_empty() || !s.floors.is_empty() || !s.slopes.is_empty() || !s.morphs.is_empty() || s.legs.is_some() || g.body.model.morph_count > 0 { return false }
+    if !s.cuts.is_empty() || s.clips.len() != 1 || !s.limbs.is_empty() || !s.looks.is_empty() || !s.reaches.is_empty() || !s.floors.is_empty() || !s.slopes.is_empty() || !s.morphs.is_empty() || s.legs.is_some() || g.body.model.morph_count > 0 { return false }
     let q = s.clips[0]
     let .Some(clip) = g.body.model.find_clip(q.clip) else { return false }
     let long = g.body.model.clips[clip].length

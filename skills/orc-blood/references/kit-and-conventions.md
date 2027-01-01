@@ -117,9 +117,15 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
 | `pack_grid.blood` | Rotating items in a bag | `kit.PackGrid`, `kit.pack_grid(cols, rows)`, `item.width()`, `item.height()`, `bag.fits`, `bag.place`, `bag.auto_place`, `bag.move_item`, `bag.remove`, `bag.at`, `bag.get`, `bag.items`, `bag.free_cells`, `bag.save`, `bag.load` |
 | `inventory.blood` | Stacked items in a row of slots | `kit.Inventory`, `kit.inventory(12)`, `bag.add`, `bag.take`, `bag.take_at`, `bag.move_slot`, `bag.step_cursor`, `bag.select`, `bag.slot`, `bag.total`, `bag.has`, `bag.save`, `bag.load` |
 
+For a figure and a separate file from orc retarget, list both in figures() and pair them in fn moves() -> Vec<(str, str)> { [("guard.glb", "steps.glb")] }. Several figures with the same joints can share a file.
+
 For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> { [("guard.glb", "Walk")] }` alongside `figures()`, then `p.crowd(0, move people)` with a `Vec<kit.Person>`. Phase counts whole cycles. Check the mesh limits and the level-street helper `kit.bystanders` in “Thousands of walkers” in `engine/kit/README.md`. Keep actors for individual actions.
 
 ## Models, figures, and sound pitfalls
+
+- After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` takes one clip at second `at`, keeping each joint's momentum at a change. Set `jump` if skipping within a clip, use `halt` alone when frozen.
+
+- For motion matching, share a `kit.MotionSet` of 30 Hz recordings (`.add(clip, group, frames)`), one `kit.MotionPlayer` per actor. Its `.step(set, query, group, changed)` chooses by the path at −0.2, 0.2, 0.4 and 0.6 seconds and both feet and hips. Use a fresh player after a teleport.
 
 - **Built-in SSAO and dynamic resolution:** half-resolution screen-space ambient occlusion (SSAO, `packages/lens/occlusion.blood`) runs automatically on `medium` and `high` (off on `low` and on the two lowest adaptive steps of `medium`), darkening corners, folds, and ground contact in ambient and diffuse lamp light, and to a lesser extent direct sunlight. On live `medium` pages without `?level=`, adaptive pacing (`kit/pace.blood`) scales internal 3D rendering height dynamically across 8 steps capped at up to `432p` to `1760p` (starting on step 3, up to `680p`; HUD `p.words` stays sharp at screen resolution; `orc see`, `orc check`, `orc speed`, and `?level=...` always use a fixed level).
 - **Lamps, priority, and joint attachments:** `Lamp { casts: true }` enables point-light shadows and automatic priority (`clear` skips nearby geometry); `Lamp { priority: true }` protects key lights from eviction on `low` (4-light cap); `Thing { lights: false }` and `Actor { lights: false }` keep glow/bloom without taking a light slot. Attach lights, sparks, and beams to skeleton joints via `p.lamp_on`, `p.lamp_held`, `p.sprite_on`, `p.line_on`, and `p.tether` with `kit.at_joint`.

@@ -8,10 +8,17 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- A `kit.MotionPlayer` can find the next pose in a shared set of recordings by the path, feet and hips.
+- `Actor.cut_to` carries the offset and speed of each joint into a new clip, even if no picture was drawn at the cut.
+
 - Open sea triangles share sunlight. Shadow edges, the shore and rivers keep samples at each pixel.
 - Sea triangles share raised corners across four rows. Slowly varying gusts and roughness travel with the sheet. Storms keep their full crest density.
 
 ### New
+
+- The movement reader takes joint keys from BVH and glTF 2.0, including binary files and stepped keys.
+- `orc retarget` fits captured movements to another body, keeps hands and feet within reach and gives the ground path separately.
+- Figures with the same joints can share files of clips through `Game.moves`.
 
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.

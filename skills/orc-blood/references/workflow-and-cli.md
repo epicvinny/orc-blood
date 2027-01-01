@@ -92,6 +92,10 @@ Synthesizes and measures every game sound (duration, peak, loudness, low/mid/hig
 ### `orc make NAME [--draft] [--size 1024] [--triangles 9000] [--json]`
 Makes `assets/NAME.glb` out of the shape in `models/NAME.blood` (including animated figures and machines via `fn figure`) and judges it as `orc model` does, including movement checks and the exact `actor.stride(...)` line. Needs `clang` 16+. Guide: `engine/docs/models.md`. It builds what lies in `models/` into a program and runs it: never in a stranger's game. It writes only over models it made itself.
 
+### `orc retarget PLAN.json --onto FILE.glb --out MOVES.glb [--json]`
+
+Fit the named takes from BVH and glTF to a two-legged figure. See `engine/docs/models.md` for a plan and the joint names. The output is a separate file. Its clips stay in place and each has a ground path in `extras.path`. Credit the sources.
+
 ### `orc move NAME --onto FILE.glb [--json]`
 Applies movements written with `impl carve.Moves` in `models/NAME.blood` (`joints: [...]` in place of `points`, including `.Swim` lines of 2+ non-upright joints, optional `blade`, `clips`, `pose`) onto an existing rigged `FILE.glb` (facing `+z`, in metres) and writes a new `assets/NAME.glb` without touching `FILE.glb`. Keeps existing clips (replacing same-name clips and reporting it), keeps `asset` copyright/author/licence fields (`copyright`, `extras`, `extensions`), refuses skeletons stretched unevenly above their joints, prints the `stride` line also for legless figures, and runs `orc model` with movement checks on the output. A `FILE.glb` **without a skeleton** gets one: its lines have `points` in metres, as in `orc make`, `fn still` says how tall it is and which way it faces in the file, and its skin weights are worked out from its shape. Without `models/NAME.blood` it only draws `.orc/see/points-NAME.png`, the model over a grid to read the points from (verdict FAIL: nothing has moved yet). See "A still file" in `engine/docs/models.md`. Needs `clang` 16+. Never run in a stranger's game.
 

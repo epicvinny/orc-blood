@@ -927,6 +927,9 @@ Set `look_yaw_limit` and `look_tilt_limit` on a shot in radians before playing i
 To follow a moving point call `director.chase("ride", eye, target, 45.0, 20)` instead each step. Keep the same name for a smooth move. When the ride is over go on with `step`: the camera glides back over the last number, here 20 steps. `director.skip(0)` cuts back at once. In both cases draw with `director.seen(cam, p.between, p.calm)`.
 
 ## Figures
+
+To share captured clips, name the files together in `fn figures() -> Vec<str> { ["guard.glb", "far.glb", "steps.glb"] }`. Add `fn moves() -> Vec<(str, str)> { [("guard.glb", "steps.glb"), ("far.glb", "steps.glb")] }` beside it. Each pair gives a figure and a file from `orc retarget` (see `docs/models.md`). Only the figure can be an actor. It waits for all its files. Clip names must be unique on that figure. The animated joints must agree in name, rest pose and parent. Credit the moves file too.
+
 Models with a skeleton that move: a person, a fox. What is stiff in itself, a golem or a robot, needs none: it is models that hang on each other, see "An opponent of stone or metal" in `docs/looks.md` of the engine. Any ordinary `.glb` will do, whatever its size and its joints' names. Name the file, keep an actor in the game, tell it in every step what it does, and draw it:
 ```blood
 // in `impl kit.Game for Play`; the files lie in assets/
@@ -995,6 +998,18 @@ for f in g.man.footfalls() { s.play(.Step, 0.4 * f.hard, 1.0) }
 - **A camera** that follows `kit.vec3(hero.at.x, man.place().y, hero.at.z)` doesn't hop on a stair: `place` is where his body is, on an even line from step to step.
 - **How he goes** is in the numbers of `Gait`. `down` is the part of a round for which a foot stands: some 0.6 in a walk, 0.25 to 0.35 in a run, below a half both are in the air at times. `rounds` are his rounds a second at that speed, where the clip's own don't suit. `apart` is how far his two feet go beside each other, `behind` how much further behind him than ahead they stand. `lean` and `low` are how far he leans ahead and how much deeper he is in his knees than the clip has him. `bob` is how much further his hips go up and down with each step, and `turn` how soon he is round at that speed, where that isn't as `Legs` says. `follow` and `turn` in `Legs` say how soon body and front follow the walker, `lean` and `give` there how much he answers a push.
 - Each of them costs some 0.03 ms of processor time a picture, so it is for those who are near: the hero and a few others. For a crowd see below.
+
+### Choosing a moment by motion
+
+Give `kit.MotionSet {}` one `.add(clip_number, group, frames)` per recording. Check the result. It needs at least two finite `kit.MotionFrame`s, one per thirtieth of a second, root, left foot, right foot and hips in the same space in metres, yaw in radians. Record the travel even when the clip plays in place. Keep the set once in the game, a `kit.MotionPlayer {}` per actor.
+
+After each step of the walker call `player.step(set, query, group, changed, weights)`. Give one group at a time, for example one for going freely and another for going with a shield. Set `changed` when the wish changes. It searches then and every tenth of a second. A missing group gives `None`. Otherwise `pick.clip` and `pick.frame` name the recording and sample, `pick.half` adds half a sample and `pick.jump` asks for a new transition. Start a fresh player after a teleport.
+
+In `kit.MotionQuery`, all axes are those of the root now. Give the places and unit fronts on level ground 0.2 seconds ago and 0.2, 0.4 and 0.6 seconds ahead. Give both feet and their speeds, and the speed of the hips, in metres and metres a second. A planted foot has zero speed. `kit.MotionWeights {}` prices travel, facing, feet, speed of the feet and hips by their spread. The past has half weight and a change costs one extra by default. A tie keeps going, then favours the first sample in file order. Only the game decides where and when.
+
+After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` shows just this body clip at this second (f64), with the usual limbs, gaze and ground. Use `(pick.frame.to_f64() + (if pick.half { 0.5f64 } else { 0.0f64 })) / 30.0` for `at`. Pass `pick.jump` for a change of time inside a clip. A different clip always makes a cut. Keep calling it every step, including when the resting clip is wanted. Skip it for a step and the ordinary clips show again. On a pause use `halt` alone. For a hit at a fixed time the rules still decide which step it lands on.
+
+At a cut the old recording stops playing. Each joint keeps its offset and speed and loses both smoothly over 0.1 to 0.2 seconds (default 0.16). `rate` gives how fast the clip goes, normally 1.0, or 0.0 for a held pose. It tells the painter where to measure speed, while you still give `at`. This needs no previous picture, including at a change of model.
 
 ### Thousands of walkers
 

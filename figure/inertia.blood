@@ -1,0 +1,91 @@
+/// Inertialization, after D. Bollo, Inertialization in Gears of War 4, 2018.
+/// The four samples belong to the instant of the cut. No outgoing clip plays on.
+namespace figure
+
+@derive(Eq)
+pub struct Cut {
+    pub from: str, pub at: f64, pub before: f64
+    pub to: str, pub start: f64, pub after: f64
+    pub ago: f32, pub seconds: f32
+}
+
+@derive(Copy)
+struct Drift {
+    at: model.Vec3, speed: model.Vec3
+    turn: model.Quat, spin: model.Quat
+    scale: model.Vec3, grows: model.Vec3
+}
+
+struct LeftOver { cut: Cut, joints: Vec<Drift> }
+
+priv fn sum_of(a: model.Quat, x: f32, b: model.Quat, y: f32) -> model.Quat {
+    model.Quat { x: a.x * x + b.x * y, y: a.y * x + b.y * y, z: a.z * x + b.z * y, w: a.w * x + b.w * y }
+}
+
+priv fn close_to(a: model.Quat, b: model.Quat) -> model.Quat {
+    if a.dot(b) < 0.0 { model.Quat { x: -a.x, y: -a.y, z: -a.z, w: -a.w } } else { a }
+}
+
+priv fn drift(before: model.Trs, old: model.Trs, next: model.Trs, after: model.Trs) -> Drift {
+    let by = close_to(old.turn.times(next.turn.inverse()), model.Quat {})
+    // Project the two one-step differences onto the tangent at the cut. A quaternion and its negative are the same turn.
+    let past = close_to(before.turn.times(next.turn.inverse()), by)
+    let future = close_to(by.times(after.turn).times(next.turn.inverse()), by)
+    let change = sum_of(by, 2.0, sum_of(past, 1.0, future, 1.0), -1.0)
+    Drift {
+        at: old.move_by.minus(next.move_by), speed: old.move_by.minus(before.move_by).minus(after.move_by.minus(next.move_by))
+        scale: old.scale.minus(next.scale), grows: old.scale.minus(before.scale).minus(after.scale.minus(next.scale))
+        turn: by, spin: sum_of(change, 1.0, by, -change.dot(by))
+    }
+}
+
+priv fn sample_at(mut mix: model.Mixer, b: Body, clip: u64, at: f64) -> model.Pose {
+    let out = b.model.rest_pose()
+    mix.clear(b.model)
+    let _ = mix.add_as(b.model, clip, at, 1.0, false)
+    mix.apply(b.model, .Sum, mut out)
+    out
+}
+
+priv fn Figure.drift_of(mut f: Figure, b: Body, c: Cut) -> Option<u64> {
+    // Only the samples identify a cut. The age changes every picture. This cache also works for a replay drawn out of order.
+    for i in 0..f.changes.len() {
+        let d = f.changes[i].cut
+        if d.at == c.at && d.start == c.start && d.before == c.before && d.after == c.after && d.from == c.from && d.to == c.to { return .Some(i) }
+    }
+    let .Some(old) = b.model.find_clip(c.from) else { return .None }
+    let .Some(next) = b.model.find_clip(c.to) else { return .None }
+    let mix = model.Mixer.new()
+    let a = sample_at(mut mix, b, old, c.before)
+    let x = sample_at(mut mix, b, old, c.at)
+    let y = sample_at(mut mix, b, next, c.start)
+    let z = sample_at(mut mix, b, next, c.after)
+    let shifts: Vec<Drift> = []
+    for i in 0..x.local.len() { shifts.push(drift(a.local[i], x.local[i], y.local[i], z.local[i])) }
+    if f.changes.len() >= 8 { f.changes.clear() }
+    f.changes.push(LeftOver { cut: c.clone(), joints: move shifts })
+    .Some(f.changes.len() - 1)
+}
+
+priv fn carried(d: Drift, p: model.Trs, pos: f32, vel: f32) -> model.Trs {
+    let turn = sum_of(sum_of(model.Quat {}, 1.0 - pos, d.turn, pos), 1.0, d.spin, vel).normalized()
+    model.Trs {
+        move_by: p.move_by.plus(d.at.times(pos)).plus(d.speed.times(vel))
+        turn: turn.times(p.turn).normalized()
+        scale: p.scale.plus(d.scale.times(pos)).plus(d.grows.times(vel))
+    }
+}
+
+fn Figure.carry(mut f: Figure, b: Body, cuts: [Cut]) {
+    // Newest first. What is left of an earlier turn still acts in its original space.
+    for i in 0..cuts.len() {
+        let c = cuts[cuts.len() - 1 - i]
+        if !(c.seconds > 0.0 && c.ago >= 0.0 && c.ago < c.seconds) { continue }
+        let .Some(k) = f.drift_of(b, c) else { continue }
+        // Hermite endpoints are the measured offset and speed, then exactly zero for both.
+        let t = c.ago / c.seconds
+        let sq = (1.0 - t) * (1.0 - t)
+        let (pos, vel) = ((1.0 + 2.0 * t) * sq, c.ago * 60.0 * sq)
+        for j in 0..f.pose.local.len() { f.pose.local[j] = carried(f.changes[k].joints[j], f.pose.local[j], pos, vel) }
+    }
+}
