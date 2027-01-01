@@ -70,10 +70,13 @@ fn stream_at(uv: vec2f) -> vec4f {
   let h = lumps(uv);
   let lean = vec2f(lumps(uv + vec2f(e, 0.0)) - lumps(uv - vec2f(e, 0.0)), lumps(uv + vec2f(0.0, e)) - lumps(uv - vec2f(0.0, e))) * 3.2;
   let bent = vec2f(uv.x, uv.y + (patches(uv, 3, 90u) - 0.5) * 0.12);
-  // four times as long as wide
-  let drawn = 1.0 - smoothstep(0.0, 0.55, border_long(bent, vec2i(5, 20), 91u));
-  let hairs = 1.0 - smoothstep(0.0, 0.6, border_long(bent, vec2i(11, 47), 92u));
-  return vec4f(clamp(lean * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)), clamp(h * 0.9, 0.0, 1.0), clamp(drawn * 0.6 + hairs * 0.35 + (patches(uv, 6, 93u) - 0.5) * 0.8, 0.0, 1.0));
+  // Along a streamline. Integrate in its own coordinates once on
+  // this small tile. The river moves and bends the tile with the flow.
+  var thread = 0.0;
+  for (var i = -3; i <= 3; i++) {
+    thread += soft(bent + vec2f(0.012 * f32(i), 0.0), 57, 91u);
+  }
+  return vec4f(clamp(lean * 0.5 + 0.5, vec2f(0.0), vec2f(1.0)), clamp(h * 0.9, 0.0, 1.0), clamp(0.5 + (thread - 3.5) * 0.36 + (patches(uv, 6, 93u) - 0.5) * 0.62, 0.0, 1.0));
 }
 
 struct Made {

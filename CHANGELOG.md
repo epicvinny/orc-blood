@@ -35,6 +35,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
 - Games can skip the sea and its wave maps behind solid ground with `Game.sea_visible`. Rivers keep flowing there.
+- Currents part into steep ripples, strings of foam and sheltered pools. Foam forms where the flow converges and thins over the following seconds.
 - The wet edge follows individual stones on a beach. Only nearby surfaces are shaded for light returning from below.
 
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
