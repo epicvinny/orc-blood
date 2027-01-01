@@ -96,6 +96,15 @@ test "outdoor receivers blend overlapping squares without using a pixel as a see
     assert outside(.Usual).shadow_text.is_empty()
 }
 
+test "outdoor shade covers the sky separately from clouds, lamps and far hills" {
+    let text = outdoor_shader("${sun.WGSL}$THING_WGSL", SHADOW_WGSL, SHADOW_LAMP_WGSL)
+    assert text.contains("from_everywhere(s, view) * sky_left(s) + lamps")
+    assert text.contains("sky_blocked = (1.0 - lit) * day * facing")
+    assert text.contains("sky_blocked *= open;")
+    assert !THING_WGSL.contains("sky_left(")
+    assert !outdoor_shader(sun.WGSL, SHADOW_WGSL).contains("from_everywhere(")
+}
+
 priv fn last_squares(all: [Command]) -> Vec<u32> {
     for c in all {
         if c.code == 3 && c.words[0] == SUN && c.words[1] == 224 { return c.words.clone() }

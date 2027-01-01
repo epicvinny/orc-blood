@@ -33,6 +33,7 @@ fn outdoor_shader(text: str, extra: str, lamp: str = "", contact: str = "") -> s
     let body = text.replace("fn sun_shadow_by(", "fn small_world_shadow(")
     if !lamp.is_empty() && body.contains("fn lamp_shadow(") {
         body = body.replace("fn lamp_shadow(", "fn small_lamp_shadow(")
+        body = body.replace(" + from_everywhere(s, view) + lamps", " + from_everywhere(s, view) * sky_left(s) + lamps")
         body.push(lamp)
         if !contact.is_empty() && body.contains("// end: sun shadow sampling") {
             body = body.replace("// end: sun shadow sampling", "if (shade > 0.0 && unshaded == 0u && p.surface.y >= 0.0 && dot(flat_, sun.to_sun.xyz) > 0.12) { shade = min(shade, contact_light(p.place, flat_)); }\n  // end: sun shadow sampling")

@@ -3758,6 +3758,17 @@ fn shadow_share(k: Cascade, rel: vec3f) -> f32 {
   return side * smoothstep(0.0003, 0.006, min(z, 1.0 - z));
 }
 
+// The bright part of a clear sky lies near the sun. Let a local caster hide
+// some of it too. A distant ridge can hide the disc but leave that sky open.
+// This starts at zero also for a back face that skipped its shadow lookup.
+var<private> sky_blocked: f32;
+
+fn sky_left(s: Surface) -> f32 {
+  // Keep the reflection on metals and polished surfaces.
+  let matt = smoothstep(0.25, 0.65, s.roughness) * (1.0 - s.metallic);
+  return 1.0 - 0.84 * matt * sky_blocked;
+}
+
 fn sun_shadow_by(rel: vec3f, normal: vec3f, at: vec2f, samples: i32) -> f32 {
   if (sun.maps.x == 0.0) { return 1.0; }
   var left = 1.0;
@@ -3772,11 +3783,17 @@ fn sun_shadow_by(rel: vec3f, normal: vec3f, at: vec2f, samples: i32) -> f32 {
     if (left == 0.0) { break; }
   }
   var lit = shade + left;
+  let day = smoothstep(0.20, 1.65, dot(sun.sun_light.rgb, vec3f(0.3, 0.5, 0.2)));
+  let facing = smoothstep(0.0, 0.35, dot(normal, sun.to_sun.xyz));
+  sky_blocked = (1.0 - lit) * day * facing * (0.55 + 0.45 * saturate(normal.y));
   let hill = sun.cascades[4];
-  if (hill.size.y > 0.0 && lit > 0.0) {
+  if (hill.size.y > 0.0) {
     let weight = shadow_share(hill, rel);
     if (weight > 0.0) {
-      lit = min(lit, mix(1.0, outdoor_sample(hill, rel, normal, 1), weight));
+      // A nearby object cannot throw a second silhouette inside mountain shade.
+      let open = mix(1.0, outdoor_sample(hill, rel, normal, 1), weight);
+      sky_blocked *= open;
+      lit = min(lit, open);
     }
   }
   return lit;

@@ -99,6 +99,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- On a clear day, nearby outdoor shadows now dim sky light on matt surfaces. A distant ridge still leaves the sky open.
+
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
 
 - Planted shapes can stream packed pictures. Their requests follow all compute and draw commands.
