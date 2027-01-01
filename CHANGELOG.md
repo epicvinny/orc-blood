@@ -8,6 +8,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Open sea triangles share sunlight. Shadow edges, the shore and rivers keep samples at each pixel.
+- Sea triangles share raised corners across four rows. Slowly varying gusts and roughness travel with the sheet. Storms keep their full crest density.
+
 ### New
 
 - Rooted flames spread over their fuel. Their tips curl away in the wind and fade without extra particles.
@@ -17,6 +20,11 @@ For those who change the engine: whoever changes something that a game notices w
 - At high and cinema the scattering sky shows rounded cloud tops above a level base, with the thin veil behind them. The same wind still carries their shadows.
 - One `kit.LightBlock` can have a `damp` top. It softens reflections on a small floor using the same indirect light passes.
 
+- Foam in rapids filters each fold as it moves. Changes in speed no longer stretch the pattern with elapsed time or distance downstream.
+- `Water.river_bed` tints river stones separately, fading to `bed_tint` at the mouth. Foam follows the height of a fall as well as its length.
+- Short waves with less than 1/256 history use the frame's fresh detail filter.
+- The wet mark on boots and posts follows the run of the breaker at the shore.
+- Rivers darken wet earth, posts and stones up to `Water.damp` above their local level. Set it to zero to skip this draw.
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
 - `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
