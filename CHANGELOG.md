@@ -13,6 +13,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Foam in rapids filters each fold as it moves. Changes in speed no longer stretch the pattern with elapsed time or distance downstream.
 - `Water.river_bed` tints river stones separately, fading to `bed_tint` at the mouth. Foam follows the height of a fall as well as its length.
 - Short waves with less than 1/256 history use the frame's fresh detail filter.
 - The wet mark on boots and posts follows the run of the breaker at the shore.
