@@ -27,6 +27,12 @@ fn stirred(rest: vec2f) -> vec4f {
   return vec4f(0.0);
 }
 
+// Overlapping wakes cover some of the same surface. Even along the middle there are gaps.
+fn wake_foam(sum: f32) -> f32 {
+  let much = max(sum, 0.0);
+  return much / (1.0 + much);
+}
+
 // the frame of the last picture; its places are from where the camera was then
 @group(2) @binding(12) var<uniform> before: Frame;
 fn then_at(place: vec3f) -> vec4f { return before.matrix * vec4f(place + water.past.xyz, 1.0); }

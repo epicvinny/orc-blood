@@ -348,6 +348,7 @@ p.hollows.push(g.boat.hollow(p.between))                             // no water
 ```
 
 - It lies as deep as its weight of water, pitches and rolls with the waves, drifts with wind and current, and rights itself unless it is pushed over too far. `g.boat.push(place, shove)` is a blow or a weight, in kilograms times metres a second.
+- The hull displaces water even upside down. A capsized boat can stay afloat with its keel up. If it takes on water, the game can add that weight to `g.boat.kg`.
 
 ### Choosing water
 
