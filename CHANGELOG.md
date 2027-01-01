@@ -8,6 +8,12 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+### Breaks
+
+- A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
+
+### New
+
 - `orc bones --play NAME` checks every actor after posing. For each deliberate exception give a bound and a reason in `plays/bones.json`. See the figures chapter of the kit guide.
 
 - The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
@@ -27,8 +33,6 @@ For those who change the engine: whoever changes something that a game notices w
 
 - Open sea triangles share sunlight. Shadow edges, the shore and rivers keep samples at each pixel.
 - Sea triangles share raised corners across four rows. Slowly varying gusts and roughness travel with the sheet. Storms keep their full crest density.
-
-### New
 
 - `Actor.step_out` gives the first or last step a leading foot and a reach. The back foot presses off its toes, then the front one carries the stop without sliding.
 - `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.

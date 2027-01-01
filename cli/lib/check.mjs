@@ -13,6 +13,7 @@ import { badLines, kept, loadPlay } from './play.mjs';
 import { assetsOf, bringPackages, build, filesIn, findGame, fromBlood, isGameError, onPage, short, sum } from './project.mjs';
 import { keyNameHints, strangers } from './names.mjs';
 import { runAbout, runPlay } from './run.mjs';
+import { exceptions, findings, judgeModule } from './bones-play.mjs';
 import { cardsOf, settingsOf } from './cards.mjs';
 import { noLink, options, stopped } from './say.mjs';
 import { emptiness } from './see.mjs';
@@ -26,6 +27,7 @@ export const help = `orc check [--quick | --tests] [--save-shots] [--compare-sho
   Looks at everything a program can judge, and says for each mistake what it is, where it is and what to do:
   types, the rules of a game's folder, files, shaders, sounds, the game's own unit tests, and every play that passed once.
   In a game with figures also a LOOK for a clip or joint that none of them has, where its name stands plainly in a call.
+  Every kept play is checked for the final movement of its actors, as in orc bones --play NAME. Give deliberate exceptions in plays/bones.json.
   Kept plays may include \`see [LABEL]\` or \`see at TIME [LABEL]\` lines to render and check those replay moments in WebGPU.
   --quick             only types, rules and those names, in a second or two. The rest is then named as not checked.
   --tests             only types, rules, those names and the game's own unit tests: for tuning numbers. The rest is named, too.
@@ -414,7 +416,18 @@ export async function judge(game, quick, onlyTests = false, { anew = false, save
   hints.push(...heard.hints.map((h) => ({ ...h, where: h.where.startsWith('assets/') || h.where === 'the sounds' ? h.where : `the sound ${h.where}` })));
 
   // These three don't touch each other's files, so they go side by side.
-  const ranPromise = some(p.good, 4, (one) => runPlay(game, made.module, one, { name: one.name, order: true }));
+  const accepted = exceptions(game);
+  const inspect = WebAssembly.Module.exports(made.module).some((e) => e.name === 'orc_inspect');
+  // A host written without the kit can run the contract with no actors or inspection at all.
+  if (p.good.length && !inspect) {
+    if (fs.existsSync(path.join(game, 'engine/figure/package.blood'))) {
+      const lack = { where: 'orc_inspect', what: 'the game cannot show its final poses', fix: 'Run orc upgrade and check the export in game/web.blood.' };
+      problems.push(lack);
+      add('bones', [lack], lack.what);
+    } else notes.push('actor poses in a game without orc_inspect');
+  }
+  const bones = p.good.length && inspect ? await judgeModule() : null;
+  const ranPromise = some(p.good, bones ? 3 : 4, (one) => runPlay(game, made.module, one, { name: one.name, order: true, bones }));
   const plansPromise = ranPromise.then((ran) => p.good.map((play, i) => ({ play, sees: ran[i].sees, steps: ran[i].steps })));
   const [ran, seen, unit] = await Promise.all([
     ranPromise,
@@ -465,6 +478,13 @@ export async function judge(game, quick, onlyTests = false, { anew = false, save
   }
   ran.forEach((r, i) => {
     for (const f of r.files ?? []) asked.add(f);
+    if (r.poses) {
+      const name = p.good[i].name, judged = findings(name, r.poses, accepted);
+      if (r.poses.count || r.poses.crowds) add(`${name} bones`, judged.problems, judged.summary);
+      problems.push(...judged.problems);
+      notes.push(...judged.unchecked.map((s) => `${name} ${s}`));
+      for (const f of judged.allowed) lines.push(`Allowed in ${name} at step ${f.step} on ${f.joint} for ${f.rule} because ${f.reason}`);
+    } else if (bones && !r.problems.length) r.problems.push({ where: p.good[i].name, what: 'the final poses were not checked', fix: 'Run orc bones --play with this play.' });
     if (r.verdict === 'void') r.problems[0].what += ', and it is one of those that passed once';
     add(p.good[i].name, r.problems, `${r.steps} steps, ${r.judged.filter((j) => j.ok).length} of ${r.judged.length} expected`);
     for (const x of r.problems) { const key = `${x.where} ${x.what}`; if (!told.has(key)) problems.push(x); told.add(key); }
