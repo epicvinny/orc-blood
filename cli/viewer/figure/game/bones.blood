@@ -39,7 +39,7 @@ priv fn judged(o: Order, file: [u8], things: [u8]) -> str fails { figure.Trouble
 @export("orc_bones_shown")
 pub fn orc_bones_shown(order: [u8], seconds: [f32], file: [u8], things: [u8], mut out: [u8]) -> u32 {
     let b = std.bytes.Bytes.new()
-    let all: Vec<figure.Shown> = try { let o = order_of(order)? ; figure.load(file)?.shown(loads_of(o, things)?, o.tall.to_f32(), o.clip, seconds) } catch { figure.Trouble { .. } => [] }
+    let all: Vec<figure.Posed> = try { let o = order_of(order)? ; figure.load(file)?.shown(loads_of(o, things)?, o.tall.to_f32(), o.clip, seconds) } catch { figure.Trouble { .. } => [] }
     for s in all { put_places(s.bones, mut b) ; put_places(s.body, mut b) ; put_places(s.held, mut b) ; put_places(s.marks, mut b) }
     if b.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, b.view_of()) }
     b.len().to_u32()
