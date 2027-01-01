@@ -542,7 +542,7 @@ pub fn inspect<G: kit.Game + std.Storable>(h: u64, mode: u32, mut out: [u8]) -> 
     } else if mode == 3 {
         let poses = s.poses()
         n = give(mut out, poses.view_of())
-    } else if mode >= MAKING && mode < std.u32.MAX {
+    } else if mode >= MAKING && mode < std.u32.MAX - 1 {
         let making = s.making((mode - MAKING).to_u64())
         n = give(mut out, making.view_of())
     } else if mode == REASONS {
