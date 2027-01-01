@@ -534,6 +534,11 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
         let left = s.pivot.to_f32().max(6.0) * STEP
         rounds = rounds.max(((1.0 - part) / left).min(2.7))
     }
+    // A long last stride needs time to open before the front foot lands.
+    if s.reach is .Some((left_first, _, _)) && want.length() < 0.05 && s.pace > 1.8 * size {
+        let foot = if left_first { s.feet[0] } else { s.feet[1] }
+        if foot.beat >= 1.5 { rounds *= 0.72 }
+    }
     let flying = s.feet[0].beat >= 1.0 || s.feet[1].beat >= 1.0
     let going = want.length() > 0.05 || fast > 0.3 || s.pace > 0.45
     if going || flying || s.uneasy(hero, way + s.twist_to, size) {
@@ -589,11 +594,15 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
             // who walks has one of them on the ground, but nobody is held back by one that is far behind him
             // Push off the back foot until the front one can take the weight.
             let holds = s.pivot > 0 && i == s.outside
-            if s.reach is .Some((left_first, _, _)) && (i == 0) != left_first {
-                let beat = s.feet[1 - i].beat
-                if beat >= 1.0 || beat < 0.18 { holds = true }
-            }
             let bears = holds && strain < 1.0 && twist.abs() < TWISTED
+            if s.reach is .Some((left_first, _, _)) && twist.abs() < TWISTED {
+                let beat = s.feet[1 - i].beat
+                let pushes = (i == 0) != left_first && (beat >= 1.0 || beat < 0.18)
+                let stops = (i == 0) == left_first && want.length() < 0.05 && s.pace < 1.0 * size
+                // At toe-off the heel can rise. Use the same limit as for a walker
+                // with the other foot still in the air, at this step's position.
+                if pushes || stops { bears = s.strain(f.at, f.yaw, body, size) < 1.04 }
+            }
             if !bears && left > 0.12 && (part >= g.down || strained && (other || g.down < 0.45 || strain > 1.04)) {
                 let to = s.place_for(f, steer, hero, body, yaw, want, way, left, size, solids, land)
                 // one that stands well already stays where it is, as long as his leg reaches it

@@ -81,6 +81,31 @@ test "a long first step can lead on either foot without dragging the other or mo
     }
 }
 
+test "the last step takes the weight before the feet close again" {
+    let p = pair()
+    p.goes(AHEAD, AHEAD, 115)
+    let feet = p.legs()
+    let left = feet.left.at.minus(feet.right.at).dot(AHEAD) > 0.0
+    p.a.stance(0.30, if left { 1.08 } else { -1.08 }, 0.03, -0.09)
+    let widest = 0.0f32
+    for _ in 0..34 {
+        let was = p.legs()
+        p.a.step_out(left, 0.56, 0.56)
+        p.step(Vec3 {}, AHEAD, false)
+        let now = p.legs()
+        for (a, b) in [(was.left, now.left), (was.right, now.right)] {
+            if a.beat < 1.0 && b.beat < 1.0 { assert a.at == b.at }
+        }
+        if p.w.steer.velocity.length() < 0.1 {
+            widest = widest.max(now.left.at.minus(now.right.at).dot(AHEAD).abs())
+        }
+    }
+    assert widest > 0.70
+    p.a.stance(0.30, 0.0, 0.0)
+    p.goes(Vec3 {}, AHEAD, 160)
+    assert p.legs().left.at.minus(p.legs().right.at).dot(AHEAD).abs() < 0.20
+}
+
 test "a foot that is down stays exactly where it is, whatever he does" {
     let p = pair()
     let (falls, was) = (0u64, p.legs())
