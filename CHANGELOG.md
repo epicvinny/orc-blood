@@ -59,6 +59,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.
 - Planted shapes clear only the draws they can use. Even with many other meshes, each picture sends one small list of counts and reuses space for the drawing commands.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
 - A packed solid keeps its cheaper groups and its own motion even when another shape comes first.

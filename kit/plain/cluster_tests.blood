@@ -155,6 +155,7 @@ test "a planted root does not depend on the slot of a moving thing" {
     let body = p.form_text(FORM_WGSL)
     assert body.contains("last_corner(instance") && body.contains("before.eye.xyz")
     assert body.contains("old_wind") && body.contains("arrayLength(&last_things)")
+    assert body.contains("surface.z >= 16777216.0 && any(shift != vec3f(0.0))")
 }
 
 test "the first frame, a camera move and a resize keep solid groups even without planting" {

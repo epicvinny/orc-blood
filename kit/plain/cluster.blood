@@ -256,9 +256,10 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32, closest: bool = true) {
 }
 
 /// The card compacts in a different order every time. A planted shape has a
-/// fixed root, so the old camera and wind suffice. A view-facing crown turns
-/// with the new eye. Leave its history empty for this frame.
+/// fixed root, so the old camera and wind suffice. A view-facing crown
+/// can keep its history when the eye stays put, even as the camera turns.
 fn cluster_motion(body: str) -> str {
     let old = "out.old = last_corner(instance, c, mark_of(uv.y, shine.x));"
-    body.replace(old, "if (arrayLength(&last_things) == 1u) { let shift = frame.eye.xyz - before.eye.xyz; let old_wind = last_swayed(c.xyz, foot + shift, still.y - foot.y, mark_of(uv.y, shine.x), sway_of(surface.w)); out.old = select(before.matrix * vec4f(still + shift + old_wind.xyz, 1.0), vec4f(0.0), surface.z >= 16777216.0); } else { $old }")
+    let turn = "surface.z >= 16777216.0 && any(shift != vec3f(0.0))"
+    body.replace(old, "if (arrayLength(&last_things) == 1u) { let shift = frame.eye.xyz - before.eye.xyz; let old_wind = last_swayed(c.xyz, foot + shift, still.y - foot.y, mark_of(uv.y, shine.x), sway_of(surface.w)); out.old = select(before.matrix * vec4f(still + shift + old_wind.xyz, 1.0), vec4f(0.0), $turn); } else { $old }")
 }
