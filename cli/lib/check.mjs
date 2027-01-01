@@ -15,7 +15,7 @@ import { assetsOf, bringPackages, build, filesIn, findGame, fromBlood, isGameErr
 import { passed, sums, went } from './known.mjs';
 import { keyNameHints, strangers } from './names.mjs';
 import { runAbout, runPlays } from './run.mjs';
-import { exceptions, findings, judgeModule } from './bones-play.mjs';
+import { exceptions, findings, inFew, judgeModule } from './bones-play.mjs';
 import { cardsOf, settingsOf } from './cards.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
 import { emptiness } from './see.mjs';
@@ -493,19 +493,22 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
     if (!talk.problems.length) problems.push(...lost);
     add('talk', [...talk.problems, ...lost], 'each moment that the kept plays ask for stands on a card');
   }
+  const poses = [];
   ran.forEach((r, i) => {
     for (const f of r.files ?? []) asked.add(f);
     if (r.poses) {
       const name = p.good[i].name, judged = findings(name, r.poses, accepted);
       if (r.poses.count || r.poses.crowds) add(`${name} bones`, judged.problems, judged.summary);
-      problems.push(...judged.problems);
-      notes.push(...judged.unchecked.map((s) => `${name} ${s}`));
+      poses.push({ name, ...judged });
       for (const f of judged.allowed) lines.push(`Allowed in ${name} at step ${f.step} on ${f.joint} for ${f.rule} because ${f.reason}`);
     } else if (bones && !r.problems.length) r.problems.push({ where: p.good[i].name, what: 'the final poses were not checked', fix: 'Run orc bones --play with this play.' });
     if (r.verdict === 'void') r.problems[0].what += ', and it is one of those that passed once';
     add(p.good[i].name, r.problems, `${r.steps} steps, ${r.judged.filter((j) => j.ok).length} of ${r.judged.length} expected`, r.known);
     for (const x of r.problems) { const key = `${x.where} ${x.what}`; if (!told.has(key)) problems.push(x); told.add(key); }
   });
+  const faults = inFew(poses);
+  problems.push(...faults.problems);
+  notes.push(...faults.notes);
   if (!problems.length && seen.spare?.length) {
     const hint = laterHint(game, seen.spare, ran);
     if (hint) hints.push(hint);

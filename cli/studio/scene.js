@@ -1,7 +1,7 @@
 // The studio of orc pose: which figure stands in which field, from which side, with which lines over it, and the curves below. The page (page.js) and the sheets that orc writes
 // both draw through this.
 import { Draw, LineList, WALL } from './draw.js';
-import { CURVES, measured, reach } from './measure.js';
+import { CURVES, measured, reach, scaleOf } from './measure.js';
 import { model } from './model.js';
 import { add, both, cross, placed, point, seenAt, sub, times, unit, view, wayOf } from './space.js';
 
@@ -159,7 +159,7 @@ export class Studio {
     keys.forEach((key, k) => {
       top += high;
       high = h * WEIGHT[key] / whole;
-      const l = lane[key];
+      const l = lane[key] && scaleOf(key, lane[key], all.flatMap((c) => lane[key].of.flatMap((n) => c[n].slice(from, to + 1))));
       g.fillStyle = k % 2 ? '#171b22' : '#1b2028'; g.fillRect(x, top, w, high);
       g.font = `11px ${font}`; g.textBaseline = 'middle';
       if (key === 'making') {

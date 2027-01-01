@@ -36,6 +36,18 @@ export const CURVES = [
   { key: 'speed', name: 'speed', unit: 'm/s', colour: '#ffffff', says: 'over the ground' },
 ];
 
+/** How far the scale of a lane may go at most: one wild number must not press all others flat. */
+const WIDEST = { hips: [0, 130], knees: [-40, 180], elbows: [-40, 180], lean: [-90, 90], speed: [0, 12] };
+/** The scale of a lane takes in all that is there: whoever sits deeper than it usually goes must not run along its edge. */
+export function scaleOf(key, { lo, hi, marks, ...lane }, values) {
+  const [least, most] = WIDEST[key];
+  for (const v of values) { if (v === null || v === undefined) continue; if (v - 2 < lo) lo = Math.max(least, v - 2); if (v + 2 > hi) hi = Math.min(most, v + 2); }
+  const apart = marks.length > 1 ? marks[1] - marks[0] : 1, all = [...marks];
+  while (all[0] - apart > lo) all.unshift(all[0] - apart);
+  while (all.at(-1) + apart < hi) all.push(all.at(-1) + apart);
+  return { ...lane, lo, hi, marks: all };
+}
+
 /** { hips: [...], kneeL: [...], ..., down: { L: [...], R: [...] } }, a number for each step, null where the figure is missing. */
 export function measured(f) {
   const r = f.roles, out = Object.fromEntries([...CURVES.map((c) => c.key), 'low', 'slideL', 'slideR', 'highL', 'highR'].map((k) => [k, Array(f.frames).fill(null)])), down = { L: Array(f.frames).fill(false), R: Array(f.frames).fill(false) };

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 
 import { test } from 'node:test';
-import { measured, rolesOf, strange } from '../studio/measure.js';
+import { measured, rolesOf, scaleOf, strange } from '../studio/measure.js';
 import { CORNER, model, skeleton } from '../studio/model.js';
 import { SIDES, camera } from '../studio/scene.js';
 import { NOWHERE, bend, both, placed, point, seenAt, undone, view } from '../studio/space.js';
@@ -65,6 +65,13 @@ test('heights, knees and feet are measured, and the strange step is found', () =
   // one that isn't built like a person has no heights, and nobody falls over that
   const other = take([step(pose(1))], { roles: {} });
   assert.deepEqual(measured(other.figures[0]).hips, [null]);
+});
+
+test('the scale of a curve takes in whoever sits deeper than usual, and no wild number presses it flat', () => {
+  const hips = { of: ['hips'], lo: 55, hi: 105, marks: [60, 70, 80, 90, 100] };
+  assert.deepEqual(scaleOf('hips', hips, [96, 88, null, 71]), hips);
+  assert.deepEqual(scaleOf('hips', hips, [47, undefined, 90]), { ...hips, lo: 45, marks: [50, 60, 70, 80, 90, 100] });
+  assert.deepEqual(scaleOf('speed', { of: ['speed'], lo: 0, hi: 7, marks: [2, 4, 6] }, [3, 400]), { of: ['speed'], lo: 0, hi: 12, marks: [2, 4, 6, 8, 10] });
 });
 
 test('joints are known by the names that programs give them', () => {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { exceptions, findings } from '../lib/bones-play.mjs';
+import { exceptions, findings, inFew } from '../lib/bones-play.mjs';
 import { Tracks } from '../lib/tracks.mjs';
 
 const cast = { actor: 0, file: 'doll.glb', first: 1, last: 12, steps: 12, person: true, compared: 12,
@@ -33,6 +33,15 @@ test('a kept exception has an actor, direction, bound and reason', (t) => {
   }
   for (const change of [{ reason: '  ' }, { file: '*' }, { side: 'either' }, { limit: null }]) assert.throws(() => withRows({ ...row, ...change }));
   assert.throws(() => withRows(row, row));
+});
+
+test('a whole check tells the worst faults of each play, the rest as a number, and what was not looked at once', () => {
+  const faults = (n) => Array.from({ length: n }, (_, k) => ({ where: 'x', what: `fault ${k + 1}`, fix: 'Look.' }));
+  const unchecked = (actor, steps) => [`actor ${actor} doll.glb, steps 1 to ${steps} has no recording at ${steps - 1} steps`];
+  const r = inFew([{ name: 'plays/race.play', problems: faults(5), unchecked: unchecked(0, 9) }, { name: 'plays/hill.play', problems: faults(4), unchecked: unchecked(3, 77) }, { name: 'plays/pond.play', problems: [], unchecked: ['actor 1 duck.glb, steps 2 to 4 has no recognised human skeleton'] }]);
+  assert.deepEqual(r.problems.map((p) => p.what), ['fault 1', 'fault 2', 'fault 3', 'its poses have 2 more faults, each less than these', 'fault 1', 'fault 2', 'fault 3', 'its poses have 1 more fault, each less than these']);
+  assert.equal(r.problems[3].fix, 'All of them: orc bones --play race');
+  assert.deepEqual(r.notes, ['doll.glb has no recording at some steps (in 2 plays)', 'duck.glb has no recognised human skeleton (in plays/pond.play)']);
 });
 
 test('track all actors and both sides of a cut without inventing a speed across it', () => {

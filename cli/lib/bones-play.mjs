@@ -66,6 +66,21 @@ export function findings(name, result, table) {
   return { checked, summary, faults, allowed, problems, unchecked, lines: [summary, ...lines] };
 }
 
+/** What orc check says of all plays together, so that it can be read: the worst faults of each play and how many more, and what wasn't looked at once for all plays. */
+export function inFew(all, most = 3) {
+  const problems = [], said = new Map();
+  for (const { name, problems: faults, unchecked } of all) {
+    problems.push(...faults.slice(0, most));
+    if (faults.length > most) problems.push({ where: name, what: `its poses have ${faults.length - most} more ${faults.length === most + 1 ? 'fault' : 'faults'}, each less than these`, fix: `All of them: orc bones --play ${name.replace(/^plays\//, '').replace(/\.play$/, '')}` });
+    for (const s of unchecked) {
+      const what = s.replace(/^actor \d+ /, '').replace(/, steps \d+ to \d+/, '').replace(/\b\d+ (steps|objects|crowd groups)\b/g, 'some $1');
+      if (!said.has(what)) said.set(what, new Set());
+      said.get(what).add(name);
+    }
+  }
+  return { problems, notes: [...said].map(([what, plays]) => `${what} (in ${plays.size === 1 ? [...plays][0] : `${plays.size} plays`})`) };
+}
+
 export async function bonesPlay(argv) {
   const { named, plain } = options(argv, { play: true });
   if (!named.play || plain.length) throw stopped('it needs one play', 'Use orc bones --play NAME.');
