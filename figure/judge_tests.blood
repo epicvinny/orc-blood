@@ -101,6 +101,29 @@ test "in a play the planted hips and the recording can be far apart even when bo
     assert (try b.review(all, [])) is .Err(_)
 }
 
+test "mirrored fingers close together, an extension on either hand and a curled toe are named" {
+    let m = doll(OURS, [])
+    for (name, parent) in [("LeftIndex1", 5u64), ("RightIndex1", 8u64), ("LeftToe", 11u64)] {
+        m.nodes.push(model.Node { name: name.clone(), parent: .Some(parent), rest: model.Trs { move_by: p3(0.0, 0.0, 0.05) }, mesh: .None, skin: .None, first_morph: 0, extras: "" })
+    }
+    let b = of(move m)?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let s = Sample { step: 1, root: model.Vec3 {}, world: model.Trs {}.to_affine(), size: 1.0, yaw: 0.0, cue: 1, second: 0.0, length: 1.0, still: false, feet: [], plant: 0.0, air: 0.0, final_pose: rest.clone(), recording: rest.clone(), loads: [] }
+    for (i, angle) in [(17u64, -80.0f32), (18u64, 80.0f32)] {
+        s.final_pose[i] = rest[i].times(model.Trs { turn: tip(angle) }.to_affine())
+    }
+    let closed = b.review([s.clone()], [])?
+    assert closed.person && !(closed.faults.any { f => f.rule == "local bend" })
+    s.final_pose[17] = rest[17].times(model.Trs { turn: tip(80.0) }.to_affine())
+    s.final_pose[18] = rest[18].times(model.Trs { turn: tip(-80.0) }.to_affine())
+    s.final_pose[19] = rest[19].times(model.Trs { turn: bow(80.0) }.to_affine())
+    let bent = b.review([s], [])?
+    for name in ["LeftIndex1", "RightIndex1", "LeftToe"] {
+        assert bent.faults.any { f => f.rule == "local bend" && f.joint == name }
+    }
+}
+
 test "a stride goes from one landing to the next of the same foot" {
     let (metres, rate) = typical(4.0)
     assert metres > 2.2 && metres < 2.3 && rate > 3.3 && rate < 3.4

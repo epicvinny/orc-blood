@@ -14,6 +14,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- The play judge has a regression test for the directions in which fingers close on either hand and a toe bends.
+
 - Pose inspection also follows the people in a crowd who have a live skeleton. It leaves the baked meshes and flat cards alone.
 
 - `orc bones --play NAME` checks every actor after posing. For each deliberate exception give a bound and a reason in `plays/bones.json`. See the figures chapter of the kit guide.
