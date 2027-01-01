@@ -57,6 +57,7 @@ Runs `.play` scripts twice to verify determinism and checks every `expect` line.
 - `orc play --auto [--for TIME] [--seed N] [--level ...] [--write FILE]`: drives the game via `auto()` and optionally writes a `.play` file (preserving trailing `expect` and `wait` lines on re-record).
 - `orc play --forget FILE...`: removes plays from `plays/kept.json`.
 - `--watch score,hero.x,sound.pass`: prints tracked `numbers` and sound start counts every second (or `--every`).
+- When the game falls in a step or while it is drawn, `orc play`, `orc check` and `orc see` name the line, its text, the functions on the way there and what each was called with. That takes two small builds.
 
 #### A moment that somebody marked
 Whoever plays a page of `orc open` with `?stats` behind the address presses F8 when something is wrong, and F8 again to write a word about it. Ask for that instead of guessing which moment they mean.
@@ -72,13 +73,15 @@ For how a figure stands, walks or strikes, take this before `orc see`: it needs 
 - `--beside ../before` shows the same moments of another copy of the game in a row below, `--beside RunF` a clip of the game, `--beside FILE.bvh` a recording. `--over` lays it on the figure.
 - `--bones`, `--axes`, `--path`, `--clip-too`, `--ghosts 5`, `--near handR`, `--plain`.
 - `orc pose --open` is a page for a person: every play, mark, figure and movement of the game on the left, and each of these on a key. It stays while you work, and takes what changed in the folder anew at the same step. N lays the version before the change beside it. `--port 4175` keeps its address the same. It runs until Ctrl+C, so start it in the background.
+- Below the curves stand which clip leads and what the game says in `numbers` meanwhile: words, flags and counts as bars with their value. So one sees which order, blow or state a strange step belongs to.
 - `--json` has the curves as numbers, and `strange`: the steps at which the hips are lowest, a standing knee is deepest and the hips jump most.
 
 ### `orc compare [A [B]]` · did anything get worse
 Run it before you hand a version over. A change that helps one place often spoils another one that nobody looks at.
 - `orc compare` alone takes the last commit and the game as it lies here. `orc compare HEAD~3`, `orc compare v1 v2` and `orc compare ../yesterday` take commits and folders. Nothing in the repository changes.
 - It draws the first ten scenes that both have (`.scenes(..)` in `about`) through the same three cameras: the game's own, one low before the player, and one from above. Then it plays the kept plays in both and follows the player and whoever comes near.
-- What changed most comes first, in words, and in the same order as pairs in `.orc/compare/places-1.png` and `moves-1.png`, with the part that changed most beside them, closer. Look at those pictures.
+- What changed most comes first, in words, and in the same order as pairs in `.orc/compare/places-1.png` and `moves-1.png`, with the part that changed most beside them, closer. Look at those pictures. `--json` names both pictures of each pair in full size.
+- `outlines of things: 12 % gone` means that something large no longer stands where it stood. Finer or coarser surfaces don't count there.
 - `LOOK` stands where fine edges melted into lumps, where somebody is lower in the hips than before, and where standing feet slide more. If a change was meant, go on. Else `orc trace` says which part of a pose did it, and `git diff` which file.
 - Pictures are kept by what they were drawn from, so the second time only the new version costs something. `--places wood,shore`, `--plays win`, or `none` of one of them, is quicker.
 

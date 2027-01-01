@@ -2,14 +2,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
-import { camerasOf } from '../lib/compare-games.mjs';
+import { after, test } from 'node:test';
 import { changed, inWords, looked, melted, weightOf } from '../lib/looks.mjs';
-import { gathered } from '../lib/movements.mjs';
 import { colourPng, pointsOf } from '../lib/png.mjs';
-import { lastVersion, versionOf } from '../lib/versions.mjs';
 import { game } from './kit.mjs';
+
+// a folder of its own: only a few versions lie beside the builds, and the ones from here would push out those that somebody works with
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-looks-'));
+process.env.ORC_BUILDS = path.join(home, 'builds');
+const { camerasOf } = await import('../lib/compare-games.mjs'), { gathered } = await import('../lib/movements.mjs'), { lastVersion, versionOf } = await import('../lib/versions.mjs');
+after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
 
 const W = 320, H = 192;
 /** A wood: leaves of some two points over a ground that gets lighter, from any place on. `soft`: how far each leaf runs into the next, `by`: what is done to each colour. */
@@ -47,6 +51,20 @@ test('a darker evening, another hue and a tree that moved have not lost their de
   assert.deepEqual([inWords(none), weightOf(none)], ['the same', 0]);
 });
 
+test('outlines of things: a hut that is gone is told with its place, and neither a darker evening nor finer leaves are', () => {
+  const hut = (at, how = {}) => { const p = wood(how); if (at !== null) for (let y = 60; y < 120; y++) for (let x = at; x < at + 70; x++) p.data.set([24, 18, 16], (y * W + x) * 4); return looked(p); };
+  const stands = hut(210), none = changed(stands, hut(null));
+  assert.ok(none.gone > 0.2 && none.fresh < 0.05, JSON.stringify([none.gone, none.fresh]));
+  assert.match(inWords(none), /outlines of things: \d+ % gone/);
+  assert.match(none.where, /right|middle/);
+  const moved = changed(stands, hut(60));
+  assert.ok(moved.gone > 0.15 && moved.fresh > 0.15, JSON.stringify([moved.gone, moved.fresh]));
+  for (const [name, other] of [['by five points', hut(215)], ['darker', hut(210, { by: (c) => c.map((x) => x * 0.6) })]]) {
+    const c = changed(stands, other);
+    assert.ok(c.gone + c.fresh < 0.03 && !/outlines/.test(inWords(c)), `${name}: ${c.gone} ${c.fresh}`);
+  }
+});
+
 test('a picture comes back as it was written, whatever its rows were packed with', () => {
   const dots = Uint8Array.from({ length: 40 * 30 * 3 }, (_, i) => (i * 7 + (i >> 5)) & 255), p = pointsOf(colourPng(40, 30, dots));
   assert.deepEqual([p.width, p.height, p.data.length], [40, 30, 4800]);
@@ -77,7 +95,7 @@ test('a version is a folder or a commit, laid out once beside the builds, and th
     const before = git('status', '--porcelain'), v = lastVersion(g.at);
     assert.match(v.label, /^[0-9a-f]{7,} \(.*: the first\)$/);
     assert.equal(fs.readFileSync(path.join(v.folder, 'game/game.blood'), 'utf8').replaceAll('\r', ''), was.replaceAll('\r', ''));
-    assert.ok(!v.folder.startsWith(g.at) && versionOf(g.at, 'HEAD').folder === v.folder);
+    assert.ok(v.folder.startsWith(home) && versionOf(g.at, 'HEAD').folder === v.folder);
     assert.equal(git('status', '--porcelain'), before);
     assert.throws(() => versionOf(g.at, 'never'), /no folder never, and no commit/);
     assert.throws(() => versionOf(g.at, g.file('game')), /a folder without a game/);
@@ -107,7 +125,7 @@ test('orc compare: the same game is told at once, and another one with what is d
     // the second time all of it is there already
     const again = (await b.orc('compare', a.at)).text;
     assert.match(again, /0 drawn, 6 from before/);
-    assert.match(again, /movements aren't compared: the engine of A doesn't tell/);
+    assert.match(again, /movements aren't compared: the engine of [AB] doesn't tell/);
     for (const [args, says] of [[['nothing-such'], /no folder nothing-such/], [[a.at, '--places', 'moon'], /not both versions have a scene moon/], [[a.at, '--plays', 'never'], /no play never/], [['1', '2', '3'], /two versions/], [[a.at, '--level', 'best'], /no level best/]]) {
       const r = await b.orc('compare', ...args, '--json');
       assert.equal(r.code, 2);

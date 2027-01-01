@@ -21,13 +21,14 @@ import { lastVersion, versionOf } from './versions.mjs';
 
 export const help = `orc compare [A [B]] [--places LIST|all|none] [--plays LIST|all|none] [--json]
   What is different between two versions of a game, and did anything get worse? The same places are drawn through the same cameras from three distances, and the same plays go with the
-  same keys, and both are laid side by side. What changed most comes first, in words: how fine the edges are, how bright and of which hue it is, how high the hips are, whether
+  same keys, and both are laid side by side. What changed most comes first, in words: how fine the edges are, which outlines are gone, how bright and of which hue it is, how high the hips are, whether
   standing feet slide. Where detail melted into lumps, or somebody crouches who stood, it says so loudly.
   A and B are commits, or folders with a game. With one it is compared with the game as it lies here, and with none the last commit is.
   --places LIST  other places than the first ten scenes that both have: --places wood,shore, or all, or none
   --plays LIST   other plays than all those kept in plays/: --plays win,start, or none
   --level LEVEL  low, medium (default), high or cinema
   --out FOLDER   else .orc/compare/
+  --json         also names both pictures of each pair in full size
   What was drawn once for the same files is taken from before.`;
 
 const LEVELS = { low: 0, medium: 1, high: 2, cinema: 3 }, SIZE = [1280, 720], MOST = 10;
@@ -43,6 +44,7 @@ const VIEWS = ['as played', 'near', 'far'];
 /** Pictures by what they were made from, beside the builds. */
 const SHOTS = path.join(FOLDER, 'shots'), ROOM = 500e6;
 function kept(key, name) { try { const at = path.join(SHOTS, `${key}.${name}`), bytes = fs.readFileSync(at), now = new Date(); try { fs.utimesSync(at, now, now); } catch { /* then it only goes sooner */ } return bytes; } catch { return null; } }
+const isKept = (key, name) => fs.existsSync(path.join(SHOTS, `${key}.${name}`));
 function keep(key, name, bytes) {
   const at = path.join(SHOTS, `${key}.${name}`), next = `${at}.${process.pid}`;
   try { fs.mkdirSync(SHOTS, { recursive: true }); try { fs.writeFileSync(next, bytes); move(next, at); } finally { removeFile(next); } } catch { /* a full disk, or nobody may write there: then it is drawn again next time */ }
@@ -87,8 +89,9 @@ class Side {
     keep(key, 'json', JSON.stringify(s));
     return s;
   }
-  async picture(place, [from, to, lens]) {
-    const key = this.key('picture', place.scene, [...from, ...to, lens].map((v) => Math.round(v * 1e4))), had = kept(key, 'png');
+  pictureKey(place, [from, to, lens]) { return this.key('picture', place.scene, [...from, ...to, lens].map((v) => Math.round(v * 1e4))); }
+  async picture(place, camera) {
+    const [from, to, lens] = camera, key = this.pictureKey(place, camera), had = kept(key, 'png');
     if (had) return had;
     await this.stands(place);
     if (!await this.stage.do('look', from, to, lens) || !await this.lap('drawing', this.stage.do('draw'))) return this.fails(place);
@@ -131,7 +134,7 @@ export async function compare(argv, { json = false } = {}) {
   lines.push(`Not the same: ${[apart.code.length && `${apart.code.length} files of the game (${some(apart.code)})`, apart.engine && `${apart.engine} of the engine`, apart.assets.length && `${apart.assets.length} in assets/ (${some(apart.assets)})`].filter(Boolean).join(', ') || 'only what is built from them'}`);
   const abouts = await Promise.all(made.map((m) => runAbout(m.module))), both = (abouts[0].about?.scenes ?? []).filter((s) => abouts[1].about?.scenes?.includes(s));
   const chosen = named.places === undefined ? both.slice(0, MOST) : named.places === 'all' ? both : named.places === 'none' ? [] : named.places.split(',').map((s) => s.trim()).map((s) => { if (!both.includes(s)) throw stopped(`not both versions have a scene ${s}`, both.length ? `Both have: ${both.join(', ')}.` : 'They have no scenes in common.'); return s; });
-  const places = chosen.length ? chosen.map((s) => ({ name: s, scene: s })) : named.places === 'none' ? [] : [{ name: 'the beginning', scene: null }], pairs = [], wrong = [];
+  const places = chosen.length ? chosen.map((s) => ({ name: s, scene: s })) : named.places === 'none' ? [] : [{ name: 'the beginning', scene: null }], pairs = [], wrong = [], more = [];
   const p = performance.now(), plays = playsOf(a.folder, b.folder, named.plays), enough = new AbortController(), silent = [];
   // what the figures of a version did in a play is kept like its pictures
   const movesOf = async (v, i) => {
@@ -148,27 +151,36 @@ export async function compare(argv, { json = false } = {}) {
   try {
     const states = new Map(places.map((x) => [x.name, Promise.withResolvers()]));
     for (const w of states.values()) w.promise.catch(() => {});
-    const work = async (side) => {
-      const mine = side === a ? 0 : 1;
-      for (const place of places) {
+    const work = async (side, mine, its) => {
+      for (const place of its) {
         try {
-          if (mine === 0) states.get(place.name).resolve(await a.state(place));
+          if (mine === 0) states.get(place.name).resolve(await side.state(place));
           const cameras = camerasOf(await states.get(place.name).promise);
-          for (const view of VIEWS) await half(place.name, view, mine, await side.picture(place, cameras[view]));
+          for (const view of VIEWS) await half(place.name, view, mine, await side.picture(place, cameras[view]), path.join(SHOTS, `${side.pictureKey(place, cameras[view])}.png`));
         } catch (e) { states.get(place.name).reject(e); if (e.name !== 'Stopped') throw e; if (!wrong.some((w) => w.what === e.message)) wrong.push({ where: e.where ?? place.name, what: e.message, fix: e.fix }); }
       }
     };
-    const halves = new Map(), half = async (place, view, mine, png) => {
+    const halves = new Map(), half = async (place, view, mine, png, file) => {
       const key = `${place}\n${view}`, had = halves.get(key) ?? halves.set(key, []).get(key), from = performance.now();
-      had[mine] = { png, seen: looked(pointsOf(png)) };
+      had[mine] = { png, file, seen: looked(pointsOf(png)) };
       took.judging = Math.round((took.judging ?? 0) + performance.now() - from);
       if (!had[0] || !had[1]) return;
       halves.delete(key);
       const c = changed(had[0].seen, had[1].seen), { fields, ...numbers } = c;
-      pairs.push({ place, view, ...numbers, melted: melted(c), weight: weightOf(c), words: inWords(c), png: had.map((h) => h.png) });
+      pairs.push({ place, view, ...numbers, melted: melted(c), weight: weightOf(c), words: inWords(c), files: had.map((h) => h.file), png: had.map((h) => h.png) });
       tell(`${pairs.length} of ${places.length * VIEWS.length} views`);
     };
-    await Promise.all([work(a), work(b)]);
+    // the cameras stand where the older version's are, so what is known of the newer one is known only with those
+    const knows = (side) => places.every((x) => { const had = kept(a.key('state', x.scene), 'json'); return had && Object.values(camerasOf(JSON.parse(had))).every((c) => isKept(side.pictureKey(x, c), 'png')); });
+    // while one version is only looked up, two browsers draw the other
+    const known = [a, b].map(knows), lanes = [a, b].flatMap((side, i) => {
+      if (known[i] || !known[1 - i] || places.length < 2) return [[side, i, places]];
+      const second = new Side(versions[i], made[i], level);
+      more.push(second);
+      return [[side, i, places.filter((_, k) => k % 2 === 0)], [second, i, places.filter((_, k) => k % 2)]];
+    });
+    await Promise.all(lanes.map((l) => work(...l)));
+    for (const s of more) { const first = s.folder === a.folder ? a : b; first.drawn += s.drawn; for (const [k, v] of Object.entries(s.spent)) first.spent[k] = (first.spent[k] ?? 0) + v; }
     lap('pictures', p);
     pairs.sort((x, y) => y.weight - x.weight);
     const seen = pairs.filter((x) => x.words !== 'the same'), files = await sheets(b.stage ?? a.stage, seen, { out, game, names: [a.short, b.short] });
@@ -189,7 +201,7 @@ export async function compare(argv, { json = false } = {}) {
     lines.push(`in ${(took.all / 1000).toFixed(0)} s: builds ${(took.builds / 1000).toFixed(1)}, pictures ${(took.pictures / 1000).toFixed(1)} (${a.drawn + b.drawn} drawn, ${pairs.length * 2 - a.drawn - b.drawn} from before)${went ? `, movements ${(took.movements / 1000).toFixed(1)} beside them (${plays.length} plays in both, ${(a.played ?? 0) + (b.played ?? 0)} played anew)` : ''}`);
     makeRoom();
     return { verdict: wrong.length ? 'fail' : 'pass', pictures: files, problems: wrong, ...(hints.length && { hints }), a: a.label, b: b.label, apart, places: pairs.map(({ png, ...x }) => x), movements: moves, anew: { pictures: a.drawn + b.drawn, plays: (a.played ?? 0) + (b.played ?? 0) }, took, lines };
-  } finally { await Promise.all([a.close(), b.close()]); }
+  } finally { await Promise.all([a, b, ...more].map((s) => s.close())); }
 }
 /** The plays that both versions have, in the newer one's words. */
 function playsOf(a, b, asked) {
