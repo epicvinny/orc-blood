@@ -9,6 +9,7 @@ pub enum Comes { Soft, Hard, Over, Even, Through }
 /// `at`: seconds from the begin of the act.
 pub struct Key { pub at: f32, pub does: Vec<Do>, pub comes: Comes = .Soft }
 /// `.Turn(joint, x, y, z)`: degrees from how it hangs or stands: x tips it ahead, y turns it to its left, z tips it to its right.
+/// The y of a foot takes its heel and knee along.
 /// `.Curl(line, x, y, z)`: the same for a whole line, shared out over its joints, so that its end is turned by so much: a tail that rolls up, a snake that coils. `.Body(x, y, z)`: the hips, metres from
 /// their place. `.Put(limb, place)`: a wrist or the ball of a foot at this place, measured as in `lines`. `.Hold(limb, joint, place)`: a wrist at a place beside a joint,
 /// and it goes along with that. `.Free(limb)`: neither any more. `.Crouch(much)`: 0 to 1. `.Sit`. `.Leap(height)`: here it is highest, and at the next key it is down
@@ -242,6 +243,12 @@ priv struct Trail { from: Vec<V3>, ends: Vec<V3>, goes: Vec<V3>, aims: Vec<V3>, 
 priv struct Kept { rows: Vec<bool>, stands: Vec<Stand> }
 
 /// How a joint is turned between two poses: in degrees and not as turns, so that a wheel may go round.
+/// A leg whose foot is turned about the upright axis by `round`: bent as `bent` has it, as seen by one who looks where the toes do.
+priv fn bent_round(rest: [V3], top: V3, end: V3, more: f32, round: Turn) -> (V3, V3, f32) {
+    if round.y == 0.0 { return bent(rest, top, end, more, false) }
+    let (knee, heel, short) = bent(rest, at3(0.0, 0.0, 0.0), round.back().of(end.sub(top)), more, false)
+    (top.add(round.of(knee)), top.add(round.of(heel)), short)
+}
 priv fn own(turns: [V3], j: u64) -> Turn { let d = turns[j].mul(0.017453292) ; turn(d.x, d.y, d.z) }
 
 /// Whether a line that follows hangs straight down at rest: then it swings by its own weight, like a chain. Any other is held as it was carved, like a tail.
@@ -380,19 +387,21 @@ priv fn posed(r: Rig, one: Pose3, two: Pose3, s: f32, ways: [f32], turns: [V3], 
                     all[b] = glide
                     top = glide.p.add(glide.q.of(row.line[0].sub(at)))
                 }
-                let (knee, heel, more) = bent(row.line.view_of(), top, end, mix(one.leans[i], two.leans[i], e), false)
+                // heel and knee go round with the toes, or one that turns round on its feet would bend its knees to its back
+                let round = turn(0.0, turns[first + n - 1].y * 0.017453292, 0.0)
+                let (knee, heel, more) = bent_round(row.line.view_of(), top, end, mix(one.leans[i], two.leans[i], e), round)
                 // between two keys nothing holds a foot that flies: it comes along as far as its leg reaches
                 if air > 0.0 && (one.air == 0.0 || e > 0.05) && (two.air == 0.0 || e < 0.95) {
                     for _ in 0..6u64 {
                         if more <= 0.0 { break }
                         end = end.lerp(top, low(1.02 * more / high(end.distance(top), 0.0001), 1.0))
-                        let (k2, h2, m2) = bent(row.line.view_of(), top, end, mix(one.leans[i], two.leans[i], e), false)
+                        let (k2, h2, m2) = bent_round(row.line.view_of(), top, end, mix(one.leans[i], two.leans[i], e), round)
                         knee = k2 ; heel = h2 ; more = m2
                     }
                 }
                 short[i] = high(more, 0.0)
                 let way = if n == 4 { [top, knee, heel, end] } else { [top, knee, end, end] }
-                for k in 0..n - 1 { all[first + k] = Stand { p: way[k], q: aimed(row.line[k + 1].sub(row.line[k]), way[k + 1].sub(way[k])) } }
+                for k in 0..n - 1 { all[first + k] = Stand { p: way[k], q: round.after(aimed(row.line[k + 1].sub(row.line[k]), round.back().of(way[k + 1].sub(way[k])))) } }
                 all[first + n - 1] = Stand { p: end, q: own(turns, first + n - 1).after(turn(if drawn { 0.5 * ramp(0.0, 0.3 * h, air) } else { 0.0 }, 0.0, 0.0)) }
             }
             .Follow => {
