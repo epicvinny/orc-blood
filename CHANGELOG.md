@@ -10,6 +10,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `Actor.shown_as(file)` draws the same pose on another model. One actor can now walk for several levels of detail.
 - Games can tune the shade cast by the banks, foam on the beach and in rapids, and ripples on a stream independently of the open sea.
 
 - Set `RiverCut.down` where a survey gives the direction of the current across a fall or through a bend, even when the middle of the bed moves sideways.
