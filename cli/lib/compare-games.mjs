@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { deserialize, serialize } from 'node:v8';
+import { isMainThread, Worker, workerData } from 'node:worker_threads';
 import { FOLDER } from './builds.mjs';
 import { launch, onCard } from './browser.mjs';
 import { inLine } from './line.mjs';
@@ -105,6 +106,8 @@ class Side {
 let own = null;
 let mover = null;
 const player = () => (mover ??= sumOf(['movements.mjs', 'takes.mjs', '../studio/measure.js', '../web/poses.js'].map((f) => sumOf(fs.readFileSync(path.join(import.meta.dirname, f)))).join()));
+let posing = null;
+const poser = () => (posing ??= sumOf(['pose.mjs', 'trace.mjs', 'takes.mjs', ...fs.readdirSync(path.join(import.meta.dirname, '../studio')).sort().map((f) => `../studio/${f}`)].map((f) => sumOf(fs.readFileSync(path.join(import.meta.dirname, f)))).join()));
 const drawer = () => (own ??= sumOf(['host.js', 'main.js', 'game.js'].map((f) => sumOf(fs.readFileSync(path.join(import.meta.dirname, '../web', f)))).join()));
 
 /** What is not the same among the files: { game, engine, others, assets: [names] }. */
@@ -122,6 +125,9 @@ export async function compare(argv, { json = false } = {}) {
   const versions = plain.length ? [versionOf(game, plain[0]), plain[1] === undefined ? here : versionOf(game, plain[1])] : [lastVersion(game), here];
   const out = named.out ? path.resolve(named.out) : path.join(game, '.orc/compare');
   noLink(game, out);
+  // no sheet of another comparison stays among these
+  for (const f of fs.existsSync(out) ? fs.readdirSync(out) : []) if (/^(places|moves)-\d+\.png$/.test(f)) removeFile(path.join(out, f));
+  fs.mkdirSync(out, { recursive: true });
   const t = performance.now(), made = [];
   for (const v of versions) {
     const m = await inLine(v.folder, 'orc compare', () => build(v.folder, { quick: true }));
@@ -146,7 +152,15 @@ export async function compare(argv, { json = false } = {}) {
     v.played = left.length;
     return out;
   };
-  const moving = plays.length ? Promise.all([a, b].map(movesOf)).then((r) => { lap('movements', p); return r.every(Boolean) ? r : null; }) : Promise.resolve(null);
+  // the sheets of those that differ most are made beside the pictures, too: that takes as long
+  const moving = plays.length ? Promise.all([a, b].map(movesOf)).then(async (went) => {
+    lap('movements', p);
+    if (!went.every(Boolean)) return null;
+    const moves = plays.flatMap((play, i) => went[1][i].figures.map((f, k) => { const g = went[0][i].figures[k]; return g && f.person && g.person && { play: path.basename(play.name, '.play'), who: f.label, lead: k === 0, number: k + 1, ...movesApart(g, f) }; }).filter((m) => m?.both)).sort((x, y) => y.weight - x.weight);
+    const other = moves.filter((m) => movesInWords(m) !== 'the same'), q = performance.now(), drawn = await movesSheets(other.slice(0, 3), { a, b, out, game, plays });
+    lap('sheets', q);
+    return { went, moves, other, drawn };
+  }) : Promise.resolve(null);
   moving.catch(() => {});
   try {
     const states = new Map(places.map((x) => [x.name, Promise.withResolvers()]));
@@ -187,14 +201,11 @@ export async function compare(argv, { json = false } = {}) {
     if (seen.length) lines.push('What changed most in the places:', ...seen.slice(0, 14).map((x, i) => `  ${String(i + 1).padStart(2)}  ${`${x.place}, ${x.view}`.padEnd(26)} ${x.words}`), ...(seen.length > 14 ? [`  and ${seen.length - 14} more, each less`] : []));
     const same = pairs.filter((x) => x.words === 'the same');
     if (same.length) lines.push(`  the same: ${[...new Set(same.map((x) => x.place))].map((n) => { const v = same.filter((x) => x.place === n); return v.length === VIEWS.length ? n : `${n} (${v.map((x) => x.view).join(', ')})`; }).join(', ')}`);
-    const went = await moving, moves = went ? plays.flatMap((play, i) => went[1][i].figures.map((f, k) => { const g = went[0][i].figures[k]; return g && f.person && g.person && { play: path.basename(play.name, '.play'), who: f.label, lead: k === 0, number: k + 1, ...movesApart(g, f) }; }).filter((m) => m?.both)).sort((x, y) => y.weight - x.weight) : [];
+    const { went = null, moves = [], other = [], drawn = [] } = await moving ?? {};
     for (const r of went?.flat() ?? []) if (r.wrong && !wrong.some((w) => w.what === r.wrong)) wrong.push({ where: r.name, what: r.wrong, fix: 'Run orc play on it there.' });
-    const other = moves.filter((m) => movesInWords(m) !== 'the same');
     if (silent.length) lines.push(`The movements aren't compared: the engine of ${silent[0]} doesn't tell yet how its figures stand`);
     if (moves.length) lines.push('What changed most in the movements, hips in points of 100 for standing upright:', ...(other.length ? other.slice(0, 10).map((m, i) => `  ${String(i + 1).padStart(2)}  ${`${m.play}, ${m.who}`.padEnd(26)} ${movesInWords(m)}`) : ['  nothing: all figures move as before']), ...(other.length > 10 ? [`  and ${other.length - 10} more, each less`] : []));
-    const q = performance.now();
-    if (other.length) files.push(...await movesSheets(other.slice(0, 3), { a, b, out, game }));
-    lap('sheets', q);
+    files.push(...drawn);
     const lost = pairs.filter((x) => x.melted), hints = lost.length ? [{ where: `${lost[0].place}, ${lost[0].view}`, what: `detail got lost ${lost[0].words.replace(/^DETAIL LOST /, '')}${lost.length > 1 ? `. And less in ${lost.length - 1} more of ${pairs.length} views: ${[...new Set(lost.slice(1).map((x) => x.place))].slice(0, 6).join(', ')}` : ''}`, fix: `Look at the first rows of ${files[0]}. If it isn't meant so, look at what changed in assets/ and in the shaders.` }] : [];
     hints.push(...gathered(moves));
     Object.assign(took, { all: Math.round(performance.now() - began), a: a.spent, b: b.spent });
@@ -210,18 +221,25 @@ function playsOf(a, b, asked) {
   const names = asked === undefined || asked === 'all' ? both : asked.split(',').map((s) => s.trim());
   return names.map((n) => { if (!here.includes(n)) throw stopped(`there is no play ${n} in the newer version`, `There are: ${here.join(', ') || 'none'}.`); const play = loadPlay(b, n); if (play.wrong.length) throw stopped(`${play.name} can't be read: ${badLines(play)[0].what}`, badLines(play)[0].fix); return play; });
 }
-/** The figures of both at the steps round the one that differs most, from two sides. All sheets share a browser and the world of each version: to make those is most of the work. */
-async function movesSheets(all, { a, b, out, game }) {
-  const files = [], worlds = new Map(), browser = launch({ card: onCard() });
+/** The figures of both at the steps round the one that differs most, from two sides. They are made in a thread of their own: a play goes on for seconds without a pause, and nobody else waits for it. */
+async function movesSheets(all, { a, b, out, game, plays }) {
+  const jobs = all.map((m, i) => {
+    const play = plays.find((p) => path.basename(p.name, '.play') === m.play), from = Math.max(0, m.step - 24), file = path.join(out, `moves-${i + 1}.png`);
+    return { file, play: m.play, key: sumOf(JSON.stringify([a.moves(play), b.moves(play), poser(), m.who, m.lead, from])), argv: [m.play, '--from', String(from), '--to', String(from + 48), '--every', '6', '--sides', 'left,front left', '--beside', a.folder, '--out', file, ...(m.lead ? [] : ['--who', m.who])] };
+  });
+  const left = jobs.filter((j) => { const had = kept(j.key, 'png'); if (had) fs.writeFileSync(j.file, had); return !had; });
+  if (left.length) await new Promise((done, fail) => { const w = new Worker(new URL(import.meta.url), { workerData: { sheets: { folder: b.folder, jobs: left.map(({ play, argv }) => ({ play, argv })) } } }); w.on('error', fail); w.on('exit', done); });
+  for (const j of left) if (fs.existsSync(j.file)) keep(j.key, 'png', fs.readFileSync(j.file));
+  return jobs.filter((j) => fs.existsSync(j.file)).map((j) => path.relative(game, j.file).split(path.sep).join('/'));
+}
+/** What that thread does. All sheets share a browser and the world of each version: to make those is most of the work. */
+async function drawSheets({ folder, jobs }) {
+  const worlds = new Map(), browser = launch({ card: onCard() });
   browser.catch(() => {});
-  const shared = { browser, level: 1, begin: (folder, module) => { const at = path.resolve(folder); return worlds.get(at) ?? worlds.set(at, beginnings(module, { pictures: false })).get(at); } };
+  const shared = { browser, level: 1, begin: (at, module) => { const its = path.resolve(at); return worlds.get(its) ?? worlds.set(its, beginnings(module, { pictures: false })).get(its); } };
   try {
-    for (const [i, m] of all.entries()) {
-      const file = path.join(out, `moves-${i + 1}.png`), from = Math.max(0, m.step - 24);
-      try { await pose([m.play, '--from', String(from), '--to', String(from + 48), '--every', '6', '--sides', 'left,front left', '--beside', a.folder, '--out', file, ...(m.lead ? [] : ['--who', m.who])], { folder: b.folder, shared }); files.push(path.relative(game, file).split(path.sep).join('/')); } catch (e) { if (e.name !== 'Stopped') throw e; tell(`${m.play} can't be drawn: ${e.message}`); }
-    }
+    for (const { play, argv } of jobs) try { await pose(argv, { folder, shared }); } catch (e) { if (e.name !== 'Stopped') throw e; tell(`${play} can't be drawn: ${e.message}`); }
   } finally { await (await browser.catch(() => null))?.close().catch(() => {}); }
-  return files;
 }
 const some = (all, n = 4) => `${all.slice(0, n).map((f) => path.basename(f)).join(', ')}${all.length > n ? ', ..' : ''}`;
 
@@ -276,3 +294,5 @@ async function sheets(stage, pairs, { out, game, names }) {
   } finally { await own?.close(); }
   return files;
 }
+
+if (!isMainThread && workerData?.sheets) await drawSheets(workerData.sheets);

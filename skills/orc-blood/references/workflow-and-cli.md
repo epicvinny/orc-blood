@@ -82,7 +82,7 @@ Run it before you hand a version over. A change that helps one place often spoil
 - It draws the first ten scenes that both have (`.scenes(..)` in `about`) through the same three cameras: the game's own, one low before the player, and one from above. Then it plays the kept plays in both and follows the player and whoever comes near.
 - What changed most comes first, in words, and in the same order as pairs in `.orc/compare/places-1.png` and `moves-1.png`, with the part that changed most beside them, closer. Look at those pictures. `--json` names both pictures of each pair in full size.
 - `outlines of things: 12 % gone` means that something large no longer stands where it stood. Finer or coarser surfaces don't count there.
-- `LOOK` stands where fine edges melted into lumps, where somebody is lower in the hips than before, and where standing feet slide more. If a change was meant, go on. Else `orc trace` says which part of a pose did it, and `git diff` which file.
+- `LOOK` stands where fine edges melted into lumps, where somebody is lower in the hips than before, where standing feet slide more, and where a foot is let go as soon as it landed. If a change was meant, go on. Else `orc trace` says which part of a pose did it, and `git diff` which file.
 - Pictures are kept by what they were drawn from, so the second time only the new version costs something. `--places wood,shore`, `--plays win`, or `none` of one of them, is quicker.
 
 ### `orc trace PLAY|MARK` · why it stands like this

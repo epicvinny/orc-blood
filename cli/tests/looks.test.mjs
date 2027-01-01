@@ -12,7 +12,7 @@ import { game } from './kit.mjs';
 // a folder of its own: only a few versions lie beside the builds, and the ones from here would push out those that somebody works with
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-looks-'));
 process.env.ORC_BUILDS = path.join(home, 'builds');
-const { camerasOf } = await import('../lib/compare-games.mjs'), { gathered } = await import('../lib/movements.mjs'), { lastVersion, versionOf } = await import('../lib/versions.mjs');
+const { camerasOf } = await import('../lib/compare-games.mjs'), { gathered, letGo, movesInWords } = await import('../lib/movements.mjs'), { lastVersion, versionOf } = await import('../lib/versions.mjs');
 after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
 
 const W = 320, H = 192;
@@ -104,13 +104,28 @@ test('a version is a folder or a commit, laid out once beside the builds, and th
 });
 
 test('the same fault of the same one in many plays is told once, with the worst play', () => {
-  const play = (name, now, was, slide = 1) => ({ play: name, who: 'guard', lead: false, step: 9, hips: { by: now - was, step: 40, now, was }, slide: { now: slide, was: 1 } });
+  const play = (name, now, was, slide = 1) => ({ play: name, who: 'guard', lead: false, step: 9, hips: { by: now - was, step: 40, now, was }, slide: { now: slide, was: 1 }, lets: { was: 0, now: 0, step: null } });
   const all = gathered([play('a', 72, 99), play('b', 60, 98, 9), play('c', 97, 98), play('d', 75, 96), { ...play('a', 50, 99), who: 'hero', lead: true }]);
   assert.deepEqual(all.map((h) => h.where), ['b.play', 'b.play', 'a.play']);
   assert.equal(all[0].what, 'guard crouches: hips at 60 % of standing at step 40, and it was 98 %. Also in a, d');
   assert.equal(all[0].fix, 'orc trace b --at 40 --who guard says which part of its making does that.');
   assert.equal(all[1].what, 'guard slides on his standing feet: 9.0 cm a second, and it was 1.0');
   assert.equal(all[2].fix, 'orc trace a --at 40 says which part of its making does that.');
+});
+
+test('a foot that is taken away as soon as it landed is counted, on the way and not in a turn on the spot', () => {
+  // each so many steps one sample: in the air, then it stands for so many of them, then it goes again
+  const beats = (...stands) => stands.flatMap((n) => [1.5, 1.9, ...Array.from({ length: n }, (_, k) => 0.1 + k * 0.8 / n)]).concat([1.1, 1.5]), figure = (left, right, speed) => ({
+    frames: Math.min(left.length, right.length), there: () => true, feet: (i) => [0, 0, i * speed * 2 / 60], legs: (i) => ({ left: { beat: left[i] }, right: { beat: right[i] } }),
+  });
+  assert.deepEqual(letGo(figure(beats(7, 2, 7), beats(7, 7, 7), 4)), [26]);
+  assert.deepEqual(letGo(figure(beats(7, 2, 7), beats(7, 7, 2), 4)), [26, 44]);
+  assert.deepEqual(letGo(figure(beats(7, 2, 7, 1), beats(7, 7, 7, 7), 4)), [26, 50]);
+  assert.deepEqual(letGo(figure(beats(7, 2, 7, 1), beats(7, 7, 7, 7), 0.4)), []);
+  const m = { play: 'run', who: 'hero', lead: true, step: 9, both: 90, hips: { by: 0, step: 0, now: 99, was: 99 }, pose: { far: 0 }, clips: { share: 0 }, way: { step: null, far: 0 }, slide: { now: 1, was: 1 }, lets: { was: 1, now: 5, step: 26 } };
+  assert.equal(movesInWords(m), 'lifts a foot again right after it landed 5 times, was 1 (such as at step 26)');
+  assert.match(gathered([m])[0].what, /^hero lifts a foot again right after it landed: 5 times, and it was 1, such as at step 26$/);
+  assert.match(gathered([m])[0].fix, /^See it with orc pose run --from 10 --to 42\. .*`strain` in kit\/legs\.blood/);
 });
 
 test('orc compare: the same game is told at once, and another one with what is different', async () => {
