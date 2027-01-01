@@ -4,18 +4,6 @@
 @group(3) @binding(6) var lamp_maps: texture_depth_2d_array;
 @group(3) @binding(7) var lamp_look: sampler_comparison;
 
-fn fog_sun(at: vec3f) -> f32 {
-  for (var i = 0u; i < u32(sun.maps.x); i++) {
-    let k = sun.cascades[i];
-    let p = vec4f(at, 1.0);
-    let q = vec3f(dot(p, k.right), dot(p, k.up), dot(p, k.depth));
-    if (q.z < 0.999 && max(abs(q.x), abs(q.y)) < 0.97) {
-      return textureSampleCompareLevel(shadows, shadow_sampler, q.xy * vec2f(0.5, -0.5) + 0.5, u32(k.size.z), q.z);
-    }
-  }
-  return 1.0;
-}
-
 // The lamp faces follow thing.wgsl. There is no surface to bias along.
 fn fog_lamp(i: u32, p: vec3f) -> f32 {
   let how = frame.lamp_shades[i];
@@ -28,7 +16,9 @@ fn fog_lamp(i: u32, p: vec3f) -> f32 {
   else { q = vec3f(p.xy, a.z); side = select(4, 5, p.z < 0.0); }
   let front = max(q.z, 0.001);
   let uv = q.xy / front * vec2f(0.485, -0.485) + 0.5;
-  return textureSampleCompareLevel(lamp_maps, lamp_look, uv, i32(how.x) + side, how.y + how.z / front);
+  let depth = how.y + how.z / front;
+  if (depth <= 0.0 || depth >= 1.0) { return 1.0; }
+  return textureSampleCompareLevel(lamp_maps, lamp_look, uv, i32(how.x) + side, depth);
 }
 fn local_mist(p: vec3f) -> f32 {
   var bank = 0.0;
@@ -58,7 +48,7 @@ fn local_mist(p: vec3f) -> f32 {
   if (fog.air.y > 0.0) {
     let c = dot(way, frame.sun.xyz);
     let phase = 0.0635 / pow(1.2025 - 0.9 * c, 1.5);
-    light += sun.sun_light.rgb * (phase * fog.air.y * fog_sun(p) * cloud_shade(p));
+    light += sun.sun_light.rgb * (phase * fog.air.y * air_sun(p) * cloud_shade(p));
   }
   if (fog.air.z > 0.0) {
     for (var i = 0u; i < u32(frame.nebula.w); i++) {

@@ -923,18 +923,6 @@ pub const FOG_LIGHT_WGSL: str = r#"// Frostbite's volumetric lighting (Hillaire,
 @group(3) @binding(6) var lamp_maps: texture_depth_2d_array;
 @group(3) @binding(7) var lamp_look: sampler_comparison;
 
-fn fog_sun(at: vec3f) -> f32 {
-  for (var i = 0u; i < u32(sun.maps.x); i++) {
-    let k = sun.cascades[i];
-    let p = vec4f(at, 1.0);
-    let q = vec3f(dot(p, k.right), dot(p, k.up), dot(p, k.depth));
-    if (q.z < 0.999 && max(abs(q.x), abs(q.y)) < 0.97) {
-      return textureSampleCompareLevel(shadows, shadow_sampler, q.xy * vec2f(0.5, -0.5) + 0.5, u32(k.size.z), q.z);
-    }
-  }
-  return 1.0;
-}
-
 // The lamp faces follow thing.wgsl. There is no surface to bias along.
 fn fog_lamp(i: u32, p: vec3f) -> f32 {
   let how = frame.lamp_shades[i];
@@ -947,7 +935,9 @@ fn fog_lamp(i: u32, p: vec3f) -> f32 {
   else { q = vec3f(p.xy, a.z); side = select(4, 5, p.z < 0.0); }
   let front = max(q.z, 0.001);
   let uv = q.xy / front * vec2f(0.485, -0.485) + 0.5;
-  return textureSampleCompareLevel(lamp_maps, lamp_look, uv, i32(how.x) + side, how.y + how.z / front);
+  let depth = how.y + how.z / front;
+  if (depth <= 0.0 || depth >= 1.0) { return 1.0; }
+  return textureSampleCompareLevel(lamp_maps, lamp_look, uv, i32(how.x) + side, depth);
 }
 fn local_mist(p: vec3f) -> f32 {
   var bank = 0.0;
@@ -977,7 +967,7 @@ fn local_mist(p: vec3f) -> f32 {
   if (fog.air.y > 0.0) {
     let c = dot(way, frame.sun.xyz);
     let phase = 0.0635 / pow(1.2025 - 0.9 * c, 1.5);
-    light += sun.sun_light.rgb * (phase * fog.air.y * fog_sun(p) * cloud_shade(p));
+    light += sun.sun_light.rgb * (phase * fog.air.y * air_sun(p) * cloud_shade(p));
   }
   if (fog.air.z > 0.0) {
     for (var i = 0u; i < u32(frame.nebula.w); i++) {
@@ -1021,6 +1011,40 @@ fn fog_at(uv: vec2f, k: f32) -> vec4f {
   let sample_at = clamp(uv, edge, 1.0 - edge);
   let f = mix(fog_at(sample_at, k), fog_at(sample_at, k + 1.0), fraction);
   return vec4f(f.rgb / max(f.a, 1e-6), f.a);
+}
+"#
+
+pub const FOG_SHADOW_WGSL: str = r#"// A point in the air has no surface normal to offset. Use the same
+// overlap as the ground, with just one filtered comparison in each map.
+fn air_shadow(k: Cascade, at: vec4f) -> vec2f {
+  let q = vec3f(dot(at, k.right), dot(at, k.up), dot(at, k.depth));
+  let side = 1.0 - smoothstep(0.84, 0.98, max(abs(q.x), abs(q.y)));
+  let share = side * smoothstep(0.0003, 0.006, min(q.z, 1.0 - q.z));
+  if (share <= 0.0) { return vec2f(0.0); }
+  let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
+  let lit = textureSampleCompareLevel(shadows, shadow_sampler, uv, u32(k.size.z), q.z);
+  return vec2f(lit * share, share);
+}
+
+fn air_sun(p: vec3f) -> f32 {
+  if (sun.maps.x <= 0.0) { return 1.0; }
+  let at = vec4f(p, 1.0);
+  var left = 1.0;
+  var light = 0.0;
+  for (var i = 0u; i < u32(sun.maps.x); i++) {
+    let sample = air_shadow(sun.cascades[i], at);
+    light += left * sample.x;
+    left *= 1.0 - sample.y;
+    if (left <= 0.0) { break; }
+  }
+  light += left;
+  // Outdoor shadows keep a separate square for distant ground.
+  let hill = sun.cascades[4];
+  if (light > 0.0 && hill.size.y > 0.0) {
+    let sample = air_shadow(hill, at);
+    light = min(light, 1.0 - sample.y + sample.x);
+  }
+  return light;
 }
 "#
 
@@ -2488,17 +2512,6 @@ fn flicker(q: vec2f, t: f32) -> f32 {
 
 pub const MOTES_GLOW_WGSL: str = r#"// Only light is added. Keep the foot still and let the thinner tongues
 // travel up through the flame, instead of varying the whole lamp.
-fn sun_on_mote(p: vec3f) -> f32 {
-  for (var i = 0u; i < u32(sun.maps.x); i++) {
-    let k = sun.cascades[i];
-    let v = vec4f(p, 1.0);
-    let q = vec3f(dot(k.right, v), dot(k.up, v), dot(k.depth, v));
-    if (q.z < 0.999 && max(abs(q.x), abs(q.y)) < 0.97) {
-      return textureSampleCompareLevel(shadows, shadow_sampler, q.xy * vec2f(0.5, -0.5) + 0.5, u32(k.size.z), q.z);
-    }
-  }
-  return 1.0;
-}
 @fragment fn fs(m: Mote) -> @location(0) vec4f {
   let q = m.corner;
   let clear = free_air(m, m.clip.xy * frame.size.zw);
@@ -2527,7 +2540,7 @@ fn sun_on_mote(p: vec3f) -> f32 {
     let core = max(1.0 - dot(q, q), 0.0);
     light *= core * core;
     if (k == POLLEN) {
-      let lit = sun_on_mote(m.centre) * cloud_shade(m.centre);
+      let lit = air_sun(m.centre) * cloud_shade(m.centre);
       light *= (sun.ambient_up.rgb * 0.25 + sun.sun_light.rgb * (lit / PI));
     }
   }
@@ -2574,7 +2587,8 @@ struct Veil { @location(0) color: vec4f, @location(1) weight: f32 }
     cover = min(cover, free_air(m, sample_at)) * (1.0 - r2);
     light = textureSampleLevel(background, air_sampler, sample_at, 0.0).rgb;
   } else {
-    var lit = sun.ambient_up.rgb + sun.sun_light.rgb * (0.45 / PI * cloud_shade(m.centre));
+    let direct = air_sun(m.centre) * cloud_shade(m.centre);
+    var lit = sun.ambient_up.rgb + sun.sun_light.rgb * (0.45 / PI * direct);
     for (var i = 0u; i < u32(frame.nebula.w); i++) {
       let lamp = frame.lamps[2u * i];
       let delta = m.centre - lamp.xyz;
@@ -3161,12 +3175,20 @@ fn fold(q: vec2f, h: f32) -> f32 {
   // Its optical path grows at grazing angles. Keep the same attenuation
   // for what is seen through it, including the disc of the sun.
   let sheet = 0.98 * smoothstep(0.58, 1.0, amount);
-  let band = 1.0 - exp(-sheet / max(way.y, 0.36));
+  // The high veil follows the broadest folds. Drifting in the same
+  // coordinates keeps a thin overcast moving as slowly as its shadow.
+  let thickness = cell_air(centre + 19.0).x - 0.5;
+  let band = 1.0 - exp(-sheet * (1.0 + 0.54 * thickness) / max(way.y, 0.36));
   let grey = dot(top, vec3f(0.2126, 0.7152, 0.0722));
-  let diffuse = mix(top, vec3f(grey), 0.46) * 0.78 + frame.sun_color.rgb * 0.053;
+  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * 0.053;
   let sky_and_cloud = mix(radiance + through_air * sky, diffuse, band);
   let visible = smoothstep(0.015, 0.19, way.y) * smoothstep(0.0, 0.24, amount) * smoothstep(0.0, 80.0, base);
-  return vec4f(mix(sky, sky_and_cloud, visible), mix(1.0, through_air * (1.0 - band), visible));
+  // A distant ridge and the air behind it must meet at the same
+  // horizon. A short view in rain extends this transition higher.
+  let damp = smoothstep(0.00058, 0.00132, frame.more.y);
+  let veiled = sheet * damp * (1.0 - smoothstep(0.12, 0.64, way.y));
+  let weather = mix(sky_and_cloud, frame.horizon.rgb, veiled);
+  return vec4f(mix(sky, weather, visible), mix(1.0, through_air * (1.0 - band), visible));
 }
 "#
 

@@ -21,7 +21,8 @@ struct Veil { @location(0) color: vec4f, @location(1) weight: f32 }
     cover = min(cover, free_air(m, sample_at)) * (1.0 - r2);
     light = textureSampleLevel(background, air_sampler, sample_at, 0.0).rgb;
   } else {
-    var lit = sun.ambient_up.rgb + sun.sun_light.rgb * (0.45 / PI * cloud_shade(m.centre));
+    let direct = air_sun(m.centre) * cloud_shade(m.centre);
+    var lit = sun.ambient_up.rgb + sun.sun_light.rgb * (0.45 / PI * direct);
     for (var i = 0u; i < u32(frame.nebula.w); i++) {
       let lamp = frame.lamps[2u * i];
       let delta = m.centre - lamp.xyz;

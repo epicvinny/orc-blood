@@ -1,5 +1,30 @@
 namespace plain
 
+test "fog, snow and pollen share the hill's shadow without drawing it twice" {
+    let p = Painter.new(2, .Cinema)
+    p.outdoor_light()
+    p.prepare([])
+    let q = a_picture()
+    q.things[0].shadow_range = .Ridge
+    q.fog = .Some(kit.Fog {})
+    q.emit(kit.Emitter { kind: .Snow, at: kit.UP })
+    q.emit(kit.Emitter { kind: .Pollen, at: kit.UP })
+    for turn in 0..2u32 {
+        let squares = 0u32
+        for c in painted(mut p, q, 640, 360) {
+            if c.code == 12 && c.words[0] == 0 && c.words[3] == SUN + 1 { squares += 1 }
+        }
+        assert squares == 4 - turn && p.ridge.is_some()
+        assert p.fog_grid.x > 0 && p.mote_room.soft && p.mote_room.glow
+        assert p.wrong.is_empty()
+        q.time += 1.0
+    }
+    assert FOG_SHADOW_WGSL.contains("sun.cascades[4]")
+    for source in [FOG_LIGHT_WGSL, MOTES_GLOW_WGSL, MOTES_SOFT_WGSL] {
+        assert source.contains("air_sun(")
+    }
+}
+
 test "only visible fog asks for a grid, with or without a sun" {
     let p = Painter.new(0)
     p.prepare([])

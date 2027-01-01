@@ -62,10 +62,18 @@ fn fold(q: vec2f, h: f32) -> f32 {
   // Its optical path grows at grazing angles. Keep the same attenuation
   // for what is seen through it, including the disc of the sun.
   let sheet = 0.98 * smoothstep(0.58, 1.0, amount);
-  let band = 1.0 - exp(-sheet / max(way.y, 0.36));
+  // The high veil follows the broadest folds. Drifting in the same
+  // coordinates keeps a thin overcast moving as slowly as its shadow.
+  let thickness = cell_air(centre + 19.0).x - 0.5;
+  let band = 1.0 - exp(-sheet * (1.0 + 0.54 * thickness) / max(way.y, 0.36));
   let grey = dot(top, vec3f(0.2126, 0.7152, 0.0722));
-  let diffuse = mix(top, vec3f(grey), 0.46) * 0.78 + frame.sun_color.rgb * 0.053;
+  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * 0.053;
   let sky_and_cloud = mix(radiance + through_air * sky, diffuse, band);
   let visible = smoothstep(0.015, 0.19, way.y) * smoothstep(0.0, 0.24, amount) * smoothstep(0.0, 80.0, base);
-  return vec4f(mix(sky, sky_and_cloud, visible), mix(1.0, through_air * (1.0 - band), visible));
+  // A distant ridge and the air behind it must meet at the same
+  // horizon. A short view in rain extends this transition higher.
+  let damp = smoothstep(0.00058, 0.00132, frame.more.y);
+  let veiled = sheet * damp * (1.0 - smoothstep(0.12, 0.64, way.y));
+  let weather = mix(sky_and_cloud, frame.horizon.rgb, veiled);
+  return vec4f(mix(sky, weather, visible), mix(1.0, through_air * (1.0 - band), visible));
 }

@@ -24,7 +24,7 @@ priv fn Painter.fit_fog(mut p: Painter, grid: FogGrid) {
     if p.fog_grid.x == 0 {
         p.out.buffer(FOG_DATA, 288, render.UNIFORM)
         p.out.group(FOG_GROUP, FRAME_LAYOUT, [(.Uniform, FOG_DATA)])
-        let light = "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$FOG_WGSL$FOG_LIGHT_WGSL"
+        let light = "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$FOG_SHADOW_WGSL$FOG_WGSL$FOG_LIGHT_WGSL"
         p.out.shader(FOG_TEXT, light)
         p.out.shader(FOG_TEXT + 1, "$FRAME_WGSL$FOG_WGSL$FOG_SUM_WGSL")
         p.out.shader(FOG_TEXT + 2, "$FRAME_WGSL$FOG_WGSL$FOG_ON_WGSL")

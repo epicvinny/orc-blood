@@ -1,5 +1,20 @@
 namespace plain
 
+test "the overcast sheet wraps together with its shadow at the end of a round" {
+    let q = kit.Picture.new()
+    q.atmosphere = true
+    q.clouds = 1.0
+    q.wind = kit.Wind { way: kit.RIGHT }
+    q.cloud_shade = .Some(kit.CloudShade { much: 1.0, large: 128.0, fast: 8.0 })
+    q.sun = kit.UP
+    q.camera.at = kit.vec3(12.0, 1.0, 37.0)
+    let start = drift_of(q)
+    q.time = 4096.0
+    assert drift_of(q) == start
+    q.time += 1.0
+    assert drift_of(q)[0] == start[0] - 0.0625
+}
+
 test "air follows the display across a resize unless the picture chooses it" {
     let p = Painter.new(2)
     p.start_image(3)

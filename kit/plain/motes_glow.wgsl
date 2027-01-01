@@ -1,16 +1,5 @@
 // Only light is added. Keep the foot still and let the thinner tongues
 // travel up through the flame, instead of varying the whole lamp.
-fn sun_on_mote(p: vec3f) -> f32 {
-  for (var i = 0u; i < u32(sun.maps.x); i++) {
-    let k = sun.cascades[i];
-    let v = vec4f(p, 1.0);
-    let q = vec3f(dot(k.right, v), dot(k.up, v), dot(k.depth, v));
-    if (q.z < 0.999 && max(abs(q.x), abs(q.y)) < 0.97) {
-      return textureSampleCompareLevel(shadows, shadow_sampler, q.xy * vec2f(0.5, -0.5) + 0.5, u32(k.size.z), q.z);
-    }
-  }
-  return 1.0;
-}
 @fragment fn fs(m: Mote) -> @location(0) vec4f {
   let q = m.corner;
   let clear = free_air(m, m.clip.xy * frame.size.zw);
@@ -39,7 +28,7 @@ fn sun_on_mote(p: vec3f) -> f32 {
     let core = max(1.0 - dot(q, q), 0.0);
     light *= core * core;
     if (k == POLLEN) {
-      let lit = sun_on_mote(m.centre) * cloud_shade(m.centre);
+      let lit = air_sun(m.centre) * cloud_shade(m.centre);
       light *= (sun.ambient_up.rgb * 0.25 + sun.sun_light.rgb * (lit / PI));
     }
   }
