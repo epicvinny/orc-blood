@@ -126,6 +126,8 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 ## Models, figures, and sound pitfalls
 
+For a bad pose in a play, check the actor after blending, planting and aiming. The tools use `figure.Body.review` on a track of `figure.Sample` values from mode 3 of `orc_inspect`. The original recording at the same cue time is the comparison. A missing finger, collarbone or back link remains unchecked. `orc see PLAY --around --at STEP --studio --bones` shows the final pose from ten sides. Add `--near JOINT` for a close view or `--beside CLIP` for the recording.
+
 - After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` takes one clip at second `at`, keeping each joint's momentum at a change. Set `jump` if skipping within a clip, use `halt` alone when frozen.
 
 - For a long first or last step, call `actor.step_out(true, 0.5, 0.35)` before each `treads` during that step. Lead with the left foot (false for the right). The distances are metres ahead of and behind the body at contact, within reach.

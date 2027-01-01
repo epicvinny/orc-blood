@@ -928,6 +928,8 @@ To follow a moving point call `director.chase("ride", eye, target, 45.0, 20)` in
 
 ## Figures
 
+For a recorded play the figure viewer takes the final matrices from the engine after blending, foot placement, aiming and posing. `figure.Body.review` measures one actor of one file for consecutive steps, in sixtieths of a second. Each `figure.Sample` pairs the final model-space places with the recording alone. Give the actor's transform in `world`, its origin at the feet in `root`, and carried objects as world transforms and mesh indices. Start a fresh track after a cut. Missing links are listed separately in `figure.Review.missing`. This work belongs to the tools and adds no measurement loop to a running game.
+
 To share captured clips, name the files together in `fn figures() -> Vec<str> { ["guard.glb", "far.glb", "steps.glb"] }`. Add `fn moves() -> Vec<(str, str)> { [("guard.glb", "steps.glb"), ("far.glb", "steps.glb")] }` beside it. Each pair gives a figure and a file from `orc retarget` (see `docs/models.md`). Only the figure can be an actor. It waits for all its files. Clip names must be unique on that figure. The animated joints must agree in name, rest pose and parent. Credit the moves file too.
 
 Models with a skeleton that move: a person, a fox. What is stiff in itself, a golem or a robot, needs none: it is models that hang on each other, see "An opponent of stone or metal" in `docs/looks.md` of the engine. Any ordinary `.glb` will do, whatever its size and its joints' names. Name the file, keep an actor in the game, tell it in every step what it does, and draw it:
