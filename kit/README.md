@@ -1011,6 +1011,8 @@ After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` shows ju
 
 At a cut the old recording stops playing. Each joint keeps its offset and speed and loses both smoothly over 0.1 to 0.2 seconds (default 0.16). `rate` gives how fast the clip goes, normally 1.0, or 0.0 for a held pose. It tells the painter where to measure speed, while you still give `at`. This needs no previous picture, including at a change of model.
 
+For a sharp change of course at a run, `pivots: true` in `kit.Legs` brings the outside foot down earlier and lets it bear the turn while that leg can reach. In a reversal either planted foot can take the weight.
+
 On a figure with legs keep a `kit.MotionWalk.new()` instead of the bare player. Call `walk.choose(actor, set, walker, wish, group)` after `treads`. It takes the past from the last twelve steps, the foot places from the plan and the path ahead from the same steering and springs. Give the resulting `pick` to `actor.cut_to(name, pick.at(), pick.jump, pick.rate, 0.16, pick.twist)`. It fits the pace by at most 15 percent and steers the hips by at most 30 degrees. For a straight repeating stride pass `true` as the fourth argument to `set.add`, including a last sample with the first pose one stride further along. The search sees across the seam.
 
 ### Thousands of walkers
