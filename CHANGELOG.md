@@ -143,6 +143,7 @@ For those who change the engine: whoever changes something that a game notices w
 - The height of the cloud layer and the detail of the water can be set independently.
 - A cluster of flames keeps a tall core while smaller tongues curl away from it.
 - Fog and lit particles follow the same overlapping shadows and distant ground as the surfaces.
+- At night the scattering sky shows fewer, fainter stars. The ordinary sky is unchanged.
 - Thin overcast moves with the lower clouds and fades into the distant haze.
 - Sky and fog now follow changes of the display preset unless the picture overrides their level.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
