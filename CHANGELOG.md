@@ -14,6 +14,9 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
+- The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
+- `orc speed PLAY --walk` follows a play for up to a minute. It reports the slowest hundredth and thousandth, the worst interval and its moment, and estimated missed refreshes. `--json` includes each picture and its card time.
+- The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.
 - Rooted flames spread over their fuel. Their tips curl away in the wind and fade without extra particles.
 - `kit.Fog.clear` lets a moving point part banks of mist without using a bank or clearing dust from the whole view.
 - The high veil lets through a little less blue sky between the clouds. Near folds on the underside move with the base.
@@ -123,6 +126,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Diffuse light in shade takes the colours of the sky and horizon once. The sky overhead no longer tints all sides a second time.
+
+- The page reuses render target descriptions and keeps unchanged lines of the last sign when just one number moves.
 - The sun skips work behind a ridge and on fully lit patches. Contact uses a slightly wider footprint and a single bounds check.
 - Outdoor High and Cinema keep contact at the feet of objects even in shade. Depth gaps over twelve centimetres do not count.
 

@@ -16,8 +16,11 @@ const finite = (...ns) => ns.every(Number.isFinite);
 export function readWords(text) {
   return readLines(text.split('\n').filter(Boolean));
 }
-function readLines(lines) {
-  return lines.map((line) => {
+function readLines(lines, last) {
+  return lines.map((line, i) => {
+    // Most lines stand still while a score or a name over a head moves.
+    // Remember only the last picture, never all the scores a game has shown.
+    if (last && last.lines[i] === line) return last.all[i];
     let m = BOX.exec(line);
     if (m && finite(+m[2], +m[3], +m[4], +m[5], +m[6])) return { corner: m[1], x: +m[2], y: +m[3], w: +m[4], h: +m[5], round: +m[6], colour: `#${m[7]}` };
     m = TEXT.exec(line);
@@ -92,6 +95,9 @@ export class Words {
     this.hands.clear();
     this.shown = '';
     this.counts = null;
+    this.last = null;
+    this.nodes = null;
+    this.imgUsed = null;
     this.boxes.length = 0;
     this.texts.length = 0;
     this.icons.length = 0;
@@ -192,7 +198,10 @@ export class Words {
     const unit = Math.min(width, height) / 100;
     this.place.style.setProperty('--unit', `${unit}px`);
     let boxN = 0, textN = 0, iconN = 0;
-    const imgUsed = new Map(), nodes = [], lines = text.split('\n').filter(Boolean), all = readLines(lines);
+    const imgUsed = this.imgUsed ??= new Map(), nodes = this.nodes ??= [];
+    imgUsed.clear();
+    nodes.length = 0;
+    const lines = text.split('\n').filter(Boolean), all = readLines(lines, this.last);
     if (this.counts && this.counts.total !== lines.length) {
       keepEnd(this.boxes, this.counts.boxes, lines, 'box ', this.painted);
       keepEnd(this.texts, this.counts.texts, lines, 'text ', this.painted);
@@ -281,6 +290,7 @@ export class Words {
     if (this.texts.length > textN + 32) this.texts.length = textN + 32;
     if (this.icons.length > iconN + 32) this.icons.length = iconN + 32;
     this.counts = { total: lines.length, boxes: boxN, texts: textN, icons: iconN };
+    this.last = { lines, all };
     this.shown = key;      // last, so that a line that can't be read is told again
   }
 }
