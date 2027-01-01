@@ -13,6 +13,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
 - `orc speed PLAY --walk` follows a play for up to a minute. It reports the slowest hundredth and thousandth, the worst interval and its moment, and estimated missed refreshes. `--json` includes each picture and its card time.
 - The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.
 - Rooted flames spread over their fuel. Their tips curl away in the wind and fade without extra particles.
@@ -123,6 +124,8 @@ For those who change the engine: whoever changes something that a game notices w
 - `.High(much)` in a `.GoWith` of `orc make` says how high the feet go: 1 as they do by themselves, 2 for a runner who throws his heels up to his seat, 0.6 for somebody who shuffles. No knee folds further than people's do, however high.
 
 ### Mended
+
+- Diffuse light in shade takes the colours of the sky and horizon once. The sky overhead no longer tints all sides a second time.
 
 - The page reuses render target descriptions and keeps unchanged lines of the last sign when just one number moves.
 - The sun skips work behind a ridge and on fully lit patches. Contact uses a slightly wider footprint and a single bounds check.
