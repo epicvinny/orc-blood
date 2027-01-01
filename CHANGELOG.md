@@ -106,6 +106,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- When a bar appears or disappears, the page keeps the unchanged labels and boxes that follow it in place.
+
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
 
 - Planted shapes can stream packed pictures. Their requests follow all compute and draw commands.
