@@ -25,6 +25,8 @@ pub struct Mesh {
     pub coordinates: Vec<Vec3> = []
     /// Signed offsets from the centre of a narrow ribbon. Set with `blade_edge`.
     pub edges: Vec<Option<Vec3>> = []
+    /// On Foliage, for each corner the share of the sky it sees past its own plant, and how thin it is. Set with `leaf`.
+    pub leaves: Vec<(f32, f32)> = []
     /// Mean colour of the first tile in Layers, so it can take the corner paint even up close.
     pub first_tile: Option<Color> = .None
     /// With Layers, wrap one repeating picture over all sides. The first coordinate lowers roughness.
@@ -69,6 +71,13 @@ pub fn Mesh.blown(mut m: Mesh, corner: u32, bend: f32, loose: f32, cluster: u32,
 pub fn Mesh.blade_edge(mut m: Mesh, corner: u32, offset: Vec3) {
     while m.edges.len() < m.corners.len() { m.edges.push(.None) }
     if corner.to_u64() < m.edges.len() { m.edges[corner.to_u64()] = .Some(offset) }
+}
+/// On Foliage, light this corner as part of a leaf with two sides and the full slopes of its picture. `open`, 0 to 1: how much of
+/// the sky reaches it past the rest of its plant. The sun throws its own shadows, this is for the light from everywhere. `thin`,
+/// 0 to 1: how much light goes through, 1 for a leaf of birch, 0.2 for a needle, 0 for bark. Mark all corners of a shape.
+pub fn Mesh.leaf(mut m: Mesh, corner: u32, open: f32, thin: f32) {
+    while m.leaves.len() < m.corners.len() { m.leaves.push((1.0, 1.0)) }
+    if corner.to_u64() < m.leaves.len() { m.leaves[corner.to_u64()] = (open, thin) }
 }
 /// Three corners by their numbers.
 pub fn Mesh.join(mut m: Mesh, a: u32, b: u32, c: u32) { m.indices.push(a) ; m.indices.push(b) ; m.indices.push(c) }

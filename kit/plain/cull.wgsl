@@ -8,7 +8,7 @@ struct Plant {
   ball: vec4f,
   // First and last metre of fading, last metre of shadow, one for a static occlusion test.
   reach: vec4f,
-  // First, middle, last mesh and the offset for near-only casters.
+  // First, middle, last mesh. Below, the offset for near-only casters, and above it the row of an assembly (cull_apart.wgsl).
   pick: vec4u,
   error: vec4f,
 }
@@ -21,10 +21,13 @@ struct Draw {
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 
-fn emit(slot: u32, layer: u32, item: Copy) {
+// False when the list is full: it gives its place back, and the one behind it stays as it is.
+fn emit(slot: u32, layer: u32, item: Copy) -> bool {
   let bin = offsets[slot];
   let i = atomicAdd(&draws[bin.y + layer].copies, 1u);
+  if (i >= (bin.w >> 3u)) { atomicSub(&draws[bin.y + layer].copies, 1u); return false; }
   visible[bin.x + layer * bin.z + i] = item;
+  return true;
 }
 
 @compute @workgroup_size(64)
@@ -56,7 +59,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   if (seen && reach.w > 0.0 && hidden(at, r)) { seen = false; }
   let casts = metres < reach.z;
   if (!seen && !casts) { return; }
-  let choice = plants[i].pick;
+  let choice = plants[i].pick & vec4u(0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffu);
   let mesh = select(select(choice.x, choice.y, pixel >= error.x), choice.z, pixel >= error.y);
   var item = plants[i].item;
   item.x.w = root.x;
@@ -71,6 +74,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     item.z.y *= fade;
     item.surface.w = f32((u32(f32(u32(item.surface.w) >> 7u) * fade) << 7u) | (u32(item.surface.w) & 127u));
   }
+  // whole or pieces
   if (casts) {
     var shadow = mesh;
     if (error.z > 0.0) {
@@ -79,8 +83,9 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
       let cut = bound.w + error.x * view.full.x;
       shadow = select(choice.x, choice.y, dot(at, at) >= cut * cut);
     }
+    // shadow of a whole
     let slot = shadow + 1u + choice.w;
-    let lists = offsets[slot].w;
+    let lists = offsets[slot].w & 7u;
     if (lists == 1u && choice.w == 0u) {
       emit(slot, 0u, item);
     } else {
@@ -90,7 +95,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
       var size = view.sun_right.w;
       var texel = view.sun_up.w;
       for (var layer = 0u; layer < lists; layer++) {
-        if (d <= size + texel + branches) { emit(slot, layer, item); }
+        if (d <= size + texel + branches) { emit(slot, layer, item); } // each square
         size *= 4.0;
         texel *= 4.0;
       }

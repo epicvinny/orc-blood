@@ -244,3 +244,28 @@ test "small leaf pictures keep coverage without changing colours or the first si
     }
     assert count == 4 && b[7] == 255 && b[259] == 17
 }
+
+test "a leaf tells how much sky it sees and how thin it is in the same stride, also on a blade" {
+    let m = mapped_triangle(.Foliage(0))
+    let p = Painter.new(2)
+    m.leaf(1, 0.25, 0.2)
+    p.map_shapes([m.clone()], 1)
+    let b = p.pack_mapped(m, 4)
+    assert p.wrong.is_empty() && b.len() == 192
+    // three fifteenths thin and three quarters of the sky shut out; the other corners are open and thin throughout
+    assert (float(b.view_of(), 30) - (2.0 + 3.0 + 0.75 * 0.998)).abs() < 0.0001
+    assert float(b.view_of(), 14) == 17.0 && float(b.view_of(), 15) == 0.0 && float(b.view_of(), 46) == 17.0
+    let light = map_light(true)
+    assert light.contains("out.sky = leaf_sky(shine, color.a);") && light.contains("if (told) { veil = s.occlusion; wax = vec2f(0.025, 0.09); }") && light.contains("let f0 = mix(vec3f(wax.x), s.albedo, s.metallic);")
+    assert light.contains("let back = saturate(-dot(n, sun.to_sun.xyz));") && !light.contains("vec3f(1.5, 1.25, 0.35)")
+    assert !map_light(false).contains("leaf_sky") && !THING_WGSL.contains("leaf_sky")
+    let blade = mapped_triangle(.Foliage(0))
+    blade.blade_edge(0, kit.vec3(-0.002, 0.0, 0.001))
+    blade.leaf(0, 1.0, 1.0)
+    let q = Painter.new(2)
+    q.map_shapes([blade.clone()], 1)
+    let c = q.pack_mapped(blade, 4)
+    assert q.wrong.is_empty() && float(c.view_of(), 14) == 0.001 && float(c.view_of(), 15) == 17.0
+    m.leaves[1] = (1.2, 0.0)
+    assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("two shares")
+}

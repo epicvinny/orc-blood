@@ -18,4 +18,31 @@ pub struct Cluster {
     pub occlusion: bool = false
     /// Local height of an octahedral atlas for the last shape, or zero for an ordinary mesh.
     pub crown: f32 = 0.0
+    /// The number of an assembly in Game.assemblies. Near the eye its pieces take the place of `thing`.
+    pub assembly: Option<u32> = .None
 }
+
+/// A part of a planted shape that stands for itself near the eye, such as a bough on its trunk.
+/// Its place, turn and size are in the axes of the whole. It leaves the picture alone and picks its own level.
+@derive(Copy)
+pub struct Piece {
+    /// Own meshes, with the error in metres from which a cheaper one will do, as in Cluster.
+    pub shape: u32
+    pub middle: Option<(u32, f32)> = .None
+    pub far: Option<(u32, f32)> = .None
+    pub at: Vec3 = Vec3 {}
+    pub turn: Turn = Turn {}
+    pub size: f32 = 1.0
+    /// Nearer than so many metres only, for what is too fine to be seen from further off. Zero: as long as the pieces stand.
+    pub until: f32 = 0.0
+    /// How far the wind takes its foot along with the whole, 0 to 1 as in Mesh.blown, and its own tips, in metres.
+    pub bend: f32 = 0.0
+    pub sway: f32 = 0.0
+    /// The share of the sky that the rest of the whole leaves it, 0 to 1. Only for a Foliage mesh.
+    pub open: f32 = 1.0
+    pub casts: bool = true
+}
+
+/// What a planted shape is put together from, nearer than `within` metres on the ground. A copy twice as large
+/// comes apart twice as far away.
+pub struct Assembly { pub within: f32, pub pieces: Vec<Piece> }

@@ -141,7 +141,7 @@ test "temporal resolves the smaller picture to the same screen and swaps with hi
 test "a temporal cutout samples the same mip for colour and depth, not for a shadow" {
     let p = Painter.new(2)
     let depth = foliage_form()
-    assert !p.form_text(depth, false, true).contains("textureSampleBias")
+    assert !p.form_text(depth, false, true).contains("log2(")
     p.start_image(3)
     for code in [p.form_text(depth, false, true), screen_samples(map_light(true))] {
         assert code.contains("textureSampleBias(color_picture, pictures, p.uv, log2(")
