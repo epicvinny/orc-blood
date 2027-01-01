@@ -128,6 +128,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Outdoor sun maps skip planted shapes that fall outside each square, keeping the same branches in overlapping shadows.
+
 - Small clustered models copy their visible triangles in parallel even when all their groups fit in a single wave.
 
 - When a game asks for a sound up front, the page opens a suspended device during loading. The first key or click still starts playback. A browser that refuses the device early gets another try then.

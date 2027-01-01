@@ -16,14 +16,15 @@ struct Draw {
   indices: u32, copies: atomic<u32>, first: u32, base: i32, start: u32,
 }
 @group(0) @binding(1) var<storage, read> plants: array<Plant>;
-@group(0) @binding(2) var<storage, read> offsets: array<vec2u>;
+// First copy, first indirect command, copies per square, number of lists.
+@group(0) @binding(2) var<storage, read> offsets: array<vec4u>;
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 
-fn emit(slot: u32, item: Copy) {
+fn emit(slot: u32, layer: u32, item: Copy) {
   let bin = offsets[slot];
-  let i = atomicAdd(&draws[bin.y].copies, 1u);
-  visible[bin.x + i] = item;
+  let i = atomicAdd(&draws[bin.y + layer].copies, 1u);
+  visible[bin.x + layer * bin.z + i] = item;
 }
 
 @compute @workgroup_size(64)
@@ -46,9 +47,11 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let z = dot(at, frame.ahead.xyz);
   let r = bound.w + 0.002 + abs(z) * 0.0001;
   let pixel = max(z - r, 0.0) / view.full.x;
+  let branches = select(r, -error.w + 0.002 + abs(z) * 0.0001, error.w < 0.0);
+  let extent = select(branches, r, pixel >= error.y);
   var seen = r * 2.0 >= pixel * view.full.y;
   for (var j = 0u; j < 5u; j++) {
-    if (dot(view.sides[j], vec4f(at, 1.0)) < -r) { seen = false; break; }
+    if (dot(view.sides[j], vec4f(at, 1.0)) < -extent) { seen = false; break; }
   }
   if (seen && reach.w > 0.0 && hidden(at, r)) { seen = false; }
   let casts = metres < reach.z;
@@ -76,7 +79,22 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
       let cut = bound.w + error.x * view.full.x;
       shadow = select(choice.x, choice.y, dot(at, at) >= cut * cut);
     }
-    emit(shadow + 1u + choice.w, item);
+    let slot = shadow + 1u + choice.w;
+    let lists = offsets[slot].w;
+    if (lists == 1u && choice.w == 0u) {
+      emit(slot, 0u, item);
+    } else {
+      // All outdoor squares follow the eye. Snapping the centre can
+      // move it by one texel along either axis. Include that last texel.
+      let d = max(abs(dot(view.sun_right.xyz, at)), abs(dot(view.sun_up.xyz, at)));
+      var size = view.sun_right.w;
+      var texel = view.sun_up.w;
+      for (var layer = 0u; layer < lists; layer++) {
+        if (d <= size + texel + branches) { emit(slot, layer, item); }
+        size *= 4.0;
+        texel *= 4.0;
+      }
+    }
   }
   if (!seen) { return; }
   if (error.z > 0.0 && mesh == choice.z) {
@@ -99,5 +117,5 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     item.surface.z = 16777216.0 + 4.0 * f32(tile.x + 8u * tile.y);
     item.surface.w = f32(u32(item.surface.w) & 127u);
   }
-  emit(mesh, item);
+  emit(mesh, 0u, item);
 }
