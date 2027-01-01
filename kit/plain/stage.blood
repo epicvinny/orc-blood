@@ -42,6 +42,8 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     if G.harms() { painter.has_harms() }
     if G.filters() { painter.has_filters() }
     let about = G.about()
+    let coats = G.surface_layers()
+    if !coats.is_empty() { painter.coatings(move coats, about.models(), G.figures()) }
     if G.mapped_meshes() {
         let shapes = G.meshes(l)
         painter.map_shapes(shapes, about.models().len())

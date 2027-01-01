@@ -11,6 +11,8 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+- A game can give a pictured material up to three surface layers. Moss, dust, rust and snow gather on selected parts. Clear wet and varnish layers reflect over the base. Cloth, leaves and mail take the light differently. Fine pigment and normals use a second scale, including on ground tiles.
+
 - Packed models and figures can bring in sharper pictures as they get nearer. Pass `?no-surfaces` to keep the small previews.
 
 - Run `orc pack` on a model, PNG or JPEG for a small preview and all the sizes in BC or ETC2 blocks. See [Pictures in blocks](docs/packed-pictures.md).

@@ -983,6 +983,24 @@ A game fills `kit.Picture` and never paints. What it gets without asking: sunlig
 - What a hand holds is a thing like any other, with its own size in metres.
 - However many figures there are of one file, each of its parts, a mesh with one material, is one draw. Each figure is posed anew in every picture, so a crowd costs the processor and not only the graphics card. Small ones, lower than about 7 % of the picture, share a pose if they only play the same clip at the same moment: a far crowd costs less than half.
 
+**Layers on a model or figure.** To darken a rock where it is wet and let moss take hold on its upper side, add this to the game's impl. It works with ordinary or packed pictures.
+
+```blood
+    fn surface_layers() -> Vec<kit.SurfaceLayer> {
+        [
+            kit.SurfaceLayer { file: "rock.glb", kind: .Moss, slope: 0.8, hollows: 0.35, parallax: 0.005 },
+            kit.SurfaceLayer { file: "rock.glb", kind: .Wet, amount: 0.35, height: 0.1, rise: -2.0 }
+        ]
+    }
+```
+
+- Name a file from models or figures. Optionally give the exact `material` name. The first layer touches the base. Up to three may match one material. The file must have pictures. Glass keeps its own light.
+- Choose `.Moss`, `.Dust`, `.Rust` or `.Snow` for deposits, `.Wet` or `.Varnish` for a clear reflection, `.Cloth` for a grazing sheen, `.Leaf` for backlighting or `.Mail` for linked highlights on metal. The clear reflection takes the sun and sky. Lamps light the base. Set `tint` with `kit.rgb`, `rough` from 0 to 1 or leave it negative for the usual finish, and `relief` from 0 to 2 for the normal.
+- `amount`, `hollows` and `mask` run from 0 to 1. The latter two favour dark red and high alpha in the material data. `slope` runs from -1 under an overhang to 1 on the top. Zero ignores the slope. A positive `rise` starts the layer above `height` in world metres. A negative one puts it below. The transition is one metre divided by the absolute rise. Zero ignores height.
+- Only the bottom layer sets `parallax` and `detail`. Close relief shifts the lookup on High and above. It uses red occlusion as an estimate of height, in metres of relief up to 0.04. Leave it off on cutouts and atlases. It never changes a silhouette or collision.
+- Use `.Grain, detail: 3.0` to mix in smaller colour and slopes, three repeats across one tile. Use this **only** for pictures that repeat cleanly, or the four padded tiles of a layered ground mesh. The tiles keep their own borders. Low omits this detail, Medium takes one example, higher levels blend three translated examples to break up repeats. The detail fades as it gets finer than a pixel. Use a decal for an individual mark.
+- Leave the list empty to keep the ordinary shaders and layouts. In `orc speed --prices` look for `close relief`, `material layers` and `texture grain`. These costs overlap. Removing the layers also removes their contribution to the light.
+
 **Marks on solids.** Say `fn decals() -> bool { true }` in `impl kit.Game`, then try `p.decal(kit.Decal { at: kit.Vec3 {}, kind: .Footprint, size: kit.vec3(0.22, 0.25, 0.34), color: kit.rgb(0x453224) })`. The box projects onto opaque surfaces inside it. Splashes, footprints, treads and puddles fade on steep sides. Give the whole width, depth of projection and length in metres. A side of zero or less leaves no mark. Neither does one that has faded away, and one outside the picture costs next to nothing. A wet floor doesn't mirror marks. Turn its up towards the surface normal with `turn`. Keep the depth small to avoid marking the other side of a wall. A mark still shows with the eye inside the box. Only the sun and sky light a mark, so it can look almost black in a room lit by lamps. The box marks figures too, so keep it shallow where people walk.
 
 Choose `.Splat`, `.Footprint`, `.Tread`, `.Scorch`, `.Crack` or `.Puddle`. Set `seed` for variation and `fade` from 1 to 0 as a mark wears away. Keep and age marks in the game. Draw at most 2048 per picture, oldest first. To avoid a pause when the first mark appears, put one out of sight in the opening picture.

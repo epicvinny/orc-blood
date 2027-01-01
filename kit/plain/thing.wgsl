@@ -289,6 +289,7 @@ fn light_at(p: Point) -> vec4f {
   let within_right = dpdx(p.within); let within_down = dpdy(p.within);
   let size_of_pixel = abs(within_right) + abs(within_down);
   let uv_across = dpdx(p.uv); let uv_down = dpdy(p.uv);
+  // finish base
   let paint = textureSample(color_picture, pictures, p.uv);
   let bump = textureSample(normal_picture, pictures, p.uv).xyz * 2.0 - 1.0;
   let more = textureSample(surface_picture, pictures, p.uv);
@@ -377,6 +378,7 @@ fn light_at(p: Point) -> vec4f {
 
   // the mirror's eye is as far below the floor as the camera is above it
   let view = normalize(eye - p.place);
+  // finish surface
   // part: wet floor shading =>
   if (frame.wet.y > 0.0 && !in_mirror && abs(p.place.y - frame.wet.x) < 0.03 && normalize(p.normal).y > 0.95) {
     // water stands where the floor is lowest, and in soft spots a few steps wide
@@ -440,6 +442,7 @@ fn light_at(p: Point) -> vec4f {
     return vec4f(min(in_haze((mix(bare, painted, 0.35) * tint + bare * (1.0 - tint)) / cover + shine_of_its_own, p.place), vec3f(20000.0)), cover);
   }
   var c = light_on(s, even, view, p.place, shade, mix(1.0, s.occlusion, 0.35), flat_, turn);
+  // finish light
   if (kind == LEAF) {
     // the sun shines through a leaf, warm and yellow green, most where one looks towards it
     let through = 0.55 * saturate(-dot(n, sun.to_sun.xyz)) + 0.75 * pow(saturate(-dot(view, sun.to_sun.xyz)), 5.0);

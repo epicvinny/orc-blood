@@ -1,0 +1,30 @@
+/// A finish on a material with pictures. A file can have three, from the bottom upwards.
+namespace kit
+
+@derive(Copy, Eq)
+pub enum Finish { Moss, Dust, Wet, Rust, Snow, Varnish, Cloth, Leaf, Mail, Grain }
+
+pub struct SurfaceLayer {
+    pub file: str
+    pub kind: Finish
+    /// All materials of this file by default. Empty names match all.
+    pub material: str = ""
+    pub amount: f32 = 1.0
+    /// A tint in addition to the colour of this finish.
+    pub tint: Color = Color { r: 255, g: 255, b: 255 }
+    /// Negative leaves the finish's usual roughness.
+    pub rough: f32 = -1.0
+    pub relief: f32 = 1.0
+    /// A positive value favours upward faces. A negative one favours the underside.
+    pub slope: f32 = 0.0
+    /// Lower down in the world with a negative rise, higher up with a positive one.
+    pub height: f32 = 0.0
+    pub rise: f32 = 0.0
+    pub hollows: f32 = 0.0
+    /// The alpha of the surface picture, left alone at zero. One for a painted mask.
+    pub mask: f32 = 0.0
+    /// For repeating materials with UVs. A second read of colour and normal, in tiles per tile.
+    pub detail: f32 = 0.0
+    /// A small shift of the base UVs at an angle. Red in the surface picture supplies the height.
+    pub parallax: f32 = 0.0
+}

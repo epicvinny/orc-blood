@@ -19,6 +19,8 @@ pub trait Game {
     fn harms() -> bool { false }
     /// Whether own shapes use pictures from models (Mesh.mapping).
     fn mapped_meshes() -> bool { false }
+    /// Finishes on the materials of models and figures. Bottom to top, up to three per material.
+    fn surface_layers() -> Vec<SurfaceLayer> { [] }
     /// Whether shapes of its own change while it runs (`Picture.update_mesh`). As with `figures`, a game that doesn't say so has nothing of it to load. ...
     fn meshes_change() -> bool { false }
     /// ... The same for marks on whatever is there (`Picture.decal`), ...

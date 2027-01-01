@@ -1,0 +1,37 @@
+namespace plain
+
+test "a layer follows its material through a change of size, not the other files" {
+    let p = Painter.new(2)
+    p.out.clear()
+    assert p.coating(0, "") == 0
+    assert p.out.bytes().is_empty()
+    let layers: Vec<kit.SurfaceLayer> = [kit.SurfaceLayer { file: "oak.glb", kind: .Moss }, kit.SurfaceLayer { file: "coat.glb", kind: .Cloth, material: "cuff" }]
+    p.coatings(move layers, ["oak.glb"], ["coat.glb"])
+    let blank = p.coats.empty
+    assert blank != 0 && p.wrong.is_empty()
+    assert p.coating(1, "button") == blank
+    assert p.coating(1, "cuff") != blank
+    assert p.coating(0, "bark") != blank
+    assert p.wrong.is_empty()
+    let code = coated_text(painted_shader(), 2)
+    assert code.contains("let finish = dress(")
+    assert code.contains("c = finish_light(")
+    assert code.contains("let under = finish_base(")
+    assert code.contains("const FINISH_DETAIL = 2u;")
+    let ground = coated_text(map_light(false), 0)
+    assert ground.contains("const TILED_FINISH = true;") && ground.contains("let e = examples(small);")
+    assert !code.contains("let e = examples(small);")
+}
+
+test "a layer needs a known file and there is room for three on one material" {
+    let p = Painter.new(1)
+    let missing: Vec<kit.SurfaceLayer> = [kit.SurfaceLayer { file: "b.glb", kind: .Snow }]
+    p.coatings(move missing, ["a.glb"], [])
+    assert p.wrong.contains("b.glb")
+    let q = Painter.new(1)
+    let many: Vec<kit.SurfaceLayer> = [kit.SurfaceLayer { file: "a.glb", kind: .Dust }, kit.SurfaceLayer { file: "a.glb", kind: .Rust },
+        kit.SurfaceLayer { file: "a.glb", kind: .Snow }, kit.SurfaceLayer { file: "a.glb", kind: .Wet }]
+    q.coatings(move many, ["a.glb"], [])
+    let _ = q.coating(0, "iron")
+    assert q.wrong.contains("three surface layers")
+}

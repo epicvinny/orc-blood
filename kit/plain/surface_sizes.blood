@@ -59,7 +59,7 @@ fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
         p.requests.push_u32_le(32)
         p.requests.push_u32_le(set.group)
         p.requests.push_u32_le(layout)
-        p.requests.push_u32_le(0)
+        p.requests.push_u32_le(set.coat)
         p.requests.push_u32_le((s.high * focal).to_u32())
         for i in 0..4u64 {
             p.requests.push_u32_le(set.pictures[i])
