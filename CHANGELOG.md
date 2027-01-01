@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Temporal pictures use a cubic history filter, keep fine lines across short changes in coverage and sample surfaces at the size shown. No game changes needed.
+
 - The blade shader avoids a name reserved by the graphics card.
 
 - `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.

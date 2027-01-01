@@ -40,6 +40,20 @@ fn Painter.start_image(mut p: Painter, level: u32) {
     p.require_frame(kit.FrameTargets { motion: true })
 }
 
+// Ask for the mip that covers a screen pixel. Keep both axes of the
+// footprint so paths seen nearly edge on still use the long filter.
+// Change the finished material, after substitutions for layers and cuts.
+fn screen_samples(text: str) -> str {
+    // Other eyes and mirrors can share the material without reconstruction.
+    let scale = "select(1.0, frame.beams.w, frame.beams.w > 0.0)"
+    text.replace("dpdx(p.within)", "dpdx(p.within) * $scale").replace("dpdy(p.within)", "dpdy(p.within) * $scale")
+        .replace("dpdx(p.uv)", "dpdx(p.uv) * $scale").replace("dpdy(p.uv)", "dpdy(p.uv) * $scale")
+        .replace("textureSample(color_picture, pictures, p.uv)", "textureSampleBias(color_picture, pictures, p.uv, log2($scale))")
+        .replace("textureSample(color_picture, pictures, p.mask.xy)", "textureSampleBias(color_picture, pictures, p.mask.xy, log2($scale))")
+        .replace("textureSample(normal_picture, pictures, p.uv)", "textureSampleBias(normal_picture, pictures, p.uv, log2($scale))")
+        .replace("textureSample(surface_picture, pictures, p.uv)", "textureSampleBias(surface_picture, pictures, p.uv, log2($scale))")
+}
+
 fn Painter.choose_image(mut p: Painter, display: kit.Display) {
     let b = p.image.budget
     let auto = b.count >= 30 && display.preset.is_none()

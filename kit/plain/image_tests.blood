@@ -119,6 +119,8 @@ test "temporal resolves the smaller picture to the same screen and swaps with hi
         }
         assert sky
         assert p.wide == 5120 && p.high == 1440
+        let share = p.inner.0.to_f32() / 5120.0
+        assert of(a, 3).any { w => w[0] == FRAME && std.f32.from_bits(w[3 + 1312 / 4 + 3]) == share }
         assert (p.inner.0.to_f32() - 51.2 * kit.level(n).scale.to_f32()).abs() < 1.01
         assert p.image.next == 1
         let b = painted(mut p, q, 5120, 1440)
@@ -132,7 +134,22 @@ test "temporal resolves the smaller picture to the same screen and swaps with hi
         assert !frame_has(c, EYE_LIGHT) && !frame_has(c, EYE_LIGHT + 1)
         assert of(c, 11).is_empty()
         assert p.inner == (5120u32, 1440u32)
+        assert of(c, 3).any { w => w[0] == FRAME && std.f32.from_bits(w[3 + 1312 / 4 + 3]) == 1.0 }
     }
+}
+
+test "a temporal cutout samples the same mip for colour and depth, not for a shadow" {
+    let p = Painter.new(2)
+    let depth = foliage_form()
+    assert !p.form_text(depth, false, true).contains("textureSampleBias")
+    p.start_image(3)
+    for code in [p.form_text(depth, false, true), screen_samples(map_light(true))] {
+        assert code.contains("textureSampleBias(color_picture, pictures, p.uv, log2(")
+    }
+    let tile = screen_samples(map_light(false))
+    assert tile.contains("dpdx(p.within) * select(1.0, frame.beams.w")
+    assert tile.contains("dpdy(p.within) * select(1.0, frame.beams.w")
+    assert !foliage_shadow().contains("textureSampleBias")
 }
 
 test "one upload cannot change scale, sustained pressure can" {
