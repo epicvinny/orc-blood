@@ -318,6 +318,8 @@ pub fn Picture.update_mesh(mut p: Picture, index: u32, mesh: Mesh, version: u64 
 }
 
 pub struct Picture {
+    /// Scale the distances of planted copies with grow. Zero hides that layer.
+    pub grow_range: f32 = 1.0
     /// Automatic quality in a live view. A play or a fixed level has none.
     pub measured: Option<u32> = .None
     pub display: Display = Display {}
