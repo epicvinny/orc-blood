@@ -18,12 +18,40 @@ function leg([hip, knee, ankle, ball], floor, heel, sole) {
   return { angle, height: knee[1] - floor, down, ball };
 }
 
-export function posture(step, { hips, neck, left, right }, floor, { heel, sole }, travel) {
+// A moving elbow must swing from the shoulder. Looking only at the
+// hand would also count a bend of the elbow.
+function upper(arms, left, right, travel) {
+  const along = (v) => (travel[0]*v[0] + travel[2]*v[2]) / level(travel);
+  const turn = (a, b) => along(unit(sub(a, b)));
+  const reach = ([root, end]) => turn(end, root);
+  return [
+    [turn(left[0], right[0]), turn(arms[0][0], arms[1][0])],
+    [reach(left), reach(arms[0])],
+    [reach(right), reach(arms[1])],
+  ];
+}
+
+export function posture(step, { hips, neck, left, right, arms }, floor, { heel, sole }, travel) {
   const v = sub(neck, hips);
   const legs = [leg(left, floor, heel, sole), leg(right, floor, heel, sole)];
   const forward = travel && level(travel) > 1e-6
     ? degrees * Math.atan2((travel[0]*v[0] + travel[2]*v[2]) / level(travel), v[1]) : undefined;
-  return { step, height: hips[1] - floor, forward, lean: degrees * Math.atan2(level(v), v[1]), legs };
+  const swing = arms && forward !== undefined ? upper(arms, left, right, travel) : undefined;
+  return { step, height: hips[1] - floor, forward, swing, lean: degrees * Math.atan2(level(v), v[1]), legs };
+}
+
+// Remove a constant offset, for instance when one arm carries a load.
+// Two joints which never move cannot be said to oppose one another.
+function correlation(pairs) {
+  const average = (i) => pairs.reduce((s, p) => s + p[i], 0) / pairs.length;
+  const x = average(0), y = average(1);
+  let xx = 0, yy = 0, xy = 0;
+  for (const [a, b] of pairs) {
+    xx += (a-x)**2;
+    yy += (b-y)**2;
+    xy += (a-x)*(b-y);
+  }
+  return xx*yy > 1e-16 ? xy / Math.sqrt(xx*yy) : 0;
 }
 
 // Count a complete support once, at its middle. Include both ends when
@@ -80,11 +108,19 @@ export function judgeStride(rows, standing, kind, previous, following) {
   const median = middle(heights) / standing, minimum = Math.min(...heights) / standing;
   const bounce = Math.max(...heights) - Math.min(...heights), flight = air / rows.length;
   if (run || walk) check(first, 'complete supports', knees.length, 1, Infinity);
+  const swing = [];
   if (run) {
+    if (rows[0].swing) {
+      for (const [i, part] of ['shoulders and hips', 'left arm and leg', 'right arm and leg'].entries()) {
+        const value = correlation(rows.map((row) => row.swing[i]));
+        swing.push({ part, value });
+        check(first, 'correlation of ' + part, value, -1.000001, -Number.EPSILON);
+      }
+    }
     check(first, 'median height / standing', median, 0.94, Infinity);
     check(first, 'vertical travel (m)', bounce, 0.06, 0.11);
     // The number of whole pictures in flight changes with the landing phase.
     check(first, 'share in flight', flight, 1 / 3 - 0.05, 1 / 3 + 0.05);
   }
-  return { kind, first, last, minimum, median, lowest, bounce, change, flight, slide, knees, faults };
+  return { kind, first, last, minimum, median, lowest, bounce, change, flight, slide, swing, knees, faults };
 }

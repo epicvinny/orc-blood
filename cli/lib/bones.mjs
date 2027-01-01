@@ -25,6 +25,8 @@ export const help = `orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.
   Give the standing height of the hips, ankle (heel) and ball (sole) in metres. Ranges count from step 1 and include both ends.
     {"place":"runner","hips":"belt","neck":"collar","left":["a","b","c","d"],"right":["e","f","g","h"],
      "standing":0.95,"heel":0.09,"sole":0.02,"ranges":[["start",1,45],["run",46,180],["turn",181,208],["stop",209,270]]}
+  Optionally add "arms":[["left shoulder","left elbow"],["right shoulder","right elbow"]]. In a run the shoulders should turn against the hips
+  and each upper arm against the thigh on the same side. Give a full cycle to measure the correlation (negative for opposite motion).
   Include a full support in a run or walk. Foot travel is measured at the ball while the ankle or ball is within 1 cm of contact.
   It checks height, its change, knee bend at mid-stance and lean in the direction of travel for a run. For a run it expects 6 to 11 cm of bounce and a third in flight, within five percentage points.
   Without --play it checks the clips instead.

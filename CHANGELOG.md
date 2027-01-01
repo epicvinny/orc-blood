@@ -8,7 +8,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
-- `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet.
+- `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 
 - `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
 

@@ -19,6 +19,11 @@ export function measures(plan) {
   need(plan && name(plan.place) && name(plan.hips) && name(plan.neck) && limb(plan.left) && limb(plan.right),
     'give the place, hips, neck and two legs of four joints each');
   need(new Set([plan.hips, plan.neck, ...plan.left, ...plan.right]).size === 10, 'give ten different joints');
+  if (plan.arms !== undefined) {
+    need(Array.isArray(plan.arms) && plan.arms.length === 2 &&
+      plan.arms.every((a) => Array.isArray(a) && a.length === 2 && a.every(name)), 'give a shoulder and an elbow for each arm');
+    need(new Set([plan.hips, plan.neck, ...plan.left, ...plan.right, ...plan.arms.flat()]).size === 14, 'give different names for the arms');
+  }
   need([plan.standing, plan.heel, plan.sole].every((v) => Number.isFinite(v) && v >= 0) && plan.standing > 0,
     'give a standing height and the heights of ankle and ball in metres');
   need(Array.isArray(plan.ranges) && plan.ranges.length, 'give at least one range of steps');
@@ -72,7 +77,7 @@ function readPose(glb, plan) {
   const skin = skins[0], names = skin.joints.map((i) => nodes[i].name);
   const { out, count, wide } = numbers(glb, skin.inverseBindMatrices, 'inverse bind matrices');
   need(count === names.length && wide === 16, 'expected one matrix for each joint');
-  const joints = [plan.hips, plan.neck, ...plan.left, ...plan.right].map((name) => {
+  const joints = [plan.hips, plan.neck, ...plan.left, ...plan.right, ...(plan.arms?.flat() ?? [])].map((name) => {
     const j = names.indexOf(name);
     need(j >= 0 && j === names.lastIndexOf(name), `expected one joint called ${name}`);
     return { j, at: origin(out.subarray(j * 16, j * 16 + 16)) };
@@ -83,7 +88,8 @@ function readPose(glb, plan) {
       const v = (k) => rows.getFloat32(48 * j + 16 * axis + 4 * k, true);
       return eye[axis] + v(3) + at[0] * v(0) + at[1] * v(1) + at[2] * v(2);
     }));
-    return { hips: points[0], neck: points[1], left: points.slice(2, 6), right: points.slice(6) };
+    const arms = plan.arms && [points.slice(10, 12), points.slice(12, 14)];
+    return { arms, hips: points[0], neck: points[1], left: points.slice(2, 6), right: points.slice(6) };
   };
 }
 
@@ -137,9 +143,13 @@ export async function inPlay(game, file, glb, name, measureFile) {
     fix: Number.isFinite(f.high) ? `keep it between ${f.low} and ${f.high}` : `keep it at least ${f.low}`,
   });
   const lines = ranges.map((r) => `${r.kind} ${r.first}..${r.last}: height / standing ${r.minimum.toFixed(3)} minimum, ${r.median.toFixed(3)} median, travel ${r.bounce.toFixed(3)} m, lowest knee ${r.lowest.toFixed(3)} m, ${r.knees.length} supports, ${(100*r.flight).toFixed(1)}% in flight, foot travel up to ${r.slide.toFixed(4)} m a step`);
+  for (const r of ranges) if (r.swing.length) {
+    lines.push(`run ${r.first}..${r.last}, correlation: ` + r.swing.map((s) => s.part + ' ' + s.value.toFixed(2)).join(', '));
+  }
   const outside = rows.length - ranges.reduce((sum, r) => sum + r.last - r.first + 1, 0);
   if (faults.length > 30) lines.push(`${faults.length} faults in all, see --json`);
   const unchecked = ['raw clips and collisions: run bones without --play', 'the slope beneath each foot, and any slip while the foot is above the floor'];
+  if (!plan.arms) unchecked.push('the swing of the arms and turn of the shoulders');
   if (outside) unchecked.push(`${outside} steps outside the named ranges`);
   return { verdict: problems.length ? 'fail' : 'pass', file, play: play.name, steps: rows.length, ranges, problems, unchecked, lines };
 }

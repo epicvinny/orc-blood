@@ -74,3 +74,30 @@ test('a missed support is not a pass, and a plant continues across a change', ()
     assert.equal(faults.length, 4);
   }
 });
+
+test('the shoulder line and both upper arms oppose the legs, even with an offset', () => {
+  const arms = [['i', 'j'], ['k', 'l']];
+  assert.equal(measures({ ...plan, arms }).arms, arms);
+  for (const bad of [[['a', 'j'], arms[1]], [arms[0]], [arms[0], []]]) {
+    assert.throws(() => measures({ ...plan, arms: bad }));
+  }
+  const a = cycle();
+  for (const [i, row] of a.entries()) {
+    const f = Math.cos(i * Math.PI / 6);
+    const side = (x, z) => [[x, 1, z], [x, 0.55, 2*z], [x, 0.09, 0], [x, 0.05, 0.1]];
+    const arm = (x, z) => [[x, 1.5, z], [x, 1.2, 2*z + 0.1]];
+    const pose = { hips: [0, 1, 0], neck: [0, 2, 0.2], left: side(-0.1, f/20), right: side(0.1, -f/20),
+      arms: [arm(-0.2, -f/15), arm(0.2, f/15)] };
+    row.swing = posture(row.step, pose, 0, plan, [0, 0, 1]).swing;
+  }
+  const read = () => judgeStride(a, 1, 'run');
+  assert.deepEqual(read().faults, []);
+  assert.ok(read().swing.every((s) => s.value < -0.98));
+  for (const row of a) {
+    row.swing[0][1] *= -1;
+    row.swing[1][1] = 0;
+  }
+  assert.deepEqual(read().faults.map((f) => f.what), [
+    'correlation of shoulders and hips', 'correlation of left arm and leg',
+  ]);
+});
