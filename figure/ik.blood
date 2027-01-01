@@ -106,10 +106,22 @@ fn middle_of(b: Body, places: [model.Affine], root: u64, tip: u64) -> Option<u64
 fn about_place(q: model.Quat, from: model.Vec3, to: model.Vec3) -> model.Affine {
     model.Trs { turn: q, move_by: to.minus(q.turned(from)) }.to_affine()
 }
+/// A half turn of the whole joint has two equally short paths. Changing
+/// between them at half strength can throw the elbow across the body.
+/// Move the bone towards its goal first. A turn about it cannot move its end.
+fn part_turn(change: model.Quat, end: model.Vec3, much: f32) -> model.Quat {
+    if much >= 1.0 { return change }
+    if much <= 0.0 { return model.Quat {} }
+    if !is_way(end) { return model.Quat {}.slerp(change, much) }
+    let from = change.inverse().turned(end.normalized())
+    let aim = model.arc(from, end.normalized())
+    let roll = aim.inverse().times(change)
+    model.Quat {}.slerp(aim, much).times(model.Quat {}.slerp(roll, much)).normalized()
+}
 fn Figure.fold(mut f: Figure, b: Body, root: u64, joint: u64, change: LimbTurn, much: f32) {
     let (at, mid) = (spot_of(f.places[root]), spot_of(f.places[joint]))
-    let upper = about_place(model.Quat {}.slerp(change.upper, much), at, at)
-    let lower = about_place(model.Quat {}.slerp(change.lower, much), mid, upper.point(mid))
+    let upper = about_place(part_turn(change.upper, change.mid.minus(at), much), at, at)
+    let lower = about_place(part_turn(change.lower, change.tip.minus(change.mid), much), mid, upper.point(mid))
     let (all, end) = (b.model.branch(root), b.model.branch(joint))
     for j in root..all.len() {
         if all[j] { let by = if end[j] { lower } else { upper } ; f.places[j] = by.times(f.places[j]) }
