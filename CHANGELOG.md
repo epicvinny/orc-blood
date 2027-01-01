@@ -14,6 +14,8 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
+- A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
+
 - The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
 - `orc speed PLAY --walk` follows a play for up to a minute. It reports the slowest hundredth and thousandth, the worst interval and its moment, and estimated missed refreshes. `--json` includes each picture and its card time.
 - The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.
@@ -126,6 +128,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- When a game asks for a sound up front, the page opens a suspended device during loading. The first key or click still starts playback. A browser that refuses the device early gets another try then.
 - Diffuse light in shade takes the colours of the sky and horizon once. The sky overhead no longer tints all sides a second time.
 - Upright leaf cards with smoothed normals no longer catch a nearby lamp as if every blade were flat on the ground.
 

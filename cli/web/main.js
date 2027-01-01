@@ -841,7 +841,9 @@ function live(o, cover, again = false) {
     return false;
   };
   (async () => {
-    let all = await settled();
+    const loading = settled();
+    sound?.prepare();
+    let all = await loading;
     // The first picture takes long, because all shaders are made for it. It is made behind the curtain, and neither the
     // game's clock nor orc_took hears of it. It may be the first to want a file, and then it is made again with that.
     // Whoever has waited in vain once doesn't wait a second time.
@@ -857,6 +859,8 @@ function live(o, cover, again = false) {
       if (!all || !more) break;
       all = await settled();
     }
+    if (!here()) return;
+    await words.prepare(game.firstWords(), view.width, view.height, document.querySelector('#loading'));
     if (!here()) return;
     // No step has run yet. Once the curtain is gone, never risk the player's progress.
     const short = await host.device.popErrorScope();
