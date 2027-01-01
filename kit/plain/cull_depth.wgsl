@@ -1,6 +1,8 @@
 struct View {
   sides: array<vec4f, 5>,
   full: vec4f,
+  sun_right: vec4f, // radius of the first square in w
+  sun_up: vec4f, // metres per shadow texel in w
 }
 @group(0) @binding(5) var<uniform> view: View;
 @group(0) @binding(6) var depth: texture_2d<f32>;

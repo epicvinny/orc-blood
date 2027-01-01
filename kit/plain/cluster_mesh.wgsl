@@ -22,10 +22,10 @@ fn fits(i: u32, b: vec4f, pixels: f32) -> bool {
 var<workgroup> kept: atomic<u32>;
 var<workgroup> strips: array<vec3u, 64>;
 
-fn choose(id: vec3u) {
+fn choose(node: u32) {
   let count = tree[arrayLength(&tree) - 4u];
-  if (id.x >= count) { return; }
-  let i = id.x * 8u;
+  if (node >= count) { return; }
+  let i = node * 8u;
   let axes = transpose(mat3x3f(rows.x.xyz, rows.y.xyz, rows.z.xyz));
   let scale = max(length(axes[0]), max(length(axes[1]), length(axes[2])));
   let b = sphere(i, scale);
@@ -50,8 +50,12 @@ fn choose(id: vec3u) {
 }
 
 @compute @workgroup_size(64)
-fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
-  choose(id);
+fn cs(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) grid: vec3u,
+      @builtin(local_invocation_index) lane: u32) {
+  // tree_groups gives each workgroup one to 64 consecutive nodes.
+  let nodes = tree[arrayLength(&tree) - 4u];
+  let width = (nodes + grid.x - 1u) / grid.x;
+  if (lane < width) { choose(group.x * width + lane); }
   workgroupBarrier();
   let count = atomicLoad(&kept);
   for (var i = 0u; i < count; i++) {

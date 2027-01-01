@@ -993,7 +993,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         if !shades[i].is_empty() { p.out.vertices(1, THINGS, 0) }
         p.draw_things(shades[i], SHADE)
         if throws[i].map != RIDGE {
-            if G.clusters() { p.draw_clusters(SHADE, throws[i].map == 0) }
+            if G.clusters() { p.draw_clusters(SHADE, throws[i].map) }
             others.shade(View.Map(throws[i].from, picture.camera.at), mut p)
         }
         p.out.end_pass()
