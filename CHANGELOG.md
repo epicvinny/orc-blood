@@ -10,6 +10,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Light probes look farther ahead and check for walls on the way to each surface. A picture without boxes needs no probe textures.
+- Local light follows the outdoor sun, the camera's subpixel shift and the chosen light level, including cinema.
+- Nearby solid objects now darken the ground between them with `Indirect.corners`.
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 
@@ -27,6 +30,10 @@ For those who change the engine: whoever changes something that a game notices w
 - Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+- `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
+- Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.
+- Reflections use the shared roughness and leave out leaves and distant crowd forms.
+- `Game.indirect` lets nearby surfaces return light and shade one another, with coarse boxes for what is outside the picture.
 
 - Planted copies with Near shadows cast only in the first outdoor square. The cached ground map never takes them.
 - A planted shape can also be a solid model. Planted copies share the frame's depth ranges and use their roots to recover last frame's wind. A turning crown leaves its motion invalid.
@@ -54,6 +61,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
 - A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
+- Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
 - Wet ground now darkens along the waterline even when the bank faces a bright sky.
 
 - Waves slow down all the way to the shore, including when it lies between two points of the ground.
