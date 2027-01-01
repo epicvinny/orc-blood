@@ -21,6 +21,7 @@ struct Bin { base: u32, mesh: u32, first: u32, args: u32, shadow: bool, near: bo
 struct Planting { base: u32, count: u32, reset: Vec<u8> }
 
 struct Clusters {
+    hidden: bool = false
     sampler: u32 = 0
     base: u32 = 0
     motion: bool = false
@@ -276,6 +277,7 @@ fn Painter.drop_depth(mut p: Painter) {
 }
 
 fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
+    if p.clusters.hidden { return }
     let base = p.clusters.base
     let plants = p.clusters.count > 0
     if !plants && !p.clusters.fixed { return }
@@ -320,6 +322,7 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
 }
 
 fn Painter.draw_clusters(mut p: Painter, pass: u32, square: u64 = 0) {
+    if p.clusters.hidden { return }
     p.draw_trees(pass)
     if p.clusters.count == 0 { return }
     let base = p.clusters.base

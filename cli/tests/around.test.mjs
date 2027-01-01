@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { around, aroundOptions, skeleton, spot } from '../lib/around.mjs';
+
+const at = (x, y, z) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
+const actor = { yaw: 0, world: at(4, 2, 0), place: [4, 2, 0], tall: 2, size: 1,
+  joints: [{ name: 'root', parent: -1, pose: at(0, 0, 0) }, { name: 'arm.L.hand', parent: 0, pose: at(0.4, 1, 0) }] };
+
+test('ten different eyes follow one joint through a turn', () => {
+  const views = around(actor, 'hand.L');
+  assert.equal(new Set(views.map((v) => v.eye.join())).size, 10);
+  for (const v of views) assert.deepEqual(v.aim, [4.4, 3, 0]);
+  assert.deepEqual(spot(actor, actor.joints[0]), actor.place);
+  assert.ok(around({ ...actor, yaw: Math.PI })[0].eye[2] > 0);
+  assert.throws(() => around(actor, 'missing'), /no joint/);
+  const front = around(actor)[0];
+  const ahead = front.aim.map((v, i) => v - front.eye[i]);
+  assert.equal(skeleton(actor, { ...front, ahead }, 400, 400).segments.length, 2);
+});
+
+test('size is per eye, the film and the sheet have the same bounds', () => {
+  const sheet = aroundOptions({ beside: 'Walk' }, {}, 300, 350);
+  assert.deepEqual(sheet.frame, { width: 1204, height: 1766 });
+  assert.deepEqual(aroundOptions({ film: true, beside: 'Walk' }, {}, 300, 350), sheet);
+  for (const bad of [{ actor: -1 }, { out: 'a.webm' }, { debug: true }]) assert.throws(() => aroundOptions(bad, {}, 100, 100));
+  assert.throws(() => aroundOptions({}, {}, 3000, 3000), /too large/);
+});
+
+test('the recording shows the links to the hands and head without the loose clothing', () => {
+  const joints = [...actor.joints, { name: 'coat', parent: 0, pose: at(0, 1, 0) }].map((j) => ({ ...j, raw: j.pose }));
+  const lens = { eye: [4, 3, -5], ahead: [0, 0, 1] };
+  assert.equal(skeleton({ ...actor, joints }, lens, 320, 360).segments.length, 4);
+  assert.equal(skeleton({ ...actor, joints }, lens, 320, 360, 'raw').segments.length, 2);
+});

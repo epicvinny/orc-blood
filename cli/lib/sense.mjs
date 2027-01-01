@@ -68,7 +68,7 @@ export async function sense(argv) {
   return last(await inLine(game, 'orc sense', async () => {
     const { play, to } = chosen();
     if (play.wrong.length) return badly(play);
-    const { module, problems } = await build(game);
+    const { module, problems } = await build(game, { quick: true });
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so there is nothing to tell.'] };
     const { wrote, ...answer } = await inThread({ game, module, play: { seed: play.seed, level: play.level, scene: play.scene, voice: play.voice, orders: play.orders, name: play.name, looks: looksOf(play.text) }, at, orders, near, all: !!named.all, map: !!named.map, tries: !!named.try, find: named.find });
     if (!wrote.length) return answer;

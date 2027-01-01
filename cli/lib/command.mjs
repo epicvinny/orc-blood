@@ -13,6 +13,7 @@ const COMMANDS = {
   see: ['what does it look like?', async () => { const m = await import('./see.mjs'); return { run: m.see, help: m.help }; }],
   sense: ['what does the player have before them, in words?', async () => { const m = await import('./sense.mjs'); return { run: m.sense, help: m.help }; }],
   play: ['does it play as it should?', async () => { const m = await import('./play.mjs'); return { run: m.play, help: m.help }; }],
+  marks: ['what did somebody keep with F8 while they played?', async () => { const m = await import('./marks.mjs'); return { run: m.listMarks, help: m.help }; }],
   speed: ['how fast is it on this computer?', async () => { const m = await import('./speed.mjs'); return { run: m.speed, help: m.help }; }],
   sound: ['what are its sounds like?', async () => { const m = await import('./sound.mjs'); return { run: m.sound, help: m.help }; }],
   talk: ['who speaks for the people in it?', async () => { const m = await import('./talk.mjs'); return { run: m.talk, help: m.help }; }],

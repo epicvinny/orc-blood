@@ -17,6 +17,7 @@ Every command answers in short text, or in JSON with `--json`. The exit code is 
 | `lib/cache.mjs` | Keeps what Blood keeps below a limit, also while others build |
 | `lib/talk.mjs`, `lib/voices.mjs`, `lib/door.mjs`, `lib/cards.mjs`, `lib/gateways.mjs`, `lib/purse.mjs` | A real voice for people who talk: the command, what is missing for it, the one door to it, cards, gateways, and the keys and the money |
 | `lib/open.mjs` | Serves a game for a person's own browser, and builds again when a file changes |
+| `lib/marks.mjs`, `web/diary.js`, `web/marks.js` | `orc marks`: what somebody kept with F8 while they played, and the page's side of it |
 | `lib/bones.mjs`, `lib/bones-picture.mjs` | `orc bones`: gives a figure and what it carries to the judge in `figure/judge.blood`, and draws the strip of what that saw |
 | `viewer/` | The two games that show a model or a figure for `orc model`, and answer for `orc bones` |
 | `CONTRACT.md` | What a game exports so that this command, the browser runner, or any other host can run it |
@@ -29,6 +30,10 @@ Everything it brings, and everything it keeps, lies in one folder: `~/.local/sha
 Optional browser-host checks in Firefox and WebKit (Safari's engine) on Linux x86-64 stay off until asked: `orc doctor --install --engines` fetches both into `ORC_HOME` as external tools (236 MB download; never packed into this repo or any game), and `npm run test:engines --prefix cli` (or `node cli/tests/engines/run.mjs --part touch`) checks start, input, touch, sound, saves and layout without a window or a graphics card. Neither headless Linux build exposes WebGPU without a graphics card, so drawing is not checked there and `start` verifies the player's clear no-WebGPU screen. On rolling Linux distributions whose system `libicu` or `libxml2` is newer than Ubuntu 24.04, point `ORC_WEBKIT_LIBS` (or `$ORC_HOME/webkit-libs`) at a folder holding the libraries WebKit asks for.
 
 What Blood keeps of its builds there, 80 to 330 MB for each folder it works in, stays below 5 GB: after a build, `orc` removes first what belongs to deleted folders and then what was not used for longest. `ORC_CACHE_GB` sets another limit in GB, or `off`; one line in `~/.config/orc-blood/cache-gb` does the same for all your shells. Only what `orc` had made ever goes: Blood used without it keeps its cache elsewhere, and is left alone also if it works in this one. `orc doctor` says how much it is and what could go; `orc doctor --clean` removes that at once. Whatever goes comes back with the next build of its game, which is slower that once.
+
+A finished module lies in `builds/` there, under one sum of all that it is made from. So the same files in another folder or worktree, and a change that was taken back, need neither Blood nor the linker. Of several commands that ask for the same module at the same time one builds it and the others wait. 800 MB are kept, and what was not taken for longest goes first. `ORC_BUILDS` names another folder for them, so that several `ORC_HOME`s on one computer share it. `orc publish` always builds anew.
+
+Commands that only look or try (`see`, `play`, `sense`, `sound`, `marks`, `model`, `bones`) take a quick build as long as the full one isn't there. The linker optimizes the full one once more over all its parts, which after each changed line is most of the work. Without that a large game is built in 3 seconds instead of 20. It plays the same to the bit, a fifth slower. `check`, `open`, `serve`, `speed` and `publish` use the full one.
 
 Linux on x86-64, Macs with Apple silicon, and Windows on x86-64.
 
