@@ -346,6 +346,7 @@ pub struct Picture {
     pub air_level: Option<u32> = .None
     /// Lit dust and banks of low mist in the main view.
     pub fog: Option<Fog> = .None
+    pub emitters: Vec<Emitter> = []
     /// Coloured fog between the stars, 0 to 1.
     pub nebula: f32 = 0.0
     pub nebula_color: Color = Color { r: 120, g: 70, b: 190 }

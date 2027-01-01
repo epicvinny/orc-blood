@@ -1,0 +1,42 @@
+namespace plain
+
+test "a hundred thousand motes need one record and one draw, a dead burst needs neither" {
+    let p = Painter.new(1)
+    p.prepare([])
+    let q = kit.Picture.new()
+    let e = kit.Emitter { kind: .Spark, at: kit.UP, count: 100000, seed: 4294967295 }
+    q.emit(kit.Emitter { age: .Some(3.0), ..e })
+    let first = of(painted(mut p, q, 640, 360), 12).len()
+    assert !p.mote_room.ready
+    q.emit(e)
+    let list = painted(mut p, q, 640, 360)
+    assert of(list, 12).len() == first + 1
+    assert p.mote_room.glow && !p.mote_room.soft
+    let draws = 0u32
+    let uploads = 0u32
+    for c in list {
+        if c.code == 17 && c.words[1] == 100000 { draws += 1 ; assert c.words[0] == 6 && c.words[2] == 0 }
+        if c.code == 3 && c.words[0] == SOURCES {
+            uploads += 1
+            assert c.words[2].to_u64() == SOURCE_BYTES
+            assert std.f32.from_bits(c.words[27]) == 65535.0 && std.f32.from_bits(c.words[28]) == 65535.0
+        }
+    }
+    assert draws == 1 && uploads == 1 && p.wrong.is_empty()
+}
+
+test "only soft motes need the extra targets, heat respects reduced motion" {
+    let p = Painter.new(0)
+    p.prepare([])
+    let q = kit.Picture.new()
+    q.emit(kit.Emitter { kind: .Heat, at: kit.UP })
+    q.calm = true
+    let count = of(painted(mut p, q, 321, 245), 12).len()
+    assert !p.mote_room.ready
+    q.calm = false
+    assert of(painted(mut p, q, 321, 245), 12).len() == count + 2
+    assert p.mote_room.fitted && !p.mote_room.glow
+    q.emitters.clear()
+    p.paint(q, 12, 7)
+    assert !p.mote_room.fitted && p.wrong.is_empty()
+}

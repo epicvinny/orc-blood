@@ -2190,6 +2190,275 @@ struct LeafPoint {
 }
 "#
 
+pub const MOTES_WGSL: str = r#"// One record per emitter. A seed, the number within a stream and its
+// generation pick a path. Seeking needs neither a previous draw nor a clock.
+struct Source {
+  origin: vec4f,  // relative to the eye, kind
+  room: vec4f,    // whole box, life
+  speed: vec4f,   // initial velocity, spread
+  motion: vec4f,  // downward acceleration, wind, curl, seconds of trail
+  look: vec4f,    // linear light, fade
+  shape: vec4f,   // width, growth, age or -1, flags
+  seed: vec4f,    // low and high words and count
+}
+@group(2) @binding(0) var solid: texture_depth_2d;
+@group(3) @binding(0) var<storage, read> sources: array<Source>;
+@group(3) @binding(1) var background: texture_2d<f32>;
+@group(3) @binding(2) var air_sampler: sampler;
+const POLLEN = 0u;
+const RAIN = 1u;
+const SNOW = 2u;
+const LEAF = 3u;
+const DUST_MOTE = 4u;
+const SMOKE_MOTE = 5u;
+const SPARK_MOTE = 6u;
+const FLAME = 7u;
+const HEAT = 8u;
+
+struct Mote {
+  @builtin(position) clip: vec4f,
+  @location(0) corner: vec2f,
+  @location(1) @interpolate(flat) light: vec4f,
+  @location(2) @interpolate(flat) look: vec4f, // kind, life fraction, random phase, width
+  @location(3) @interpolate(flat) centre: vec3f,
+}
+fn spun(n: u32) -> u32 {
+  var x = (n ^ (n >> 16u)) * 0x7feb352du;
+  x = (x ^ (x >> 15u)) * 0x846ca68bu;
+  return x ^ (x >> 16u);
+}
+fn random3(seed: u32) -> vec3f {
+  return vec3f(vec3u(spun(seed), spun(seed + 1u), spun(seed + 2u)) >> vec3u(8u)) / 16777216.0;
+}
+// A curl of three travelling waves. Each component is independent
+// of its own axis, so the field has zero divergence.
+fn turbulence(q: vec3f) -> vec3f {
+  return sin(q.yzx * 1.8 + q.zxy) + 0.37 * cos(q.zxy * 3.4 - q.yzx * 2.2);
+}
+
+fn contact(p: vec3f) -> f32 {
+  let clip = frame.matrix * vec4f(p, 1.0);
+  if (clip.w < frame.matrix[3].z || any(abs(clip.xy) >= vec2f(clip.w))) { return 1e6; }
+  let uv = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+  let z = textureLoad(solid, vec2i(uv * frame.size.xy), 0);
+  return frame.matrix[3].z / max(z, 1e-7) - clip.w;
+}
+@vertex fn vs(@builtin(vertex_index) index: u32, @builtin(instance_index) i: u32) -> Mote {
+  let e = sources[index / 6u];
+  let k = u32(e.origin.w);
+  let flags = u32(e.shape.w);
+  let seed = spun(i ^ (u32(e.seed.x) | (u32(e.seed.y) << 16u)));
+  let repeating = e.shape.z < 0.0;
+  let clock = frame.more.w;
+  let span = e.room.w;
+  let start = (f32(i) + f32(seed >> 8u) / 16777216.0) / e.seed.z;
+  let cycle = clock / span + start;
+  let age = select(e.shape.z / span, fract(cycle), repeating);
+  let t = age * span;
+  let id = seed ^ select(0u, spun(bitcast<u32>(i32(floor(cycle)))), repeating);
+  let a = random3(id);
+  let b = random3(id + 3u);
+  let phase = 6.2831853 * b.y;
+  var offset = (a - 0.5) * e.room.xyz;
+  let wind = vec3f(frame.wind.x, 0.0, frame.wind.y) * frame.wind.z * e.motion.y;
+  var velocity = e.speed.xyz + e.speed.w * (2.0 * b - 1.0) + wind;
+  offset += velocity * t;
+  offset.y -= 0.5 * e.motion.x * t * t;
+  velocity.y -= e.motion.x * t;
+  let wrapped = (flags & 2u) != 0u;
+  if (e.motion.z > 0.0) {
+    // The box of falling weather travels with the eye. Its paths and
+    // their curl stay in the world even as the eye moves.
+    let source = select(e.origin.xyz + frame.eye.xyz, vec3f(0.0), wrapped);
+    let field = (offset + source - wind * clock) * 0.59 + vec3f(clock * 0.45, -t, phase);
+    offset += turbulence(field) * e.motion.z * smoothstep(0.0, 0.25, age);
+  }
+  var fade = e.look.a;
+  if (wrapped) {
+    let q = fract((offset - e.origin.xyz - frame.eye.xyz) / e.room.xyz + 0.5) - 0.5;
+    offset = q * e.room.xyz;
+    let edge = max(abs(q.x), max(abs(q.y), abs(q.z)));
+    fade *= 1.0 - smoothstep(0.38, 0.5, edge);
+  }
+  var p = e.origin.xyz + offset;
+  var width = e.shape.x * mix(1.0, e.shape.y, age) * (0.78 + 0.44 * a.z);
+  var long = width;
+  var end = velocity * e.motion.w;
+  var turn = 0.0;
+  if (k == FLAME || k == HEAT) {
+    // A rooted flame bends with the wind. Its contour moves without a
+    // change in light when the stream would have started a new cycle.
+    p = e.origin.xyz + (random3(seed) - 0.5) * e.room.xyz;
+    width = e.shape.x;
+    long = width * e.shape.y;
+    p.y += long * 0.5;
+    end = vec3f(0.0);
+  } else {
+    if (repeating) { fade *= smoothstep(0.0, 0.12, age); }
+    fade *= 1.0 - smoothstep(0.64, 1.0, age);
+    if (k == LEAF || k == SNOW) { turn = phase + t * 3.0; }
+    if (k == LEAF) { long *= 1.6; width *= 0.26 + 0.74 * abs(cos(turn * 1.3)); }
+  }
+  let reach = dot(frame.ahead.xyz, p);
+  var out: Mote;
+  out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
+  if (reach < frame.matrix[3].z || fade <= 0.0001) { return out; }
+  let right = normalize(frame.right.xyz);
+  let up = normalize(frame.up.xyz);
+  if ((flags & 1u) != 0u) {
+    // A short swept segment. Stop at the first visible crossing, not
+    // behind the surface. A raindrop spreads out at the contact.
+    let back = velocity * min(t, 0.034);
+    let now = contact(p);
+    if (now <= 0.0) {
+      let was = contact(p - back);
+      if (was <= 0.0 || was > 1e5) { return out; }
+      let along = -now / max(was - now, 0.00001);
+      p -= back * along + frame.ahead.xyz * 0.015;
+      fade *= 1.0 - along;
+      if (k == RAIN) { width *= 4.0 + 5.0 * along; long = width * 0.42; }
+      end = vec3f(0.0);
+    }
+  }
+  let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1), vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
+  let q = corners[index % 6u];
+  var side = vec2f(cos(turn), sin(turn));
+  let streak = vec2f(dot(end, right), dot(end, up));
+  if (dot(streak, streak) > 1e-8) {
+    side = normalize(vec2f(streak.y, -streak.x));
+    long += length(streak);
+    p -= end * 0.5;
+  }
+  let dr = (side * q.x * width + vec2f(-side.y, side.x) * q.y * long) * 0.5;
+  out.clip = frame.matrix * vec4f(p + right * dr.x + up * dr.y, 1.0);
+  out.corner = q;
+  out.centre = p;
+  out.light = vec4f(e.look.rgb, fade);
+  out.look = vec4f(e.origin.w, age, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
+  return out;
+}
+
+fn free_air(m: Mote, uv: vec2f) -> f32 {
+  let depth = textureLoad(solid, vec2i(uv * frame.size.xy), 0);
+  let distance_to_wall = frame.matrix[3].z / max(depth, 1e-7) - dot(m.centre, frame.ahead.xyz);
+  return saturate(distance_to_wall / max(0.012, m.look.w * 0.24)) * m.light.a;
+}
+fn flicker(q: vec2f, t: f32) -> f32 {
+  return sin(q.y * 7.0 - t + sin(q.x * 3.1 + 1.5 * t)) + 0.48 * sin(q.y * 13.0 - t * 1.72 + q.x * 5.4);
+}
+"#
+
+pub const MOTES_GLOW_WGSL: str = r#"// Only light is added. Keep the foot still and let the thinner tongues
+// travel up through the flame, instead of varying the whole lamp.
+fn sun_on_mote(p: vec3f) -> f32 {
+  for (var i = 0u; i < u32(sun.maps.x); i++) {
+    let k = sun.cascades[i];
+    let v = vec4f(p, 1.0);
+    let q = vec3f(dot(k.right, v), dot(k.up, v), dot(k.depth, v));
+    if (q.z < 0.999 && max(abs(q.x), abs(q.y)) < 0.97) {
+      return textureSampleCompareLevel(shadows, shadow_sampler, q.xy * vec2f(0.5, -0.5) + 0.5, u32(k.size.z), q.z);
+    }
+  }
+  return 1.0;
+}
+@fragment fn fs(m: Mote) -> @location(0) vec4f {
+  let q = m.corner;
+  let clear = free_air(m, m.clip.xy * frame.size.zw);
+  if (clear <= 0.0) { discard; }
+  var light = m.light.rgb;
+  let k = u32(m.look.x);
+  if (k == FLAME) {
+    let t = frame.more.w * 5.1 + m.look.z;
+    let h = q.y * 0.5 + 0.5;
+    let twist = flicker(q, t);
+    let sway = 0.24 * sin(7.1 * h - t) + 0.17 * sin(10.0 * h - t * 1.4);
+    let x = q.x - h * (sway + 0.34 * frame.wind.z * dot(frame.wind.xy, normalize(frame.right.xyz).xz));
+    let radius = 0.77 * (1.0 - h) + 0.18 * twist * h + 0.045;
+    let fuel = (radius - abs(x)) * 2.4;
+    let top = 1.0 - smoothstep(0.67, 1.0, h + 0.09 * sin(t * 1.3));
+    let tongue = smoothstep(-0.11, 0.13, fuel) * top * smoothstep(0.0, 0.11, h);
+    let core = smoothstep(0.04, 1.10, fuel) * (1.0 - h);
+    light *= mix(vec3f(1.0, 0.21, 0.035), vec3f(1.15, 1.24, 0.68), core) * (0.56 + 1.2 * core) * tongue;
+  } else {
+    let core = max(1.0 - dot(q, q), 0.0);
+    light *= core * core;
+    if (k == POLLEN) {
+      let lit = sun_on_mote(m.centre) * cloud_shade(m.centre);
+      light *= (sun.ambient_up.rgb * 0.25 + sun.sun_light.rgb * (lit / PI));
+    }
+  }
+  return vec4f(light * clear * (1.0 - haze_at(m.centre)), 0.0);
+}
+"#
+
+pub const MOTES_ON_WGSL: str = r#"@group(0) @binding(0) var total: texture_2d<f32>;
+@group(0) @binding(1) var weights: texture_2d<f32>;
+@group(0) @binding(2) var soft_motes: sampler;
+struct VeilPixel { @builtin(position) at: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VeilPixel {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return VeilPixel(vec4f(2.0 * p - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+@fragment fn fs(p: VeilPixel) -> @location(0) vec4f {
+  let v = textureSampleLevel(total, soft_motes, p.uv, 0.0);
+  if (v.a < 0.0005) { discard; }
+  let w = textureSampleLevel(weights, soft_motes, p.uv, 0.0).r;
+  return vec4f(v.rgb / max(w, 1e-6), v.a);
+}
+"#
+
+pub const MOTES_SOFT_WGSL: str = r#"// McGuire and Bavoil, Weighted Blended Order-Independent Transparency.
+// The host adds RGB but blends alpha as coverage. Keep the weight in red
+// on the second target. No sorting and no need for a second blend rule.
+struct Veil { @location(0) color: vec4f, @location(1) weight: f32 }
+@fragment fn fs(m: Mote) -> Veil {
+  let q = m.corner;
+  let r2 = dot(q, q);
+  if (r2 >= 1.0) { discard; }
+  let uv = m.clip.xy / ceil(frame.size.xy * 0.5);
+  let k = u32(m.look.x);
+  var cover = free_air(m, uv);
+  if (cover <= 0.0) { discard; }
+  var light = m.light.rgb;
+  let t = frame.more.w + m.look.z;
+  if (k == HEAT) {
+    // Read the scene before adding sparks. Do not pull a foreground
+    // shape across the heat when it meets a wall.
+    let curl = vec2f(flicker(q, t * 4.6), flicker(q.yx, -t * 3.2));
+    let offset = curl * (1.0 - r2) * (1.6 * frame.size.zw);
+    let sample_at = clamp(uv + offset, vec2f(0.0), 1.0 - frame.size.zw);
+    cover = min(cover, free_air(m, sample_at)) * (1.0 - r2);
+    light = textureSampleLevel(background, air_sampler, sample_at, 0.0).rgb;
+  } else {
+    var lit = sun.ambient_up.rgb + sun.sun_light.rgb * (0.45 / PI * cloud_shade(m.centre));
+    for (var i = 0u; i < u32(frame.nebula.w); i++) {
+      let lamp = frame.lamps[2u * i];
+      let delta = m.centre - lamp.xyz;
+      let d = dot(delta, delta);
+      if (d < lamp.w * lamp.w) {
+        let strength = 1.0 - d / (lamp.w * lamp.w);
+        lit += frame.lamps[2u * i + 1u].rgb * (0.13 * strength * strength / (d + 0.25));
+      }
+    }
+    if (k == LEAF) {
+      let edge = 1.0 - abs(q.y) - q.x * q.x * 1.85;
+      cover *= smoothstep(0.0, 0.14, edge);
+      light *= 0.8 + 0.42 * (1.0 - smoothstep(0.0, 0.07, abs(q.x))) + 0.14 * q.y;
+    } else if (k == SMOKE_MOTE || k == DUST_MOTE) {
+      let at = q * 2.0 + vec2f(m.look.z, -0.21 * t);
+      let a = drift_even(at) * 0.6 + drift_even(at * 2.63 + 8.0) * 0.4;
+      cover *= smoothstep(0.0, 0.6, (1.0 - r2) * a);
+    } else {
+      cover *= (1.0 - r2) * select(1.0, 1.0 - r2, k == SNOW);
+    }
+    light = in_haze(light * lit, m.centre);
+  }
+  let alpha = saturate(cover);
+  let w = alpha * (0.1 + 0.9 * alpha);
+  return Veil(vec4f(light * w, alpha), w);
+}
+"#
+
 pub const PAINTED_SKY_WGSL: str = r#"// The game's own sky (painted.blood), in place of what heavens.wgsl works out. Behind air.wgsl; stands before heavens.wgsl in the two
 // shaders that show it, with GROUP put in. After a change: node kit/plain/make-shader.mjs
 

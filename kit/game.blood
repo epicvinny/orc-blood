@@ -33,6 +33,8 @@ pub trait Game {
     fn atmosphere() -> bool { false }
     /// Light shafts and banks of mist.
     fn fog() -> bool { false }
+    /// Sources of sparks, smoke and weather on the card.
+    fn emitters() -> bool { false }
     /// A new game. `level` is only for the picture: 0 low, 1 medium, 2 high.
     fn start(seed: u64, level: u32) -> Self
     /// 1/60 s of the game. `s` takes what is to be heard: `s.play(.Pass, kit.How {})`. It is empty when a step begins.
@@ -523,6 +525,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
         let why = if G.fog() { f.problem() } else { unsaid("has fog", "fog") }
         if !why.is_empty() { r.note(why) ; p.fog = .None }
     }
+    if G.emitters() { r.note(p.mend_emitters()) } else if !p.emitters.is_empty() { r.note(unsaid("has an emitter", "emitters")) ; p.emitters.clear() }
     r.camera = p.camera
     r.seen = r.steps + 1
     if r.free is .Some(c) { p.camera = c }

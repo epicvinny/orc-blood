@@ -1,0 +1,69 @@
+/// A field of small moving things on the graphics card. Only a picture:
+/// the same seed, time and view give the same births, paths and contacts.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Mote { Pollen, Rain, Snow, Leaf, Dust, Smoke, Spark, Flame, Heat }
+
+@derive(Copy, Eq, Show)
+pub struct Emitter {
+    pub kind: Mote
+    pub at: Vec3
+    pub count: u32 = 1
+    pub seed: u32 = 1
+    /// The whole box they are born in. All zero for a point.
+    pub box: Vec3 = Vec3 {}
+    /// Initial velocity, random speed each way and acceleration down.
+    pub speed: Vec3 = Vec3 {}
+    pub spread: f32 = 0.0
+    pub falls: f32 = 0.0
+    /// Metres the wind carries them each second at full strength,
+    /// then metres of curl in the moving air.
+    pub wind: f32 = 1.0
+    pub curl: f32 = 0.15
+    /// Seconds from birth to death. Give age for a single burst.
+    pub life: f32 = 2.0
+    pub age: Option<f32> = .None
+    /// Width in metres at birth and the factor by which it grows.
+    pub size: f32 = 0.025
+    pub grow: f32 = 1.0
+    /// Seconds of motion to show as a streak.
+    pub trail: f32 = 0.0
+    pub color: Color = Color { r: 255, g: 255, b: 255 }
+    pub bright: f32 = 1.0
+    pub fade: f32 = 1.0
+    /// Catch a drop or spark where its path meets visible depth.
+    pub collide: bool = false
+    /// Tile falling weather in its moving box, in world space.
+    pub wrap: bool = false
+}
+
+pub fn Picture.emit(mut p: Picture, e: Emitter) { p.emitters.push(e) }
+
+fn Emitter.problem(e: Emitter) -> str {
+    if !(e.at.is_finite() && e.speed.is_finite() && e.box.is_finite()) || e.box.x < 0.0 || e.box.y < 0.0 || e.box.z < 0.0 {
+        return "Give each emitter a finite place, velocity and box of non-negative lengths."
+    }
+    for x in [e.life, e.size, e.grow, e.trail, e.spread, e.bright, e.fade, e.curl, e.wind, e.falls, e.age ?? 0.0] {
+        if !x.is_finite() { return "An emitter setting is infinite or NaN. Give it a finite value." }
+    }
+    if e.life <= 0.0 || e.size <= 0.0 || e.grow < 0.0 || e.trail < 0.0 || e.spread < 0.0 {
+        return "Give each emitter a positive life and size and non-negative growth, trail and spread."
+    }
+    if e.wrap && (e.box.x <= 0.0 || e.box.y <= 0.0 || e.box.z <= 0.0) { return "Give wrapping weather three positive box lengths." }
+    ""
+}
+
+fn Picture.mend_emitters(mut p: Picture) -> str {
+    if p.emitters.len() > 256 { p.emitters.clear() ; return "Use at most 256 emitters in a picture." }
+    let why = ""
+    let count = 0u64
+    for e in p.emitters {
+        why = e.problem()
+        if !why.is_empty() { break }
+        count += e.count.to_u64()
+        if count > 1000000 { why = "Use at most a million motes in a picture." ; break }
+    }
+    if !why.is_empty() { p.emitters.clear() }
+    why
+}

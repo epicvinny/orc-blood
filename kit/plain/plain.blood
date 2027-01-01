@@ -150,6 +150,7 @@ struct Painter {
     sky_detail: u32 = 0
     sky_active: bool = false
     fog_grid: FogGrid = FogGrid {}
+    mote_room: MoteRoom = MoteRoom {}
     sign_room: SignRoom = SignRoom {}
     decal_room: bool = false
     harm_room: HarmRoom = HarmRoom {}
@@ -496,6 +497,7 @@ priv fn Painter.resize(mut p: Painter, wide: u32, high: u32, inner: (u32, u32)) 
     let level = p.level
     if p.wide > 0 {
         // groups before what is in them, views before their textures
+        if p.mote_room.fitted { p.free_motes() }
         for id in [SEEN_GROUP, OPEN_GROUP, INNER_GROUP, DEPTH_GROUP, FINISH_GROUP, COLORS_GROUP, LIGHT_GROUP] { p.out.free(id) }
         for n in 0..p.glows { p.out.free(GLOW_GROUPS + n) }
         for n in 0..p.glows { p.out.free(GLOW_VIEWS + n) }
@@ -1001,6 +1003,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         }
         p.out.end_pass()
     }
+    if G.emitters() && !picture.emitters.is_empty() { p.paint_motes(picture) }
     if smoke + sparks > 0 {
         p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
         p.out.use_group(0, FRAME_GROUP)
