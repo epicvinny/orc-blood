@@ -82,3 +82,27 @@ test "a missing or bad recording leaves the others alone" {
     assert !s.add(0, 0, [])
     assert s.len() == 46
 }
+test "why a moment was taken is told by what each way costs, and its sums are those of the search" {
+    let (s, p) = (MotionSet {}, MotionPlayer {})
+    assert p.why(s).1.is_empty()
+    for (clip, speed) in [(0u64, 0.0f32), (1, 2.0), (2, 4.0)] { assert s.add(clip, 0, straight(AHEAD.times(speed))) }
+    assert s.add(3, 1, straight(AHEAD.times(4.0)))
+    let (stands, runs) = (motion_query(straight(Vec3 {}), 10), motion_query(straight(AHEAD.times(4.0)), 15))
+    assert p.step(s, stands, 0, true) is .Some(a) && a.clip == 0
+    assert p.step(s, runs, 0, true) is .Some(b) && b.clip == 2
+    let (ago, why) = p.why(s)
+    assert ago == 0
+    // what it took, then the others with the cheapest first, and nothing of another group
+    assert why[0].taken && why[0].clip == 2
+    assert why.len() == 4
+    assert why[1].clip == 1
+    // standing on, and the best other moment of the same recording
+    assert why[2].clip == 0 && why[3].clip == 0
+    assert why[2].goes_on
+    for i in 1..why.len() { assert why[i - 1].sum() <= why[i].sum() }
+    let k = s.weighed(MotionWeights {})
+    assert (why[1].sum() - motion_price(runs, s.rows[46 + why[1].frame].query, k, std.f32.MAX)).abs() < 0.001
+    // five steps go on without a search, and it is still told of the last one
+    for _ in 0..3u32 { assert p.step(s, runs, 0, false) is .Some(c) && !c.searched }
+    assert p.why(s).0 == 3
+}

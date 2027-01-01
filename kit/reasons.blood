@@ -1,0 +1,24 @@
+/// What a game says about its choices when `orc trace` asks for them (`Game.reasons`). Nobody else asks, so in play it costs nothing.
+namespace kit
+
+/// What he chose, so many steps ago: first the way that he took, then the others, each with what it costs by part. The smallest sum wins.
+pub struct Reason { pub file: str, pub at: Vec3, pub what: str, pub ago: u32, pub ways: Vec<(str, Vec<(str, f32)>)> }
+pub struct Reasons { pub all: Vec<Reason> = [] }
+pub fn Reasons.new() -> Reasons { Reasons {} }
+
+/// Any choice of an actor: `r.chose(g.wolf, "what next", [("bites", [("far", 0.2)]), ("waits", [("hungry", 0.7)])])`.
+pub fn Reasons.chose(mut r: Reasons, who: Actor, what: str, move ways: Vec<(str, Vec<(str, f32)>)>, ago: u32 = 0) {
+    r.all.push(Reason { file: who.file.clone(), at: who.at, what: what.clone(), ago, ways: move ways })
+}
+/// Which moment of which recording he goes by: `r.walk(g.hero.man, g.hero.walk, g.steps, g.names)`. `names` are those of the clips, by the numbers that `MotionSet.add` was given.
+pub fn Reasons.walk(mut r: Reasons, who: Actor, m: MotionWalk, set: MotionSet, names: [str]) {
+    let (ago, why) = m.why(set)
+    if why.is_empty() { return }
+    let ways: Vec<(str, Vec<(str, f32)>)> = []
+    for w in why {
+        let name = if w.clip < names.len() { names[w.clip].clone() } else { "recording ${w.clip}" }
+        let (s, hundredths) = (w.frame / 30, (w.frame % 30) * 100 / 30)
+        ways.push(("$name at $s.${if hundredths < 10 { "0" } else { "" }}$hundredths s${if w.goes_on { ", to go on" } else { "" }}", w.costs.clone()))
+    }
+    r.chose(who, "recording", move ways, ago)
+}

@@ -185,6 +185,8 @@ pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: 
         one.y = level + (one.y - level) * stands
         other.y = level + (other.y - level) * stands
         f.on_ground(b, feet, [.Known { one, one_up: UPRIGHT.lerp(t.left.up, stands), other, other_up: UPRIGHT.lerp(t.right.up, stands) }], true, 1.0 - much)
+        f.tell("feet of the clip on the ground")
+        f.say("share", 1.0 - much)
     }
     if size > 0.000001 && much > 0.0 {
         let one = f.shown(b, feet, w, w.left, t.left, t.gaits, true)
@@ -193,13 +195,24 @@ pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: 
         let less = 1.0 - part(1.5 * t.low / size / std.f32.max(0.5 * feet.tall, 0.000001))
         let goals = [f.goal(feet, w.left, one, t.left, t.left.near() * stands, t.lift / size, less, back, size), f.goal(feet, w.right, two, t.right, t.right.near() * stands, t.lift / size, less, back, size)]
         // the hips go down for a leg that is too short, also with its heel up; a foot in the air is waited for only near the ground
-        let drop = std.f32.max(t.left.sunk(f.lacking(feet, w.left, goals[0]), size), t.right.sunk(f.lacking(feet, w.right, goals[1]), size)) * stands * much
+        let lacks = (f.lacking(feet, w.left, goals[0]), f.lacking(feet, w.right, goals[1]))
+        let (left, right) = (t.left.sunk(lacks.0, size), t.right.sunk(lacks.1, size))
+        let drop = std.f32.max(left, right) * stands * much
         if drop > 0.0 { for i in 0..f.places.len() { f.places[i].m[7] -= drop } }
+        f.tell("down for a short leg")
+        // in metres of the world: how far, what each leg lacks to its foot, and how much of that counts
+        for (what, x) in [("down", drop), ("left lacks", lacks.0), ("right lacks", lacks.1), ("left asks", left), ("right asks", right)] { f.say(what, x * size) }
         f.stands_on(b, feet, w.left, one, goals[0], much)
+        f.tell("left foot")
+        f.say("beat", t.left.beat)
         f.stands_on(b, feet, w.right, two, goals[1], much)
+        f.tell("right foot")
+        f.say("beat", t.right.beat)
     }
     f.gazing(b, a.gazes)
+    if !a.gazes.is_empty() { f.tell("looks") }
     f.reaching(b, a.reaches)
+    if !a.reaches.is_empty() { f.tell("hands reach") }
 }
 
 /// The ground under the middle of a foot, between its heel and its ball.
@@ -223,9 +236,13 @@ priv fn Tread.sunk(t: Tread, lacks: f32, size: f32) -> f32 {
 priv fn Figure.sways(mut f: Figure, b: Body, w: Walks, lean: model.Vec3, low: f32, twist: f32) {
     let angle = lean.length()
     if low != 0.0 { for i in 0..f.places.len() { f.places[i].m[7] -= low } }
+    f.tell("low in the knees")
+    f.say("down", low * f.sized())
     if twist.abs() > 0.0005 && !w.spine.is_empty() {
         f.turns_branch(b, w.hips, about(UPRIGHT, twist))
         for j in w.spine { f.turns_branch(b, j, about(UPRIGHT, -twist / w.spine.len().to_f32())) }
+        f.tell("hips turned to the way")
+        f.say("degrees", twist * 180.0 / std.f32.PI)
     }
     if !(angle > 0.0005) { return }
     let axis = UPRIGHT.cross(lean.over(angle))
@@ -233,6 +250,8 @@ priv fn Figure.sways(mut f: Figure, b: Body, w: Walks, lean: model.Vec3, low: f3
     f.turns_branch(b, w.hips, about(axis, angle * (1.0 - in_back)))
     for j in w.spine { f.turns_branch(b, j, about(axis, angle * in_back / w.spine.len().to_f32())) }
     for j in w.neck { f.turns_branch(b, j, about(axis, -angle * LOOKS_UP / w.neck.len().to_f32())) }
+    f.tell("leans")
+    f.say("degrees", angle * 180.0 / std.f32.PI)
 }
 fn Figure.turns_branch(mut f: Figure, b: Body, joint: u64, by: model.Quat) {
     let at = spot_of(f.places[joint])
