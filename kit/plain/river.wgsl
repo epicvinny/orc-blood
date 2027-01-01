@@ -58,24 +58,34 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let here = water.rest.w / round_ + 0.35 * sin(r.down.z * 0.21 + r.down.w * 0.47);
   let a = fract(here); let b = fract(here + 0.5);
   let second = abs(2.0 * a - 1.0);
-  let spot = r.down.zw;
+  // The survey measures distance on the map. On a steep fall the foam
+  // travels down the face too, even where the map barely advances.
+  let spot = vec2f(r.down.z - (r.place.y + sun.eye.y) * 0.72, r.down.w);
   let gone = r.runs.xy * round_;
-  let first_at = spot - gone * (a - 0.5) + floor(here) * vec2f(3.7, 1.3);
-  let second_at = spot - gone * (b - 0.5) + floor(here + 0.5) * vec2f(2.9, 4.1) + 7.0;
-  // fast water is drawn out along its way
-  let long = 1.0 + min(speed * 0.35, 1.6);
-  let size = vec2f(1.0 / (2.6 * long), 1.0 / 2.6);
-  let dx = dpdx(spot); let dy = dpdy(spot);
-  let m = mix(textureSampleGrad(stream, repeated, first_at * size, dx * size, dy * size), textureSampleGrad(stream, repeated, second_at * size, dx * size, dy * size), second);
-  let fine = mix(textureSampleGrad(stream, repeated, first_at.yx * 1.3, dx.yx * 1.3, dy.yx * 1.3), textureSampleGrad(stream, repeated, second_at.yx * 1.3, dx.yx * 1.3, dy.yx * 1.3), second);
+  let first_at = spot - gone * (a - 0.5);
+  let second_at = spot - gone * (b - 0.5);
+  // Move to another part of the tile only after stretching it. Otherwise
+  // a change of speed multiplies all the turns since the river began.
+  let first_tile = fract(floor(here) * vec2f(0.37, 0.13));
+  let second_tile = fract(floor(here + 0.5) * vec2f(0.29, 0.41) + 0.7);
+  // Keep the length of a tile constant along the river. Changing the
+  // scale with speed would stretch every metre from the head of the
+  // river again across a single eddy. Only the local drift varies.
+  let size = vec2f(1.0 / 5.2, 1.0 / 2.6);
+  // Filter the actual footprint of each fold. At a turn of the tile
+  // the other picture has all the weight.
+  let m = mix(textureSample(stream, repeated, first_at * size + first_tile),
+              textureSample(stream, repeated, second_at * size + second_tile), second);
+  let fine = mix(textureSample(stream, repeated, first_at.yx * 1.3 + first_tile.yx),
+                 textureSample(stream, repeated, second_at.yx * 1.3 + second_tile.yx), second);
   // a pool is smooth, and the faster it runs the more it is torn
   let wild = (0.10 + 0.55 * smoothstep(0.15, 2.6, speed) + 0.5 * r.runs.z) * water.banks.w;
   let lean = ((m.xy * 2.0 - 1.0) * 1.1 + (fine.yx * 2.0 - 1.0) * 0.5) * wild;
   let way = r.down.xy;
   var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
   // the waves that it makes by itself
-  let h = heave(spot.x, spot.y);
-  slope += (way * (heave(spot.x + 0.1, spot.y) - h) + vec2f(-way.y, way.x) * (heave(spot.x, spot.y + 0.1) - h)) * 10.0 * r.runs.w;
+  let h = heave(r.down.z, r.down.w);
+  slope += (way * (heave(r.down.z + 0.1, r.down.w) - h) + vec2f(-way.y, way.x) * (heave(r.down.z, r.down.w + 0.1) - h)) * 10.0 * r.runs.w;
   let ring = stirred(r.place.xz);
   slope += ring.xy;
   // what a pixel can't show any more
@@ -84,13 +94,17 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
-  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), wake_foam(ring.w));
-  let scale = vec2f(3.1 * long, 3.1);
-  let first_web = textureSampleGrad(lace, repeated, first_at / scale, dx / scale, dy / scale).r;
-  let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
-  let web = mix(mix(m.w, mix(first_web, second_web, second), 0.5), 0.5, smoothstep(0.1, 0.9, along));
+  // Clumps of bubbles have a body as well as a fine edge. Bend the edge
+  // with the large folds so a long rapid doesn't leave straight streaks.
+  let white = max(saturate(r.runs.z * (0.45 + 0.72 * m.z) * water.banks.z), wake_foam(ring.w));
+  let scale = vec2f(4.45, 3.1);
+  let fold = 0.42 * (m.xy - 0.5) + 0.08 * (fine.xy - 0.5);
+  let first_web = textureSample(lace, repeated, (first_at + fold) / scale + first_tile);
+  let second_web = textureSample(lace, repeated, (second_at + fold) / scale + second_tile);
+  let bubbles = mix(first_web, second_web, second);
+  let web = mix(0.29 * m.w + 0.16 * bubbles.r + 0.39 * bubbles.b + 0.21 * m.z, 0.5, smoothstep(0.08, 0.62, along));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, vec4f(web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down);
+  var light = water_light(Point(r.place, n, lost, white, vec4f(0.0, 0.0, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;

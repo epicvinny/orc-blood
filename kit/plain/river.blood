@@ -3,6 +3,7 @@ namespace plain
 
 priv const RIVER_BUFFERS: u32 = WATER + 300
 const RIVER_PIPELINE: u32 = WATER_PIPELINES + 7
+const RIVER_BANK: u32 = WATER_PIPELINES + 9
 priv const RIVER_BYTES: u32 = 64
 /// Metres from one row of points to the next at most, and rows in a stretch.
 priv const RIVER_CLOSE: f32 = 0.6
@@ -18,6 +19,8 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
     p.shader(WATER_SHADERS + 7, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$RIVER_WGSL")
     let slot = render.VertexSlot { stride: RIVER_BYTES, per_instance: false, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
     p.out.pipeline(RIVER_PIPELINE, render.Pipeline { shader: WATER_SHADERS + 7, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+    p.out.shader(WATER_SHADERS + 9, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$RIVER_BANK_WGSL")
+    p.out.pipeline(RIVER_BANK, render.Pipeline { shader: WATER_SHADERS + 9, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     if p.shared.want.motion { p.water_travels(RIVER_TRAVEL, RIVER_WGSL, "Ribbon", [slot]) }
     for n in 0..p.water.waves.basin.rivers.len() {
         let across = p.water.waves.basin.rivers[n].across().to_u64()
