@@ -242,7 +242,7 @@ export function llvmTogether() {
   return judgeLlvm({ clang: says('bin/clang', '--version'), ld: says('bin/wasm-ld', '--version'), targets: says('bin/clang', '--print-targets') });
 }
 
-const MINE = ['BLOOD_JOBS', 'BLOOD_THREADS', 'BLOOD_CACHE_MAX_GB'];
+export const MINE = ['BLOOD_JOBS', 'BLOOD_THREADS', 'BLOOD_CACHE_MAX_GB'];
 /** What Blood runs with. HOME stays as it is, because Git finds its login there. Settings for Blood that lie around in
  *  this shell stay out: another clang or linker among them must not mix with ours. */
 export function bloodEnv({ wasm = false } = {}, from = process.env) {

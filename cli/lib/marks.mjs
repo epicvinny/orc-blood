@@ -144,7 +144,7 @@ async function one(game, file, named) {
   const p = m.pictures;
   if (p?.many) lines.push(`  pace:    ${p.many} pictures, mostly ${p.median} ms${p.slow.length ? `; slow ones: ${p.slow.slice(0, 5).map(([s, ms]) => `${ms} ms at step ${s}`).join(', ')}` : ', none much slower'}`);
   if (m.numbers) lines.push(`  numbers: ${Object.entries(m.numbers).filter(([k]) => !k.startsWith('sound.')).map(([k, v]) => `${k} ${v}`).join(', ')}`);
-  const made = named['as-played'] ? asPlayed(m) : await inLine(game, 'orc marks', () => build(game));
+  const made = named['as-played'] ? asPlayed(m) : await inLine(game, 'orc marks', () => build(game, { quick: true }));
   if (!made.module) return { verdict: 'fail', problems: made.problems, mark: m, lines: [...lines, 'The game doesn\'t build, so the mark was not played again.'] };
   const own = sum(made.bytes) === m.build?.wasm, others = changed(game, m), r = await again(game, made.module, play), here = named['as-played'] ? 'the build that was played' : own ? 'this very build' : 'the game as it is now';
   if (others.length) hints.push({ where: m.name, what: `${others.length === 1 ? 'a file is' : `${others.length} files are`} no longer as played: ${others.slice(0, 6).join(', ')}${others.length > 6 ? ', ..' : ''}`, fix: 'What is seen may look otherwise now. The rules of a game never depend on them.' });

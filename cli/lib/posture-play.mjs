@@ -101,7 +101,7 @@ export async function inPlay(game, file, glb, name, measureFile) {
   measures(plan);
   const pose = readPose(glb, plan), play = loadPlay(game, name);
   need(!play.wrong.length, `cannot read the play: ${play.wrong[0]?.what}`);
-  const built = await build(game);
+  const built = await build(game, { quick: true });
   if (!built.module) return { verdict: 'void', problems: built.problems, lines: [] };
   const files = reader(game), g = newGame(built.module, play), rows = [], problems = [];
   try {

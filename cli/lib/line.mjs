@@ -20,15 +20,13 @@ const read = (file, ms = 500) => {
   }
 };
 /** Whether the process that wrote this still lives. An empty or broken file is nobody's. */
-const alive = (text) => {
-  const pid = /^(\d+) /.exec(text ?? '')?.[1];
-  if (!pid) return false;
-  try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === 'EPERM'; }
-};
+const alive = (text) => lives(Number(/^(\d+) /.exec(text ?? '')?.[1] ?? 0));
+/** Whether a process with this number runs. */
+export const lives = (pid) => { if (!(pid > 0)) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 /** What a disk without links answers: exFAT on Windows EISDIR, FAT on Linux EPERM, a shared folder in a virtual machine EXDEV. */
 const LINKLESS = ['EISDIR', 'EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL', 'EXDEV'];
 /** Makes a file with this text if there is none: true for the one who made it. */
-const claim = (file, text) => {
+export const claim = (file, text) => {
   const whole = path.join(path.dirname(file), `.${process.pid}-${Math.random().toString(36).slice(2)}`);
   fs.writeFileSync(whole, text);
   try {
@@ -41,7 +39,7 @@ const claim = (file, text) => {
 };
 /** Clears away what a dead process left. Two may see it at the same time, and one of them may already have taken the
  *  place anew; so only who holds `clears` looks again and removes. */
-const clear = (file) => {
+export const clear = (file) => {
   const broom = path.join(path.dirname(file), 'clears'), me = `${process.pid} ${Math.random()}`;
   if (!claim(broom, me)) { const who = read(broom); if (who !== null && !alive(who)) remove(broom); return; }
   try { const text = read(file); if (text !== null && !alive(text)) remove(file); } finally { remove(broom); }
