@@ -1,0 +1,105 @@
+/// The same PNG and JPEG reader as a game uses, with the costly work done once before delivery.
+namespace blocks
+
+fn coverage(pixels: [u8], cut: u8) -> u64 {
+    let n = 0u64
+    for i in 0..(pixels.len() / 4) { if pixels[i * 4 + 3] >= cut { n += 1 } }
+    n
+}
+
+/// Move the cut to the nearest group of equal alphas. Fully clear pixels stay clear.
+fn leaves(mut pixels: [u8], cut: u8, wanted: u64) {
+    let bins: [u64; 256] = [0; 256]
+    for i in 0..(pixels.len() / 4) { bins[pixels[i * 4 + 3].to_u64()] += 1 }
+    let (count, best, here) = (0u64, pixels.len(), cut.to_u64())
+    for j in 0..255u64 {
+        let at = 255 - j
+        count += bins[at]
+        let error = if count > wanted { count - wanted } else { wanted - count }
+        if error < best || (error == best && (at.to_i32() - cut.to_i32()).abs() < (here.to_i32() - cut.to_i32()).abs()) {
+            best = error
+            here = at
+        }
+    }
+    if here == cut.to_u64() { return }
+    for i in 0..(pixels.len() / 4) {
+        let a = i * 4 + 3
+        pixels[a] = std.num.min(255u64, pixels[a].to_u64() * cut.to_u64() / here).to_u8()
+    }
+}
+
+/// Toksvig, "Mipmapping Normal Maps". Average directions as data first, so the length
+/// still tells us about the slopes lost to the filter. Carry the variance to the roughness map.
+fn normals(mut pixels: [u8], mut variance: std.bytes.Bytes) {
+    for i in 0..(pixels.len() / 4) {
+        let j = i * 4
+        let x = pixels[j].to_f32() - 127.5
+        let y = pixels[j + 1].to_f32() - 127.5
+        let z = std.num.max(pixels[j + 2].to_f32() - 127.5, 0.0)
+        let len = (x * x + y * y + z * z).sqrt()
+        let gain = 127.5 / std.num.max(0.001f32, len)
+        pixels[j] = (128.0 + gain * x).to_u8()
+        pixels[j + 1] = (128.0 + gain * y).to_u8()
+        pixels[j + 2] = if len < 0.001 { 255u8 } else { (128.0 + gain * z).to_u8() }
+        variance.push_byte(((127.5 - len) * 2.0 + 0.5).to_u8())
+    }
+}
+
+fn roughen(mut pixels: [u8], variance: [u8]) {
+    for i in 0..variance.len() {
+        let r = pixels[i * 4 + 1].to_f32() / 255.0
+        let spread = variance[i].to_f32() / 255.0
+        pixels[i * 4 + 1] = ((r * r + spread).sqrt() * 255.0 + 0.5).to_u8()
+    }
+}
+
+fn pack() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let source = std.sys.Fs.read_regular_bounded("picture", 134217732)?
+    let data = source.view_of()
+    if data.len() <= 4 { return 1 }
+    let (mode, cut, family, paired) = (data[0], data[1], data[2], data[3] == 1)
+    let channels = if mode == 1 { 2u8 } else if mode == 3 { 1 } else { 4 }
+    let use_as: texture.Use = if mode == 0 { .Color } else { .Data }
+    let pixels = texture.run_job(texture.job(0, data[4..], use_as, 4096))
+    let .Some(head) = texture.read_head(pixels) else { return 1 }
+    if head.error != texture.FINE || head.levels.is_empty() {
+        std.sys.Stdio.eprintln("the picture could not be decoded (texture error ${head.error})")
+        return 1
+    }
+    let total = head.width.to_u64() * head.height.to_u64()
+    let goal = if cut > 0 { coverage(pixels[texture.HEAD..texture.HEAD + 4 * total], cut) } else { 0 }
+    let variance = if paired { std.sys.Fs.read_regular_bounded("variance", 33554432)? } else { std.bytes.Bytes.new() }
+    let (bc, etc, preview) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), false)
+    for level in head.levels {
+        let (w, h) = (level.width.to_u64(), level.height.to_u64())
+        let a = level.offset
+        let n = w * h
+        if cut > 0 && n < total { leaves(mut pixels[a..a + n * 4], cut, (goal * n + total / 2) / total) }
+        if mode == 1 {
+            normals(mut pixels[a..a + n * 4], mut variance)
+        } else if paired && n < total {
+            let start = (a - texture.HEAD) / 4
+            if start + n > variance.len() { return 1 }
+            roughen(mut pixels[a..a + n * 4], variance.view_of()[start..start + n])
+        }
+        let slice = pixels[a..a + n * 4]
+        if !preview && w <= 128 && h <= 128 {
+            std.sys.Fs.write_atomic("preview", slice)?
+            preview = true
+        }
+        if family != 2 { encode(slice, w, h, channels, false, mut bc) }
+        if family != 1 { encode(slice, w, h, channels, true, mut etc) }
+    }
+    if mode == 1 { std.sys.Fs.write_atomic("variance", variance.view_of())? }
+    if family != 2 { std.sys.Fs.write_atomic("bc", bc.view_of())? }
+    if family != 1 { std.sys.Fs.write_atomic("etc", etc.view_of())? }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemStdio } {
+        try { pack()? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot read or write the pictures in the work folder") ; 1u8 }
+        }
+    }
+}
