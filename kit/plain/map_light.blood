@@ -15,6 +15,13 @@ priv const NORMAL_READ: str = "let bump = textureSample(normal_picture, pictures
 priv const SURFACE_READ: str = "let more = textureSample(surface_picture, pictures, p.uv);"
 priv const GLOW_READ: str = "let shine = textureSample(glow_picture, pictures, p.uv);"
 
+// An upright spray may have upward normals. A nearby lamp would light every blade as
+// though it were the whole tuft. Estimate the share that catches and returns that light
+// by the projected area each way. Keep both sides alike and leave the sky and sun alone.
+priv const SPRAY_LIGHT: str = r#"let blade = cross(across, down);
+  let projected = dot(blade, flat_);
+  leaf_share = saturate(projected * projected / max(dot(blade, blade), 1e-30));"#
+
 fn map_light(leaves: bool) -> str {
     // A whole spray can share one normal. Its broad reflection must follow the
     // same shoulder as the diffuse light or a lamp turns the whole spray white.
@@ -25,12 +32,15 @@ fn map_light(leaves: bool) -> str {
     if leaves {
         // The normal follows the whole spray, including on its underside. A leaf scatters the light
         // through its own pigment. Keep the reflection broad even where a blade is nearly edge on.
-        return body.replace("// mask corner", "out.face = 2u;")
+        body = body.replace("// mask corner", "out.face = 2u;")
             .replace(NORMAL_READ, "let data = textureSample(surface_picture, pictures, p.uv); let bump = vec3f((data.rg * 2.0 - 1.0) * 0.55, 1.0);")
             .replace("// mask test", "if (textureDimensions(color_picture).x < 2u || paint.a < 0.5) { return vec4f(0.0, 0.0, 0.0, -1.0); }")
             .replace("kind == LEAF", "true")
             .replace("vec3f(1.5, 1.25, 0.35)", "vec3f(0.88, 1.0, 0.90)")
             .replace("let shine_of_its_own", "s.normal = normalize(s.normal + view * max(0.32 - dot(s.normal, view), 0.0)); s.roughness = max(0.77, s.roughness); let shine_of_its_own")
+            .replace("let flat_ = normalize(p.normal);", "let flat_ = normalize(p.normal);\n  $SPRAY_LIGHT")
+            .replace("let lamps = s.albedo", "given *= leaf_share; glint *= leaf_share;\n  let lamps = s.albedo")
+        return "var<private> leaf_share: f32;\n$body"
     }
     body = body.replace("// mask varying", "@location(13) layer: vec2f, @location(14) tint: vec3f,")
         .replace("// mask corner", "out.layer = shine.yz; out.tint = color.rgb;")
