@@ -12,6 +12,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
+- `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
 - `orc bones` measures speed through the last key even when the clip ends between thirtieths of a second.
 - `orc bones` draws the recent paths of hands and weapon points, reports the peak angular jerk of each clip in `--json`, and checks a foot on its print with `--plant` and both wrists on a shaft with `--grip`.
 - `orc bones --allow-speed "Spin on hips up to 980 because the dancer turns on ice"` allows a measured turn up to that many degrees a second for this joint and clip. It reports the exception and its reason.
