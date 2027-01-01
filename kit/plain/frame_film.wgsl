@@ -34,7 +34,7 @@ fn crisp(uv: vec2f, c: vec3f) -> vec3f {
 fn lens_light(uv: vec2f) -> vec3f {
   let c = textureSampleLevel(light, smooth_, uv, 0.0);
   if (film.lens.w > 0.0) {
-    let radius = min(6.0, 4.0 * abs(1.0 - film.lens.w * c.a / frame.matrix[3].z));
+    let radius = min(6.0, 4.0 * abs(1.0 - film.lens.w * max(c.a, 0.0) / frame.matrix[3].z));
     if (radius > 0.6) {
       var sum = c.rgb;
       var weight = 1.0;

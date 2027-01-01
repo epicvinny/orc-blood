@@ -21,6 +21,31 @@ test "a ring runs outwards, gets lower, and is gone after a while" {
     w.go(still, 14.5)
     assert highest(w, 0.0, 9.0) == 0.0
 }
+test "the last ring leaves the picture without another step in the water" {
+    let w = pond()
+    w.stir(Vec3 {}, 0.2, 0.1, 0.5)
+    w.go(Water.calm(), 10.0 + STIR_LASTS - STEP)
+    assert w.stirs().len() == 1
+    w.go(Water.calm(), 10.0 + STIR_LASTS)
+    assert w.stirs().is_empty()
+    w.stir(Vec3 {}, 0.2, 0.1, 0.5)
+    w.go(Water.calm(), 0.0)
+    assert w.stirs().is_empty()
+}
+test "a running step throws drops as high as a thigh and the spray goes in 33 steps" {
+    let (a, b) = (Picture.new(), Picture.new())
+    let foot = vec3(3.0, -7.0, 8.0)
+    a.splash(41, foot, 0.36, 1.0)
+    b.splash(41, foot, 0.36, 1.0)
+    assert a.sprites == b.sprites
+    let high = 0.0f32
+    for d in a.sprites { high = high.max(d.at.y - foot.y) }
+    assert high >= 0.60 && high <= 0.80
+    let c = Picture.new()
+    c.splash(41, foot, 0.55, 1.0)
+    c.splash(41, foot, 0.0, 0.0)
+    assert c.sprites.is_empty()
+}
 test "the slope of a ring is that of its heights" {
     let w = pond()
     w.stir(vec3(0.0, 0.0, 0.0), 0.5, 0.05, 0.0)
