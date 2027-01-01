@@ -23,6 +23,10 @@ pub struct Mesh {
     /// With Game.mapped_meshes. Keep the same mapping when replacing the shape.
     pub mapping: Option<MeshMap> = .None
     pub coordinates: Vec<Vec3> = []
+    /// Signed offsets from the centre of a narrow ribbon. Set with `blade_edge`.
+    pub edges: Vec<Option<Vec3>> = []
+    /// Mean colour of the first tile in Layers, so it can take the corner paint even up close.
+    pub first_tile: Option<Color> = .None
     /// What it is, for the tools: "bridge". Empty: they say "shape" and its number.
     pub name: str = ""
 }
@@ -56,6 +60,13 @@ pub fn Mesh.mapped(mut m: Mesh, at: Vec3, normal: Vec3, light: Vec3, where_in: V
 pub fn Mesh.blown(mut m: Mesh, corner: u32, bend: f32, loose: f32, cluster: u32, flutter: f32) {
     while m.winds.len() < m.corners.len() { m.winds.push([0.0, 0.0, 0.0, 0.0]) }
     if corner.to_u64() < m.winds.len() { m.winds[corner.to_u64()] = [bend, loose, cluster.to_f32(), flutter] }
+}
+/// On Foliage, keep the two edges of a thin blade apart as it recedes.
+/// Give the offset in the shape's x and z plane from the midrib to this corner.
+/// Mark the point with a zero offset. Leave ordinary leaves unmarked.
+pub fn Mesh.blade_edge(mut m: Mesh, corner: u32, offset: Vec3) {
+    while m.edges.len() < m.corners.len() { m.edges.push(.None) }
+    if corner.to_u64() < m.edges.len() { m.edges[corner.to_u64()] = .Some(offset) }
 }
 /// Three corners by their numbers.
 pub fn Mesh.join(mut m: Mesh, a: u32, b: u32, c: u32) { m.indices.push(a) ; m.indices.push(b) ; m.indices.push(c) }

@@ -58,6 +58,12 @@ Runs `.play` scripts twice to verify determinism and checks every `expect` line.
 - `orc play --forget FILE...`: removes plays from `plays/kept.json`.
 - `--watch score,hero.x,sound.pass`: prints tracked `numbers` and sound start counts every second (or `--every`).
 
+#### A moment that somebody marked
+Whoever plays a page of `orc open` with `?stats` behind the address presses F8 when something is wrong, and F8 again to write a word about it. Ask for that instead of guessing which moment they mean.
+- `orc marks` lists them, the newest first. `orc marks mark-3` shows one: its picture, the word, the numbers, slow pictures, and whether this game still does the very same. When a game falls there, its last step is kept by itself.
+- `orc see mark-3 --strip 12` shows the marked seconds, `--at -2s` a moment two seconds before the key. `orc play mark-3 --watch hero.x --every 0.1s` prints numbers on the way.
+- `--as-played` takes the build that was played. Look at a fault with it first, and without it after you mended the game.
+
 #### `.play` syntax
 ```text
 # comments start with #

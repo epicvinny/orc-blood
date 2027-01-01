@@ -11,6 +11,15 @@ For those who change the engine: whoever changes something that a game notices w
 - A reaching arm swings into place without a change of roll throwing the elbow across the body. A swinging heel stays clear of the hip and the knee returns to its recorded bend as a step ends.
 
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
+- The blade shader avoids a name reserved by the graphics card.
+
+- `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.
+
+- The first tile shares existing inputs so tiled surfaces fit the fragment stage limit.
+
+- `Mesh.first_tile` lets the nearest layer of a tiled surface follow the colours painted at the corners.
+
+- `Mesh.blade_edge` keeps narrow ribbons of foliage visible at a distance, including their shadows and motion.
 
 - `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
 
@@ -26,6 +35,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- On a page of `orc open` or `orc serve` with `?stats`, F8 keeps the last seconds of play: every input since the game began, what came over the line, a picture, and with a second F8 a word about it. A game that falls there is kept by itself. `orc marks` lists them and says whether the game still does the same. `orc see mark-3`, `orc play mark-3` and every other command that takes a play takes one. `--as-played` uses the build that was played.
 - `Actor.step_out` gives the first or last step a leading foot and a reach. The back foot presses off its toes, then the front one carries the stop without sliding.
 - `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.
 - `Picture.held` can pass one thing between two joints along an arc with `kit.Handover`.

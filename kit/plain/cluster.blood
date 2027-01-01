@@ -149,7 +149,8 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes
         if mesh == first && !c.fade.is_some() { centre = box.middle }
         let h = box.halves
         let span = (h[0].dot(h[0]) + h[1].dot(h[1]) + h[2].dot(h[2])).sqrt()
-        radius = radius.max(box.middle.minus(centre).length() + span + if p.blows[i] { wind } else { 0.0 })
+        let margin = if p.blades && i < p.maps.len() && p.maps[i] is .Some(.Foliage(_)) { 0.254f32 } else { 0.0 }
+        radius = radius.max(box.middle.minus(centre).length() + span + margin + if p.blows[i] { wind } else { 0.0 })
         seats[mesh.to_u64() * 2] += 1
         // The sun sees branches, never a card which faces the eye.
         if shade > 0.0 && (c.crown == 0.0 || mesh != last) { seats[mesh.to_u64() * 2 + 1 + near] += 1 }
