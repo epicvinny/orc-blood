@@ -67,7 +67,7 @@ export function holdsSaid(json) {
 
 const metres = (x, tall) => (tall > 0.5 && tall < 4 ? `${Number(x.toFixed(2))} m` : `${Number((x / tall).toFixed(2))} heights`), at = (x) => String(Number(x.toFixed(2)));
 /** A blow in one line. The step is what a game counts: sixty a second. */
-export const blowLine = (b, tall) => `${b.clip}: the ${b.load} is fastest at ${at(b.second)} s (step ${Math.round(b.second * 60)}): ${metres(b.speed, tall)} a second, ${metres(b.ahead, tall)} ahead and ${Math.round(Math.abs(b.beside))} degrees to its ${b.beside >= 0 ? 'left' : 'right'}, ${metres(b.high, tall)} high, arm and weapon stretched to ${Math.round(b.stretched * 100)}%, the edge ${Math.round(b.off)} degrees beside its way; hips turn fastest at ${at(b.hips)} s, the chest at ${at(b.chest)} s`;
+export const blowLine = (b, tall) => `${b.clip}: the ${b.load} is fastest at ${at(b.second)} s (step ${Math.round(b.second * 60)}): ${metres(b.speed, tall)} a second, ${metres(b.ahead, tall)} ahead and ${Math.round(Math.abs(b.beside))} degrees to its ${b.beside >= 0 ? 'left' : 'right'}, ${metres(b.high, tall)} high, arm and weapon stretched to ${Math.round(b.stretched * 100)}%, ${b.thrust ? 'a thrust, its point' : 'the edge'} ${Math.round(b.off)} degrees beside its way; hips turn fastest at ${at(b.hips)} s, the chest at ${at(b.chest)} s`;
 
 export async function bones(argv) {
   const { named, plain } = options(argv, { clip: true, quick: false, holds: 'many', tall: true, out: true });
