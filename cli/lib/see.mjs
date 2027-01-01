@@ -16,7 +16,7 @@ import { Stage } from './stage.mjs';
 import { webm } from './webm.mjs';
 import { formatMemoryLine, heaviestModels, weighModels } from './weight.mjs';
 
-export const help = `orc see [PLAY] [--at TIME] [--from X,Y,Z --to X,Y,Z [--lens DEGREES]] [--size 1280x720] [--no-words] [--out FILE] [--inspect] [--debug lights,bounds,solids|all] [--compare BASELINE.png [--diff-out DIFF.png] [--threshold N]] [--match TARGET.jpg] [--json]
+export const help = `orc see [PLAY] [--at TIME] [--from X,Y,Z --to X,Y,Z [--lens DEGREES]] [--size 1280x720] [--no-words] [--truth [--samples N]] [--out FILE] [--inspect] [--debug lights,bounds,solids|all] [--compare BASELINE.png [--diff-out DIFF.png] [--threshold N]] [--match TARGET.jpg] [--json]
 orc see [PLAY] --strip 12 [--at TIME] [--for TIME]   so many pictures on one sheet, from the beginning to the end
 orc see [PLAY] --film [--sound] [--sound-events FILE] [--at TIME] [--for TIME]
                                                      a film, 30 pictures a second (.webm), silent unless --sound is given.
@@ -27,6 +27,8 @@ orc see [PLAY] --film [--sound] [--sound-events FILE] [--at TIME] [--for TIME]
     orc see win --at 3s --at 16s --from eyes --from 26,16,22 --to 0,1,-6
   A strip or a film begins at --at and is --for long: --strip 12 --at 7.6s --for 1s shows how feet go.
   --sound        with --film: mix synchronized game audio offline (Opus track) on the replay clock (mixed at the end; a film ended early has no sound)
+  --truth        freeze one kit picture and trace paths from its visible surfaces. Slow. Leaves out words.
+  --samples N    with --truth, paths per surface point, 1 to 4096 (default 4). See the kit guide for the limits.
   --sound-events with --film: write the timestamped sound-event log (plays, loops, and channel mix changes) as JSON to FILE (written at the end)
   --inspect      capture a read-only scene snapshot (placed camera + ground footprint, flags, things, animated actors, ranked lights + shadow slots, debug solids, top triangles)
   --debug MODES  draw 3D-projected X-ray debug wireframes onto the PNG (comma-separated: lights, bounds, solids, or all); emptiness and --compare check the clean rendered pixels before the overlay
@@ -78,7 +80,14 @@ export function cameras({ from = [], to = [], lens = [] }) {
 }
 
 export async function see(argv) {
-  const { named, plain } = options(argv, { at: 'many', from: 'many', to: 'many', lens: 'many', size: true, out: true, strip: true, film: false, sound: false, 'sound-events': true, for: true, seed: true, level: true, scene: true, 'no-words': false, inspect: false, debug: true, compare: true, 'diff-out': true, threshold: true, match: true });
+  const { named, plain } = options(argv, { at: 'many', from: 'many', to: 'many', lens: 'many', size: true, out: true, strip: true, film: false, sound: false, 'sound-events': true, for: true, seed: true, level: true, scene: true, 'no-words': false, inspect: false, debug: true, compare: true, 'diff-out': true, threshold: true, match: true, truth: false, samples: true });
+  if (named.samples !== undefined && !named.truth) throw stopped('--samples needs --truth', 'Write: orc see --truth --samples 8');
+  const samples = named.truth ? Number(named.samples ?? 4) : 0;
+  if (named.truth) {
+    if (!Number.isInteger(samples) || samples < 1 || samples > 4096) throw stopped('--samples needs a whole number from 1 to 4096', 'Try --samples 4.');
+    if (named.film || named.strip !== undefined) throw stopped('--truth needs a still picture', 'Use --at to choose a moment.');
+    named['no-words'] = true;
+  }
   const game = findGame();
   if (plain.length > 1) throw stopped('orc see looks at one play at a time', 'Name only one.');
   if (named.strip !== undefined && named.film) throw stopped('--strip and --film don\'t go together', 'Use one of them.');
@@ -129,7 +138,7 @@ export async function see(argv) {
     const { bytes, module, problems } = await build(game);
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so there is nothing to see.'] };
     const [width, height] = size, seed = play?.seed ?? BigInt(named.seed ?? 1), level = play ? Object.keys(LEVELS)[play.level] : named.level ?? 'medium', scene = play?.scene ?? named.scene ?? null;
-    const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, ownEnd: named.film });
+    const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, ownEnd: named.film, samples });
     try { return await look(stage, { game, play, scene, seed, eyes, width, height, level, count, film: named.film, sound: named.sound, soundEvents: named['sound-events'], plain: named['no-words'], moments, long: time('for', named.for), out: named.out, inspect: named.inspect, debugModes, comparePath, diffOut, threshold, target, ended }); } finally { await stage.close(); }
   });
 }
@@ -157,6 +166,11 @@ function targetOf(game, named, several) {
 const HISTORY_STEPS = 16;
 export function historyStep(step, until, last) {
   return step >= Math.max(0, until - HISTORY_STEPS) && step < until && step !== last;
+}
+
+// A request for the card can still land on a software adapter.
+export function pictureRenderer(card) {
+  return card.fallback || /swiftshader|llvmpipe/i.test(card.name) ? 'software' : 'card';
 }
 
 async function look(stage, { game, play, scene = null, seed = 1, eyes, width, height, level = 'medium', count, film, sound = false, soundEvents = undefined, plain, moments, long, out, inspect = false, debugModes = null, comparePath = null, diffOut = null, threshold = 0, target = null, ended }) {
@@ -248,6 +262,9 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
     return plain ? stage.bare() : stage.picture();
   };
   if (!stage.stands) return finish();
+  const adapter = await stage.do('card');
+  if (!adapter) return finish();
+  const drawnIn = pictureRenderer(adapter);
   if (play && !await stage.do('start', onPage(play))) return finish();
   if (film && (sound || soundEvents) && !await stage.do('listen', true)) return finish();
   if (eyes.length === 1 && eye && !await stage.do('look', ...eye)) return finish();
@@ -265,6 +282,7 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
     const things = drawn.things ? `, ${drawn.things.seen}/${drawn.things.total} things in sight` : '';
     lines.push(`drawn: ${drawn.triangles} triangles in ${drawn.draws} draws and ${drawn.passes} passes${things}, ${drawn.words} words and boxes${lights}; ${look.colours} colours without the words, ${Math.round(look.share * 100)}% of it is ${look.most}`);
     if (drawn.memory) lines.push(formatMemoryLine(drawn.memory));
+    if (drawn.truth) lines.push(`truth: ${drawn.truth.samples} paths per point, ${drawn.truth.triangles} opaque and cutout triangles in view. ${drawn.truth.limit}`);
     if (inspect && last.inspect) lines.push(formatInspectLine(last.inspect, drawn));
     if (numbers) lines.push(`numbers: ${Object.entries(last.numbers).map(([k, v]) => `${k} ${v}`).join(', ')}`);
   };
@@ -400,7 +418,7 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
       lines.push(...matchLines(matchInfo));
       if (target.packed) hints.push({ where: target.packed, what: 'the target lies in the game\'s assets/, and orc publish packs what lies there', fix: 'Put it outside of the game\'s folder and name it there: orc see --match ../target.jpg' });
     } else if (target) lines.push('match: not compared, for there is nothing to see in the game\'s picture');
-    return finish({ ...(several ? { looks } : looks[0]), width, height, pictures: looks.length, ...(compareInfo && { compare: compareInfo }), ...(matchInfo && { match: matchInfo }), problems: [...empties, ...compareProblems], drawnIn: 'software' });
+    return finish({ ...(several ? { looks } : looks[0]), width, height, pictures: looks.length, ...(compareInfo && { compare: compareInfo }), ...(matchInfo && { match: matchInfo }), problems: [...empties, ...compareProblems], drawnIn });
   } else {
     // How long it is shows only at its end: a play may wait for something. So a strip takes too many and drops some.
     const begin = at ?? 0, most = Math.min(begin + (long ?? Infinity), play ? longest(play) : begin + (long ?? 5 * STEPS));
@@ -522,5 +540,5 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
   }
   if (eventsFile) lines.push(`sound events: ${eventsFile}`);
   missing();
-  return finish({ file: short(game, file), step, seconds: round(step / STEPS), width, height, pictures: taken.length, ...(audioInfo && { sound: audioInfo }), ...(eventsFile && { soundEvents: eventsFile }), camera, drawn, look, numbers, problems: empty ? [{ where: `the picture after ${step} steps`, ...empty }] : empties, drawnIn: 'software' });
+  return finish({ file: short(game, file), step, seconds: round(step / STEPS), width, height, pictures: taken.length, ...(audioInfo && { sound: audioInfo }), ...(eventsFile && { soundEvents: eventsFile }), camera, drawn, look, numbers, problems: empty ? [{ where: `the picture after ${step} steps`, ...empty }] : empties, drawnIn });
 }

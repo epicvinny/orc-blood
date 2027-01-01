@@ -37,6 +37,7 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
     let step_ = rate * 0.4375;
     base[i] = textureSampleGrad(color_picture, pictures, uv, dx * step_, dy * step_).rgb;
     detail[i] = textureSampleGrad(surface_picture, pictures, uv, dx * step_, dy * step_);
+    // finish tiles
     raised[i] = shares[i] + 0.52 * (detail[i].b - 0.5);
   }
   // A high stone shows through before the dirt beside it. At zero share a tile always contributes zero.

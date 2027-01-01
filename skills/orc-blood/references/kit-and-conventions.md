@@ -11,6 +11,12 @@ In-game canonical docs: `engine/docs/first-page.md` and `engine/kit/README.md`.
 
 ## Coordinates, units, and rendering rules
 
+For a check on light in a plain game, compare `orc see --truth --samples 16` to a still at the same step with `--no-words`. Opaque meshes, cutouts and extra shadow instances of those meshes can block a ray. Later hits use a smaller colour sheet and face normals. Water, glass and the finish stay as drawn. Read `drawn.truth` and the kit guide for limits. Use F8 on an `orc open` page with `?truth=64` to gather or play on.
+
+A still uses the camera's current subpixel shift without mixing earlier pictures or motion blur into the gathered light. The game keeps its own history. `drawn.truth.indirectTriangles` counts the visible triangles selected on the card for planted copies and clustered models. Paths replace local bounce and mirrors and sample the main lamp list only.
+
+A custom painter can use `plain.ray_tree` and `plain.RAYS_WGSL` for opaque triangles, with `plain.RAYS_REFIT_WGSL` for moving corners. See the buffer layout and dispatch order in the kit guide. The ordinary game pays for none of these.
+
 | Rule | Exact convention |
 |---|---|
 | **Axes** | Right-handed: **`+Y` is up (`kit.UP`)**, **`-Z` is ahead (`kit.AHEAD`)**, **`+X` is right (`kit.RIGHT`)**. Yaw `0` looks ahead (`-Z`), positive `yaw` turns **left**, positive `tilt`/`pitch` looks **up**. |
@@ -65,6 +71,8 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
 | `shots.blood` | Cuts, glides, looking around and chasing a moving target | `kit.shots()`, `director.play([kit.shot_cut(..), kit.shot_home(..)])`, `director.step_looking(cam, anchor, look_x, look_y)`, `director.chase(name, eye, target, lens, land_steps)`, `director.skip(20)`, `director.seen(cam, p.between, p.calm)` |
 | `inspect.blood` | Turn a thing in the hand and look closer | `kit.Inspect`, `kit.inspect(weight, flat)`, `view.step(i.now, held, home)`, `view.seen(p.between, p.calm)` |
 | `mesh.blood` | Custom triangle meshes | `m.quad(a, b, c, d)`, `m.corner`, `m.painted`, `kit.ball_mesh(10)` |
+| `plain/surface_sizes.blood` | Packed pictures | `orc pack art/wall.glb --out built-wall`. Copy its model and surfaces/ to assets/. Small pictures come first. Keep the originals. Limit a desktop pack with `--family bc --max 1024`. For shared grain in metres see the nine-tile layout in `docs/packed-pictures.md`. |
+| `surface_layer.blood` | Finishes on pictures | `fn surface_layers() -> Vec<kit.SurfaceLayer> { [kit.SurfaceLayer { file: "wall.glb", kind: .Moss, slope: 0.8 }] }` in the game. Up to three per material, bottom to top. Reserve detail for repeating UVs or ground tiles. |
 | `mesh.blood` | Pictures on own shapes | `fn mapped_meshes() -> bool { true }`, `m.mapping = .Some(.Foliage(model))` for two-sided cutouts or `.Some(.Layers(model, metres))` for four tiles. Use `m.mapped(at, normal, light, coordinates)` throughout. See kit/README.md for the two pictures and channels. |
 | `cluster.blood` | Static planting on the card | `fn clusters() -> bool { true }`, `fn planted(g: Self) -> Vec<kit.Cluster>` after start. Own shapes, growing error in metres, optional fade. A model with one solid part can arrive separately. Its copies alone wait for it. Check that all are ready with `orc check`. Main camera and sun only. Outdoor shadows take `.All` or `.Near`. Use `crown` for 64 views of an upright tree. `orc model FILE.glb --clusters NEW.glb` adds detail levels for one solid model in the main camera. Only for fixed occluders, enable `cluster_depth()` to omit hidden groups while the camera stands still. |
 | `leaves.blood` | Real leaf foliage | `kit.leaves_on(body, leaf, seed)`, `kit.ivy_along(...)`, `kit.tuft(...)` |

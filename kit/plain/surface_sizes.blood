@@ -1,0 +1,106 @@
+/// A packed picture is still an ordinary small PNG. Hosts that read the extra sizes use
+/// the same group and slots. Their choices never reach the game or hold up a step.
+namespace plain
+
+struct Sheet {
+    set: u64
+    hints: [[u8; 24]; 4] = [[0; 24]; 4]
+    high: f32 = 0.0
+}
+
+fn Painter.sheet(mut p: Painter, set: u64, place: u64, image: [u8]) {
+    // Private PNG chunk orCT, immediately after IHDR. Never accept a path from a model.
+    if image.len() < 69 || image[0] != 137 || image[36] != 24 || image[37] != 111 || image[38] != 114 || image[39] != 67 || image[40] != 84 { return }
+    if image[41] != 1 || image[42] < 1 || image[42] > 3 || image[43] != (if place == 1 { 1u8 } else if place == 2 { 2 } else { 0 }) {
+        p.says("The packed picture in material $set has the wrong use or version. Pack the original again.")
+        return
+    }
+    p.attach_sheet(set)
+    let n = p.sets[set].sheet - 1
+    for k in 0..24u64 { p.sheets[n].hints[place][k] = image[41 + k] }
+}
+
+fn Painter.attach_sheet(mut p: Painter, set: u64) {
+    if p.sets[set].sheet == 0 {
+        p.sheets.push(Sheet { set })
+        p.sets[set].sheet = p.sheets.len()
+    }
+}
+
+/// Screen height in units of the focal length. Use the nearest side of a deep object,
+/// so the ground under the camera still has grain when the middle of the mesh is far away.
+fn projected(b: Block, eye: kit.Vec3, ahead: kit.Vec3) -> f32 {
+    let r = b.halves[0].length().max(b.halves[1].length()).max(b.halves[2].length())
+    let front = 0.0f32 - b.goes(b.middle.minus(eye), ahead.times(-1.0))
+    if front < -2.0 * r { return 0.0 }
+    (r * 2.0 / front.max(0.1)).min(32.0)
+}
+
+fn Painter.want_sheet(mut p: Painter, set: u64, high: f32) {
+    let index = p.sets[set].sheet
+    if index > 0 { p.sheets[index - 1].high = p.sheets[index - 1].high.max(high) }
+}
+
+fn Painter.measure_sheets(mut p: Painter, draws: [Draw], seen: [bool], blocks: [Block], camera: kit.Camera) {
+    for d in draws {
+        let .Some(set) = p.sets_of[d.mesh.to_u64()] else { continue }
+        if p.sets[set].sheet == 0 { continue }
+        let high = 0.0f32
+        for i in d.first.to_u64()..(d.first + d.count).to_u64() {
+            if seen[i] { high = high.max(projected(blocks[i], camera.at, camera.ahead)) }
+        }
+        p.want_sheet(set, high)
+    }
+}
+
+/// Only the card knows which planted copies it kept. Ask once per colour bin,
+/// using the view height, without walking the copies or waiting for a readback.
+fn Painter.planted_sheets(mut p: Painter) {
+    for b in p.clusters.bins {
+        if b.shadow { continue }
+        if p.sets_of[b.mesh.to_u64()] is .Some(set) { p.want_sheet(set, 1.0) }
+    }
+}
+
+/// Appended after all ordinary commands. Each group says its needs once even for a thousand copies.
+fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
+    let focal = height.to_f32() / (2.0 * (lens * 0.5).tan()).max(0.01)
+    p.requests.clear()
+    for s in mut p.sheets {
+        let set = p.sets[s.set]
+        p.requests.push_u32_le(42)
+        p.requests.push_u32_le(if p.image.on { 34 } else if p.coats.shared { 33 } else { 32 })
+        p.requests.push_u32_le(set.group)
+        p.requests.push_u32_le(layout)
+        p.requests.push_u32_le(set.coat)
+        p.requests.push_u32_le((s.high * focal).to_u32())
+        for i in 0..4u64 {
+            p.requests.push_u32_le(set.pictures[i])
+            p.requests.push_bytes(s.hints[i])
+        }
+        if p.coats.shared || p.image.on {
+            p.requests.push_u32_le(if p.coats.shared && p.coats.readers.contains(set.coat) { p.coats.atlas } else { 0 })
+        }
+        if p.image.on {
+            // The live menu and the frame budget can both differ from the opening level.
+            p.requests.push_u32_le(p.image.choice.textures + (if p.coats.shared { 4u32 } else { 0 }))
+        }
+        s.high = 0.0
+    }
+}
+
+fn Painter.commands(p: Painter, mut out: [u8], planted: bool) -> u32 {
+    let old = p.out.bytes()
+    if !planted && p.requests.is_empty() { return give(mut out, old) }
+    let end = old.len() + (if planted { p.clusters.added.len() } else { 0u64 })
+    let n = end + p.requests.len()
+    if n <= out.len() {
+        if planted {
+            let _ = p.clusters.send(mut out[..end], old)
+        } else {
+            let _ = std.slice.copy_bytes(mut out[..end], old)
+        }
+        if n > end { let _ = std.slice.copy_bytes(mut out[end..n], p.requests.view_of()) }
+    }
+    n.to_u32()
+}

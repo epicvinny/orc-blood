@@ -1,0 +1,116 @@
+/// A tree for a part of the world that stands still. Keep it in that part's coordinates
+/// and move the ray instead. Four neighbours in Morton order share a leaf (Lauterbach et al., 2009).
+namespace plain
+
+@derive(Copy)
+pub struct RayTriangle { a: kit.Vec3, b: kit.Vec3, c: kit.Vec3, id: u32 }
+
+pub struct RayTree {
+    nodes: std.bytes.Bytes
+    triangles: std.bytes.Bytes
+}
+
+@derive(Copy)
+priv struct RayBounds { low: kit.Vec3, high: kit.Vec3 }
+
+priv fn joined_bounds(a: RayBounds, b: RayBounds) -> RayBounds {
+    RayBounds {
+        low: kit.vec3(a.low.x.min(b.low.x), a.low.y.min(b.low.y), a.low.z.min(b.low.z)),
+        high: kit.vec3(a.high.x.max(b.high.x), a.high.y.max(b.high.y), a.high.z.max(b.high.z))
+    }
+}
+
+priv fn ray_point(p: kit.Vec3) -> RayBounds { RayBounds { low: p, high: p } }
+priv fn centre_of_ray_face(t: RayTriangle) -> kit.Vec3 { t.a.plus(t.b).plus(t.c).times(1.0 / 3.0) }
+
+priv fn spread_ray_bits(x: f32, wide: f32) -> u32 {
+    if wide <= 0.0 { return 0 }
+    let n = (1024.0 * (x / wide)).clamp(0.0, 1023.0).to_u32()
+    n = (n | (n << 16)) & 0x030000FF
+    n = (n | (n << 8)) & 0x0300F00F
+    n = (n | (n << 4)) & 0x030C30C3
+    (n | (n << 2)) & 0x09249249
+}
+
+// Sort only the indices. Equal centres keep the order of the file.
+priv fn ray_order(faces: [RayTriangle], bounds: RayBounds) -> Vec<u32> {
+    let size = bounds.high.minus(bounds.low)
+    let keys: Vec<u32> = Vec.with_capacity(faces.len())
+    let order: Vec<u32> = Vec.with_capacity(faces.len())
+    for i in 0..faces.len() {
+        let p = centre_of_ray_face(faces[i]).minus(bounds.low)
+        keys.push(spread_ray_bits(p.x, size.x) | (spread_ray_bits(p.y, size.y) << 1) | (spread_ray_bits(p.z, size.z) << 2))
+        order.push(i.to_u32())
+    }
+    if faces.len() <= 4 { return order }
+    let scratch = Vec.filled(faces.len(), 0u32)
+    for shift in [0u32, 10, 20] {
+        let offsets = Vec.filled(1024, 0u32)
+        for k in keys { offsets[(k >> shift) & 1023] += 1 }
+        let at = 0u32
+        for slot in mut offsets {
+            let count = slot
+            slot = at
+            at += count
+        }
+        for i in order {
+            let bin = (keys[i] >> shift) & 1023
+            scratch[offsets[bin]] = i
+            offsets[bin] += 1
+        }
+        let old = order
+        order = scratch
+        scratch = old
+    }
+    order
+}
+
+// On leaving a right child we are done with the parent too. Zero ends the walk.
+priv fn ray_next(index: u32) -> u32 {
+    let n = index
+    while n > 0 && (n & 1) == 0 { n = (n - 1) / 2 }
+    if n == 0 { 0 } else { n + 1 }
+}
+
+priv fn ray_row(mut bytes: std.bytes.Bytes, p: kit.Vec3, last: u32) {
+    bytes.push_u32_le(p.x.to_bits())
+    bytes.push_u32_le(p.y.to_bits())
+    bytes.push_u32_le(p.z.to_bits())
+    bytes.push_u32_le(last)
+}
+
+/// Bind the two byte strings as storage at bindings 0 and 1 of RAYS_WGSL, with their exact lengths.
+/// A caller with no triangles leaves the whole pass out. One binding holds at most 128 MiB on a core device.
+pub fn ray_tree(faces: [RayTriangle]) -> Option<RayTree> {
+    if faces.is_empty() || faces.len() > 2796202 { return .None }
+    let centres = ray_point(centre_of_ray_face(faces[0]))
+    for t in faces {
+        if !t.a.is_finite() || !t.b.is_finite() || !t.c.is_finite() || !centre_of_ray_face(t).is_finite() { return .None }
+        centres = joined_bounds(centres, ray_point(centre_of_ray_face(t)))
+    }
+    let order = ray_order(faces, centres)
+    let leaves = (faces.len() + 3) / 4
+    let count = 2 * leaves - 1
+    let boxes = Vec.filled(count, centres)
+    let triangles = std.bytes.Bytes.with_capacity(faces.len() * 48)
+    for i in 0..order.len() {
+        let t = faces[order[i]]
+        let b = joined_bounds(ray_point(t.a), joined_bounds(ray_point(t.b), ray_point(t.c)))
+        let leaf = leaves - 1 + i / 4
+        boxes[leaf] = if i % 4 == 0 { b } else { joined_bounds(boxes[leaf], b) }
+        ray_row(mut triangles, t.a, t.id)
+        ray_row(mut triangles, t.b, 0)
+        ray_row(mut triangles, t.c, 0)
+    }
+    let i = leaves - 1
+    while i > 0 {
+        i -= 1
+        boxes[i] = joined_bounds(boxes[2 * i + 1], boxes[2 * i + 2])
+    }
+    let nodes = std.bytes.Bytes.with_capacity(count * 32)
+    for k in 0..count {
+        ray_row(mut nodes, boxes[k].low, ray_next(k.to_u32()))
+        ray_row(mut nodes, boxes[k].high, 0)
+    }
+    .Some(RayTree { nodes, triangles })
+}
