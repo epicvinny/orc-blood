@@ -12,6 +12,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 - Before a temporal shot, the tool draws up to sixteen preceding steps.
 
+- Automatic scaling leaves room for slow pictures and responds to repeated overruns even when the average fits.
+
+- Changing the inside scale keeps temporal samples and exposure until the camera cuts or the screen size changes.
+
 - Temporal pictures build history gradually after a cut. Moving edges discard mixed depths and water can refuse the sky or ground behind it. Changing the inside scale reuses both full-size pictures.
 
 - Games can opt into temporal scaling and film with four quality levels, live adjustment and separate controls for the parts of a picture.

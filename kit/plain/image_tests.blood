@@ -70,6 +70,56 @@ test "one upload cannot change scale, sustained pressure can" {
     assert b.share > 50 && b.share <= 59
 }
 
+test "a new inside scale keeps the screen history, a cut or new screen starts afresh" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.require_frame(kit.FrameTargets { history: true })
+    p.prepare([])
+    let q = a_picture()
+    p.choose_image(q.display)
+    let _ = painted(mut p, q, 640, 360)
+    let _ = painted(mut p, q, 640, 360)
+    let eye = p.shared.before.clone()
+    let shift = p.image.shift
+    q.camera.at.x += 0.1
+    q.display.scale = .Some(70)
+    p.choose_image(q.display)
+    let smaller = painted(mut p, q, 640, 360)
+    assert frame_has(smaller, HISTORY) && !frame_has(smaller, LAST_LIGHT)
+    assert p.image.last == shift && p.image.samples == 3
+    let data = of(smaller, 3)
+    assert data.any { w => w[0] == IMAGE_SETUP && std.f32.from_bits(w[9]) > 0.6 }
+    let old = data.filter { w => w[0] == OLD_FRAME }
+    assert old.len() == 1
+    for i in 0..eye.len() / 4 { assert old[0][3 + i] == word(eye, i) }
+    q.camera.at.x += 4.0
+    let cut = painted(mut p, q, 640, 360)
+    assert of(cut, 3).any { w => w[0] == IMAGE_SETUP && w[9] == 0 }
+    let _ = painted(mut p, q, 640, 360)
+    let wider = painted(mut p, q, 1280, 720)
+    assert of(wider, 3).any { w => w[0] == IMAGE_SETUP && w[9] == 0 }
+}
+
+test "a pair of late pictures counts even if the mean is low, an isolated one expires" {
+    let b = Budget {}
+    for _ in 0..30u32 { b.record(3.2) }
+    assert b.level == 3 && b.share == 80
+    b.record(11.0)
+    for _ in 0..15u32 { b.record(4.0) }
+    b.record(9.0)
+    assert b.share == 80
+    for _ in 0..14u32 { b.record(4.0) }
+    b.record(8.4)
+    assert b.average < 6.0 && b.share == 79
+    b.record(9.0)
+    b.record(10.0)
+    assert b.share == 79
+    for _ in 0..59u32 { b.record(4.0) }
+    assert b.share == 79
+    b.record(4.0)
+    assert b.share == 80
+}
+
 test "changing a row keeps all targets and changing level keeps screen storage and pipelines" {
     let p = Painter.new(2)
     p.start_image(3)
@@ -81,7 +131,9 @@ test "changing a row keeps all targets and changing level keeps screen storage a
     for n in [0u32, 3, 1, 2, 3] {
         q.display.light = .Some(n)
         q.display.water = .Some(n)
+        q.display.textures = .Some(n)
         p.choose_image(q.display)
+        assert !p.adjusted
         let row = painted(mut p, q, 5120, 1440)
         assert of(row, 4).is_empty() && of(row, 11).is_empty()
         q.display.preset = .Some(n)

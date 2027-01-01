@@ -9,6 +9,8 @@ struct Budget {
     share: u32 = 59
     slow: u32 = 0
     quick: u32 = 0
+    recent: u32 = 0
+    settling: u32 = 0
 }
 
 fn Budget.record(mut b: Budget, work: f32) {
@@ -24,12 +26,21 @@ fn Budget.record(mut b: Budget, work: f32) {
         return
     }
     let l = kit.level(b.level)
-    b.slow = if b.average > l.budget * 1.05 { b.slow + 1 } else { 0 }
-    b.quick = if b.average < l.budget * 0.77 { b.quick + 1 } else { 0 }
-    if b.slow >= 12 || b.quick >= 60 {
-        let wanted = b.share.to_f32() * (0.92 * l.budget / b.average).sqrt()
-        b.share = std.num.clamp(std.num.clamp(wanted.round().to_u32(), b.share - 3, b.share + 2), l.min_scale, l.scale)
+    // Leave room for the rest of the frame. A few costly pictures can be
+    // hidden by a low mean. Two in sixteen count, a single upload does not.
+    let late = work > l.budget
+    let repeated = late && b.recent > 0
+    if b.settling > 0 { b.settling -= 1 } else if late { b.recent = 15 } else if b.recent > 0 { b.recent -= 1 }
+    b.slow = if b.average > l.budget * 0.92 { b.slow + 1 } else { 0 }
+    b.quick = if b.average < l.budget * 0.77 && !late { b.quick + 1 } else { 0 }
+    if repeated || b.slow >= 12 || b.quick >= 60 {
+        let wanted = b.share.to_f32() * (0.90 * l.budget / b.average).sqrt()
+        let most = if repeated || b.slow >= 12 { b.share - 1 } else { b.share + 2 }
+        b.share = std.num.clamp(std.num.clamp(wanted.round().to_u32(), b.share - 3, most), l.min_scale, l.scale)
         b.slow = 0
         b.quick = 0
+        b.recent = 0
+        // Resizing can itself be expensive. Wait for the new scale to settle.
+        b.settling = 10
     }
 }

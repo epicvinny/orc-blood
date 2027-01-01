@@ -1,5 +1,5 @@
 /// A pair of full-size pictures, one for reading and one for writing. No history
-/// goes across a cut or a resize. Only drawing advances the subpixel sequence.
+/// goes across a cut or a screen resize. Only drawing advances the subpixel sequence.
 namespace plain
 
 priv const IMAGE_SETUP: u32 = 98100
@@ -47,11 +47,9 @@ fn Painter.choose_image(mut p: Painter, display: kit.Display) {
     p.ease.least = p.ease.scale
     p.ease.high = 8192.0
     p.ease.detail = std.num.min(choice.textures, 2).to_f32()
-    let bytes = texture_budget(std.num.min(choice.textures, 2))
-    if p.store.budget != bytes {
-        p.store.budget = bytes
-        p.adjusted = true
-    }
+    // fit_pictures notices a smaller allowance itself. Marking every choice
+    // as adjusted would keep scanning even a store that has always fitted.
+    p.store.budget = texture_budget(std.num.min(choice.textures, 2))
     p.ease.lamps = [4u64, 10, 14, 16][choice.light.to_u64()]
     p.ease.looks = [3u32, 5, 9, 12][choice.shadow.to_u64()]
     p.ease.corners = p.seen.is_some() && choice.light > 0
@@ -148,8 +146,8 @@ fn Painter.resolve_image(mut p: Painter, picture: kit.Picture) {
     let dt = (picture.time - p.image.time).clamp(0.0, 0.1)
     let _ = put(mut data, p.image.shift)
     let _ = put(mut data, p.image.last)
-    let _ = put(mut data, [1.0 / p.wide.to_f32(), 1.0 / p.high.to_f32(), if p.shared.valid { p.image.weight() } else { 0.0 }, p.image.choice.sharp,
-        if options.adapt { glow } else { -glow }, dt, if !picture.calm && options.blur && p.shared.valid { 1.0 } else { 0.0 }, options.focus.clamp(0.0, 1000.0)])
+    let _ = put(mut data, [1.0 / p.wide.to_f32(), 1.0 / p.high.to_f32(), p.image.weight(), p.image.choice.sharp,
+        if options.adapt { glow } else { -glow }, dt, if !picture.calm && options.blur && p.image.samples > 1 { 1.0 } else { 0.0 }, options.focus.clamp(0.0, 1000.0)])
     p.out.write_buffer(IMAGE_SETUP, 0, data.view_of())
     p.image.time = picture.time
     p.image_pass(LAST_LIGHT + i, RESOLVE_PASS, RESOLVE_GROUPS + i)
