@@ -43,11 +43,12 @@ fn map_light(leaves: bool) -> str {
             .replace("let lamps = s.albedo", "given *= leaf_share; glint *= leaf_share;\n  let lamps = s.albedo")
         return "var<private> leaf_share: f32;\n$body"
     }
-    body = body.replace("// mask varying", "@location(13) layer: vec2f, @location(14) tint: vec3f, @location(15) first_tile: vec3f,")
-        .replace("// mask corner", "out.layer = shine.yz; out.tint = color.rgb; out.first_tile = select(vec3f(1.0), paint.rgb * unpack4x8unorm(u32(shine.w)).rgb * (255.0 / 8.0), shine.w > 0.0);")
+    // The facing flag needs the last input. Share two rows with the first tile.
+    body = body.replace("// mask varying", "@location(13) layer: vec4f, @location(14) tint: vec4f,")
+        .replace("// mask corner", "let first_tile = select(vec3f(1.0), paint.rgb * unpack4x8unorm(u32(shine.w)).rgb * (255.0 / 8.0), shine.w > 0.0); out.layer = vec4f(shine.yz, first_tile.rg); out.tint = vec4f(color.rgb, first_tile.b);")
         .replace(COLOR_READ, "let coat = on_ground(p, within_right, within_down); let paint = coat.color; let data = coat.detail;")
         .replace(NORMAL_READ, "let bump = vec3f(0.0, 0.0, 1.0);")
-        .replace("s.albedo = p.color * paint.rgb;", "s.albedo = mix(p.color, paint.rgb * p.tint, paint.a);")
+        .replace("s.albedo = p.color * paint.rgb;", "s.albedo = mix(p.color, paint.rgb * p.tint.rgb, paint.a);")
         .replace("s.normal = n;", "s.normal = normalize(n + 0.75 * (p.side_x * (2.0 * data.r - 1.0) - p.side_z * (2.0 * data.g - 1.0)));")
     "$body$LAYERS_WGSL"
 }

@@ -152,7 +152,9 @@ test "only the first tile follows the corner paint when its mean is known" {
     m.first_tile = .Some(kit.rgb(0xFFFFFF))
     let b = p.pack_mapped(m, 4)
     assert b.len() == plain.len() && float(b.view_of(), 15) == 526344.0
-    assert map_light(false).contains("base[0] * p.first_tile * w.x + base[1] * w.y")
+    let tiles = map_light(false)
+    assert tiles.contains("base[0] * first_tile * w.x + base[1] * w.y")
+    assert tiles.contains("vec3f(p.layer.zw, p.tint.w)") && !tiles.contains("@location(15)")
     m.first_tile = .Some(kit.rgb(0x001122))
     assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("first_tile")
 }

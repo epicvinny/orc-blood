@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- The first tile shares existing inputs so tiled surfaces fit the fragment stage limit.
+
 - `Mesh.first_tile` lets the nearest layer of a tiled surface follow the colours painted at the corners.
 
 - `Mesh.blade_edge` keeps narrow ribbons of foliage visible at a distance, including their shadows and motion.
