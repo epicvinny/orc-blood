@@ -32,6 +32,24 @@ test "the lamp looks in its reach before asking the six faces" {
     assert !SHADOW_LAMP_WGSL.contains("dither(") && !SHADOW_LAMP_WGSL.contains("cos(turn)")
 }
 
+test "wind beyond a lamp's reach leaves its pages still until the plant crosses the sphere" {
+    let (m, r) = (kit.Mesh.new(), kit.dice(2, "tuft"))
+    kit.tuft(mut m, mut r, kit.Vec3 {}, 0.4, 5, kit.rgb(0x7C9A44), kit.rgb(0xC0BC60))
+    let p = Painter.new(2, .Cinema)
+    p.outdoor_light()
+    p.prepare([m])
+    let q = a_lamp(true)
+    q.wind = kit.Wind { strong: 0.6 }
+    q.add(kit.Thing { shape: .Own(0), at: kit.vec3(5.8, 0.0, -5.8), sway: 0.1 })
+    assert sides(painted(mut p, q, 640, 360)).0.len() == 6
+    assert sides(painted(mut p, q, 640, 360)).0.is_empty()
+    q.things[3].at = kit.vec3(4.2, 0.0, -4.2)
+    assert sides(painted(mut p, q, 640, 360)).0 == [0, 5]
+    q.things[3].at = kit.vec3(5.8, 0.0, -5.8)
+    assert sides(painted(mut p, q, 640, 360)).0 == [0, 5]
+    assert sides(painted(mut p, q, 640, 360)).0.is_empty()
+}
+
 test "contact reads only finished depth, with a binding to match" {
     let p = Painter.new(2, .Cinema)
     p.outdoor_light()

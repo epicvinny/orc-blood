@@ -46,6 +46,43 @@ test "only a shore gets a pass to darken its wet ground before the water" {
         assert p.wrong.is_empty()
     }
 }
+test "the sheet and the light follow the chosen water level without remaking the maps" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.prepare([])
+    let last = 0u32
+    for level in 0..4u32 {
+        p.choose_image(kit.Display { water: .Some(level) })
+        let all = painted(mut p, sea_picture(kit.Water {}), 1280, 720)
+        let sheet = sheets(all)
+        assert sheet.len() == 1 && sheet[0][0] > last
+        last = sheet[0][0]
+        let numbers = of(all, 3).filter { w => w[0] == WATER_NUMBERS }
+        // The wind follows the wave at the shore, in the sixteenth group of four.
+        assert std.f32.from_bits(numbers[0][3 + 15 * 4 + 3]) == water_work(level).looks.to_f32()
+        assert p.water.level == 3 && p.wrong.is_empty()
+        if level > 0 { assert !(of(all, 4).any { w => w[0] == WATER_MAPS }) }
+    }
+}
+test "the short waves fit even the smallest map and tell the light their cells per metre" {
+    for level in 0..4u32 {
+        let p = Painter.new(std.num.min(level, 2))
+        p.start_image(level)
+        p.prepare([])
+        let work = water_work(level)
+        let all = painted(mut p, sea_picture(kit.Water {}), 1280, 720)
+        let numbers = of(all, 3).filter { w => w[0] == WATER_NUMBERS }
+        let maps = of(all, 4).filter { w => w[0] == WATER_SKINS }
+        assert maps.len() == 1 && maps[0][1] == work.skin_side && maps[0][2] == work.skin_side
+        for i in 0..4u64 {
+            let (wide, least, _) = SKINS[i]
+            let cells = std.f32.from_bits(numbers[0][3 + (6 + i) * 4 + 1])
+            assert cells == work.skin_side.to_f32() / wide
+            assert cells * least >= (if level >= 2 { 6.0 } else { 5.0 })
+        }
+        assert p.wrong.is_empty()
+    }
+}
 test "its numbers fill their buffers to the byte" {
     for wind in [0.0f32, 4.0, 9.0, 30.0] {
         let p = ready([])
@@ -61,6 +98,22 @@ test "its numbers fill their buffers to the byte" {
         assert terms[0][2] == TERMS_BYTES.to_u32() - (WAVES_ROOM - many) * 64
         assert sent.filter { w => w[0] == WATER_RIPPLES }[0][2] == RIPPLES.to_u32() * 64
     }
+}
+test "the tint of the bed and the two edges reach the water" {
+    let p = ready([])
+    let w = kit.Water { bed_tint: kit.rgb(0x527184), damp: 0.2, edge: 0.3, bank_shade: 0.7, river_foam: 0.0, surf_foam: 2.0, riffles: 6.0 }
+    let q = sea_picture(w)
+    let sent = of(painted(mut p, q, 640, 360), 3).filter { b => b[0] == WATER_NUMBERS }
+    let words = sent[0]
+    assert std.f32.from_bits(words[3 + 16 * 4 + 3]) == w.edge
+    assert std.f32.from_bits(words[3 + 21 * 4]) == w.bed_tint.light().x
+    assert std.f32.from_bits(words[3 + 21 * 4 + 3]) == w.damp
+    assert std.f32.from_bits(words[3 + 22 * 4]) == w.bank_shade
+    assert std.f32.from_bits(words[3 + 22 * 4 + 1]) == 2.0
+    assert std.f32.from_bits(words[3 + 22 * 4 + 2]) == 0.0
+    assert std.f32.from_bits(words[3 + 22 * 4 + 3]) == 4.0
+    let mixed = w.mix(kit.Water {}, 0.5)
+    assert mixed.bank_shade == 0.35 && mixed.river_foam == 0.5 && mixed.surf_foam == 1.5 && mixed.riffles == 3.5
 }
 test "the waves that one sees are those of the picture's own moment" {
     let p = ready([])
@@ -180,6 +233,23 @@ test "rings and boats are drawn into their maps only while there are any" {
     let squares = of(some, 17).filter { w => w[0] == 6 && w[1] == 2 }
     assert squares.len() == 2
     assert p.wrong.is_empty()
+}
+test "water motion follows the time between pictures even at a standstill" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.prepare([])
+    let q = sea_picture(kit.Water {})
+    p.choose_image(q.display)
+    q.time = 2.0
+    let _ = painted(mut p, q, 640, 360)
+    for step in [kit.STEP, 0.0, kit.STEP * 0.5] {
+        q.time += step
+        let all = painted(mut p, q, 640, 360)
+        let sent = of(all, 3).filter { w => w[0] == WATER_NUMBERS }
+        // Last of the four numbers in past.
+        assert (std.f32.from_bits(sent[0][3 + 20 * 4 + 3]) - step).abs() < 0.000001
+        assert p.wrong.is_empty()
+    }
 }
 test "the water says where it was only if somebody asks for that" {
     for asks in [false, true] {

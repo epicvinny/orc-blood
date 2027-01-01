@@ -70,8 +70,10 @@ struct WaterWork {
 priv fn water_work(level: u32) -> WaterWork {
     match level {
         0 => WaterWork { side: 256, white_side: 128, skin_side: 128, stir_side: 256, sizes: 4, sharp: 2, pixels: 8.0, looks: 1, shadow_looks: 2 }
-        1 => WaterWork { side: 384, white_side: 192, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
-        _ => WaterWork { side: 512, white_side: 256, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
+        // The shortest ripples fit fewer than 25 times across their tile. Six cells a wave are enough for the two highest levels.
+        1 => WaterWork { side: 384, white_side: 160, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
+        2 => WaterWork { side: 448, white_side: 192, skin_side: 160, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.5, looks: 2, shadow_looks: 4 }
+        _ => WaterWork { side: 512, white_side: 224, skin_side: 192, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
     }
 }
 /// Metres across each map of slopes at 512 cells. Waves of eight cells and more are whole in it.
@@ -86,6 +88,8 @@ priv const SKINS: [(f32, f32, f32); 4] = [(37.0, 2.0, 6.4), (14.3, 0.9, 2.8), (4
 struct Ripple { x: f32, z: f32, rate: f64, start: f64, steep: f32 }
 
 struct WaterRoom {
+    /// Keep the maps the size they were made at. The sheet and the light can change level every picture.
+    level: u32 = 0
     waves: kit.Waves
     made: bool = false
     rivers: Vec<RiverMesh> = []
@@ -112,7 +116,8 @@ fn no_water() -> WaterRoom { WaterRoom { waves: kit.Waves {} } }
 fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     if p.water.made { return }
     p.water.made = true
-    let work = water_work(p.level)
+    p.water.level = if p.image.on { p.image.level } else { p.level }
+    let work = water_work(p.water.level)
     let use = render.SAMPLED | render.TARGET
     p.out.buffer(WATER_NUMBERS, WATER_BYTES, render.UNIFORM)
     p.out.buffer(WATER_RIPPLES, RIPPLES * 4 * 16, render.UNIFORM)
@@ -168,7 +173,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     p.out.write_texture(WATER_BED, 0, 0, wide, high, wide * 8, bed.view_of())
     p.water.waves.basin = basin
     p.out.layout(WATER_LAYOUT, [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler, .Texture, .Texture, .TextureArray, .Uniform])
-    p.out.shader(WATER_SHADERS + 5, "const LOOKS = ${work.looks};\nconst SHADOW_LOOKS = ${work.shadow_looks};\n$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
+    p.shader(WATER_SHADERS + 5, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
     p.out.pipeline(WATER_SHEET, render.Pipeline { shader: WATER_SHADERS + 5, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     if p.shared.want.motion { p.water_travels(SHEET_TRAVEL, WATER_WGSL, "Sheet", []) }
     p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_WET_WGSL")
@@ -180,7 +185,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     p.out.write_buffer(WATER_ROWS, 0, corners.view_of())
     p.prepare_rivers(level)
 }
-priv const WATER_BYTES: u64 = 15952
+priv const WATER_BYTES: u64 = 15984
 priv const TERMS_BYTES: u64 = 18944
 
 /// What the picture's mark for its group was made with may be gone: the depth and the small copy of the light are as large as the light.
@@ -332,7 +337,8 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     if !p.water.made { p.prepare_water(G.basin(), w.level) }
     let time = picture.time
     p.water.waves.go(w, time)
-    p.water.learn(w, water_work(p.level).white_side)
+    let maps_at = water_work(p.water.level)
+    p.water.learn(w, maps_at.white_side)
     let tall = p.water.waves.tall()
     // from below there is nothing of the sea to see yet
     let view: Option<(f32, f32, f32)> = if high > 0.0 { water_view(c, aspect, high, 0.3 + tall) } else { .None }
@@ -340,7 +346,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     if view.is_none() && rivers.is_empty() { return }
     let (first, round, near) = view ?? (0.0f32, 1.0f32, 100.0f32)
     p.fit_water()
-    let work = water_work(p.level)
+    let work = water_work(p.image.choice.water)
     let pixel = 2.0 * (c.lens * 0.5).tan() / p.inner.1.to_f32()
     let uneven = (tall * 0.06).clamp(0.05, 0.16)
     let rows = water_rows(near, high.max(0.1), uneven, work.pixels * pixel)
@@ -363,10 +369,12 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         // their middle goes on by whole cells of their smallest size, or they would crawl
         let cell = MAP_CELLS[i]
         let (step, wide) = (cell * 32.0, cell * 512.0)
-        maps.push([(c.at.x / step).round() * step - c.at.x, (c.at.z / step).round() * step - c.at.z, wide, counted(reach.view_of(), 3.0 * wide / work.side.to_f32())])
+        // A wave shorter than five cells contributes no slope. The foam needs three of its own, larger cells.
+        let least = (5.0 / maps_at.side.to_f32()).min(3.0 / maps_at.white_side.to_f32())
+        maps.push([(c.at.x / step).round() * step - c.at.x, (c.at.z / step).round() * step - c.at.z, wide, counted(reach.view_of(), least * wide)])
     }
     for map in maps { let _ = put(mut b, map) }
-    for (wide, _, _) in SKINS { let _ = put(mut b, [1.0 / wide, 0.0, std.f32.rem_euclid(c.at.x / wide, 1.0), std.f32.rem_euclid(c.at.z / wide, 1.0)]) }
+    for (wide, _, _) in SKINS { let _ = put(mut b, [1.0 / wide, maps_at.skin_side.to_f32() / wide, std.f32.rem_euclid(c.at.x / wide, 1.0), std.f32.rem_euclid(c.at.z / wide, 1.0)]) }
     let wind = w.wind.level()
     let (paint, deep) = (w.foam_color.light(), w.color.light())
     let (corner_x, corner_z, cell, cols, deep_rows, told) = p.water.waves.basin.grid()
@@ -376,18 +384,21 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         p.water.white, w.gusts.clamp(0.0, 1.0), if cols > 0 { w.level - told } else { 0.0 }, if tall > 0.0 { 1.2 / tall } else { 1000.0 },
         (c.at.x - corner_x + cell * 0.5) / wide, (c.at.z - corner_z + cell * 0.5) / long, 1.0 / wide, 1.0 / long,
     ])
-    let rings = rings_of(picture, time, work.stir_side)
+    let rings = rings_of(picture, time, maps_at.stir_side)
     let came = c.at.minus(p.shared.eye.at)
     for map in rings.maps { let _ = put(mut b, map) }
     let _ = put(mut b, [
         surf.high, surf.up, surf.rate, surf.beat,
-        wind.x, wind.z, wind.length(), 0.0,
-        w.absorbs.x.clamp(0.0, 50.0), w.absorbs.y.clamp(0.0, 50.0), w.absorbs.z.clamp(0.0, 50.0), 0.12,
+        wind.x, wind.z, work.shadow_looks.to_f32(), work.looks.to_f32(),
+        w.absorbs.x.clamp(0.0, 50.0), w.absorbs.y.clamp(0.0, 50.0), w.absorbs.z.clamp(0.0, 50.0), w.edge.clamp(0.01, 2.0),
         deep.x, deep.y, deep.z, w.glow.clamp(0.0, 10.0),
         paint.x, paint.y, paint.z, w.mirrors.clamp(0.0, 1.0),
         w.net.clamp(0.0, 1.0), w.rain.clamp(0.0, 1.0), if p.shared.want.motion && p.shared.valid { 1.0 } else { 0.0 }, w.land.clamp(0.0, 1.0),
         came.x, came.y, came.z, (time - p.water.then).clamp(0.0, 0.1),
     ])
+    let tint = w.bed_tint.light()
+    let _ = put(mut b, [tint.x, tint.y, tint.z, w.damp.clamp(0.0, 1.0)])
+    let _ = put(mut b, [w.bank_shade.clamp(0.0, 1.0), w.surf_foam.clamp(0.0, 4.0), w.river_foam.clamp(0.0, 4.0), w.riffles.clamp(0.0, 4.0)])
     p.water.then = time
     let _ = put(mut b, p.water.lost.view_of())
     for i in 0..ROWS_ROOM.to_u64() {
@@ -404,10 +415,10 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         let _ = put(mut b, [one.x, one.z, turn, one.high, one.push_x, one.push_z, one.fast, long])
         // foam drifts with the wind, two hundredths as fast
         let back = (one.fast - std.f32.TAU * (one.x * wind.x + one.z * wind.z) * 0.02) * FOAM_GAP
-        let (push, cells) = (pushes(one), work.side.to_f32() * long)
+        let (push, cells) = (pushes(one), maps_at.side.to_f32() * long)
         let _ = put(mut terms, [one.x, one.z, turn, push, one.lean_x, one.lean_z, back.cos(), back.sin()])
         for n in 0..4u64 { let _ = put(mut terms, [softly(5.0, 8.0, cells / (MAP_CELLS[n] * 512.0))]) }
-        for n in 0..3u64 { let _ = put(mut terms, [push * p.water.breaking(one, n, work.white_side)]) }
+        for n in 0..3u64 { let _ = put(mut terms, [push * p.water.breaking(one, n, maps_at.white_side)]) }
         let _ = put(mut terms, [0.0])
     }
     p.out.write_buffer(WATER_NUMBERS, 0, b.view_of())
@@ -432,7 +443,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     if view.is_some() {
         p.out.indices(WATER_ROWS, 0)
         // first the ground that it has made wet
-        if cols > 0 {
+        if cols > 0 && (surf.up > 0.0 || w.damp > 0.0) {
             p.out.use_pipeline(WATER_PIPELINES + 6)
             p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
         }
@@ -458,7 +469,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
 /// The same corners once more, for where their water was in the last picture: `text` with a `fs` that says that, `shape` what it gets from its corners.
 fn Painter.water_travels(mut p: Painter, pipeline: u32, text: str, shape: str, move slots: Vec<render.VertexSlot>) {
     let (sheet, says) = (text.replace("fn fs(", "fn lit("), WATER_TRAVEL_WGSL.replace("SHAPE", shape))
-    p.out.shader(pipeline + 1, "const LOOKS = 1;\nconst SHADOW_LOOKS = 1;\n$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$sheet$says")
+    p.out.shader(pipeline + 1, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$sheet$says")
     p.out.pipeline(pipeline, render.Pipeline { shader: pipeline + 1, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots, targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0 })
 }
 /// Metres across the two maps of what stirs the water.
@@ -510,7 +521,7 @@ priv fn Painter.paint_rings(mut p: Painter, r: Rings) {
 
 /// The foam, the slopes and the short waves of this moment, and their smaller sizes. `round`: the angle that the camera sees of the water.
 priv fn Painter.paint_water_maps(mut p: Painter, round: f32) {
-    let work = water_work(p.level)
+    let work = water_work(p.water.level)
     let black: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 0.0])
     p.out.pass(2, [render.ColorTarget { texture: WATER_WHITE, layer: n, clear: black } for n in 0..3u32], .None)
     p.out.use_pipeline(WATER_PIPELINES + 1)

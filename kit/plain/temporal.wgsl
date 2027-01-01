@@ -59,8 +59,24 @@ fn expanded(v: vec3f) -> vec3f {
   mean /= 9.0;
   let sigma = sqrt(max(square / 9.0 - mean * mean, vec3f(0.0)));
   let fresh = sum.rgb / sum.a;
-  var past = textureLoad(motion, near_at, 0);
-  if (nearest == 0.0) {
+  let surface = textureLoad(motion, mid, 0);
+  // A translucent surface may cover either the ground or clear sky.
+  // Its own motion takes precedence. In its absence keep the waves of
+  // this picture, without extending their contrast beyond nearby samples.
+  var forget = surface.w == 0.0 && surface.z >= 0.0;
+  if (frame.sea_at.y > 0.0 && frame.sea_at.x < 0.0) {
+    let q = (vec2f(mid) + 0.5) * frame.size.zw * 2.0 - 1.0;
+    let down = frame.ahead.y + frame.right.y * q.x - frame.up.y * q.y;
+    let there = frame.matrix[3].z / max(z, 0.0000001);
+    forget = forget || (down < -0.00001 && down * there < frame.sea_at.x);
+  }
+  if (forget) {
+    let crisp = clamp(fresh + settings.screen.w * (fresh - mean), low, high);
+    return vec4f(expanded(crisp), -1.0);
+  }
+  var past = surface;
+  if (any(near_at != mid)) { past = textureLoad(motion, near_at, 0); }
+  if (nearest == 0.0 && past.z < 0.0) {
     let q = uv * 2.0 - 1.0;
     let ray = frame.ahead.xyz + q.x * frame.right.xyz - q.y * frame.up.xyz;
     let old = old_frame.matrix * vec4f(ray, 0.0);
@@ -75,7 +91,14 @@ fn expanded(v: vec3f) -> vec3f {
   // A newly exposed background must not inherit the foreground colour.
   let missing = abs(old_z - past.z) / max(past.z, 0.000001);
   weight *= 1.0 - smoothstep(0.015, 0.08, missing);
-  let moving = smoothstep(0.25, 12.0, length((to - uv) / settings.screen.xy));
+  let speed = length((to - uv) / settings.screen.xy);
+  let moving = smoothstep(0.25, 12.0, speed);
+  // A moving silhouette may lend its velocity to a newly uncovered background.
+  // Reject it there. Also test the depth of the filtered footprint: a centre
+  // texel can agree even as a tap beside it still lands on the old silhouette.
+  let borrowed = (nearest - z) / max(nearest, 0.000001);
+  let mixed = abs(old.a - past.z) / max(past.z, 0.000001);
+  weight *= 1.0 - smoothstep(0.15, 1.5, speed) * smoothstep(0.025, 0.12, max(mixed, borrowed));
   let radius = sigma * mix(1.6, 1.0, moving) + 0.001;
   let a = max(low, mean - radius);
   let b = min(high, mean + radius);
