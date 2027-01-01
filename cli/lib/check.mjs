@@ -141,8 +141,35 @@ function checkDraw(found, seen) {
   }
 }
 
-/** Two pictures, at the beginning and after a second, plus every named scene and any opt-in replay `see` checkpoints, in one browser. */
+/** From so many scenes on a second browser helps. To begin it takes as long as some of them. */
+const TWO = 8;
+/** One scene, begun, run for a second and drawn: { problems, hints }. `first`: how the beginning looks without a scene, { bare, numbers }. */
+async function sceneOn(stage, name, first) {
+  const tag = `scene "${name}"`, repro = sceneRepro(name);
+  let ok = !!await stage.reset({ seed: '1', level: 1, scene: name });
+  if (ok) ok = !!await stage.do('go', 0);
+  if (ok) ok = !!await stage.do('go', STEPS);
+  const seen = ok ? await stage.do('draw') : null, found = await stage.problems();
+  checkDraw(found, seen);
+  let bare = null;
+  if (seen && !found.length) {
+    bare = await stage.bare();
+    const e = emptiness(seen, await stage.colours(bare));
+    if (e) found.push(e);
+  }
+  if (found.length) return { problems: found.map((f) => ({ where: f.where ? `${tag}, ${f.where}` : tag, what: f.what, fix: `${f.fix.replace(/\.$/, '')}. ${repro}` })), hints: [] };
+  const same = seen && bare && first.bare && JSON.stringify(seen.numbers) === first.numbers && (first.bare.equals(bare) || (await stage.differ(first.bare, bare)) === 0);
+  return { problems: [], hints: same ? [{
+    where: tag,
+    what: `the scene ${name} is the same as the beginning: look for its name in \`scene\``,
+    fix: `Check that ${JSON.stringify(name)} is matched in fn scene(mut g, name), or leave it if the scene is meant to match the start.`,
+  }] : [] };
+}
+
+/** Two pictures, at the beginning and after a second, plus every named scene and any opt-in replay `see` checkpoints. Many scenes are shared out between two browsers. */
 async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShots = false, compareShots = null, threshold = 0, openStage = Stage.open } = {}) {
+  const beside = scenes.length >= TWO ? openStage(game, bytes, { width: 640, height: 360 }) : null;
+  beside?.catch(() => {});
   const stage = await openStage(game, bytes, { width: 640, height: 360 });
   try {
     const opened = stage.stands, empty = [], reported = [], askedFiles = new Set();
@@ -164,43 +191,14 @@ async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShot
     baseProblems.push(...reported);
     // A broken shader leaves an empty picture too: then the shader is what to mend.
     const problems = baseProblems.length ? baseProblems : empty;
-    const sceneProblems = [], sceneHints = [];
-    let sceneCount = 0;
+    const seenScenes = scenes.map(() => null), rest = [...scenes.keys()], first = { bare: baseBare, numbers: baseNumbers };
     if (opened) {
-      for (const name of scenes) {
-        sceneCount += 1;
-        const tag = `scene "${name}"`, repro = sceneRepro(name);
-        let ok = !!await stage.reset({ seed: '1', level: 1, scene: name });
-        if (ok) ok = !!await stage.do('go', 0);
-        if (ok) ok = !!await stage.do('go', STEPS);
-        const seen = ok ? await stage.do('draw') : null;
-        const found = await stage.problems();
-        checkDraw(found, seen);
-        let bare = null;
-        if (seen && !found.length) {
-          bare = await stage.bare();
-          const e = emptiness(seen, await stage.colours(bare));
-          if (e) found.push(e);
-        }
-        if (found.length) {
-          for (const f of found) {
-            sceneProblems.push({
-              where: f.where ? `${tag}, ${f.where}` : tag,
-              what: f.what,
-              fix: `${f.fix.replace(/\.$/, '')}. ${repro}`,
-            });
-          }
-          continue;
-        }
-        if (seen && bare && baseBare && JSON.stringify(seen.numbers) === baseNumbers && (baseBare.equals(bare) || (await stage.differ(baseBare, bare)) === 0)) {
-          sceneHints.push({
-            where: tag,
-            what: `the scene ${name} is the same as the beginning: look for its name in \`scene\``,
-            fix: `Check that ${JSON.stringify(name)} is matched in fn scene(mut g, name), or leave it if the scene is meant to match the start.`,
-          });
-        }
-      }
+      const lane = async (on) => { for (let k; (k = rest.shift()) !== undefined;) seenScenes[k] = await sceneOn(on, scenes[k], first); };
+      await Promise.all([lane(stage), beside?.then((other) => (other.stands ? lane(other) : null)).catch(() => {})]);
+      // what the other browser left undone, should it have gone
+      for (const [k, name] of scenes.entries()) seenScenes[k] ??= await sceneOn(stage, name, first);
     }
+    const sceneProblems = seenScenes.flatMap((r) => r?.problems ?? []), sceneHints = seenScenes.flatMap((r) => r?.hints ?? []), sceneCount = opened ? scenes.length : 0;
     const checkpointProblems = [], checkpointHints = [], shots = [], comparisons = [], reservedOutputs = new Map();
     const baselineFiles = compareShots
       ? fs.readdirSync(compareShots, { withFileTypes: true }).filter((e) => e.isFile() || e.isSymbolicLink()).map((e) => path.join(compareShots, e.name))
@@ -339,7 +337,7 @@ async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShot
       }
     }
     return { problems, sceneProblems, sceneHints, scenes: sceneCount, checkpointProblems, checkpointHints, checkpoints: cpCount, checkpointPlays: cpPlays, shots, comparisons, drawn, spare, files: [...askedFiles] };
-  } finally { await stage.close(); }
+  } finally { await stage.close(); await (await beside?.catch(() => null))?.close(); }
 }
 
 /** Blood writes 1.5 as 1.50000000e+00, and nobody finds 999 in 9.99000000e+02: the same numbers as one writes them. */

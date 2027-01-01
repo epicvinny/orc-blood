@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { launch } from '../lib/browser.mjs';
-import { sceneRepro } from '../lib/check.mjs';
+import { judge, sceneRepro } from '../lib/check.mjs';
 import { build } from '../lib/project.mjs';
 import { measure } from '../lib/speed.mjs';
 import { Stage } from '../lib/stage.mjs';
@@ -203,6 +203,29 @@ test('orc check runs every scene, flags an unchanged scene with LOOK, and keeps 
     assert.ok(says(fail.json, /scene "broken"/, /orc_step: an index past the end of a list/), JSON.stringify(fail.json.problems));
     assert.ok(!fail.json.problems.some((p) => /scene "full bag"/.test(p.where ?? '')), 'scenes after the trap still run and pass');
   } finally { g.end(); broken.end(); }
+});
+
+test('many scenes are shared out between two browsers, told in their order, and all of them are seen when the second one doesn\'t come', async () => {
+  const same = ['one', 'two', 'three', 'four', 'five', 'six'], scenes = ['moved', 'one', 'broken', 'two', 'three', 'full bag', 'four', 'five', 'six'], g = game(withScenes({ scenes, trap: 'broken' }));
+  try {
+    for (const comes of [true, false]) {
+      const seen = [];
+      let opened = 0;
+      const { answer } = await judge(g.at, false, false, { again: true, openStage: async (...a) => {
+        const which = ++opened;
+        if (!comes && which === 1) throw Error('this browser is gone');
+        const s = await Stage.open(...a), reset = s.reset.bind(s);
+        s.reset = (play) => { seen.push([which, play.scene]); return reset(play); };
+        return s;
+      } });
+      assert.equal(opened, 2);
+      assert.deepEqual(seen.map(([, name]) => name).sort(), [...scenes].sort(), 'each scene once');
+      assert.equal(new Set(seen.map(([which]) => which)).size, comes ? 2 : 1);
+      assert.deepEqual(answer.problems.map((p) => p.where), ['scene "broken"'], JSON.stringify(answer.problems));
+      assert.deepEqual(answer.hints.filter((h) => /the same as the beginning/.test(h.what)).map((h) => h.where), same.map((n) => `scene "${n}"`));
+      assert.match(answer.checks.find((c) => c.name === 'scenes').what, /^9 scenes begun/);
+    }
+  } finally { g.end(); }
 });
 
 test('sceneRepro formats safe --scene commands for simple/leading-dash names and avoids pasteable commands for tricky shell chars', async () => {
