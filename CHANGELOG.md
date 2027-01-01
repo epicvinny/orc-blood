@@ -13,6 +13,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- With temporal rendering, `Picture.day_meter` can follow a daylight reading even beside bright lamps. An optional room restores automatic exposure as the camera enters.
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
 

@@ -48,6 +48,35 @@ test "cinema keeps more pictures from the first file and follows the textures ch
     }
 }
 
+test "daylight eases by game time and the room fades at the final eye" {
+    let image = Image { choice: kit.level(3), samples: 1 }
+    let day = kit.DayMeter { stops: 0.50, room: .Some(kit.block(kit.Vec3 {}, kit.vec3(4.0, 4.0, 4.0))) }
+    assert image.meter(.Some(day), kit.RIGHT.times(3.0), 0.0) == [1.0f32, 0.50]
+    image.samples = 2
+    day.stops = 0.82
+    let edge = image.meter(.Some(day), kit.RIGHT.times(1.5), 0.1)
+    assert edge[0] == 0.5 && (edge[1] - 0.52).abs() < 0.00001
+    assert image.meter(.Some(day), kit.UP, 0.0)[0] == 0.0
+    assert image.meter(.Some(day), kit.RIGHT.times(4.0), 0.0)[1] == edge[1]
+    image.samples = 1
+    assert image.meter(.Some(day), kit.UP, 0.0)[1] == day.stops
+    assert image.meter(.None, kit.UP, 0.1) == [0.0f32, 0.0] && image.daylight.is_none()
+}
+
+test "a daylight reading is cleared when the game returns to automatic metering" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.prepare([])
+    let q = a_picture()
+    p.choose_image(q.display)
+    q.day_meter = .Some(kit.DayMeter { stops: 0.5 })
+    let day = painted(mut p, q, 640, 360)
+    assert of(day, 3).any { w => w[0] == IMAGE_SETUP && std.f32.from_bits(w[15]) == 1.0 && std.f32.from_bits(w[16]) == 0.5 }
+    q.day_meter = .None
+    let night = painted(mut p, q, 640, 360)
+    assert of(night, 3).any { w => w[0] == IMAGE_SETUP && w[15] == 0 && w[16] == 0 }
+}
+
 test "temporal jitter is bounded and restarts on a cut" {
     let image = Image { choice: kit.level(2) }
     image.sample(true, (256, 144))

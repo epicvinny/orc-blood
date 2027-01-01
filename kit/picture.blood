@@ -317,6 +317,15 @@ pub fn Picture.update_mesh(mut p: Picture, index: u32, mesh: Mesh, version: u64 
     p.mesh_updates.push(MeshUpdate { index, version, mesh: mesh.clone() })
 }
 
+/// In open air, follow a light reading from the game instead of the colours on screen.
+/// A room brings back the usual automatic meter over the first metre inside its walls.
+@derive(Copy, Eq)
+pub struct DayMeter {
+    /// Stops above the picture's exposure, from 0 to 2.5.
+    pub stops: f32
+    pub room: Option<Solid> = .None
+}
+
 pub struct Picture {
     /// Scale the distances of planted copies with grow. Zero hides that layer.
     pub grow_range: f32 = 1.0
@@ -372,6 +381,8 @@ pub struct Picture {
     pub nebula_color: Color = Color { r: 120, g: 70, b: 190 }
     /// Of the whole picture: 2 is twice as bright.
     pub exposure: f32 = 1.0
+    /// For the temporal picture with display.adapt on.
+    pub day_meter: Option<DayMeter> = .None
     /// How far bright things spill over what is around them. 0 not at all.
     pub bloom: f32 = 1.0
     /// Darker darks and fuller colours, as in a film: 0 none of it, 1 all. Shade gets darker and bluer with it, dark skin and dark
