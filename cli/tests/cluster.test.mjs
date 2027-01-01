@@ -79,15 +79,15 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
         data.set([0.04, 0.1, crown ? 2 : 0], off + 32);
         if (crown) data[off] = data[off + 5] = data[off + 10] = 1;
       }
-      buffer(2, data.byteLength, s, data);
+      const plants = buffer(2, data.byteLength, s, data);
       // The argument rows can be in a different order from the mesh slots.
-      buffer(3, 48, s, new Uint32Array([0, 2, 1, 3, 2, 1, 3, 0, 5, 4, 6, 5]));
-      buffer(4, 480, s | GPUBufferUsage.VERTEX);
-      const args = buffer(5, 120, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
-      const sides = new Float32Array(24);
+      const bins = buffer(3, 96, s, new Uint32Array([0, 2, 0, 1, 1, 3, 0, 1, 2, 1, 0, 1, 3, 0, 0, 1, 5, 4, 0, 1, 6, 5, 0, 1]));
+      buffer(4, 16 * 80, s | GPUBufferUsage.VERTEX);
+      const args = buffer(5, 200, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+      const sides = new Float32Array(32);
       sides.set([-1, 0, -1, 0, 1, 0, -1, 0]);
       sides.set([100, 0.5, 1, 0], 20);
-      const control = buffer(6, 96, u, sides);
+      const control = buffer(6, 128, u, sides);
       const texture = device.createTexture({ size: [32, 32], mipLevelCount: 6, format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
       host.put(8, { kind: 'texture', texture, view: texture.createView() });
       const enc = device.createCommandEncoder();
@@ -105,6 +105,24 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       device.queue.submit([copy.finish()]);
       await out.mapAsync(GPUMapMode.READ);
       const counts = [...new Uint32Array(out.getMappedRange())].filter((_, i) => i % 5 === 1);
+      out.unmap();
+      // The first crown casts near. Both trees at twelve metres miss
+      // the first square and join it in the next two, even behind us.
+      data[26] = 10;
+      data[34] = 2;
+      sides.set([0, 0, 1, 5, 1, 0, 0, 0.02], 24);
+      device.queue.writeBuffer(plants, 0, data);
+      device.queue.writeBuffer(control, 0, sides);
+      device.queue.writeBuffer(bins, 0, new Uint32Array([0, 0, 0, 1, 1, 1, 1, 3, 4, 4, 0, 1, 5, 5, 3, 3, 14, 8, 0, 1, 15, 9, 0, 1]));
+      device.queue.writeBuffer(args, 0, new Uint32Array(50));
+      host.run(new Uint8Array(new Uint32Array([33, 4, 12, Math.ceil(n / 64), 1, 1]).buffer));
+      const read = device.createCommandEncoder();
+      const rows = device.createBuffer({ size: 200, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      read.copyBufferToBuffer(args, 0, rows, 0, 200);
+      device.queue.submit([read.finish()]);
+      await rows.mapAsync(GPUMapMode.READ);
+      const squares = [...new Uint32Array(rows.getMappedRange())].filter((_, i) => i % 5 === 1);
+      rows.unmap();
       // The near cut keeps both children. At distance the parent alone must win.
       const words = new Uint32Array(24 + 9 + 4), reals = new Float32Array(words.buffer);
       for (let i = 0; i < 3; i++) {
@@ -118,10 +136,10 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       const indices = buffer(16, 36, s | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC);
       const command = buffer(17, 20, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
       host.run(new Uint8Array(new Uint32Array([32, 9, 18, 13, 1, 14, 15, 16, 17, 6, 0x80000008]).buffer));
-      async function cut(z) {
+      async function cut(z, groups = 1) {
         device.queue.writeBuffer(transform, 0, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z]));
         device.queue.writeBuffer(command, 0, new Uint32Array([0, 1, 0, 0, 0]));
-        host.run(new Uint8Array(new Uint32Array([33, 4, 18, 1, 1, 1]).buffer));
+        host.run(new Uint8Array(new Uint32Array([33, 4, 18, groups, 1, 1]).buffer));
         const encoder = device.createCommandEncoder();
         const answer = device.createBuffer({ size: 40, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
         encoder.copyBufferToBuffer(command, 0, answer, 0, 4);
@@ -135,18 +153,23 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       // The first frame after a camera change may never use yesterday's wall.
       device.queue.writeBuffer(control, 22 * 4, new Float32Array([0]));
       const near = await cut(-5), far = await cut(-20), behind = await cut(5);
+      const split = await cut(-5, 2), spread = await cut(-5, 3), parent = await cut(-20, 3);
       device.queue.writeBuffer(camera, 19 * 4, new Float32Array([0]));
       const low = await cut(-5);
       const error = await device.popErrorScope();
       if (error) errors.push(error.message);
       device.destroy();
-      return { counts, near, far, behind, hidden, low, errors };
+      return { counts, squares, near, far, behind, hidden, low, split, spread, parent, errors };
     }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cull.wgsl'),
       read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cluster_mesh.wgsl')]);
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.counts, [2, 1, 1, 1, 1, 0]);
+    assert.deepEqual(result.squares, [1, 1, 1, 1, 1, 0, 2, 2, 1, 0]);
     assert.deepEqual(result.near.sort(), [0, 1, 1, 2, 2, 3]);
     assert.deepEqual(result.far, [0, 1, 3]);
+    assert.deepEqual(result.split.sort(), result.near);
+    assert.deepEqual(result.spread.sort(), result.near);
+    assert.deepEqual(result.parent, result.far);
     assert.deepEqual(result.behind, []);
     assert.deepEqual(result.hidden, []);
     assert.deepEqual(result.low, result.far);
