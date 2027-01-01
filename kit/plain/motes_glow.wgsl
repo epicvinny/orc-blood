@@ -20,15 +20,21 @@ fn sun_on_mote(p: vec3f) -> f32 {
   if (k == FLAME) {
     let t = frame.more.w * 5.1 + m.look.z;
     let h = q.y * 0.5 + 0.5;
-    let twist = flicker(q, t);
-    let sway = 0.24 * sin(7.1 * h - t) + 0.17 * sin(10.0 * h - t * 1.4);
-    let x = q.x - h * (sway + 0.34 * frame.wind.z * dot(frame.wind.xy, normalize(frame.right.xyz).xz));
-    let radius = 0.77 * (1.0 - h) + 0.18 * twist * h + 0.045;
-    let fuel = (radius - abs(x)) * 2.4;
-    let top = 1.0 - smoothstep(0.67, 1.0, h + 0.09 * sin(t * 1.3));
-    let tongue = smoothstep(-0.11, 0.13, fuel) * top * smoothstep(0.0, 0.11, h);
-    let core = smoothstep(0.04, 1.10, fuel) * (1.0 - h);
-    light *= mix(vec3f(1.0, 0.21, 0.035), vec3f(1.15, 1.24, 0.68), core) * (0.56 + 1.2 * core) * tongue;
+    // Carry the folds up through the flame. The base keeps its fuel
+    // when an eddy breaks away at the tip.
+    let roll = vec2f(1.6 * q.x + m.look.z, h * 3.6 - t * 0.66);
+    let eddy = drift_even(roll) - 0.5;
+    let fine = drift_even(roll * 2.8 + vec2f(eddy, -0.39 * t)) - 0.5;
+    let sway = 0.20 * sin(7.1 * h - t) + 0.15 * sin(10.0 * h - 1.4 * t);
+    let breeze = dot(frame.wind.xy, normalize(frame.right.xyz).xz);
+    let x = q.x - h * (sway + 0.23 * min(frame.wind.z, 1.6) * breeze + 0.58 * eddy);
+    let radius = 0.72 * (1.0 - h) + 0.055 + (0.22 + 0.42 * h) * (eddy + 0.60 * fine);
+    let fuel = (radius - abs(x)) * 2.2;
+    let top = 1.0 - smoothstep(0.63, 1.0, h + 0.11 * eddy + 0.065 * sin(1.3 * t));
+    let tongue = smoothstep(-0.17, 0.18, fuel) * top * smoothstep(0.0, 0.09, h);
+    let core = smoothstep(0.03, 1.24, fuel) * (1.0 - h);
+    let heat = mix(vec3f(1.0, 0.30, 0.025), vec3f(1.18, 1.26, 0.59), core);
+    light *= heat * (0.75 + 1.65 * core + 0.42 * fine) * tongue;
   } else {
     let core = max(1.0 - dot(q, q), 0.0);
     light *= core * core;

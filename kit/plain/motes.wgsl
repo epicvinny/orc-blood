@@ -96,9 +96,16 @@ fn contact(p: vec3f) -> f32 {
   if (k == FLAME || k == HEAT) {
     // A rooted flame bends with the wind. Its contour moves without a
     // change in light when the stream would have started a new cycle.
-    p = e.origin.xyz + (random3(seed) - 0.5) * e.room.xyz;
+    let root = random3(seed);
+    p = e.origin.xyz + (root - 0.5) * e.room.xyz;
     width = e.shape.x;
     long = width * e.shape.y;
+    if (k == FLAME && e.seed.z > 1.0) {
+      // One tall centre surrounded by shorter tongues. Keep the roots
+      // fixed across generations, also when the detail changes.
+      if (i == 0u) { p = e.origin.xyz; }
+      else { long *= 0.59 + 0.39 * root.y; }
+    }
     p.y += long * 0.5;
     end = vec3f(0.0);
   } else {

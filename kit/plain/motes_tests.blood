@@ -1,5 +1,21 @@
 namespace plain
 
+test "rooted flames share one glow draw and never pay for the soft targets" {
+    let p = ready([])
+    let q = kit.Picture.new()
+    q.emit(kit.Emitter { kind: .Flame, at: kit.UP, count: 5, grow: 2.9 })
+    for time in [0.0f32, 2.1] {
+        q.time = time
+        let commands = painted(mut p, q, 320, 180)
+        let flames = 0u32
+        for c in commands {
+            if c.code == 17 && c.words[0] == 6 && c.words[1] == 5 { flames += 1 }
+        }
+        assert flames == 1 && p.mote_room.glow && !p.mote_room.soft
+        assert p.wrong.is_empty()
+    }
+}
+
 test "a shower can follow the final eye while a hearth stays put" {
     let p = Painter.new(1)
     p.prepare([])
