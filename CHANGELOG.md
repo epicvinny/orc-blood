@@ -109,6 +109,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Fine ground grain keeps the broad slopes and the height at the edge of each material.
+
 - Nearby ground grain takes one extra pair of samples per contributing material. A game using only shared tiles skips the coating and parallax calculations.
 
 - A capture waits for the remaining picture sizes even if the last draw finished an upload.

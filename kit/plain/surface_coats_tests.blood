@@ -59,6 +59,15 @@ test "one atlas supplies the four ground weights and tiles in metres on the wall
     assert tiles.contains("i % 3u") && tiles.contains("offset + fract(shifted)") && !tiles.contains("fn lay_tile(")
 }
 
+test "fine ground slopes leave the height used to mix neighbouring materials alone" {
+    for shared in [true, false] {
+        let code = coated_text(map_light(false), 3, shared, true)
+        assert code.contains("clamp(detail[i].rg + (slopes.rg - 0.5)")
+        assert code.contains("detail[i] = vec4f(lean, detail[i].b,")
+        assert code.contains("raised[i] = shares[i] + 0.52 * (detail[i].b - 0.5);")
+    }
+}
+
 test "a tile needs a matching atlas" {
     let p = Painter.new(2)
     let layers: Vec<kit.SurfaceLayer> = [kit.SurfaceLayer { file: "hut.glb", kind: .Grain, tile: 1 }]
