@@ -1,0 +1,71 @@
+/// The strongest lamps use the ordinary shading and shadow slots. The rest share a small grid.
+/// Reuse the exact same cells while walking inside one tile. Compare every input, so a flicker, move
+/// or change of rank reaches this very picture. No old radiance is mixed into the new.
+namespace plain
+
+priv const GRID_VIEW: u32 = 98424
+priv const GRID_DATA: u32 = 98425
+priv const GRID_READ: u32 = 98426
+priv const GRID_GROUP: u32 = 98427
+priv const GRID_SHADER: u32 = 98428
+priv const NEAR_SHADER: u32 = 98429
+priv const GRID_PASS: u32 = 98430
+priv const NEAR_PASS: u32 = 98431
+priv const GRID_COLOUR: u32 = 98432
+priv const GRID_WAY: u32 = 98433
+priv const GRID_WRITE: u32 = 98434
+const GRID_LAMPS: u64 = 512
+
+struct LampGrid {
+    made: bool = false
+    on: bool = false
+    last: Vec<u8> = []
+}
+
+fn lamp_limit(q: kit.Picture, usual: u64) -> u64 {
+    if q.indirect is .Some(b) && b.many_lamps { GRID_LAMPS } else { usual }
+}
+
+priv fn Painter.prepare_grid(mut p: Painter) {
+    p.bounce.grid.made = true
+    p.out.buffer(GRID_DATA, 16 + 32 * GRID_LAMPS, render.STORAGE)
+    p.out.layout(GRID_VIEW, [.Storage])
+    p.out.group(GRID_WRITE, GRID_VIEW, [(.Storage, GRID_DATA)])
+    p.out.layout(GRID_READ, [.Storage, .Texture, .Texture])
+    for id in [GRID_COLOUR, GRID_WAY] {
+        p.out.texture(id, 24, 288, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
+    }
+    p.out.group(GRID_GROUP, GRID_READ, [(.Storage, GRID_DATA), (.Texture, GRID_COLOUR), (.Texture, GRID_WAY)])
+    p.out.shader(GRID_SHADER, LAMPS_GRID_WGSL)
+    p.out.pipeline(GRID_PASS, render.Pipeline { shader: GRID_SHADER, layouts: [GRID_VIEW], targets: [.Rgba16Float, .Rgba16Float], cull: 0 })
+    let code = BOUNCE_WGSL.replace("// extra lamps", "indirect += extra_lamps(place, n) * tint;")
+    p.out.shader(NEAR_SHADER, "${bounce_screen()}$LAMPS_NEAR_WGSL$code")
+    p.out.pipeline(NEAR_PASS, render.Pipeline { shader: NEAR_SHADER, layouts: [FRAME_LAYOUT, BOUNCE_LAYOUT, FIELD_VIEW, GRID_READ], targets: [.Rgba16Float], cull: 0 })
+}
+
+fn Painter.grid_lamps(mut p: Painter, lamps: [Light], eye: kit.Vec3) {
+    p.bounce.grid.on = false
+    if !p.bounce.active || lamps.is_empty() { return }
+    let origin = kit.vec3((eye.x / 5.0).floor(), (eye.y / 5.0).floor(), (eye.z / 5.0).floor()).times(5.0)
+    let b = std.bytes.Bytes.with_capacity(16 + lamps.len() * 32)
+    let _ = put(mut b, [origin.x, origin.y, origin.z, lamps.len().to_f32()])
+    for l in lamps {
+        let at = l.at.minus(origin)
+        if !put(mut b, [at.x, at.y, at.z, l.reach, l.light.x, l.light.y, l.light.z, l.size]) {
+            p.says("A lamp was too far from the camera to put in the grid. Give it a nearer place.")
+            return
+        }
+    }
+    p.bounce.grid.on = true
+    let current = b.view_of().to_vec()
+    if p.bounce.grid.last == current { return }
+    if !p.bounce.grid.made { p.prepare_grid() }
+    p.out.write_buffer(GRID_DATA, 0, b.view_of())
+    p.bounce.grid.last = current
+    let clear: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 0.0])
+    p.out.pass(6, [render.ColorTarget { texture: GRID_COLOUR, clear }, render.ColorTarget { texture: GRID_WAY, clear }], .None)
+    p.out.use_pipeline(GRID_PASS)
+    p.out.use_group(0, GRID_WRITE)
+    p.out.draw(3, 1, 0, 0)
+    p.out.end_pass()
+}

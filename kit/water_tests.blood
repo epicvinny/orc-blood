@@ -115,6 +115,29 @@ test "over shallow ground the waves get lower, and on dry ground there are none"
     assert land.kind == .Dry
     assert (land.depth + 2.5).abs() < 0.001
 }
+test "a wet bank has the colour of the water but no current" {
+    let w = Waves { basin: beach() }
+    let a = Water { wind: Vec3 {}, damp: 0.2, color: rgb(0x142839) }
+    w.go(a, 2.0)
+    let bank = w.at(vec3(0.0, 0.0, 1.0))
+    assert bank.kind == .Dry && bank.flow == (Vec3 {})
+    assert bank.tint == a.color && (bank.wet - 0.5).abs() < 0.001
+    assert w.at(vec3(0.0, 0.0, -1.0)).wet == 1.0
+    assert w.at(vec3(0.0, 0.0, 3.0)).wet == 0.0
+    let b = Water { period: 7.0, run_up: 0.0, damp: 0.0, edge: 0.3 }
+    w.go(b, 2.0)
+    assert w.surf().up == 0.0
+    assert w.at(vec3(0.0, 0.0, 1.0)).wet == 0.0
+    assert (w.surf().rate * 2.0 - waves_of(Water.breeze(), 2.0).surf().rate).abs() < 0.001
+    assert (a.mix(b, 0.5).edge - 0.21).abs() < 0.001
+}
+test "both faces of a breaker meet at the same height" {
+    let top = 1.0 - 0.2 * (1.7f32).sin()
+    let s = Surf { high: 0.6, up: 0.5, rate: 0.25, beat: top - 0.5 - 0.0001 }
+    let before = s.at(2.0, 0.0, 0.0)
+    s.beat += 0.0002
+    assert (s.at(2.0, 0.0, 0.0) - before).abs() < 0.001
+}
 test "a wave slows all the way to a shore between two grid points" {
     let b = basin(vec3(0.0, 0.0, -1.0), 2.0, 3, 2, 0.0, { _, z => 0.1 * z })
     assert (b.under(2.0, -1.0).shore - 2.0 / (9.81f32 * 0.1).sqrt()).abs() < 0.001

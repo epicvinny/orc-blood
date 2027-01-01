@@ -39,6 +39,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let painter = Painter.new(l, G.shadows(level))
     if G.shadows(level) != .Usual && G.shadows(level) != .Off { painter.outdoor_light() }
     painter.require_frame(G.frame_targets())
+    if G.indirect() { painter.needs_bounce(level) }
     if G.temporal() { painter.start_image(level) }
     if G.clusters() {
         painter.clusters.motion = painter.shared.want.motion
