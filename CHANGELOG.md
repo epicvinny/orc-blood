@@ -79,6 +79,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- When a bar appears or disappears, the page keeps the unchanged labels and boxes that follow it in place.
+
 - Cinema can keep 1000 MB of model and figure textures from the first load. This avoids loading a file twice when it fits at that level.
 
 - When a label moves, the page leaves the styles of unchanged words and boxes alone.
