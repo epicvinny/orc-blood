@@ -18,6 +18,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.
+- `Picture.held` can pass one thing between two joints along an arc with `kit.Handover`.
 - The movement reader takes joint keys from BVH and glTF 2.0, including binary files and stepped keys.
 - `orc retarget` fits captured movements to another body, keeps hands and feet within reach and gives the ground path separately.
 - Figures with the same joints can share files of clips through `Game.moves`.
