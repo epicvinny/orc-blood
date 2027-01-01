@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc serve --server-port N` chooses the game's port beside the page's `--port`. The server only binds a datagram socket with `--udp`. A port given to the native server then holds for both protocols.
+
 - `net.Fields.restores()` and `net.Exact.restores()` tell a game when to put a view or a correction back into a body. `net.snapshot` lets tests compare the whole state of a player to the bit.
 - `orc bones FILE.glb` looks at how a figure that is built like a person moves, 60 moments a second, and says the worst first what people can't do: an elbow or a knee that bends the wrong way, a shoulder, wrist, hip, back or neck turned too far, a joint too fast or that turns over at once, and a hand, a forearm, a weapon or a shield that goes into the own body, or a sword through the shield. Of a blow it says when the point of the weapon is fastest, and whether that is before the figure and within reach, whether the edge leads, or the point in a thrust, whether hips and chest drive the arm, and whether both feet carry it. A strip shows skeleton and volumes from two sides, red where something is wrong. Limits are published ranges of healthy adults.
 - `.Turn("leg.L.foot", 0.0, 90.0, 0.0)` turns heel and knee of that leg with the toes. So a figure can turn round on its feet in an act: turn the hips by as much, and `.Put` the feet where it steps.

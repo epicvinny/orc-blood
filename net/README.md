@@ -75,6 +75,8 @@ Package {
 
 Write `"server"` into `members` of `workspace.blood`, and then: `orc serve` builds both, starts the server on 127.0.0.1 and opens two windows. `orc help serve` has the rest. The server prints one line of JSON a second: how long its steps took, how late they were, bytes, orders, refusals.
 
+To choose both ports, use `orc serve --port 8000 --server-port 8001`. The page is then on 8000 and the game on 8001. Only a native server started with `--udp` also binds a datagram socket. Its own `--port` then sets the number for both protocols.
+
 **It hears only this computer.** To play over the net it needs a name, a certificate and a program in front of it that speaks TLS; the engine has none of that, and nobody has tried it there yet.
 
 ## How it works

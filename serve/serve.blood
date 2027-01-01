@@ -78,20 +78,25 @@ pub fn run<W: net.World + std.Storable>(setup: Setup) needs { std.sys.Net, std.s
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(setup.port), std.sys.ListenOptions {})?
     errdefer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
-    let udp = std.sys.Net.socket(.V4, .Datagram)?
-    errdefer std.sys.Net.close_quiet(move udp)
-    std.sys.Net.bind(udp, std.sys.SocketAddr.localhost(0))?
-    std.sys.Net.set_nonblocking(udp, true)?
-    let (port, udp_port) = (std.sys.Net.local_port(listener)?, std.sys.Net.local_port(udp)?)
+    let port = std.sys.Net.local_port(listener)?
+    // A page only uses the stream. Do not bind a second socket unless a native player needs it.
+    let (udp, udp_port) = if setup.udp {
+        let d = std.sys.Net.socket(.V4, .Datagram)?
+        errdefer std.sys.Net.close_quiet(move d)
+        std.sys.Net.bind(d, std.sys.SocketAddr.localhost(setup.port))?
+        std.sys.Net.set_nonblocking(d, true)?
+        let p = std.sys.Net.local_port(d)?
+        (std.os.into_raw(move d), p)
+    } else { (-1i32, 0u16) }
     let s = Server {
-        zone: net.zone<W>(if setup.seed == 0 { seed } else { setup.seed }, setup.seats), setup, listener: std.os.into_raw(move listener), udp: std.os.into_raw(move udp), by_peer: Map.new(),
+        zone: net.zone<W>(if setup.seed == 0 { seed } else { setup.seed }, setup.seats), setup, listener: std.os.into_raw(move listener), udp, by_peer: Map.new(),
         secret: chance[0..32].to_vec(), box: std.bytes.Bytes.with_capacity(4096), out: std.bytes.Bytes.with_capacity(2048), work: times(), late: times(),
     }
-    say("{\"ready\":$port,\"udp\":${if setup.udp { udp_port } else { 0 }}}")
+    say("{\"ready\":$port,\"udp\":$udp_port}")
     s.goes_on()
     for k in 0..s.links.len() { if s.links[k].live { s.drops(k) } }
     closes(s.listener)
-    closes(s.udp)
+    if s.udp >= 0 { closes(s.udp) }
 }
 /// Step after step. Each has its moment, counted from the beginning, so that rounding and lateness never add up.
 fn Server.goes_on<W: net.World + std.Storable>(mut s: Server<W>) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio } {

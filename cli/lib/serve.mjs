@@ -12,12 +12,14 @@ import { inOneLine, options, plainly, print, stopped, tell } from './say.mjs';
 import { installs, runBlood, systemClang } from './tools.mjs';
 import { PROFILE, chromeHere, noWindow, switches } from './window.mjs';
 
-export const help = `orc serve [FOLDER] [--players 2] [--seats 16] [--delay MS] [--jitter MS] [--loss PERCENT] [--port N] [--no-browser] [--seconds N] [--json]
+export const help = `orc serve [FOLDER] [--players 2] [--seats 16] [--delay MS] [--jitter MS] [--loss PERCENT] [--port N] [--server-port N] [--no-browser] [--seconds N] [--json]
   For a game that others play in (fn online, see engine/net/README.md): builds its server, server/main.blood, as a program of this computer, starts it on
   127.0.0.1, and opens a window for each player. Nobody else on the net can reach it. Ctrl+C ends all of it.
   It runs the game's server as a program: not in a game that you don't trust.
   --players      how many windows, 0 to 8 (2)
   --seats        how many can play at once, 1 to 1000 (16)
+  --port         the page's port
+  --server-port  the game's port, different from the page's (a free one by default)
   --delay --jitter --loss   as if the line were that bad, one way: --delay 40 is 80 ms there and back
   --no-browser   only says the address; open it as often as you like
   --seconds      ends by itself
@@ -47,7 +49,7 @@ export function startServer(program, args, each = () => {}) {
   const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
   return new Promise((done, fail) => {
     let ready = null;
-    const gone = (why) => { if (!ready) fail(stopped(`the game's server ended before it was ready: ${why}`, 'Its own words stand above. A taken port: leave --port away.', 'server/main.blood')); };
+    const gone = (why) => { if (!ready) fail(stopped(`the game's server ended before it was ready: ${why}`, 'Its own words stand above. If the port is taken, leave out --server-port.', 'server/main.blood')); };
     child.on('error', (e) => gone(e.code ?? e.message));
     child.on('exit', (code, signal) => gone(signal ?? `it ended with ${code}`));
     readline.createInterface({ input: child.stdout }).on('line', (text) => {
@@ -59,10 +61,12 @@ export function startServer(program, args, each = () => {}) {
 }
 
 export async function serveGame(argv, { json = false } = {}) {
-  const { named, plain } = options(argv, { players: true, seats: true, delay: true, jitter: true, loss: true, port: true, seconds: true, 'no-browser': false });
+  const { named, plain } = options(argv, { players: true, seats: true, delay: true, jitter: true, loss: true, port: true, 'server-port': true, seconds: true, 'no-browser': false });
   if (plain.length > 1) throw stopped('it serves one game at a time', 'Name one folder, or none inside the game.');
   const number = (k, from, to, other, whole = true) => { const n = named[k] === undefined ? other : Number(named[k]); if (!(n >= from && n <= to) || (whole && !Number.isInteger(n))) throw stopped(`--${k} is a ${whole ? 'whole ' : ''}number from ${from} to ${to}`, `For example: --${k} ${other || from}`); return n; };
   const players = number('players', 0, 8, 2), seats = number('seats', 1, 1000, 16), seconds = number('seconds', 0, 86400, 0), port = named.port === undefined ? null : number('port', 1024, 65535, 4720);
+  const gamePort = named['server-port'] === undefined ? 0 : number('server-port', 1024, 65535, 4721);
+  if (gamePort === port) throw stopped('the page and the game need different ports', 'Choose another --server-port or leave it out.');
   const line = { delay: number('delay', 0, 2000, 0, false), jitter: number('jitter', 0, 2000, 0, false), loss: number('loss', 0, 100, 0, false) };
   const game = findGame(plain[0]), chrome = chromeHere(), why = named['no-browser'] || !players ? 'not asked for' : json ? '--json is for programs' : noWindow() ?? (chrome ? null : 'Chrome, Edge or Chromium is not installed here');
 
@@ -80,11 +84,13 @@ export async function serveGame(argv, { json = false } = {}) {
   if (over) return { plain: 0 };
 
   let n = 0;
-  const started = await startServer(made.program, ['--seats', `${seats}`, '--seconds', `${seconds}`, '--delay', `${line.delay}`, '--jitter', `${line.jitter}`, '--loss', `${line.loss}`], (m) => { n += 1; if (json) console.log(JSON.stringify(m)); else if (n % 10 === 3) tell(measured(m)); });
+  const started = await startServer(made.program, ['--port', `${gamePort}`, '--seats', `${seats}`, '--seconds', `${seconds}`, '--delay', `${line.delay}`, '--jitter', `${line.jitter}`, '--loss', `${line.loss}`], (m) => { n += 1; if (json) console.log(JSON.stringify(m)); else if (n % 10 === 3) tell(measured(m)); });
   server = started.child;
   server.on('exit', leave);
   const { ready } = started, others = { web: `ws://127.0.0.1:${ready.ready}/`, ...(ready.fast && { fast: `https://127.0.0.1:${ready.fast}/`, sum: ready.sum }) };
-  ({ server: page } = await serve(game, { wasm: made.bytes, name: about.name, others }, port, { door: null }, (said) => tell(`A page can't start: ${said.seen}`)));
+  try {
+    ({ server: page } = await serve(game, { wasm: made.bytes, name: about.name, others }, port, { door: null }, (said) => tell(`A page can't start: ${said.seen}`)));
+  } catch (e) { leave(); throw e; }
   const url = `http://127.0.0.1:${page.address().port}/`;
   if (json) print('serve', { verdict: 'pass', url, name: about.name, server: others, seats }, true);
   else process.stdout.write(plainly(`${inOneLine(about.name)}, for ${seats}: ${url}\n  ${why ? `No window was opened (${why}). Open the address once for each player, each in a window of its own.` : `${players} ${players === 1 ? 'window' : 'windows'}, side by side. Keep all of them in sight: a covered page stands still.`}\n  Ctrl+C ends it.\n`));

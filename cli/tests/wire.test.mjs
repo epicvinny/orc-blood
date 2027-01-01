@@ -1,7 +1,7 @@
 // The line of a game for many: what carries its messages in a page, its order in a play, and what a game has to have for it. Without a game and without a server.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { measured, places } from '../lib/serve.mjs';
+import { measured, places, serveGame } from '../lib/serve.mjs';
 import { MOST_MESSAGE } from '../web/game.js';
 import { longest, readPlay } from '../web/play.js';
 import { Wire, serverIn } from '../web/wire.js';
@@ -18,6 +18,10 @@ class Toy {
 }
 const game = () => ({ got: [], out: null, wire(how) { this.got.push(how); }, receive(b) { this.got.push([...b]); }, toSend() { return this.out; } });
 const lines = [];
+test('the game and its page need two different ports', async () => {
+  await assert.rejects(serveGame(['--port', '8000', '--server-port', '8000']), /different ports/);
+  await assert.rejects(serveGame(['--server-port', '65536']), /--server-port/);
+});
 const wire = () => { Toy.all = []; const w = new Wire({ web: 'ws://127.0.0.1:9/' }, { WebSocket: Toy }); lines.push(w); return { w, line: Toy.all[0], g: game() }; };
 test.after(() => { for (const w of lines) w.close(); });
 
