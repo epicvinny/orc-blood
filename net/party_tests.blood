@@ -1,0 +1,215 @@
+/// Players and zone together, over good and bad lines: whether anybody is corrected, how late one sees another, and what it costs.
+namespace net
+
+priv fn seconds(s: f32) -> u64 { (s * 1000000.0).to_u64() }
+/// So many people over such a line, for so long.
+priv fn walk(players: u64, like: Like, long: f32) -> Party<Yard> {
+    let p = party<Yard>(7, players.to_u32())
+    for n in 0..players { let _ = p.joins(like, n * 5300 + 900) }
+    p.until(seconds(long), { n, c => strolls(n, c.steps) })
+    p
+}
+test "a player comes in, walks, and is never corrected on a calm line" {
+    let p = walk(1, Like { delay: 15.0 }, 10.0)
+    assert p.guests[0].c.standing == .Plays
+    assert p.guests[0].c.felt.came > 560
+    assert p.guests[0].c.felt.mended == 0
+    assert p.guests[0].c.open() <= 4
+    assert p.zone.counts.dropped == 0
+}
+test "nor on a bad one: 150 ms there and back, 20 ms of jitter, every twentieth lost" {
+    let p = walk(1, Like { delay: 75.0, jitter: 20.0, loss: 0.05 }, 30.0)
+    assert p.guests[0].c.felt.came > 1500
+    assert p.guests[0].c.felt.mended == 0
+    assert p.zone.counts.dropped == 0
+    assert p.zone.counts.guessed == 0
+}
+test "the page's own body is where the server will have it" {
+    let p = walk(1, Like { delay: 40.0 }, 5.0)
+    let page = p.guests[0].c.world.at(0)
+    // once all orders are there, and no new ones come, both stand at the same place to the bit
+    p.until(seconds(6.0), { n, c => order(0, 0.0, 0.0) })
+    let _ = page
+    assert p.guests[0].c.world.at(0) == p.zone.world.at(0)
+}
+test "the same party twice is the same to the bit" {
+    let (a, b) = (walk(3, Like { delay: 30.0, jitter: 15.0, loss: 0.03 }, 6.0), walk(3, Like { delay: 30.0, jitter: 15.0, loss: 0.03 }, 6.0))
+    for n in 0..3u32 { assert a.zone.world.at(n) == b.zone.world.at(n) ; for m in 0..3u32 { assert a.guests[n.to_u64()].c.world.at(m) == b.guests[n.to_u64()].c.world.at(m) } }
+    assert a.zone.counts.bytes == b.zone.counts.bytes
+}
+
+/// How far beside their own way others are shown, on average and at most, metres: those nearer than 25 m, of whom every step tells, or those beyond.
+priv fn shown_wrong(like: Like, near: bool) -> (f32, f32) {
+    let p = walk(2, like, 3.0)
+    let (sum, most, many) = (0.0f32, 0.0f32, 0u32)
+    // his way on his own page, step by step: the truth by his own count
+    let way: Vec<kit.Vec3> = []
+    for k in 0..600u64 {
+        p.until(seconds(3.0) + k * TICK, { n, c => strolls(n, c.steps) })
+        way.push(p.guests[1].c.world.at(1))
+        if k < 60 { continue }
+        let seen = p.guests[0].c.world.at(1)
+        if (seen.far_from(p.guests[0].c.world.at(0)) < 25.0) != near { continue }
+        // how far beside his way he is shown is how wrong the picture is, without how late it is. Between two steps his way is the line between them
+        let best: f32 = 99.0
+        for j in 1..way.len() {
+            let (from, along) = (way[j - 1], way[j].minus(way[j - 1]))
+            let long = along.dot(along)
+            let part = if long > 0.0 { (seen.minus(from).dot(along) / long).clamp(0.0, 1.0) } else { 0.0 }
+            best = best.min(from.plus(along.times(part)).far_from(seen))
+        }
+        sum += best ; most = most.max(best) ; many += 1
+    }
+    (sum / many.to_f32(), most)
+}
+test "others walk where they walked: on average to a centimetre and a half, and no further off than the step that he didn't take when he stopped" {
+    let (mean, most) = shown_wrong(Like { delay: 15.0 }, true)
+    assert mean < 0.015
+    assert most < 0.08
+}
+test "further off, where not every step tells of them, it may be some of his steps" {
+    let (mean, most) = shown_wrong(Like { delay: 15.0 }, false)
+    assert mean < 0.02
+    assert most < 0.25
+}
+test "and on a bad line to some centimetres" {
+    let (mean, most) = shown_wrong(Like { delay: 75.0, jitter: 20.0, loss: 0.05 }, true)
+    assert mean < 0.04
+    assert most < 0.40
+}
+
+/// Microseconds from the step in which one begins to strike to the step of the other's page in which that is seen, without the time on the line.
+priv fn told_late(like: Like, phase: u64) -> u64 {
+    let p = party<Yard>(3, 4)
+    let _ = p.joins(like, 1000)
+    let _ = p.joins(like, 1000 + phase)
+    p.until(seconds(3.0), { n, c => order(0, 0.0, 0.0) })
+    let (began, seen) = (0u64, 0u64)
+    for _ in 0..400u32 {
+        p.until(p.now + 500, { n, c => order(if n == 0 { 2 } else { 0 }, 0.0, 0.0) })
+        if began == 0 && p.guests[0].c.world.all[0].strikes { began = p.now }
+        if seen == 0 && p.guests[1].c.world.all[0].strikes { seen = p.now }
+    }
+    assert began > 0 && seen > began
+    seen - began - (like.delay * 2000.0).to_u64()
+}
+test "a blow is seen by the other after the line, one step of the server, and one of the page" {
+    for phase in [0u64, 4000, 8000, 12000, 16000] {
+        for delay in [0.0f32, 15.0, 40.0, 75.0] { assert told_late(Like { delay }, phase) <= 2 * TICK + 1000 }
+    }
+}
+test "whoever is struck hears it, and nobody twice" {
+    let p = party<Yard>(3, 4)
+    for n in 0..2u64 { let _ = p.joins(Like { delay: 40.0, loss: 0.05 }, n * 4000) }
+    p.until(seconds(2.0), { n, c => order(0, 0.0, 0.0) })
+    // the first looks along +x, where the second stands two metres away
+    p.until(seconds(4.0), { n, c => order(if n == 0 && c.steps % 90 > 60 { 2 } else { 0 }, -std.f32.PI * 0.5, 0.0) })
+    let life = p.zone.world.all[1].life
+    assert life < 100
+    assert p.guests[0].c.world.all[1].life == life
+    assert p.guests[1].c.world.all[1].life == life
+    assert p.guests[1].c.felt.mended >= 1
+}
+test "a push that the page couldn't know glides, and is over soon" {
+    let p = party<Yard>(3, 4)
+    for n in 0..2u64 { let _ = p.joins(Like { delay: 40.0 }, n * 4000) }
+    p.until(seconds(2.0), { n, c => order(0, 0.0, 0.0) })
+    p.until(seconds(2.6), { n, c => order(if n == 0 { 2 } else { 0 }, -std.f32.PI * 0.5, 0.0) })
+    let felt = p.guests[1].c.felt
+    assert felt.mended >= 1
+    assert felt.mended <= 3
+    assert felt.most < 0.40
+    p.until(seconds(3.5), { n, c => order(0, 0.0, 0.0) })
+    assert p.guests[1].c.slip.length() < 0.001
+    assert p.guests[1].c.world.at(1) == p.zone.world.at(1)
+}
+
+test "what an order costs up the line, and a moving body down" {
+    let p = walk(2, Like { delay: 40.0 }, 20.0)
+    let up = p.guests[0].up.bytes.to_f32() / 20.0
+    let down = p.guests[0].down.bytes.to_f32() / 20.0
+    assert up < 2400.0
+    assert down < 1500.0
+}
+test "a page whose clock is a little fast or slow is carried along" {
+    for pace in [TICK - 8, TICK + 8] {
+        let p = party<Yard>(5, 2)
+        let _ = p.joins(Like { delay: 30.0, jitter: 5.0 }, 2000)
+        p.guests[0].pace = pace
+        p.until(seconds(120.0), { n, c => strolls(n, c.steps) })
+        assert p.guests[0].c.felt.mended == 0
+        assert p.zone.counts.dropped == 0
+        assert p.guests[0].c.open() < 10
+    }
+}
+test "a line that is dead for half a second costs one correction and no more" {
+    let p = walk(2, Like { delay: 30.0 }, 3.0)
+    p.guests[0].up.like.loss = 1.0
+    p.until(seconds(3.5), { n, c => strolls(n, c.steps) })
+    p.guests[0].up.like.loss = 0.0
+    let before = p.guests[0].c.felt.mended
+    p.until(seconds(6.0), { n, c => strolls(n, c.steps) })
+    assert p.guests[0].c.felt.mended > before
+    assert p.guests[0].c.felt.mended <= before + 3
+    assert p.guests[0].c.open() <= 6
+    let n = p.guests[0].c.number
+    let _ = n
+    p.until(seconds(7.0), { n, c => order(0, 0.0, 0.0) })
+    assert p.guests[0].c.world.at(0) == p.zone.world.at(0)
+}
+test "lost and back: the same body, where it was" {
+    let p = walk(2, Like { delay: 20.0 }, 3.0)
+    let (me, key) = (p.guests[0].c.me, p.guests[0].c.key)
+    p.guests[0].up.like.loss = 1.0
+    p.guests[0].down.like.loss = 1.0
+    p.until(seconds(9.0), { n, c => strolls(n, c.steps) })
+    assert p.guests[0].c.standing == .Lost
+    // five seconds without a word, and nobody can strike him any more
+    assert !p.zone.world.here(me)
+    assert !p.guests[1].c.world.here(me)
+    p.zone.lost(0)
+    p.guests[0].up.like.loss = 0.0
+    p.guests[0].down.like.loss = 0.0
+    p.until(seconds(11.0), { n, c => strolls(n, c.steps) })
+    assert p.guests[0].c.standing == .Plays
+    assert p.guests[0].c.me == me
+    assert p.guests[0].c.key != key
+    assert p.zone.players() == 2
+    assert p.guests[1].c.world.here(me)
+    p.until(seconds(12.0), { n, c => order(0, 0.0, 0.0) })
+    assert p.guests[0].c.world.at(me) == p.zone.world.at(me)
+}
+test "who walks away is gone, and who comes near is there" {
+    let p = party<Yard>(3, 4)
+    for n in 0..2u64 { let _ = p.joins(Like { delay: 20.0 }, n * 4000) }
+    p.until(seconds(2.0), { n, c => order(0, 0.0, 0.0) })
+    assert p.guests[0].c.world.here(1)
+    // 4.4 m/s for twenty seconds
+    p.until(seconds(22.0), { n, c => order(if n == 1 { 1 } else { 0 }, 0.0, 0.0) })
+    assert !p.guests[0].c.world.here(1)
+    assert !p.guests[1].c.world.here(0)
+    p.until(seconds(32.0), { n, c => order(if n == 1 { 1 } else { 0 }, std.f32.PI, 0.0) })
+    assert p.guests[0].c.world.here(1)
+    assert p.guests[0].c.world.at(1).far_from(p.zone.world.at(1)) < 0.5
+}
+test "two hundred in one yard: nobody gets more than 32 of them, and no message is too long" {
+    let p = walk(200, Like { delay: 20.0 }, 1.5)
+    assert p.zone.players() == 200
+    for g in p.guests {
+        let n: u32 = 0
+        for id in 0..200u32 { if id != g.c.me && g.c.world.here(id) { n += 1 } }
+        assert n <= 32
+        assert g.c.felt.bad == 0
+        assert g.c.felt.mended == 0
+    }
+    assert p.zone.counts.bad == 0
+}
+test "what a body is told to be it is in another world, and goes on being" {
+    let (a, b) = (World.begin<Yard>(1, true), World.begin<Yard>(1, false))
+    a.enter(3)
+    b.enter(3)
+    for n in 0..100u32 { a.act(3, strolls(3, n)) }
+    carries(mut a, mut b, 3)
+    for n in 100..200u32 { a.act(3, strolls(3, n)) ; b.act(3, strolls(3, n)) }
+    assert a.all[3].at == b.all[3].at
+}

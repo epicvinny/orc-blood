@@ -1,0 +1,64 @@
+/// A zone, its players and the lines between them in one piece, without a network and without a clock: for tests, and for a game that is played alone. Time is counted in microseconds
+/// that nobody measures.
+namespace net
+
+/// A step of the zone or of a page, in microseconds.
+const TICK: u64 = 16667
+
+pub struct Guest<W> {
+    pub c: Client<W>
+    pub up: Line
+    pub down: Line
+    /// When this page makes its next step: pages don't run in step with the server or with each other.
+    priv due: u64
+    /// How long its steps are. A page whose clock is a little fast or slow has others.
+    pub pace: u64 = TICK
+}
+pub struct Party<W> {
+    pub zone: Zone<W>
+    pub guests: Vec<Guest<W>> = []
+    pub now: u64 = 0
+    priv due: u64 = TICK
+    priv seed: u64
+    priv out: std.bytes.Bytes
+}
+pub fn party<W: World + std.Storable>(seed: u64, seats: u32) -> Party<W> { Party { zone: zone<W>(seed, seats), seed, out: std.bytes.Bytes.with_capacity(MOST_BYTES) } }
+
+/// One more player, with such a line there and back. `late`: microseconds after the zone's step at which this page makes its own.
+pub fn Party.joins<W: World + std.Storable>(mut p: Party<W>, like: Like, late: u64) -> u64 {
+    let n = p.guests.len()
+    p.guests.push(Guest { c: client<W>(p.seed), up: line(p.seed + n * 2, "up", like), down: line(p.seed + n * 2 + 1, "down", like), due: p.now + late % TICK + 1 })
+    n
+}
+/// A key for a party: chance enough for a game alone, where nobody is there to guess it.
+priv fn Party.key<W: World + std.Storable>(p: Party<W>, n: u64) -> Key { let r = kit.dice(p.seed ^ p.now, "key $n") ; Key { a: r.next(), b: r.next() } }
+
+/// Until this moment. `order`: what player `n` wants in the step that the page is about to make.
+pub fn Party.until<W: World + std.Storable>(mut p: Party<W>, end: u64, order: (u64, Client<W>) -> Order) {
+    while true {
+        // whoever is due first, the zone before the pages
+        let (at, whose) = (p.due, std.u64.MAX)
+        for n in 0..p.guests.len() { if p.guests[n].due < at { at = p.guests[n].due ; whose = n } }
+        if at > end { p.now = end ; return }
+        p.now = at
+        if whose == std.u64.MAX { p.zone_step() } else { p.page_step(whose, order(whose, p.guests[whose].c)) }
+    }
+}
+priv fn Party.zone_step<W: World + std.Storable>(mut p: Party<W>) {
+    for n in 0..p.guests.len() {
+        let line = n.to_u32()
+        while p.guests[n].up.next(p.now) is .Some(bytes) {
+            let said = p.zone.hear(line, bytes, p.key(n))
+            if said is .No(why) { says_no(why, mut p.out) ; p.guests[n].down.send(p.now, p.out.view_of()) }
+        }
+    }
+    p.zone.step()
+    for n in 0..p.guests.len() { if p.zone.say(n.to_u32(), mut p.out) { p.guests[n].down.send(p.now, p.out.view_of()) } }
+    p.due += TICK
+}
+priv fn Party.page_step<W: World + std.Storable>(mut p: Party<W>, n: u64, o: Order) {
+    while p.guests[n].down.next(p.now) is .Some(bytes) { p.guests[n].c.hear(bytes) }
+    p.guests[n].c.step(o)
+    if p.guests[n].c.say(mut p.out) { p.guests[n].up.send(p.now, p.out.view_of()) }
+    p.guests[n].due += p.guests[n].pace
+}

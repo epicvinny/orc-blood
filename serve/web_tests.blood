@@ -1,0 +1,98 @@
+/// The head of a WebSocket, its frames, and the boxes of the clock.
+namespace serve
+
+test "a page needs no datagram socket and a native player can name its port" {
+    let .Ok(web) = setup_of(["--port", "8100"]) else { assert false ; return }
+    assert web.port == 8100
+    assert !web.udp
+    let .Ok(both) = setup_of(["--udp", "--port", "8200"]) else { assert false ; return }
+    assert both.udp
+    assert both.port == 8200
+    assert setup_of(["--port", "65536"]) is .Err(_)
+}
+
+priv fn request(origin: str, more: str) -> Vec<u8> {
+    std.bytes.of_str("GET / HTTP/1.1\r\nHost: 127.0.0.1:7700\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nOrigin: $origin\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n$more\r\n")
+}
+test "the example of the standard gets the answer of the standard" {
+    let .Yes { answer, used } = asked(request("http://127.0.0.1:8000", "")) else { assert false ; return }
+    assert answer.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n")
+    assert used == request("http://127.0.0.1:8000", "").len()
+}
+test "a page from elsewhere isn't let in" {
+    for origin in ["https://example.com", "http://127.0.0.1.example.com", "http://localhost@example.com", "http://127.0.0.1:80/x", "null", "", "ftp://127.0.0.1"] { assert asked(request(origin, "")) is .No { .. } }
+    assert ours("http://localhost") && ours("https://127.0.0.1:8443")
+}
+test "half a head waits, and one without end is refused" {
+    let whole = request("http://localhost", "")
+    for n in 0..whole.len() - 1 { assert asked(whole[0..n]) is .More }
+    assert asked(Vec.filled<u8>(5000, 65)) is .No { .. }
+}
+test "other requests are refused" {
+    for odd in ["GET / HTTP/1.0\r\n\r\n", "POST / HTTP/1.1\r\nUpgrade: websocket\r\n\r\n", "GET / HTTP/1.1\r\nHost: x\r\n\r\n", "\r\n\r\n"] { assert asked(std.bytes.of_str(odd)) is .No { .. } }
+    // the same line twice: whoever reads only the first may be deceived
+    assert asked(request("http://localhost", "Origin: https://example.com\r\n")) is .No { .. }
+}
+/// A frame as a browser writes it.
+priv fn masked(op: u8, bytes: [u8]) -> Vec<u8> {
+    let plain = std.bytes.Bytes.new()
+    push_frame(mut plain, op, bytes)
+    let out = plain.view_of().to_vec()
+    let head = out.len() - bytes.len()
+    out[1] |= 128
+    let (mask, whole): ([u8; 4], Vec<u8>) = ([7, 200, 31, 99], out[0..head].to_vec())
+    for m in mask { whole.push(m) }
+    for k in 0..bytes.len() { whole.push(bytes[k] ^ mask[k & 3]) }
+    whole
+}
+test "a message comes back out of its frame, whatever its length" {
+    for long in [0u64, 1, 125, 126, 700, 1100] {
+        let bytes = [(k * 7 & 255).to_u8() for k in 0..long]
+        let b = masked(2, bytes)
+        for cut in [0u64, 1, 3, 5] { if cut < b.len() { let part = b[0..cut].to_vec() ; assert frame(mut part, 1100) is .More } }
+        let .Message { at, long: n, used } = frame(mut b, 1100) else { assert false ; return }
+        assert b[at..at + n].to_vec() == bytes
+        assert used == b.len()
+    }
+}
+test "what our page would never send ends the connection" {
+    let text = masked(1, [65])
+    assert frame(mut text, 1100) is .Bad
+    let long = masked(2, Vec.filled<u8>(1101, 0))
+    assert frame(mut long, 1100) is .Bad
+    let bare = std.bytes.Bytes.new()
+    push_frame(mut bare, 2, [1, 2, 3])
+    let bare = bare.view_of().to_vec()
+    assert frame(mut bare, 1100) is .Bad
+    let piece = masked(2, [1])
+    piece[0] = 2
+    assert frame(mut piece, 1100) is .Bad
+    let packed = masked(2, [1])
+    packed[0] |= 64
+    assert frame(mut packed, 1100) is .Bad
+    let end = masked(8, [])
+    assert frame(mut end, 1100) is .Close
+    let ping = masked(9, [5])
+    assert frame(mut ping, 1100) is .Ping { .. }
+}
+test "any bytes at all never end the program" {
+    let r = std.rand.seeded(4)
+    for _ in 0..3000u32 {
+        let b = [r.below(256).to_u8() for _ in 0..r.below(40)]
+        let _ = frame(mut b, 1100)
+        let _ = asked(b)
+    }
+}
+test "times are told to a thirty-second part" {
+    let t = times()
+    for k in 1..=1000u64 { t.add(k * 10) }
+    assert t.many == 1000 && t.most == 10000
+    assert t.at(50.0) >= 5000
+    assert t.at(50.0) <= 5170
+    assert t.at(99.0) >= 9900
+    assert t.at(100.0) == 10000
+    t.clear()
+    assert t.at(50.0) == 0
+    t.add(std.u64.MAX)
+    assert t.at(50.0) > 1000000
+}
