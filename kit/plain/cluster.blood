@@ -62,8 +62,12 @@ fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64) {
     p.clusters.waiting = std.mem.replace(mut all, [])
 }
 
+/// A picture can be asked for before the files that the page loads at the start. Planted without them everything would be refused for good.
 fn Painter.loaded_roots(mut p: Painter) {
     if p.clusters.waiting.is_empty() { return }
+    for c in p.clusters.waiting {
+        if c.thing.shape is .Model(n) && (n.to_u64() >= p.models.len() || p.models[n.to_u64()].is_empty()) { return }
+    }
     let waiting = std.mem.replace(mut p.clusters.waiting, [])
     p.plant(waiting)
 }
@@ -228,7 +232,7 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32, closest: bool = true) {
     if p.clusters.count == 0 { return }
     let base = p.clusters.base
     if pass == FORM && p.clusters.motion { p.out.use_group(0, base + CULL_TRAVEL) }
-    if pass == THING { p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP }) }
+    if pass == THING { p.out.use_group(3, if p.old_corners() { SEEN_GROUP } else { OPEN_GROUP }) }
     let last = 0u32
     for i in 0..p.clusters.bins.len() {
         let bin = p.clusters.bins[i]
