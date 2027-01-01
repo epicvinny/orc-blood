@@ -198,6 +198,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Rivets, edges and other curves smaller than a pixel sparkled in the sun. They now get as dull as all their sides together would look.
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 
 - Mapped ground and leaves that face up keep more of the sky when a nearby branch hides the sun. The branch still blocks the direct light.

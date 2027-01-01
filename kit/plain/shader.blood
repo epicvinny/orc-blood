@@ -5748,6 +5748,9 @@ fn light_at(p: Point) -> vec4f {
   let within_right = dpdx(p.within); let within_down = dpdy(p.within);
   let size_of_pixel = abs(within_right) + abs(within_down);
   let uv_across = dpdx(p.uv); let uv_down = dpdy(p.uv);
+  // a rivet or an edge that turns within one pixel would mirror the sun in one picture and not in the next
+  let facing = normalize(p.normal);
+  let turn_right = dpdx(facing); let turn_down = dpdy(facing);
   // finish base
   let paint = textureSample(color_picture, pictures, p.uv);
   let bump = textureSample(normal_picture, pictures, p.uv).xyz * 2.0 - 1.0;
@@ -5830,6 +5833,9 @@ fn light_at(p: Point) -> vec4f {
   let limit = select(1e9, max(0.92, max(s.albedo.r, max(s.albedo.g, s.albedo.b))), is_laid);
   s.albedo = min(mix(s.albedo * made.tint, made.over.rgb, made.over.a), vec3f(limit));
   s.roughness = clamp(s.roughness + made.rough * smoothstep(0.0, 0.3, s.roughness), 0.045, 1.0);
+  // so it gets as dull as all its sides together (Tokuyoshi and Kaplanyan, Improved Geometric Specular Antialiasing, 2019)
+  let spread = min(0.5 * (dot(turn_right, turn_right) + dot(turn_down, turn_down)), 0.18);
+  s.roughness = sqrt(sqrt(min(pow(s.roughness, 4.0) + spread, 1.0)));
   s.metallic = select(s.metallic * made.metal, s.metallic, s.metallic < 0.0);
   s.occlusion *= made.open;
   // dirt gathers where little sky comes in
