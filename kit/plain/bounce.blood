@@ -10,6 +10,7 @@ priv const BOUNCE_LAYOUT: u32 = 98404
 priv const BOUNCE_GROUP: u32 = 98405
 priv const BOUNCE_HALF: u32 = 98406
 priv const BOUNCE_ON: u32 = 98407
+priv const FIELD_REACH: u32 = 98408
 priv const BOUNCE_SHADER: u32 = 98410
 priv const BOUNCE_PASS: u32 = 98420
 priv const BOUNCE_BLOCKS: u64 = 48
@@ -18,6 +19,7 @@ struct Bounce {
     grid: LampGrid = LampGrid {}
     cinema: bool = false
     ready: bool = false
+    field_ready: bool = false
     wide: u32 = 0
     high: u32 = 0
     active: bool = false
@@ -47,16 +49,20 @@ priv fn Painter.prepare_bounce(mut p: Painter) {
     p.out.layout(FIELD_VIEW, [.Uniform])
     p.out.buffer(FIELD_DATA, 32 + 48 * BOUNCE_BLOCKS, render.UNIFORM)
     p.out.group(FIELD_GROUP, FIELD_VIEW, [(.Uniform, FIELD_DATA)])
-    p.out.texture(FIELD, 16, 128, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
-    p.out.layout(BOUNCE_LAYOUT, [.DepthTexture, .Texture, .Texture, .Texture, .Sampler])
-    let common = "$FRAME_WGSL$BOUNCE_HEAD_WGSL"
-    p.shader(BOUNCE_SHADER, "$common${sun.WGSL}$BOUNCE_FIELD_WGSL")
-    p.out.pipeline(BOUNCE_PASS, render.Pipeline { shader: BOUNCE_SHADER, layouts: [FRAME_LAYOUT, p.light.layout(), FIELD_VIEW], targets: [.Rgba16Float], cull: 0 })
+    p.out.layout(BOUNCE_LAYOUT, [.DepthTexture, .Texture, .Texture, .Texture, .Sampler, .Texture])
     let screen = bounce_screen()
     for (i, code) in [(1u32, BOUNCE_WGSL.clone()), (2u32, BOUNCE_ON_WGSL.clone())] {
         p.out.shader(BOUNCE_SHADER + i, "$screen$code")
         p.out.pipeline(BOUNCE_PASS + i, render.Pipeline { shader: BOUNCE_SHADER + i, layouts: [FRAME_LAYOUT, BOUNCE_LAYOUT, FIELD_VIEW], targets: [.Rgba16Float], cull: 0, blend: if i == 1 { 0 } else { 1 } })
     }
+}
+
+priv fn Painter.prepare_field(mut p: Painter) {
+    p.bounce.field_ready = true
+    p.out.texture(FIELD, 16, 128, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
+    p.out.texture(FIELD_REACH, 16, 128, 1, 1, .Rgba8, render.SAMPLED | render.TARGET)
+    p.shader(BOUNCE_SHADER, "$FRAME_WGSL$BOUNCE_HEAD_WGSL${sun.WGSL}$BOUNCE_FIELD_WGSL")
+    p.out.pipeline(BOUNCE_PASS, render.Pipeline { shader: BOUNCE_SHADER, layouts: [FRAME_LAYOUT, p.light.layout(), FIELD_VIEW], targets: [.Rgba16Float, .Rgba8], cull: 0 })
 }
 
 fn Painter.free_bounce(mut p: Painter) {
@@ -65,14 +71,23 @@ fn Painter.free_bounce(mut p: Painter) {
     p.bounce.wide = 0
 }
 
-priv fn Painter.fit_bounce(mut p: Painter) {
+priv fn Painter.fit_bounce(mut p: Painter, field: bool) {
     if !p.bounce.ready { p.prepare_bounce() }
-    if p.bounce.wide > 0 { return }
-    p.bounce.wide = (p.inner.0 + 1) / 2
-    p.bounce.high = (p.inner.1 + 1) / 2
-    p.out.texture(BOUNCE_HALF, p.bounce.wide, p.bounce.high, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
+    let add_field = field && !p.bounce.field_ready
+    if add_field { p.prepare_field() }
+    if p.bounce.wide == 0 {
+        p.bounce.wide = (p.inner.0 + 1) / 2
+        p.bounce.high = (p.inner.1 + 1) / 2
+        p.out.texture(BOUNCE_HALF, p.bounce.wide, p.bounce.high, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
+    } else if add_field {
+        // The first box came after the screen passes were already in use.
+        p.out.free(BOUNCE_GROUP)
+        p.out.free(BOUNCE_ON)
+    } else { return }
+    let colour = if p.bounce.field_ready { FIELD } else { WHITE }
+    let reach = if p.bounce.field_ready { FIELD_REACH } else { WHITE }
     for (group, source) in [(BOUNCE_GROUP, LIGHT), (BOUNCE_ON, BOUNCE_HALF)] {
-        p.out.group(group, BOUNCE_LAYOUT, [(.DepthTexture, FRAME_DEPTH), (.Texture, NORMAL_ROUGH), (.Texture, source), (.Texture, FIELD), (.Sampler, SMOOTH)])
+        p.out.group(group, BOUNCE_LAYOUT, [(.DepthTexture, FRAME_DEPTH), (.Texture, NORMAL_ROUGH), (.Texture, source), (.Texture, colour), (.Sampler, SMOOTH), (.Texture, reach)])
     }
 }
 
@@ -102,7 +117,7 @@ fn Painter.set_bounce(mut p: Painter, q: kit.Picture, extra: bool = false) {
             return
         }
     }
-    p.fit_bounce()
+    p.fit_bounce(!b.blocks.is_empty() && (b.bounce > 0.0 || b.mirrors > 0.0))
     p.out.write_buffer(FIELD_DATA, 0, data.view_of())
     p.bounce.active = true
 }
@@ -115,7 +130,9 @@ fn Painter.paint_bounce(mut p: Painter, q: kit.Picture) {
         let target = if i == 0 { FIELD } else if i == 1 { BOUNCE_HALF } else { LIGHT }
         let group = if i == 0 { p.light.group() } else if i == 1 { BOUNCE_GROUP } else { BOUNCE_ON }
         let clear: Option<[f32; 4]> = if i == 2 { .None } else { .Some([0.0, 0.0, 0.0, 0.0]) }
-        p.out.pass(5, [render.ColorTarget { texture: target, clear }], .None)
+        if i == 0 {
+            p.out.pass(5, [render.ColorTarget { texture: FIELD, clear }, render.ColorTarget { texture: FIELD_REACH, clear }], .None)
+        } else { p.out.pass(5, [render.ColorTarget { texture: target, clear }], .None) }
         let clustered = i == 1 && p.bounce.grid.on
         p.out.use_pipeline(if clustered { NEAR_PASS } else { BOUNCE_PASS + i })
         if clustered { p.out.use_group(3, GRID_GROUP) }

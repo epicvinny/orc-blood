@@ -48,6 +48,25 @@ test "the half picture rounds up, and resize gives back the groups before the pi
     assert p.wrong.is_empty()
 }
 
+test "directional visibility starts with the first box and shares the probe pass" {
+    let p = Painter.new(2)
+    p.needs_bounce()
+    p.prepare([])
+    let q = a_picture()
+    q.indirect = .Some(kit.Indirect {})
+    let screen = painted(mut p, q, 641, 361)
+    assert !frame_has(screen, FIELD) && !frame_has(screen, FIELD_REACH)
+    q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
+    let first = painted(mut p, q, 641, 361)
+    assert frame_has(first, FIELD) && frame_has(first, FIELD_REACH)
+    assert !frame_has(first, BOUNCE_HALF)
+    assert of(first, 12).len() == of(screen, 12).len() + 1
+    let again = painted(mut p, q, 1280, 720)
+    assert !frame_has(again, FIELD) && !frame_has(again, FIELD_REACH)
+    assert frame_has(again, BOUNCE_HALF)
+    assert p.wrong.is_empty()
+}
+
 test "invalid blocks and nonfinite gains never make a field" {
     let bad = test_ground()
     bad.cover = std.f32.NAN

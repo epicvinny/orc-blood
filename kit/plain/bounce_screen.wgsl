@@ -4,6 +4,7 @@
 @group(1) @binding(2) var lit: texture_2d<f32>;
 @group(1) @binding(3) var field: texture_2d<f32>;
 @group(1) @binding(4) var soft_: sampler;
+@group(1) @binding(5) var reach_field: texture_2d<f32>;
 
 fn metres(pixel: vec2i) -> f32 {
   return frame.matrix[3].z / max(textureLoad(deep, pixel, 0), 1e-8);

@@ -265,12 +265,12 @@ pub const BEAMS_SOFT_WGSL: str = r#"// The mean of sixteen neighbours, which beg
 "#
 
 pub const BOUNCE_WGSL: str = r#"// Reconstruct a world sample from the eight probes that surround it. A probe inside a solid has no say.
-// Its nearest wall bounds the sphere it can see. Fade the rest across one cell to avoid a hard seam.
+// A nearby floor should not cut off a probe along the wall. Test each axis towards the receiver.
 fn from_field(place: vec3f, n: vec3f) -> vec4f {
   let q = (place - grid_start()) / local.work.z + n * 0.22;
-  // Fade against the eye, one cell inside the snapped border. A step across a cell boundary
+  // Fade against the moving centre, one cell inside the snapped border. A step across a cell boundary
   // then moves no sample and changes no weight for points that remain in range.
-  let edge = vec3f(6.5, 2.5, 6.5) - abs(place / local.work.z + n * 0.22);
+  let edge = vec3f(6.5, 2.5, 6.5) - abs(place / local.work.z + n * 0.22 - field_offset());
   let share = smoothstep(0.0, 1.5, min(edge.x, min(edge.y, edge.z)));
   if (share <= 0.0 || local.work.w == 0.0) { return vec4f(0.0); }
   var sum = vec4f(0.0);
@@ -278,13 +278,21 @@ fn from_field(place: vec3f, n: vec3f) -> vec4f {
   for (var i = 0; i < 8; i++) {
     let offset = vec3i(i & 1, (i >> 1) & 1, i >> 2);
     let cell = vec3i(floor(q)) + offset;
-    let probe = textureLoad(field, vec2i(cell.x, cell.z + cell.y * 16), 0);
+    let tap = vec2i(cell.x, cell.z + cell.y * 16);
+    let probe = textureLoad(field, tap, 0);
     if (probe.a < 0.0) { continue; }
     let d = vec3f(cell) - q;
     let w = 1.0 - abs(d);
-    let visible = 1.0 - smoothstep(0.0, 1.0, length(d) - probe.a / local.work.z);
+    var visible = 1.0;
+    if (probe.a < local.work.z) {
+      let both = vec3u(round(textureLoad(reach_field, tap, 0).rgb * 255.0));
+      let steps = select(both >> vec3u(4u), both & vec3u(15u), offset == vec3i(1));
+      let beyond = abs(d) - vec3f(steps) / 15.0;
+      // Allow for rounding, then lose the sample before it can light the other side.
+      visible = 1.0 - smoothstep(0.035, 0.17, max(beyond.x, max(beyond.y, beyond.z)));
+    }
     let facing = saturate(0.5 + dot(n, d));
-    let amount = w.x * w.y * w.z * (0.02 + visible * facing);
+    let amount = w.x * w.y * w.z * visible * (0.02 + facing);
     sum += vec4f(probe.rgb, 1.0 - smoothstep(0.3, 3.0, probe.a)) * amount;
     weight += amount;
   }
@@ -421,19 +429,29 @@ fn along(start: vec3f, axis: vec3f) -> vec4f {
   return vec4f(give, mix(12.0, distance, hit.a));
 }
 
-@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+struct Probe {
+  @location(0) light: vec4f,
+  @location(1) reach: vec4f,
+}
+
+@fragment fn fs(@builtin(position) at: vec4f) -> Probe {
   let cell = vec3f(floor(at.x), floor(at.y / 16.0), f32(u32(at.y) % 16u));
   let start = grid_start() + cell * local.work.z;
   var light = vec3f(0.0);
   var closest = 12.0;
+  var reach = vec3u(0u);
   for (var i = 0u; i < 6u; i++) {
     var axis = vec3f(0.0);
     axis[i >> 1u] = select(-1.0, 1.0, (i & 1u) != 0u);
     let ray = along(start, axis);
+    if (ray.w < 0.0) { return Probe(vec4f(0.0, 0.0, 0.0, -1.0), vec4f(0.0)); }
+    // A receiver is at most one cell away on each axis. Keep both signs in one byte.
+    let steps = u32(round(15.0 * saturate(ray.w / local.work.z)));
+    reach[i >> 1u] |= steps << (4u * (i & 1u));
     closest = min(closest, ray.w);
     light += ray.rgb;
   }
-  return vec4f(light / 6.0, closest);
+  return Probe(vec4f(light / 6.0, closest), vec4f(vec3f(reach) / 255.0, 0.0));
 }
 "#
 
@@ -454,10 +472,15 @@ struct LocalLight {
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }
 
+// Keep the fine cells within reach of surfaces ahead of the eye, also in a narrow view.
+fn field_offset() -> vec3f {
+  return vec3f(frame.ahead.x, 0.0, frame.ahead.z) * 3.0;
+}
+
 // Snap whole cells to the world. Only the outside border comes and goes while walking.
 fn grid_start() -> vec3f {
   let step_m = local.work.z;
-  return (floor(frame.eye.xyz / step_m) - vec3f(7.5, 3.5, 7.5)) * step_m - frame.eye.xyz;
+  return (floor(frame.eye.xyz / step_m + field_offset()) - vec3f(7.5, 3.5, 7.5)) * step_m - frame.eye.xyz;
 }
 "#
 
@@ -499,6 +522,7 @@ pub const BOUNCE_SCREEN_WGSL: str = r#"// Shared by the half-size gather and the
 @group(1) @binding(2) var lit: texture_2d<f32>;
 @group(1) @binding(3) var field: texture_2d<f32>;
 @group(1) @binding(4) var soft_: sampler;
+@group(1) @binding(5) var reach_field: texture_2d<f32>;
 
 fn metres(pixel: vec2i) -> f32 {
   return frame.matrix[3].z / max(textureLoad(deep, pixel, 0), 1e-8);

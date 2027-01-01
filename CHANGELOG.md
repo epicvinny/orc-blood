@@ -10,6 +10,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Light probes look farther ahead and check for walls on the way to each surface. A picture without boxes needs no probe textures.
 - Local light follows the outdoor sun, the camera's subpixel shift and the chosen light level, including cinema.
 - Nearby solid objects now darken the ground between them with `Indirect.corners`.
 - `orc bones FILE.glb` looks at how a figure that is built like a person moves, 60 moments a second, and says the worst first what people can't do: an elbow or a knee that bends the wrong way, a shoulder, wrist, hip, back or neck turned too far, a joint too fast or that turns over at once, and a hand, a forearm, a weapon or a shield that goes into the own body, or a sword through the shield. Of a blow it says when the point of the weapon is fastest, and whether that is before the figure and within reach, whether the edge leads, or the point in a thrust, whether hips and chest drive the arm, and whether both feet carry it. A strip shows skeleton and volumes from two sides, red where something is wrong. Limits are published ranges of healthy adults.

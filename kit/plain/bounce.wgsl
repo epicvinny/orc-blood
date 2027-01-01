@@ -1,10 +1,10 @@
 // Reconstruct a world sample from the eight probes that surround it. A probe inside a solid has no say.
-// Its nearest wall bounds the sphere it can see. Fade the rest across one cell to avoid a hard seam.
+// A nearby floor should not cut off a probe along the wall. Test each axis towards the receiver.
 fn from_field(place: vec3f, n: vec3f) -> vec4f {
   let q = (place - grid_start()) / local.work.z + n * 0.22;
-  // Fade against the eye, one cell inside the snapped border. A step across a cell boundary
+  // Fade against the moving centre, one cell inside the snapped border. A step across a cell boundary
   // then moves no sample and changes no weight for points that remain in range.
-  let edge = vec3f(6.5, 2.5, 6.5) - abs(place / local.work.z + n * 0.22);
+  let edge = vec3f(6.5, 2.5, 6.5) - abs(place / local.work.z + n * 0.22 - field_offset());
   let share = smoothstep(0.0, 1.5, min(edge.x, min(edge.y, edge.z)));
   if (share <= 0.0 || local.work.w == 0.0) { return vec4f(0.0); }
   var sum = vec4f(0.0);
@@ -12,13 +12,21 @@ fn from_field(place: vec3f, n: vec3f) -> vec4f {
   for (var i = 0; i < 8; i++) {
     let offset = vec3i(i & 1, (i >> 1) & 1, i >> 2);
     let cell = vec3i(floor(q)) + offset;
-    let probe = textureLoad(field, vec2i(cell.x, cell.z + cell.y * 16), 0);
+    let tap = vec2i(cell.x, cell.z + cell.y * 16);
+    let probe = textureLoad(field, tap, 0);
     if (probe.a < 0.0) { continue; }
     let d = vec3f(cell) - q;
     let w = 1.0 - abs(d);
-    let visible = 1.0 - smoothstep(0.0, 1.0, length(d) - probe.a / local.work.z);
+    var visible = 1.0;
+    if (probe.a < local.work.z) {
+      let both = vec3u(round(textureLoad(reach_field, tap, 0).rgb * 255.0));
+      let steps = select(both >> vec3u(4u), both & vec3u(15u), offset == vec3i(1));
+      let beyond = abs(d) - vec3f(steps) / 15.0;
+      // Allow for rounding, then lose the sample before it can light the other side.
+      visible = 1.0 - smoothstep(0.035, 0.17, max(beyond.x, max(beyond.y, beyond.z)));
+    }
     let facing = saturate(0.5 + dot(n, d));
-    let amount = w.x * w.y * w.z * (0.02 + visible * facing);
+    let amount = w.x * w.y * w.z * visible * (0.02 + facing);
     sum += vec4f(probe.rgb, 1.0 - smoothstep(0.3, 3.0, probe.a)) * amount;
     weight += amount;
   }

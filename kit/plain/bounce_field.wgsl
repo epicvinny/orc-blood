@@ -42,17 +42,27 @@ fn along(start: vec3f, axis: vec3f) -> vec4f {
   return vec4f(give, mix(12.0, distance, hit.a));
 }
 
-@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+struct Probe {
+  @location(0) light: vec4f,
+  @location(1) reach: vec4f,
+}
+
+@fragment fn fs(@builtin(position) at: vec4f) -> Probe {
   let cell = vec3f(floor(at.x), floor(at.y / 16.0), f32(u32(at.y) % 16u));
   let start = grid_start() + cell * local.work.z;
   var light = vec3f(0.0);
   var closest = 12.0;
+  var reach = vec3u(0u);
   for (var i = 0u; i < 6u; i++) {
     var axis = vec3f(0.0);
     axis[i >> 1u] = select(-1.0, 1.0, (i & 1u) != 0u);
     let ray = along(start, axis);
+    if (ray.w < 0.0) { return Probe(vec4f(0.0, 0.0, 0.0, -1.0), vec4f(0.0)); }
+    // A receiver is at most one cell away on each axis. Keep both signs in one byte.
+    let steps = u32(round(15.0 * saturate(ray.w / local.work.z)));
+    reach[i >> 1u] |= steps << (4u * (i & 1u));
     closest = min(closest, ray.w);
     light += ray.rgb;
   }
-  return vec4f(light / 6.0, closest);
+  return Probe(vec4f(light / 6.0, closest), vec4f(vec3f(reach) / 255.0, 0.0));
 }
