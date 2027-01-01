@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
+
 - The blade shader avoids a name reserved by the graphics card.
 
 - `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.
