@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- In large plantings with view-facing crowns, the camera can now skip whole copies behind solid ground and walls while keeping their shadows.
+- Planted shapes can use a coarser shadow mesh when its error fits within half a texel of that sun map.
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
 - Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
 - River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.

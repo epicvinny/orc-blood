@@ -646,6 +646,64 @@ fn crown_uv(uv: vec2f, key: f32) -> vec2f {
 }
 "#
 
+pub const CLUSTER_COVER_WGSL: str = r#"// A depth from this very picture. Read the opaque part before drawing copies.
+// In reverse Z even a single sky pixel invalidates the whole tile.
+@group(0) @binding(0) var solid: texture_depth_2d;
+@group(0) @binding(1) var<storage,read_write> cover: array<f32>;
+var<workgroup> cells: array<f32, 64>;
+
+@compute @workgroup_size(8, 8)
+fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) k: u32, @builtin(workgroup_id) tile: vec3u) {
+  let at = vec2i(id.xy * 2u);
+  let a = min(textureLoad(solid, at, 0), textureLoad(solid, at + vec2i(1, 0), 0));
+  let b = min(textureLoad(solid, at + vec2i(0, 1), 0), textureLoad(solid, at + vec2i(1), 0));
+  cells[k] = min(a, b);
+  workgroupBarrier();
+  if (k < 16u) {
+    cells[k] = min(min(cells[k], cells[k + 16u]), min(cells[k + 32u], cells[k + 48u]));
+  }
+  workgroupBarrier();
+  if (k < 4u) {
+    cells[k] = min(min(cells[k], cells[k + 4u]), min(cells[k + 8u], cells[k + 12u]));
+  }
+  workgroupBarrier();
+  if (k == 0u) {
+    let stride = (textureDimensions(solid).x + 15u) / 16u;
+    cover[tile.y * stride + tile.x] = min(min(cells[0], cells[1]), min(cells[2], cells[3]));
+  }
+}
+"#
+
+pub const CLUSTER_HIDDEN_WGSL: str = r#"@group(0) @binding(7) var<storage, read> cover: array<f32>;
+
+// Bound a projected ball by the near face of its enclosing box.
+// Keep large footprints, near-plane crossings and holes in the cover.
+fn covered(at: vec3f, r: f32) -> bool {
+  let clip = frame.matrix * vec4f(at, 1.0);
+  let near = clip.w - r;
+  if (near <= clip.z) { return false; }
+  let ndc = clip.xy / clip.w;
+  let scale = 1.0 / vec2f(length(frame.right.xyz), length(frame.up.xyz));
+  let halfsize = frame.size.xy * 0.5;
+  let middle = (vec2f(ndc.x, -ndc.y) + 1.0) * halfsize;
+  let pad = halfsize * (scale + abs(ndc)) * r / near + 2.0;
+  let low = max(middle - pad, vec2f(0.0));
+  let high = min(middle + pad, frame.size.xy - 1.0);
+  if (any(high < low)) { return false; }
+  let lo = vec2u(low) / 16u;
+  let hi = vec2u(high) / 16u;
+  if (any(hi - lo > vec2u(11u))) { return false; }
+  let nearest = clip.z / near * 1.001 + 1e-7;
+  let stride = (u32(frame.size.x) + 15u) / 16u;
+  for (var y = lo.y; y <= hi.y; y++) {
+    for (var x = lo.x; x <= hi.x; x++) {
+      if (nearest >= cover[y * stride + x]) { return false; }
+    }
+  }
+  return true;
+}
+"#
+
 pub const CLUSTER_MESH_WGSL: str = r#"// A thread chooses one group, using the same test for itself as for its
 // parent. Their nested bounds and increasing errors make this a single cut.
 // The index buffer is rebuilt on the card. Vertices and materials stay put.
@@ -981,7 +1039,14 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
       var size = view.sun_right.w;
       var texel = view.sun_up.w;
       for (var layer = 0u; layer < lists; layer++) {
-        if (d <= size + texel + branches) { emit(slot, layer, item); }
+        if (d <= size + texel + branches) {
+          // The sun cannot resolve a change under half a shadow texel.
+          // Keep the eye-facing card out of every square, even a distant one.
+          let limit = 0.5 * texel;
+          var caster = select(shadow, choice.y, limit >= error.x && shadow == choice.x);
+          if (error.z <= 0.0 && limit >= error.y) { caster = choice.z; }
+          emit(caster + 1u + choice.w, layer, item);
+        }
         size *= 4.0;
         texel *= 4.0;
       }

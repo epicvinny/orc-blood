@@ -12,6 +12,9 @@ priv const CULL_SHADER: u32 = 5
 priv const CULL_RUN: u32 = 6
 priv const CULL_MARK: u32 = 7
 priv const CULL_TRAVEL: u32 = 8
+priv const COVER_SHADER: u32 = 9
+priv const COVER_TILES: u32 = 10
+priv const COVER_RUN: u32 = 11
 
 @derive(Copy)
 struct Bin { base: u32, mesh: u32, first: u32, args: u32, shadow: bool, near: bool, stride: u32 = 0 }
@@ -38,6 +41,7 @@ struct Clusters {
     files: Vec<u64> = []
     models: Vec<DenseMesh> = []
     occlude: bool = false
+    cover: bool = false
     card: str = ""
     bound: u64 = 0
     last: Vec<f32> = []
@@ -195,7 +199,7 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     // numbers here, just as for a model that arrives during play.
     if p.clusters.base == 0 {
         p.clusters.base = p.next
-        p.next += CULL_TRAVEL + 1
+        p.next += COVER_RUN + 1
         p.out.buffer(p.clusters.base + CULL_VIEW, 128, render.UNIFORM)
     }
     if all.is_empty() { return }
@@ -249,7 +253,16 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
             first += seats[i]
         }
     }
-    if first_set { p.out.shader(base + CULL_SHADER, "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL") }
+    if first_set {
+        // A second boundary in the depth pass pays only for large plantings.
+        // Decide once, before the first binding, even when models arrive late.
+        p.clusters.cover = all.len() >= 16384 && p.has_form() && !p.clusters.card.is_empty()
+        if p.clusters.cover {
+            let body = CULL_WGSL.replace("reach.w > 0.0 && hidden(at, r)", "(covered(at, extent) || (reach.w > 0.0 && hidden(at, r)))")
+            p.out.shader(base + CULL_SHADER, "$FRAME_WGSL$CULL_DEPTH_WGSL$CLUSTER_HIDDEN_WGSL$body")
+            p.out.shader(base + COVER_SHADER, CLUSTER_COVER_WGSL)
+        } else { p.out.shader(base + CULL_SHADER, "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL") }
+    }
     p.out.buffer(base + CULL_INPUT, b.len(), render.STORAGE)
     p.out.write_buffer(base + CULL_INPUT, 0, b.view_of())
     p.out.buffer(base + CULL_OFFSETS, offsets.len(), render.STORAGE)
@@ -272,6 +285,10 @@ fn Painter.drop_depth(mut p: Painter) {
         }
     }
     for i in 0..p.clusters.bound { p.out.free(p.clusters.plantings[i].base + CULL_RUN) }
+    if p.clusters.cover && p.clusters.bound > 0 {
+        p.out.free(p.clusters.base + COVER_RUN)
+        p.out.free(p.clusters.base + COVER_TILES)
+    }
     p.clusters.bound = 0
     p.clusters.last.clear()
 }
@@ -308,12 +325,28 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
         render.push4(mut data, square.up, square.texel)
     }
     p.out.write_buffer(base + CULL_VIEW, 0, data.view_of())
+    if !p.clusters.cover { p.choose_plants() }
+}
+
+fn Painter.choose_plants(mut p: Painter) {
+    let base = p.clusters.base
+    if p.clusters.cover {
+        let wide = (p.inner.0 + 15) / 16
+        let high = (p.inner.1 + 15) / 16
+        if p.clusters.bound == 0 {
+            p.out.buffer(base + COVER_TILES, wide.to_u64() * high.to_u64() * 4, render.STORAGE)
+            p.extra(32, [base + COVER_RUN, base + COVER_SHADER, 0x80000000 | DEPTH, base + COVER_TILES])
+        }
+        p.extra(33, [base + COVER_RUN, wide, high, 1])
+    }
     for i in 0..p.clusters.plantings.len() {
         let b = p.clusters.plantings[i].base
         let count = p.clusters.plantings[i].count
         if i >= p.clusters.bound {
             let image = if p.clusters.occlude { PYRAMID } else { WHITE }
-            p.extra(32, [b + CULL_RUN, base + CULL_SHADER, FRAME, b + CULL_INPUT, b + CULL_OFFSETS, b + CULL_OUTPUT, b + CULL_ARGS, base + CULL_VIEW, 0x80000000 | image])
+            let bindings: Vec<u32> = [b + CULL_RUN, base + CULL_SHADER, FRAME, b + CULL_INPUT, b + CULL_OFFSETS, b + CULL_OUTPUT, b + CULL_ARGS, base + CULL_VIEW, 0x80000000 | image]
+            if p.clusters.cover { bindings.push(base + COVER_TILES) }
+            p.extra(32, bindings.view_of())
         }
         p.out.write_buffer(b + CULL_ARGS, 0, p.clusters.plantings[i].reset.view_of())
         p.extra(33, [b + CULL_RUN, (count + 63) / 64, 1, 1])

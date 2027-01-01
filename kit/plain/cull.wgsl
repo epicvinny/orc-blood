@@ -90,7 +90,14 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
       var size = view.sun_right.w;
       var texel = view.sun_up.w;
       for (var layer = 0u; layer < lists; layer++) {
-        if (d <= size + texel + branches) { emit(slot, layer, item); }
+        if (d <= size + texel + branches) {
+          // The sun cannot resolve a change under half a shadow texel.
+          // Keep the eye-facing card out of every square, even a distant one.
+          let limit = 0.5 * texel;
+          var caster = select(shadow, choice.y, limit >= error.x && shadow == choice.x);
+          if (error.z <= 0.0 && limit >= error.y) { caster = choice.z; }
+          emit(caster + 1u + choice.w, layer, item);
+        }
         size *= 4.0;
         texel *= 4.0;
       }

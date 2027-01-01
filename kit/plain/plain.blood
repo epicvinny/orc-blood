@@ -993,6 +993,16 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.buffer(THINGS, (p.room * THING_BYTES).to_u64(), render.VERTEX)
     }
     if first > 0 { p.out.write_buffer(THINGS, 0, bytes.view_of()) }
+    // Test copies against this eye's solid walls and ground. This must
+    // precede the sun passes since the same dispatch also selects casters.
+    let cover = G.clusters() && p.clusters.cover && !p.clusters.hidden
+    if G.clusters() && cover {
+        p.begin_form()
+        if !shown.is_empty() { p.out.vertices(1, THINGS, 0) }
+        p.draw_things(shown, FORM)
+        p.out.end_pass()
+        p.choose_plants()
+    }
     for i in 0..shades.len() {
         p.light.begin(throws[i], mut p.out)
         p.out.use_group(0, FRAME_GROUP)
@@ -1009,9 +1019,11 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
 
     let black: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 1.0])
     if p.has_form() {
-        p.begin_form()
-        if !shown.is_empty() { p.out.vertices(1, THINGS, 0) }
-        p.draw_things(shown, FORM)
+        p.begin_form(cover)
+        if !cover {
+            if !shown.is_empty() { p.out.vertices(1, THINGS, 0) }
+            p.draw_things(shown, FORM)
+        }
         if G.clusters() { p.draw_clusters(FORM) }
         others.form(camera, mut p)
         p.out.end_pass()

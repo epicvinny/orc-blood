@@ -42,7 +42,7 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
         : route.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
     });
     await page.goto('http://127.0.0.1/');
-    const result = await page.evaluate(async ([code, mesh]) => {
+    const result = await page.evaluate(async ([code, mesh, cover, hiddenCode]) => {
       const { Host: Runner } = await import('/host.js');
       const gpu = await navigator.gpu.requestAdapter();
       const device = await gpu.requestDevice();
@@ -106,6 +106,32 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       await out.mapAsync(GPUMapMode.READ);
       const counts = [...new Uint32Array(out.getMappedRange())].filter((_, i) => i % 5 === 1);
       out.unmap();
+      // A wall in this frame hides both distant copies even without
+      // history. One uncovered sample in their footprint lets them through.
+      const solid = device.createTexture({ size: [64, 64], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+      host.put(21, { kind: 'texture', texture: solid, view: solid.createView() });
+      const tiles = buffer(22, 64, s);
+      host.shader(23, cover);
+      host.shader(24, code.replace('reach.w > 0.0 && hidden(at, r)', '(covered(at, extent) || (reach.w > 0.0 && hidden(at, r)))') + hiddenCode);
+      host.run(new Uint8Array(new Uint32Array([32, 4, 25, 23, 0x80000015, 22, 32, 10, 26, 24, 1, 2, 3, 4, 5, 6, 0x80000008, 22]).buffer));
+      const wall = device.createCommandEncoder();
+      wall.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: solid.createView(), depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 0.03 } }).end();
+      device.queue.submit([wall.finish()]);
+      host.run(new Uint8Array(new Uint32Array([33, 4, 25, 4, 4, 1]).buffer));
+      async function through(hole) {
+        if (hole) device.queue.writeBuffer(tiles, 10 * 4, new Float32Array([0]));
+        device.queue.writeBuffer(args, 0, new Uint32Array(50));
+        host.run(new Uint8Array(new Uint32Array([33, 4, 26, Math.ceil(n / 64), 1, 1]).buffer));
+        const e = device.createCommandEncoder();
+        e.copyBufferToBuffer(args, 0, out, 0, 120);
+        device.queue.submit([e.finish()]);
+        await out.mapAsync(GPUMapMode.READ);
+        const rows = [...new Uint32Array(out.getMappedRange())].filter((_, i) => i % 5 === 1);
+        out.unmap();
+        return rows;
+      }
+      const blocked = await through(false), open = await through(true);
+      solid.destroy();
       // The first crown casts near. Both trees at twelve metres miss
       // the first square and join it in the next two, even behind us.
       data[26] = 10;
@@ -159,12 +185,17 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       const error = await device.popErrorScope();
       if (error) errors.push(error.message);
       device.destroy();
-      return { counts, squares, near, far, behind, hidden, low, split, spread, parent, errors };
+      return { counts, blocked, open, squares, near, far, behind, hidden, low, split, spread, parent, errors };
     }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cull.wgsl'),
-      read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cluster_mesh.wgsl')]);
+      read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cluster_mesh.wgsl'),
+      read('../../kit/plain/cluster_cover.wgsl'), read('../../kit/plain/cluster_hidden.wgsl')]);
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.counts, [2, 1, 1, 1, 1, 0]);
-    assert.deepEqual(result.squares, [1, 1, 1, 1, 1, 0, 2, 2, 1, 0]);
+    assert.deepEqual(result.blocked, [2, 0, 1, 1, 0, 0]);
+    assert.deepEqual(result.open, result.counts);
+    // The close crown keeps its fine branches in the first square only.
+    // In the other two its middle mesh differs by half a texel or less.
+    assert.deepEqual(result.squares, [1, 1, 0, 0, 1, 0, 3, 3, 1, 0]);
     assert.deepEqual(result.near.sort(), [0, 1, 1, 2, 2, 3]);
     assert.deepEqual(result.far, [0, 1, 3]);
     assert.deepEqual(result.split.sort(), result.near);

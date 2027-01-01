@@ -304,3 +304,45 @@ test "the first frame, a camera move and a resize keep solid groups even without
     }
     assert p.clusters.extra.is_empty()
 }
+
+test "large planted views keep the current solid depth through the second pass and rebind it on resize" {
+    let p = Painter.new(2)
+    p.require_frame(kit.FrameTargets { motion: true, normal_rough: true })
+    p.prepare([kit.box_mesh()])
+    p.clusters.card = CLUSTER_CARD_WGSL.clone()
+    let tree = kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.AHEAD, casts: false } }
+    let many = Vec.filled(16384, tree)
+    p.plant(many.view_of())
+    assert p.clusters.cover && p.wrong.is_empty()
+    let base = p.clusters.base
+    for i in 0..3 {
+        p.out.clear()
+        p.clusters.clear()
+        if i == 2 { p.drop_depth() }
+        p.inner = if i == 2 { (1u32, 1u32) } else { (641u32, 361u32) }
+        p.cull(a_picture(), 1.0)
+        assert p.clusters.extra.is_empty()
+        p.begin_form()
+        p.out.end_pass()
+        p.choose_plants()
+        p.begin_form(true)
+        p.out.end_pass()
+        let bytes: Vec<u8> = []
+        let n = p.clusters.send(mut bytes, p.out.bytes())
+        bytes = Vec.filled(n.to_u64(), 0u8)
+        assert p.clusters.send(mut bytes, p.out.bytes()) == n
+        let commands = read(bytes)
+        let setup = of(commands, 32)
+        if i == 1 { assert setup.is_empty() }
+        else {
+            assert setup.len() == 2
+            assert setup[0][2] == (0x80000000 | DEPTH) && setup[1][9] == base + COVER_TILES
+        }
+        let runs = of(commands, 33)
+        assert runs.len() == 2 && runs[0][0] == base + COVER_RUN && runs[1][0] == base + CULL_RUN
+        assert runs[0][1] == (p.inner.0 + 15) / 16 && runs[0][2] == (p.inner.1 + 15) / 16
+        let passes = of(commands, 12)
+        assert passes.len() == 2
+        for j in [5u64, 13, 21] { assert passes[0][j] == 1 && passes[1][j] == 0 }
+    }
+}
