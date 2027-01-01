@@ -99,6 +99,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- High branches now leave more sky light on the ground than a caster touching it, using the same depth samples as the soft edge.
+
 - On a clear day, nearby outdoor shadows now dim sky light on matt surfaces. A distant ridge still leaves the sky open.
 
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.

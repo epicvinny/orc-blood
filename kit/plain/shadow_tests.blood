@@ -99,7 +99,9 @@ test "outdoor receivers blend overlapping squares without using a pixel as a see
 test "outdoor shade covers the sky separately from clouds, lamps and far hills" {
     let text = outdoor_shader("${sun.WGSL}$THING_WGSL", SHADOW_WGSL, SHADOW_LAMP_WGSL)
     assert text.contains("from_everywhere(s, view) * sky_left(s) + lamps")
-    assert text.contains("sky_blocked = (1.0 - lit) * day * facing")
+    assert text.contains("sky_blocked = cover * day * facing")
+    assert text.contains("cover += left * share * (1.0 - hit.x)")
+    assert text.contains("smoothstep(2.0, 7.0, hit.y)")
     assert text.contains("sky_blocked *= open;")
     assert !THING_WGSL.contains("sky_left(")
     assert !outdoor_shader(sun.WGSL, SHADOW_WGSL).contains("from_everywhere(")
