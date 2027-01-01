@@ -1,5 +1,16 @@
 namespace plain
 
+test "a ray near the horizon drops the fine folds before the broad ones" {
+    assert SKY2_CLOUD_WGSL.contains("stride * vec4f(3.0, 6.0, 9.0, 18.0)")
+    assert SKY2_CLOUD_WGSL.contains("billows(q, h, ripple, lobes)")
+    assert SKY2_CLOUD_WGSL.contains("select(1.0, weight.w, fine)")
+    for level in [2u32, 3] {
+        let (_, _, steps) = sky_work(level)
+        let stride = 0.46f32 * 2.0 / steps.to_f32()
+        assert stride * 18.0 > 0.80 && stride * 3.0 < 0.80
+    }
+}
+
 test "the two fine skies resolve the cloud rim without a third moving table" {
     let p = Painter.new(2)
     p.prepare([])

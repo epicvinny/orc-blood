@@ -10,6 +10,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Fine folds fade into the cloud base where a shallow view would show stripes.
 - At high and cinema the scattering sky shows rounded cloud tops above a level base, with the thin veil behind them. The same wind still carries their shadows.
 
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
