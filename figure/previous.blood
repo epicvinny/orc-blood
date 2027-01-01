@@ -1,0 +1,29 @@
+/// Only for painters that need to project the joints a second time.
+/// A change of cast or of row offsets invalidates the old addresses.
+namespace figure
+
+pub struct Previous {
+    priv rows: Vec<f32> = []
+    priv order: Vec<u32> = []
+}
+
+pub fn previous() -> Previous { Previous {} }
+
+pub fn Crew.previous(w: Crew, mut last: Previous) -> std.bytes.Bytes {
+    let order: Vec<u32> = [w.still.len().to_u32()]
+    for s in w.seats {
+        order.push(s.kind)
+        order.push(s.joints)
+        order.push(s.number)
+    }
+    let valid = last.order == order && !last.rows.is_empty()
+    let b = std.bytes.Bytes.with_capacity(16 + last.rows.len() * 4)
+    b.push_u32_le((w.still.len() / 4).to_f32().to_bits())
+    b.push_u32_le(if valid { 1.0f32.to_bits() } else { 0 })
+    b.push_u32_le(0)
+    b.push_u32_le(0)
+    if valid { for x in last.rows { b.push_u32_le(x.to_bits()) } }
+    last.rows = w.rows.clone()
+    last.order = order
+    b
+}

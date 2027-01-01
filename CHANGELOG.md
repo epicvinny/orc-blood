@@ -15,6 +15,8 @@ For those who change the engine: whoever changes something that a game notices w
 - `holds: [carve.Carry { .. }]` in a figure's `carve.Figure`: what it carries in the game, for `orc bones`. `orc make` writes it into the file; `orc move` refuses it. For files from elsewhere say it behind the command, with `--holds`.
 - `p.float_text(at, size, color, text)`: words at a place in the world without a ground, such as what a blow took. They stay where they are, also when they cover each other.
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
+- The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.
 - `orc speed --size` accepts wide screens up to 5120 pixels across, with the same limit on the total number of pixels. `orc speed --prices --whole` times a whole picture on the card and samples the game's step and draw without going through each shader and item.
 - Run `node tools/check-all.mjs` for seven checks of the engine. Use `--fast` for a shorter run.

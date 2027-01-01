@@ -183,7 +183,7 @@ fn Painter.make_harms(mut p: Painter, wanted: u32) {
             let text = p.harm_room.text.clone()
             p.shader(HARM_SHADERS + beside, if beside == 1 { "${harm_meanwhile()}$text" } else { text })
         }
-        let equal = p.seen.is_some() && which < 2
+        let equal = p.has_form() && which < 2
         let spec = render.Pipeline { shader: HARM_SHADERS + beside, layouts: [HARM_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(if equal { .GreaterEqual } else { .Greater }), depth_write: !equal }
         if which % 2 == 1 { spec.cull = 0 }
         p.pipeline(HARM_PIPELINES + which, spec)
