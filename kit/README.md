@@ -242,6 +242,15 @@ For a slide down a slope use `gravity.on_plane(normal)`. It takes away the part 
 
 Give ice a tenth of the usual grip with `floor.of(kit.Surface { tag: 1, grip: 0.1 })`. The walker takes ten times as long to get up to speed and to stop. Grip defaults to 1. Negative or non-finite grip counts as 0. In the air only `hero.steer.air_grip` counts.
 
+Somebody with weight speeds up, brakes and turns round each in their own time. Four numbers of `steer` take the place of `grip`, all 0 and off at first:
+
+```blood
+// a person who runs 4 m/s: there after 0.36 s, stops in 0.2 s and 0.4 m, runs the other way after 0.3 s
+hero.steer = kit.Steer { speed: 4.0, push: 11.0, brake: 20.0, against: 20.0, swerve: 5.0, ..hero.steer }
+```
+
+`push` speeds up, in m/s². `brake` counts when nothing is wanted or `speed` has become less. `against` counts from the moment the wish points against the way until the new one is run. `swerve` turns the way he goes to the way he wants without costing speed: with 5 two thirds of a turn are done after a fifth of a second, with 10 after a tenth. With any of them he also keeps his speed in the air while nothing is wanted. `hero.steer.ahead(want, 0.3)` gives how far he will have gone in 0.3 seconds if he goes on wanting this, and how fast he is then, over open, level ground.
+
 The game decides what `tag` and `bounce` mean. Both start at zero. For low rocks that stop feet but let arrows through, give those rocks tag 2 and build a second list once when laying out the level.
 
 ```blood

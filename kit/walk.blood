@@ -25,6 +25,13 @@ pub struct Steer {
     /// How fast the speed changes on the ground and in the air, metres a second, each second.
     pub grip: f32 = 50.0
     pub air_grip: f32 = 18.0
+    /// For somebody with weight, each in place of `grip` where it is above 0: speeding up, slowing down, and pushing off against the way
+    /// he still goes, until he runs the new one. Any of the four makes him keep his speed in the air while nothing is wanted.
+    pub push: f32 = 0.0
+    pub brake: f32 = 0.0
+    pub against: f32 = 0.0
+    /// How fast the way he goes follows the way he wants without costing speed, a second: 5 runs a round bow. 0 leaves it to the push.
+    pub swerve: f32 = 0.0
     /// How high a jump goes with the key held, metres.
     pub jump_high: f32 = 1.3
     pub gravity: f32 = 24.0
@@ -40,6 +47,8 @@ pub struct Steer {
     priv since_press: u32 = LONG_AGO
     /// In a jump whose key is still held.
     priv rising: bool = false
+    /// He pushes off against his old way.
+    priv turns: bool = false
 }
 
 /// One step. Gives how far to go in it, metres. `want`: see `wish`; longer than 1 counts as 1. `pressed`: newly, in this
@@ -52,8 +61,7 @@ pub fn Steer.step(mut s: Steer, want: Vec3, pressed: bool, held: bool, on_ground
         s.velocity.y = long(s.velocity.y)
         s.rising = false
     }
-    let grip = if on_ground { s.grip } else { s.air_grip }
-    let flat = s.velocity.level().towards(want.level().at_most(1.0).times(s.speed), grip * STEP)
+    let flat = s.changes(want.level().at_most(1.0), on_ground)
     s.velocity = vec3(flat.x, s.velocity.y, flat.z)
     let both = s.since_press < LONG_AGO && s.since_ground < LONG_AGO
     if both && s.since_press <= s.early_steps && s.since_ground <= s.late_steps {
@@ -75,6 +83,48 @@ pub fn Steer.step(mut s: Steer, want: Vec3, pressed: bool, held: bool, on_ground
     s.velocity.y = if falls < -s.fall_most { -s.fall_most } else { falls }
     // the mean of both speeds, so a jump reaches exactly as high as it says
     vec3(flat.x * STEP, (before + s.velocity.y) * 0.5 * STEP, flat.z * STEP)
+}
+
+/// On ground that gives only so much hold. A number that is off stays off.
+priv fn Steer.slips(mut s: Steer, hold: f32) {
+    let weighs = s.weighs()
+    s.grip *= hold
+    if !weighs { return }
+    // none at all would mean `grip` again
+    let less: fn(f32, f32) -> f32 = { x, k => if x > 0.0 { (x * k).max(0.000001) } else { x } }
+    s.push = less(s.push, hold)
+    s.brake = less(s.brake, hold)
+    s.against = less(s.against, hold)
+    s.swerve = less(s.swerve, hold)
+}
+priv fn Steer.weighs(s: Steer) -> bool { s.push > 0.0 || s.brake > 0.0 || s.against > 0.0 || s.swerve > 0.0 }
+/// The speed over the ground after one step.
+priv fn Steer.changes(mut s: Steer, want: Vec3, on_ground: bool) -> Vec3 {
+    let had = s.velocity.level()
+    let much = want.length()
+    if !s.weighs() || !on_ground && much > 0.0 { return had.towards(want.times(s.speed), (if on_ground { s.grip } else { s.air_grip }) * STEP) }
+    if !on_ground { return had }
+    let brake = (if s.brake > 0.0 { s.brake } else { s.grip }) * STEP
+    if !(much > 0.0) { s.turns = false ; return had.towards(Vec3 {}, brake) }
+    let (way, top, fast) = (want.times(1.0 / much), much * s.speed, had.length())
+    let with = had.dot(way)
+    s.turns = fast > 0.5 && with < 0.0 || s.turns && (with < 0.9 * fast || fast < 0.95 * top)
+    let push = if s.turns && s.against > 0.0 { s.against } else if s.push > 0.0 { s.push } else { s.grip }
+    // What goes aside dies away, and what he has of speed goes the new way. Going back that way it slows him first.
+    let keeps = 1.0 / (1.0 + long(s.swerve) * STEP)
+    let goes = way.times(fast).mix(had, keeps).plus(way.times(push * STEP))
+    goes.at_most(if fast > top { (fast - brake).max(top) } else { top })
+}
+/// Where somebody will be who goes on wanting this, seen from where he is, and how fast he goes then. Over open, level ground: it knows
+/// no walls. For a camera that looks ahead, or a foot that has to come down in time.
+pub fn Steer.ahead(s: Steer, want: Vec3, seconds: f32) -> (Vec3, Vec3) {
+    let (t, went, wish) = (s, Vec3 {}, want.level().at_most(1.0))
+    let steps = if seconds > 0.0 { (seconds.min(5.0) / STEP).round().to_u32() } else { 0 }
+    for _ in 0..steps {
+        t.velocity = t.changes(wish, true)
+        went = went.plus(t.velocity.times(STEP))
+    }
+    (went, t.velocity.level())
 }
 
 priv fn later(steps: u32) -> u32 { if steps < LONG_AGO { steps + 1 } else { LONG_AGO } }
@@ -137,15 +187,15 @@ pub fn Walker.step_on<G: Ground>(mut w: Walker, want: Vec3, pressed: bool, held:
     }
     w.steer.velocity = s.velocity
     // Only this step. Changing ground must never change the walker's own grip.
-    let own = w.steer.grip
+    let own = w.steer
     if w.stands_on is .Some(i) {
         if w.standing_static || i < solids.len() {
             let g = if w.standing_static { w.ground_surface.grip } else { solids[i].surface.grip }
-            if g != 1.0 { w.steer.grip = if g.is_finite() && g > 0.0 { own * g } else { 0.0 } }
+            if g != 1.0 { w.steer.slips(if g.is_finite() && g > 0.0 { g } else { 0.0 }) }
         }
     }
     let go = w.steer.step(want, pressed, held, w.stands_on.is_some())
-    w.steer.grip = own
+    w.steer = Steer { grip: own.grip, push: own.push, brake: own.brake, against: own.against, swerve: own.swerve, ..w.steer }
     let falls = w.steer.velocity.y
     s.velocity = w.steer.velocity
     s.ground = .None
