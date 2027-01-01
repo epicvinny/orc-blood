@@ -46,6 +46,22 @@ test "only a shore gets a pass to darken its wet ground before the water" {
         assert p.wrong.is_empty()
     }
 }
+test "a wet river bank uses the river mesh just before its water, unless turned off" {
+    let p = ready([])
+    let stream = kit.river([kit.RiverCut { at: kit.vec3(2.0, 1.0, 2.0) }, kit.RiverCut { at: kit.vec3(2.0, 0.5, -20.0) }], 2.0)
+    p.prepare_water(kit.Basin {}.with(stream), 0.0)
+    for damp in [0.22f32, 0.0] {
+        let used = of(painted(mut p, sea_picture(kit.Water { damp }), 640, 360), 13)
+        let (bank, river) = (false, false)
+        for pass in used {
+            if pass[0] == RIVER_BANK { bank = true }
+            if pass[0] == RIVER_PIPELINE { river = true ; assert bank == (damp > 0.0) }
+        }
+        assert river
+        assert bank == (damp > 0.0)
+        assert p.wrong.is_empty()
+    }
+}
 test "the sheet and the light follow the chosen water level without remaking the maps" {
     let p = Painter.new(2)
     p.start_image(3)

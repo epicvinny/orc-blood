@@ -3514,6 +3514,37 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
 }
 "#
 
+pub const RIVER_BANK_WGSL: str = r#"// Lift the river mesh to the highest wet mark. Intersect the ray with
+// the actual ground so a bridge never gets the colour of the bed below.
+@group(2) @binding(1) var depth_picture: texture_depth_2d;
+@group(2) @binding(5) var lace: texture_2d<f32>;
+@group(2) @binding(8) var repeated: sampler;
+
+struct Bank {
+  @builtin(position) at: vec4f,
+  @location(0) place: vec3f,
+  @location(1) slope: vec2f,
+  @location(2) river: f32,
+}
+@vertex fn vs(@location(0) at: vec4f, @location(3) lies: vec4f) -> Bank {
+  let place = at.xyz - sun.eye.xyz + vec3f(0.0, water.stones.w, 0.0);
+  return Bank(frame.matrix * vec4f(place, 1.0), place, lies.xy, 1.0 - lies.z);
+}
+@fragment fn fs(b: Bank) -> @location(0) vec4f {
+  let here = dot(b.place, frame.ahead.xyz);
+  let there = frame.matrix[3].z / max(textureLoad(depth_picture, vec2i(b.at.xy), 0), 0.0000001);
+  let ground = b.place * (there / here);
+  // Measure up from a sloping surface, including where the stream falls.
+  let delta = ground - b.place;
+  let under = dot(delta.xz, b.slope) - delta.y;
+  let reach = water.stones.w;
+  let grain = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 5.0, 0.0).b;
+  let wet = smoothstep(0.0, 0.58, under / max(reach, 0.001) - grain * 0.28);
+  let edge = 1.0 - smoothstep(reach, reach + water.absorbs.w, under);
+  return vec4f(0.0, 0.0, 0.0, 0.62 * b.river * wet * edge);
+}
+"#
+
 pub const SCREEN_WGSL: str = r#"struct Display {
   @builtin(position) at: vec4f,
   @location(0) uv: vec2f,

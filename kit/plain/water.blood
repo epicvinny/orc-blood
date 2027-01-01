@@ -450,6 +450,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         p.out.use_pipeline(WATER_SHEET)
         p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
     }
+    if w.damp > 0.0 { p.paint_rivers(rivers, RIVER_BANK) }
     p.paint_rivers(rivers, RIVER_PIPELINE)
     p.out.end_pass()
     if !p.shared.want.motion { return }
