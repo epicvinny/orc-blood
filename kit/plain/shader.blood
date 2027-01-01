@@ -1389,6 +1389,169 @@ fn on_screen(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4))
 }
 "#
 
+pub const FOG_WGSL: str = r#"// A stack of sheets, one per depth slice. More close to the eye than far
+// away. All passes use these same boundaries, including the one at zero.
+struct Fog {
+  grid: vec4f, // columns, rows, slices, metres
+  air: vec4f, // dust, sunlight, lamplight, banks
+  banks: array<vec4f, 16>,
+}
+@group(2) @binding(0) var<uniform> fog: Fog;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+fn fog_ray(uv: vec2f) -> vec3f {
+  let p = uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+  return frame.ahead.xyz + p.x * frame.right.xyz + p.y * frame.up.xyz;
+}
+"#
+
+pub const FOG_LIGHT_WGSL: str = r#"// Frostbite's volumetric lighting (Hillaire, 2015), with an atlas in place
+// of a storage volume. The light at a point does not depend on the depth
+// of the wall behind it, so the dark edge of a roof cannot bleed into sky.
+@group(3) @binding(6) var lamp_maps: texture_depth_2d_array;
+@group(3) @binding(7) var lamp_look: sampler_comparison;
+
+// The lamp faces follow thing.wgsl. There is no surface to bias along.
+fn fog_lamp(i: u32, p: vec3f) -> f32 {
+  let how = frame.lamp_shades[i];
+  if (how.x < 0.0) { return 1.0; }
+  let a = abs(p);
+  var q: vec3f;
+  var side: i32;
+  if (a.x >= a.y && a.x >= a.z) { q = vec3f(p.zy, a.x); side = select(0, 1, p.x < 0.0); }
+  else if (a.y >= a.z) { q = vec3f(p.xz, a.y); side = select(2, 3, p.y < 0.0); }
+  else { q = vec3f(p.xy, a.z); side = select(4, 5, p.z < 0.0); }
+  let front = max(q.z, 0.001);
+  let uv = q.xy / front * vec2f(0.485, -0.485) + 0.5;
+  let depth = how.y + how.z / front;
+  if (depth <= 0.0 || depth >= 1.0) { return 1.0; }
+  return textureSampleCompareLevel(lamp_maps, lamp_look, uv, i32(how.x) + side, depth);
+}
+fn local_mist(p: vec3f) -> f32 {
+  var bank = 0.0;
+  for (var i = 0u; i < u32(fog.air.w); i++) {
+    let centre = fog.banks[i * 2u];
+    let q = (p - centre.xyz) * fog.banks[i * 2u + 1u].xyz;
+    let f = max(1.0 - dot(q, q), 0.0);
+    bank += centre.w * f * f;
+  }
+  if (bank <= 0.0) { return fog.air.x; }
+  let world = p + frame.eye.xyz;
+  let drift = frame.wind.xy * (frame.wind.z * frame.more.w);
+  let q = world.xz - drift;
+  let wisp = drift_even(q * 0.24 + world.y * 0.32);
+  let curl = drift_even(q * 0.75 - world.y * 0.79);
+  return fog.air.x + bank * (0.32 + wisp + 0.36 * curl);
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let k = floor(pos.y / fog.grid.y);
+  let uv = vec2f(pos.x, pos.y - k * fog.grid.y) / fog.grid.xy;
+  let way = normalize(fog_ray(uv));
+  let unit = fog.grid.w / (fog.grid.z * fog.grid.z);
+  let p = way * ((k * k + k + 0.5) * unit);
+  let thickness = local_mist(p) * (2.0 * k + 1.0) * unit;
+  if (thickness < 0.000001) { return vec4f(0.0); }
+  var light = frame.horizon.rgb * 0.20;
+  if (fog.air.y > 0.0) {
+    let c = dot(way, frame.sun.xyz);
+    let phase = 0.0635 / pow(1.2025 - 0.9 * c, 1.5);
+    light += sun.sun_light.rgb * (phase * fog.air.y * air_sun(p) * cloud_shade(p));
+  }
+  if (fog.air.z > 0.0) {
+    for (var i = 0u; i < u32(frame.nebula.w); i++) {
+      let lamp = frame.lamps[2u * i];
+      let delta = p - lamp.xyz;
+      let d = dot(delta, delta);
+      if (d >= lamp.w * lamp.w) { continue; }
+      let power = frame.lamps[2u * i + 1u];
+      let reach = 1.0 - d / (lamp.w * lamp.w);
+      let spot = reach * reach / (0.12 + power.w * power.w + d);
+      light += power.rgb * (spot * fog_lamp(i, delta) * fog.air.z * 0.16);
+    }
+  }
+  let cover = 1.0 - exp(-thickness);
+  return vec4f(light * cover, cover);
+}
+"#
+
+pub const FOG_ON_WGSL: str = r#"// Never filter across sheets. Reconstruct the exact end of the ray from
+// reverse depth. The water plane is drawn without writing depth.
+@group(1) @binding(0) var summed: texture_2d<f32>;
+@group(1) @binding(1) var soft_fog: sampler;
+@group(3) @binding(0) var floor_depth: texture_depth_2d;
+fn fog_at(uv: vec2f, k: f32) -> vec4f {
+  if (k < 1.0) { return vec4f(0.0); }
+  let p = vec2f(uv.x, (uv.y + min(k, fog.grid.z) - 1.0) / fog.grid.z);
+  return textureSampleLevel(summed, soft_fog, p, 0.0);
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let uv = pos.xy * frame.size.zw;
+  let ray = fog_ray(uv);
+  let depth = textureLoad(floor_depth, vec2i(pos.xy), 0);
+  var end = frame.matrix[3].z / max(depth, 1e-7);
+  if (frame.sea_at.y > 0.0 && frame.sea_at.x < 0.0 && ray.y < -1e-5) {
+    end = min(end, frame.sea_at.x / ray.y);
+  }
+  let z = min(end * length(ray) / fog.grid.w, 1.0) * fog.grid.z * fog.grid.z;
+  let k = floor(sqrt(z));
+  let fraction = (z - k * k) / (2.0 * k + 1.0);
+  let edge = 0.5 / fog.grid.xy;
+  let sample_at = clamp(uv, edge, 1.0 - edge);
+  let f = mix(fog_at(sample_at, k), fog_at(sample_at, k + 1.0), fraction);
+  return vec4f(f.rgb / max(f.a, 1e-6), f.a);
+}
+"#
+
+pub const FOG_SHADOW_WGSL: str = r#"// A point in the air has no surface normal to offset. Use the same
+// overlap as the ground, with just one filtered comparison in each map.
+fn air_shadow(k: Cascade, at: vec4f) -> vec2f {
+  let q = vec3f(dot(at, k.right), dot(at, k.up), dot(at, k.depth));
+  let side = 1.0 - smoothstep(0.84, 0.98, max(abs(q.x), abs(q.y)));
+  let share = side * smoothstep(0.0003, 0.006, min(q.z, 1.0 - q.z));
+  if (share <= 0.0) { return vec2f(0.0); }
+  let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
+  let lit = textureSampleCompareLevel(shadows, shadow_sampler, uv, u32(k.size.z), q.z);
+  return vec2f(lit * share, share);
+}
+
+fn air_sun(p: vec3f) -> f32 {
+  if (sun.maps.x <= 0.0) { return 1.0; }
+  let at = vec4f(p, 1.0);
+  var left = 1.0;
+  var light = 0.0;
+  for (var i = 0u; i < u32(sun.maps.x); i++) {
+    let sample = air_shadow(sun.cascades[i], at);
+    light += left * sample.x;
+    left *= 1.0 - sample.y;
+    if (left <= 0.0) { break; }
+  }
+  light += left;
+  // Outdoor shadows keep a separate square for distant ground.
+  let hill = sun.cascades[4];
+  if (light > 0.0 && hill.size.y > 0.0) {
+    let sample = air_shadow(hill, at);
+    light = min(light, 1.0 - sample.y + sample.x);
+  }
+  return light;
+}
+"#
+
+pub const FOG_SUM_WGSL: str = r#"// Accumulate front to back up to the far face of this cell.
+@group(1) @binding(0) var lit: texture_2d<f32>;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let height = i32(fog.grid.y);
+  var at = vec2i(i32(pos.x), i32(pos.y) % height);
+  var sum = vec4f(0.0);
+  for (; at.y <= i32(pos.y); at.y += height) {
+    sum += (1.0 - sum.a) * textureLoad(lit, at, 0);
+  }
+  return sum;
+}
+"#
+
 pub const FORM_WGSL: str = r#"// Before the light: only depth and normals, for package lens. Behind frame.wgsl, wind.wgsl and lens' NORMAL_WGSL. After a change:
 // node kit/plain/make-shader.mjs
 
@@ -1486,7 +1649,7 @@ struct Frame {
   // shadows of clouds: how far their pattern has moved, how many clouds go on a metre, how dark they are, 0 for none (air.wgsl)
   drift: vec4f,
   // the game's own sky: how much of it, how turned, how bright, how much of its height a radian takes; then sixteen colours of its air, once
-  // round the horizon (air.wgsl, painted_sky.wgsl)
+  // round the horizon (air.wgsl, painted_sky.wgsl). For a scattering sky, painted[0].w is the cloud height in metres.
   painted: array<vec4f, 17>,
   // Edges, loss of colour, tint and night vision. Edge colour and lens rain. Tint and reduced motion.
   filter_a: vec4f,
@@ -2863,6 +3026,278 @@ fn mirror_light(place: vec3f, normal: vec3f, surface: vec4f, far: f32, world: ve
 }
 "#
 
+pub const MOTES_WGSL: str = r#"// One record per emitter. A seed, the number within a stream and its
+// generation pick a path. Seeking needs neither a previous draw nor a clock.
+struct Source {
+  origin: vec4f,  // relative to the eye, kind
+  room: vec4f,    // whole box, life
+  speed: vec4f,   // initial velocity, spread
+  motion: vec4f,  // downward acceleration, wind, curl, seconds of trail
+  look: vec4f,    // linear light, fade
+  shape: vec4f,   // width, growth, age or -1, flags
+  seed: vec4f,    // low and high words and count
+}
+@group(2) @binding(0) var solid: texture_depth_2d;
+@group(3) @binding(0) var<storage, read> sources: array<Source>;
+@group(3) @binding(1) var background: texture_2d<f32>;
+@group(3) @binding(2) var air_sampler: sampler;
+const POLLEN = 0u;
+const RAIN = 1u;
+const SNOW = 2u;
+const LEAF = 3u;
+const DUST_MOTE = 4u;
+const SMOKE_MOTE = 5u;
+const SPARK_MOTE = 6u;
+const FLAME = 7u;
+const HEAT = 8u;
+
+struct Mote {
+  @builtin(position) clip: vec4f,
+  @location(0) corner: vec2f,
+  @location(1) @interpolate(flat) light: vec4f,
+  @location(2) @interpolate(flat) look: vec4f, // kind, life fraction, random phase, width
+  @location(3) @interpolate(flat) centre: vec3f,
+}
+fn spun(n: u32) -> u32 {
+  var x = (n ^ (n >> 16u)) * 0x7feb352du;
+  x = (x ^ (x >> 15u)) * 0x846ca68bu;
+  return x ^ (x >> 16u);
+}
+fn random3(seed: u32) -> vec3f {
+  return vec3f(vec3u(spun(seed), spun(seed + 1u), spun(seed + 2u)) >> vec3u(8u)) / 16777216.0;
+}
+// A curl of three travelling waves. Each component is independent
+// of its own axis, so the field has zero divergence.
+fn turbulence(q: vec3f) -> vec3f {
+  return sin(q.yzx * 1.8 + q.zxy) + 0.37 * cos(q.zxy * 3.4 - q.yzx * 2.2);
+}
+
+fn contact(p: vec3f) -> f32 {
+  let clip = frame.matrix * vec4f(p, 1.0);
+  if (clip.w < frame.matrix[3].z || any(abs(clip.xy) >= vec2f(clip.w))) { return 1e6; }
+  let uv = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+  let z = textureLoad(solid, vec2i(uv * frame.size.xy), 0);
+  return frame.matrix[3].z / max(z, 1e-7) - clip.w;
+}
+@vertex fn vs(@builtin(vertex_index) index: u32, @builtin(instance_index) i: u32) -> Mote {
+  let e = sources[index / 6u];
+  let k = u32(e.origin.w);
+  let flags = u32(e.shape.w);
+  let seed = spun(i ^ (u32(e.seed.x) | (u32(e.seed.y) << 16u)));
+  let repeating = e.shape.z < 0.0;
+  let clock = frame.more.w;
+  let span = e.room.w;
+  let start = (f32(i) + f32(seed >> 8u) / 16777216.0) / e.seed.z;
+  let cycle = clock / span + start;
+  let age = select(e.shape.z / span, fract(cycle), repeating);
+  let t = age * span;
+  let id = seed ^ select(0u, spun(bitcast<u32>(i32(floor(cycle)))), repeating);
+  let a = random3(id);
+  let b = random3(id + 3u);
+  let phase = 6.2831853 * b.y;
+  var offset = (a - 0.5) * e.room.xyz;
+  let wind = vec3f(frame.wind.x, 0.0, frame.wind.y) * frame.wind.z * e.motion.y;
+  var velocity = e.speed.xyz + e.speed.w * (2.0 * b - 1.0) + wind;
+  offset += velocity * t;
+  offset.y -= 0.5 * e.motion.x * t * t;
+  velocity.y -= e.motion.x * t;
+  let wrapped = (flags & 2u) != 0u;
+  if (e.motion.z > 0.0) {
+    // The box of falling weather travels with the eye. Its paths and
+    // their curl stay in the world even as the eye moves.
+    let source = select(e.origin.xyz + frame.eye.xyz, vec3f(0.0), wrapped);
+    let field = (offset + source - wind * clock) * 0.59 + vec3f(clock * 0.45, -t, phase);
+    offset += turbulence(field) * e.motion.z * smoothstep(0.0, 0.25, age);
+  }
+  var fade = e.look.a;
+  if (wrapped) {
+    let q = fract((offset - e.origin.xyz - frame.eye.xyz) / e.room.xyz + 0.5) - 0.5;
+    offset = q * e.room.xyz;
+    let edge = max(abs(q.x), max(abs(q.y), abs(q.z)));
+    fade *= 1.0 - smoothstep(0.38, 0.5, edge);
+  }
+  var p = e.origin.xyz + offset;
+  var width = e.shape.x * mix(1.0, e.shape.y, age) * (0.78 + 0.44 * a.z);
+  var long = width;
+  var end = velocity * e.motion.w;
+  var turn = 0.0;
+  if (k == FLAME || k == HEAT) {
+    // A rooted flame bends with the wind. Its contour moves without a
+    // change in light when the stream would have started a new cycle.
+    let root = random3(seed);
+    p = e.origin.xyz + (root - 0.5) * e.room.xyz;
+    width = e.shape.x;
+    long = width * e.shape.y;
+    if (k == FLAME && e.seed.z > 1.0) {
+      // One tall centre surrounded by shorter tongues. Keep the roots
+      // fixed across generations, also when the detail changes.
+      if (i == 0u) { p = e.origin.xyz; }
+      else { long *= 0.59 + 0.39 * root.y; }
+    }
+    p.y += long * 0.5;
+    end = vec3f(0.0);
+  } else {
+    if (repeating) { fade *= smoothstep(0.0, 0.12, age); }
+    fade *= 1.0 - smoothstep(0.64, 1.0, age);
+    if (k == LEAF || k == SNOW) { turn = phase + t * 3.0; }
+    if (k == LEAF) { long *= 1.6; width *= 0.26 + 0.74 * abs(cos(turn * 1.3)); }
+  }
+  let reach = dot(frame.ahead.xyz, p);
+  var out: Mote;
+  out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
+  if (reach < frame.matrix[3].z || fade <= 0.0001) { return out; }
+  let right = normalize(frame.right.xyz);
+  let up = normalize(frame.up.xyz);
+  if ((flags & 1u) != 0u) {
+    // A short swept segment. Stop at the first visible crossing, not
+    // behind the surface. A raindrop spreads out at the contact.
+    let back = velocity * min(t, 0.034);
+    let now = contact(p);
+    if (now <= 0.0) {
+      let was = contact(p - back);
+      if (was <= 0.0 || was > 1e5) { return out; }
+      let along = -now / max(was - now, 0.00001);
+      p -= back * along + frame.ahead.xyz * 0.015;
+      fade *= 1.0 - along;
+      if (k == RAIN) { width *= 4.0 + 5.0 * along; long = width * 0.42; }
+      end = vec3f(0.0);
+    }
+  }
+  let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1), vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
+  let q = corners[index % 6u];
+  var side = vec2f(cos(turn), sin(turn));
+  let streak = vec2f(dot(end, right), dot(end, up));
+  if (dot(streak, streak) > 1e-8) {
+    side = normalize(vec2f(streak.y, -streak.x));
+    long += length(streak);
+    p -= end * 0.5;
+  }
+  let dr = (side * q.x * width + vec2f(-side.y, side.x) * q.y * long) * 0.5;
+  out.clip = frame.matrix * vec4f(p + right * dr.x + up * dr.y, 1.0);
+  out.corner = q;
+  out.centre = p;
+  out.light = vec4f(e.look.rgb, fade);
+  out.look = vec4f(e.origin.w, age, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
+  return out;
+}
+
+fn free_air(m: Mote, uv: vec2f) -> f32 {
+  let depth = textureLoad(solid, vec2i(uv * frame.size.xy), 0);
+  let distance_to_wall = frame.matrix[3].z / max(depth, 1e-7) - dot(m.centre, frame.ahead.xyz);
+  return saturate(distance_to_wall / max(0.012, m.look.w * 0.24)) * m.light.a;
+}
+fn flicker(q: vec2f, t: f32) -> f32 {
+  return sin(q.y * 7.0 - t + sin(q.x * 3.1 + 1.5 * t)) + 0.48 * sin(q.y * 13.0 - t * 1.72 + q.x * 5.4);
+}
+"#
+
+pub const MOTES_GLOW_WGSL: str = r#"// Only light is added. Keep the foot still and let the thinner tongues
+// travel up through the flame, instead of varying the whole lamp.
+@fragment fn fs(m: Mote) -> @location(0) vec4f {
+  let q = m.corner;
+  let clear = free_air(m, m.clip.xy * frame.size.zw);
+  if (clear <= 0.0) { discard; }
+  var light = m.light.rgb;
+  let k = u32(m.look.x);
+  if (k == FLAME) {
+    let t = frame.more.w * 5.1 + m.look.z;
+    let h = q.y * 0.5 + 0.5;
+    // Carry the folds up through the flame. The base keeps its fuel
+    // when an eddy breaks away at the tip.
+    let roll = vec2f(1.6 * q.x + m.look.z, h * 3.6 - t * 0.66);
+    let eddy = drift_even(roll) - 0.5;
+    let fine = drift_even(roll * 2.8 + vec2f(eddy, -0.39 * t)) - 0.5;
+    let sway = 0.20 * sin(7.1 * h - t) + 0.15 * sin(10.0 * h - 1.4 * t);
+    let breeze = dot(frame.wind.xy, normalize(frame.right.xyz).xz);
+    let x = q.x - h * (sway + 0.23 * min(frame.wind.z, 1.6) * breeze + 0.58 * eddy);
+    let radius = 0.72 * (1.0 - h) + 0.055 + (0.22 + 0.42 * h) * (eddy + 0.60 * fine);
+    let fuel = (radius - abs(x)) * 2.2;
+    let top = 1.0 - smoothstep(0.63, 1.0, h + 0.11 * eddy + 0.065 * sin(1.3 * t));
+    let tongue = smoothstep(-0.17, 0.18, fuel) * top * smoothstep(0.0, 0.09, h);
+    let core = smoothstep(0.03, 1.24, fuel) * (1.0 - h);
+    let heat = mix(vec3f(1.0, 0.30, 0.025), vec3f(1.18, 1.26, 0.59), core);
+    light *= heat * (0.75 + 1.65 * core + 0.42 * fine) * tongue;
+  } else {
+    let core = max(1.0 - dot(q, q), 0.0);
+    light *= core * core;
+    if (k == POLLEN) {
+      let lit = air_sun(m.centre) * cloud_shade(m.centre);
+      light *= (sun.ambient_up.rgb * 0.25 + sun.sun_light.rgb * (lit / PI));
+    }
+  }
+  return vec4f(light * clear * (1.0 - haze_at(m.centre)), 0.0);
+}
+"#
+
+pub const MOTES_ON_WGSL: str = r#"@group(0) @binding(0) var total: texture_2d<f32>;
+@group(0) @binding(1) var weights: texture_2d<f32>;
+@group(0) @binding(2) var soft_motes: sampler;
+struct VeilPixel { @builtin(position) at: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VeilPixel {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return VeilPixel(vec4f(2.0 * p - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+@fragment fn fs(p: VeilPixel) -> @location(0) vec4f {
+  let v = textureSampleLevel(total, soft_motes, p.uv, 0.0);
+  if (v.a < 0.0005) { discard; }
+  let w = textureSampleLevel(weights, soft_motes, p.uv, 0.0).r;
+  return vec4f(v.rgb / max(w, 1e-6), v.a);
+}
+"#
+
+pub const MOTES_SOFT_WGSL: str = r#"// McGuire and Bavoil, Weighted Blended Order-Independent Transparency.
+// The host adds RGB but blends alpha as coverage. Keep the weight in red
+// on the second target. No sorting and no need for a second blend rule.
+struct Veil { @location(0) color: vec4f, @location(1) weight: f32 }
+@fragment fn fs(m: Mote) -> Veil {
+  let q = m.corner;
+  let r2 = dot(q, q);
+  if (r2 >= 1.0) { discard; }
+  let uv = m.clip.xy / ceil(frame.size.xy * 0.5);
+  let k = u32(m.look.x);
+  var cover = free_air(m, uv);
+  if (cover <= 0.0) { discard; }
+  var light = m.light.rgb;
+  let t = frame.more.w + m.look.z;
+  if (k == HEAT) {
+    // Read the scene before adding sparks. Do not pull a foreground
+    // shape across the heat when it meets a wall.
+    let curl = vec2f(flicker(q, t * 4.6), flicker(q.yx, -t * 3.2));
+    let offset = curl * (1.0 - r2) * (1.6 * frame.size.zw);
+    let sample_at = clamp(uv + offset, vec2f(0.0), 1.0 - frame.size.zw);
+    cover = min(cover, free_air(m, sample_at)) * (1.0 - r2);
+    light = textureSampleLevel(background, air_sampler, sample_at, 0.0).rgb;
+  } else {
+    let direct = air_sun(m.centre) * cloud_shade(m.centre);
+    var lit = sun.ambient_up.rgb + sun.sun_light.rgb * (0.45 / PI * direct);
+    for (var i = 0u; i < u32(frame.nebula.w); i++) {
+      let lamp = frame.lamps[2u * i];
+      let delta = m.centre - lamp.xyz;
+      let d = dot(delta, delta);
+      if (d < lamp.w * lamp.w) {
+        let strength = 1.0 - d / (lamp.w * lamp.w);
+        lit += frame.lamps[2u * i + 1u].rgb * (0.13 * strength * strength / (d + 0.25));
+      }
+    }
+    if (k == LEAF) {
+      let edge = 1.0 - abs(q.y) - q.x * q.x * 1.85;
+      cover *= smoothstep(0.0, 0.14, edge);
+      light *= 0.8 + 0.42 * (1.0 - smoothstep(0.0, 0.07, abs(q.x))) + 0.14 * q.y;
+    } else if (k == SMOKE_MOTE || k == DUST_MOTE) {
+      let at = q * 2.0 + vec2f(m.look.z, -0.21 * t);
+      let a = drift_even(at) * 0.6 + drift_even(at * 2.63 + 8.0) * 0.4;
+      cover *= smoothstep(0.0, 0.6, (1.0 - r2) * a);
+    } else {
+      cover *= (1.0 - r2) * select(1.0, 1.0 - r2, k == SNOW);
+    }
+    light = in_haze(light * lit, m.centre);
+  }
+  let alpha = saturate(cover);
+  let w = alpha * (0.1 + 0.9 * alpha);
+  return Veil(vec4f(light * w, alpha), w);
+}
+"#
+
 pub const PAINTED_SKY_WGSL: str = r#"// The game's own sky (painted.blood), in place of what heavens.wgsl works out. Behind air.wgsl; stands before heavens.wgsl in the two
 // shaders that show it, with GROUP put in. After a change: node kit/plain/make-shader.mjs
 
@@ -3428,6 +3863,237 @@ struct Sky {
 }
 
 @fragment fn fs(p: Sky) -> @location(0) vec4f { return vec4f(heavens(normalize(p.way), true), 1.0); }
+"#
+
+pub const SKY2_WGSL: str = r#"// One lookup for the sky, also in a mirror. The alpha left by the
+// cloud layer dims both the disc and the stars.
+@group(SKY_GROUP) @binding(0) var sky_view: texture_2d<f32>;
+@group(SKY_GROUP) @binding(1) var sky_soft: sampler;
+fn atmosphere(way: vec3f, fine: bool) -> vec3f {
+  let q = vec2f(way.x + way.z, way.x - way.z) / max(dot(abs(way), vec3f(1.0)), 0.0001);
+  let cloud = textureSampleLevel(sky_view, sky_soft, q * 0.5 + 0.5, 0.0);
+  let up = smoothstep(-0.015, 0.02, way.y);
+  var sky = mix(frame.horizon.rgb, cloud.rgb, up);
+  if (up <= 0.0) { return sky; }
+  let r = length(way - frame.sun.xyz);
+  let moon = smoothstep(0.0, 0.07, frame.sun_color.b - frame.sun_color.r);
+  let radius = mix(0.005, 0.011, moon);
+  let edge = max(length(frame.up.xyz) * frame.size.w, 0.0003);
+  let disc = 1.0 - smoothstep(radius - edge, radius + edge, r);
+  let light = mix(22.0, 5.0, moon) * disc + 0.18 * exp(-r * 19.0);
+  let clear = cloud.a * up;
+  sky += frame.sun_color.rgb * (light * clear);
+  if (fine && frame.more.x > 0.0) {
+    let stars = stars_on(way, 410.0, 0.09, 0.36, 0) + stars_on(way, 170.0, 0.06, 1.3, 1) + stars_on(way, 48.0, 0.025, 4.0, 2);
+    sky += stars * (frame.more.x * clear * (1.0 - disc) * smoothstep(0.0, 0.18, way.y));
+  }
+  return sky;
+}
+"#
+
+pub const SKY2_CLOUD_WGSL: str = r#"// Store the upper hemisphere in a square. Its edge is the horizon.
+// The clear sky table has a different mapping that favours low elevations.
+@group(1) @binding(0) var clear_sky: texture_2d<f32>;
+@group(1) @binding(1) var sky_filter: sampler;
+@group(2) @binding(0) var folds: texture_2d<f32>;
+@group(2) @binding(1) var repeat_air: sampler;
+
+fn cell_air(q: vec2f) -> vec2f {
+  let f = fract(q);
+  let uv = (floor(q) + f * f * (3.0 - 2.0 * f) + 0.5) / 256.0;
+  return textureSampleLevel(folds, repeat_air, uv, 0.0).rg;
+}
+fn deck(q: vec2f) -> f32 {
+  return 0.64 * cell_air(q).x + 0.36 * cell_air(q * 3.0 + 17.0).x;
+}
+fn fold(q: vec2f, h: f32) -> f32 {
+  let pair = cell_air(q + vec2f(37.0, 17.0) * floor(h));
+  return mix(pair.x, pair.y, smoothstep(0.0, 1.0, fract(h)));
+}
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let d = s.uv * 2.0 - 1.0;
+  let way = normalize(vec3f(0.5 * (d.x + d.y), 1.0 - max(abs(d.x), abs(d.y)), 0.5 * (d.x - d.y)));
+  let c = dot(way, frame.sun.xyz);
+  let air = textureSampleLevel(clear_sky, sky_filter, vec2f(c * 0.5 + 0.5, sqrt(way.y)), 0.0);
+  // Henyey and Greenstein with g = 0.76.
+  let phase = 0.1056 / pow(max(1.5776 - 1.52 * c, 0.0576), 1.5);
+  let sky = air.rgb + frame.sun_color.rgb * (air.a * phase);
+  let amount = frame.tone.z;
+  let base = frame.painted[0].w - frame.eye.y;
+  if (amount <= 0.0 || way.y < 0.015 || base <= 0.0) { return vec4f(sky, 1.0); }
+
+  let slope = frame.sun.xz / max(frame.sun.y, 0.12);
+  let ray = way.xz / max(way.y, 0.04);
+  let centre = frame.drift.xy + (ray - slope) * base * frame.drift.z;
+  // Integrate extinction, not a count of occupied cells. A cloud keeps
+  // its opacity across detail levels. Fixed centres avoid temporal noise.
+  let span = 0.46;
+  let path = span / (max(way.y, 0.15) * f32(CLOUD_STEPS));
+  let top = frame.horizon.rgb * 0.62 + frame.sky.rgb * 0.38;
+  let warm = frame.sun_color.rgb * (0.65 + 0.45 * max(c, 0.0) * max(c, 0.0));
+  var through_air = 1.0;
+  var radiance = vec3f(0.0);
+  for (var j = 0; j < CLOUD_STEPS; j++) {
+    let h = (f32(j) + 0.5) / f32(CLOUD_STEPS);
+    let q = centre + ray * (span * (h - 0.5));
+    let side = 2.0 * h - 1.0;
+    let cover = deck(q) - frame.horizon.w - 0.18 * side * side;
+    if (cover < -0.16) { continue; }
+    let billow = fold(q * 7.0, h * 2.0) - 0.5;
+    let shape = cover + 0.19 * billow + 0.08 * (fold(q * 17.0, h * 5.0) - 0.5);
+    let density = smoothstep(-0.08, 0.13, shape);
+    if (density <= 0.0) { continue; }
+    let ahead = deck(q + slope * (0.22 * (1.0 - h)));
+    let shade = exp(-5.0 * max(ahead - frame.horizon.w + 0.09, 0.0) * (1.0 - h));
+    let light = top * (0.52 + 0.40 * h) + warm * shade * (0.48 + 0.50 * h + 0.18 * billow);
+    let taken = through_air * (1.0 - exp(-density * path * 9.0));
+    radiance += taken * light;
+    through_air -= taken;
+    if (through_air < 0.015) { break; }
+  }
+  // In overcast weather light also crosses a high sheet of thin cloud.
+  // Its optical path grows at grazing angles. Keep the same attenuation
+  // for what is seen through it, including the disc of the sun.
+  let sheet = 0.98 * smoothstep(0.58, 1.0, amount);
+  // The high veil follows the broadest folds. Drifting in the same
+  // coordinates keeps a thin overcast moving as slowly as its shadow.
+  let thickness = cell_air(centre + 19.0).x - 0.5;
+  let band = 1.0 - exp(-sheet * (1.0 + 0.54 * thickness) / max(way.y, 0.36));
+  let grey = dot(top, vec3f(0.2126, 0.7152, 0.0722));
+  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * 0.053;
+  let sky_and_cloud = mix(radiance + through_air * sky, diffuse, band);
+  let visible = smoothstep(0.015, 0.19, way.y) * smoothstep(0.0, 0.24, amount) * smoothstep(0.0, 80.0, base);
+  // A distant ridge and the air behind it must meet at the same
+  // horizon. A short view in rain extends this transition higher.
+  let damp = smoothstep(0.00058, 0.00132, frame.more.y);
+  let veiled = sheet * damp * (1.0 - smoothstep(0.12, 0.64, way.y));
+  let weather = mix(sky_and_cloud, frame.horizon.rgb, veiled);
+  return vec4f(mix(sky, weather, visible), mix(1.0, through_air * (1.0 - band), visible));
+}
+"#
+
+pub const SKY2_MANY_WGSL: str = r#"// Isotropic return after the first bounce. In a thin sky the next order
+// returns nearly the same fraction again. Sum that geometric series once.
+@group(0) @binding(0) var through: texture_2d<f32>;
+@group(0) @binding(1) var soft_air: sampler;
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let r = EARTH + 100.0 * s.uv.y * s.uv.y;
+  let light = s.uv.x * s.uv.x;
+  var source = vec3f(0.0);
+  var back = vec3f(0.0);
+  for (var k = 0; k < 16; k++) {
+    let mu = (f32(k) + 0.5) * 0.125 - 1.0;
+    let turn = sqrt((1.0 - light * light) * (1.0 - mu * mu)) * cos(2.39996 * f32(k)) + mu * light;
+    let hit = r * r * (mu * mu - 1.0) + EARTH * EARTH;
+    let ground = mu < 0.0 && hit >= 0.0;
+    let end = select(to_space(r, mu), -r * mu - sqrt(max(hit, 0.0)), ground);
+    let step = end / 12.0;
+    var left = vec3f(1.0);
+    for (var i = 0; i < 12; i++) {
+      let t = (f32(i) + 0.5) * step;
+      let h = above(r, mu, t);
+      let up = (light * r + turn * t) / (EARTH + h);
+      let sunward = textureSampleLevel(through, soft_air, sqrt(max(vec2f(up, h * 0.01), vec2f(0.0))), 0.0).rgb;
+      let d = air_density(h);
+      let extinction = loss(d);
+      let next = left * exp(-extinction * step);
+      let lit = (left - next) * (MOLECULE * d.x + DUST * d.y) / max(extinction, vec3f(1e-9));
+      source += lit * sunward * smoothstep(-0.04, 0.0, up);
+      back += lit;
+      left = next;
+    }
+    if (ground) { source += left * 0.16 * light; }
+  }
+  return vec4f(source / max(vec3f(16.0) - back, vec3f(1.0)), 1.0);
+}
+"#
+
+pub const SKY2_NOISE_WGSL: str = r#"// The same wrapping lattice as the shadow. Two adjacent height slices
+// share a texel, so the finer folds need only one filtered read.
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let c = vec2u(s.at.xy);
+  return vec4f(drift_chance(c.x, c.y), drift_chance(c.x + 37u, c.y + 17u), 0.0, 1.0);
+}
+"#
+
+pub const SKY2_SUN_WGSL: str = r#"// Light left after a slant path to space. Use more cells near the ground and the horizon.
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let r = EARTH + 100.0 * s.uv.y * s.uv.y;
+  let mu = s.uv.x * s.uv.x;
+  let end = to_space(r, mu);
+  var sum = vec3f(0.0);
+  for (var i = 0; i < 32; i++) {
+    let u = (f32(i) + 0.5) / 32.0;
+    sum += air_density(above(r, mu, end * u * u)) * (2.0 * u * end / 32.0);
+  }
+  return vec4f(exp(-loss(sum)), 1.0);
+}
+"#
+
+pub const SKY2_TABLE_WGSL: str = r#"// S. Hillaire, A Scalable and Production Ready Sky and Atmosphere Rendering Technique (2020).
+// Kilometres. A spherical atmosphere seen from the ground, with a thin layer of dust.
+const EARTH = 6360.0;
+const MOLECULE = vec3f(0.005802, 0.013558, 0.0331);
+const DUST = 0.003996;
+fn air_density(h: f32) -> vec3f {
+  return vec3f(exp(-h / 8.0), exp(-h / 1.2), max(1.0 - abs(h - 25.0) / 15.0, 0.0));
+}
+fn loss(d: vec3f) -> vec3f {
+  return MOLECULE * d.x + 0.00444 * d.y + vec3f(0.00065, 0.00188, 0.000085) * d.z;
+}
+fn to_space(r: f32, mu: f32) -> f32 {
+  let x = r * mu;
+  return sqrt(x * x + (EARTH + 100.0 - r) * (EARTH + 100.0 + r)) - x;
+}
+fn above(r: f32, mu: f32, t: f32) -> f32 {
+  return max(sqrt(r * r + t * (t + 2.0 * r * mu)) - EARTH, 0.0);
+}
+struct AirCell { @builtin(position) at: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> AirCell {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return AirCell(vec4f(2.0 * p - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+"#
+
+pub const SKY2_VIEW_WGSL: str = r#"// View elevation and cosine of the scattering angle. Leave the narrow
+// forward peak and the disc to the last pass, where neither can blur.
+@group(1) @binding(0) var through: texture_2d<f32>;
+@group(1) @binding(1) var returned: texture_2d<f32>;
+@group(1) @binding(2) var soft_air: sampler;
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let light = frame.sun.y;
+  let mu = s.uv.y * s.uv.y;
+  let c = 2.0 * s.uv.x - 1.0;
+  let r = EARTH + clamp(frame.eye.y * 0.001, 0.0, 50.0);
+  let end = to_space(r, mu);
+  let phase = 0.1875 * (1.0 + c * c);
+  var left = vec3f(1.0);
+  var scattered = vec3f(0.0);
+  var mist = 0.0;
+  for (var i = 0; i < SKY_STEPS; i++) {
+    let u = (f32(i) + 0.5) / f32(SKY_STEPS);
+    let t = u * u * end;
+    let h = above(r, mu, t);
+    let d = air_density(h);
+    let up = (light * r + c * t) / (EARTH + h);
+    let uv = sqrt(max(vec2f(up, h * 0.01), vec2f(0.0)));
+    let direct = textureSampleLevel(through, soft_air, uv, 0.0).rgb * smoothstep(-0.025, 0.0, up);
+    let bounce = textureSampleLevel(returned, soft_air, uv, 0.0).rgb;
+    let extinction = loss(d);
+    let next = left * exp(-extinction * (2.0 * u * end / f32(SKY_STEPS)));
+    let weight = (left - next) / max(extinction, vec3f(1e-9));
+    scattered += weight * (MOLECULE * d.x * phase * direct + (MOLECULE * d.x + DUST * d.y) * bounce * 0.25);
+    mist += weight.y * DUST * d.y * direct.y;
+    left = next;
+  }
+  // Match the light used by the ground. At twilight it goes to zero
+  // before the moon takes over. Diffuse skylight survives the handover.
+  let base = mix(frame.horizon.rgb, frame.sky.rgb, 1.0 - exp(-3.5 * mu));
+  let veil = smoothstep(0.0, 0.24, mu);
+  let light_air = scattered * frame.sun_color.rgb * 3.4;
+  let high = mix(base, light_air, 0.56 * smoothstep(0.0, 0.35, frame.sun_color.g));
+  return vec4f(mix(frame.horizon.rgb, high, veil), mist * veil);
+}
 "#
 
 pub const SPRITE_WGSL: str = r#"// Sparks, dust and smoke: small pictures that face the camera. Behind frame.wgsl and the sun's functions. What

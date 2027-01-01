@@ -48,6 +48,10 @@ For those who change the engine: whoever changes something that a game notices w
 - Reflections use the shared roughness and leave out leaves and distant crowd forms.
 - `Game.indirect` lets nearby surfaces return light and shade one another, with coarse boxes for what is outside the picture.
 
+- Picture.emit sends a source of sparks, fire, smoke, dust or weather to the card. It needs no state in the game.
+- An emitter with `from_eye: true` can follow the camera even when a tool changes the view.
+- A game can light a grid of fog with the sun, lamps and their shadows and place banks of mist near the ground.
+- Games can opt into scattering tables for sky and mirrors with sun, moon, stars and a moving cloud layer tied to the shadows on the ground.
 - Planted copies with Near shadows cast only in the first outdoor square. The cached ground map never takes them.
 - A planted shape can also be a solid model. Planted copies share the frame's depth ranges and use their roots to recover last frame's wind. A turning crown leaves its motion invalid.
 - `Game.clusters()` lets the card choose groups of a packed mesh and select planted shapes for the main camera and sun. An upright tree can use 64 views with normals and depth. Hosts need commands 32 through 34.
@@ -91,6 +95,11 @@ For those who change the engine: whoever changes something that a game notices w
 - The time for indirect light now appears under timer 7, separate from compute work on timer 5.
 
 - Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
+- The height of the cloud layer and the detail of the water can be set independently.
+- A cluster of flames keeps a tall core while smaller tongues curl away from it.
+- Fog and lit particles follow the same overlapping shadows and distant ground as the surfaces.
+- Thin overcast moves with the lower clouds and fades into the distant haze.
+- Sky and fog now follow changes of the display preset unless the picture overrides their level.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
 - A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
 - Wet ground now darkens along the waterline even when the bank faces a bright sky.

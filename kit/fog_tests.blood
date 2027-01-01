@@ -1,0 +1,10 @@
+namespace kit
+test "a fog bank needs three radii and finite density" {
+    let f = Fog {}
+    assert f.problem().is_empty()
+    f.banks.push(FogBank { at: UP, radii: vec3(1.0, 0.0, 4.0) })
+    assert !f.problem().is_empty()
+    f.banks.clear()
+    f.dust = std.f32.NAN
+    assert !f.problem().is_empty()
+}
