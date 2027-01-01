@@ -100,7 +100,12 @@ fn Painter.painted_group(mut p: Painter, picture: kit.Picture) -> Option<u32> {
 /// For the frame: how much of it, how turned, how bright, how much of its height a radian takes; then the colours of its air.
 fn Painter.painted_floats(p: Painter, picture: kit.Picture, group: Option<u32>) -> Vec<f32> {
     let out: Vec<f32> = Vec.filled((AIRS + 1) * 4, 0.0f32)
-    let .Some(g) = group else { return out }
+    let .Some(g) = group else {
+        // Only one sky is visible. Its height can share the scale of
+        // the absent panorama, leaving the water's detail untouched.
+        if p.sky_active { out[3] = picture.cloud_height }
+        return out
+    }
     let .Some(sky) = p.skies.pictures[(g - SKY_GROUPS).to_u64()] else { return out }
     let s = picture.painted
     let bright = s.bright.clamp(0.0, 1000.0)

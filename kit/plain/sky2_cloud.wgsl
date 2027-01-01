@@ -26,7 +26,7 @@ fn fold(q: vec2f, h: f32) -> f32 {
   let phase = 0.1056 / pow(max(1.5776 - 1.52 * c, 0.0576), 1.5);
   let sky = air.rgb + frame.sun_color.rgb * (air.a * phase);
   let amount = frame.tone.z;
-  let base = frame.eye.w - frame.eye.y;
+  let base = frame.painted[0].w - frame.eye.y;
   if (amount <= 0.0 || way.y < 0.015 || base <= 0.0) { return vec4f(sky, 1.0); }
 
   let slope = frame.sun.xz / max(frame.sun.y, 0.12);

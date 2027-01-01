@@ -1,5 +1,21 @@
 namespace plain
 
+test "the cloud height stays out of the water settings" {
+    let p = Painter.new(2)
+    p.prepare([])
+    let q = kit.Picture.new()
+    let original = wind_floats(q)
+    q.atmosphere = true
+    q.cloud_height = 785.0
+    p.paint(q, 640, 360)
+    assert p.sky_active && wind_floats(q) == original
+    assert p.painted_floats(q, .None)[3] == q.cloud_height
+    q.atmosphere = false
+    p.paint(q, 640, 360)
+    assert p.painted_floats(q, .None)[3] == 0.0
+    assert p.wrong.is_empty()
+}
+
 test "the sky and mapped surfaces never give two objects the same number" {
     let own = [mapped_triangle(.Foliage(0)), mapped_triangle(.Layers(0, 2.5))]
     let p = Painter.new(1)

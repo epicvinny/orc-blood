@@ -23,6 +23,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The height of the cloud layer and the detail of the water can be set independently.
 - A game no longer gives up when the browser has no graphics card for a moment, as after a crash. The page asks again for about five seconds, says which of three things it found (the browser keeps the card to itself, draws without it, or finds none) and what helps, has a button, and tries once more by itself after two minutes. When the browser then draws the game in software only, a line over the game says why it is slow. A game that is already online gets this with its next `orc publish`.
 - Empty-hand walk and run on two legs swing the upper arms further, so they no longer hang when the same-side leg steps ahead. The chest of every two-legged figure rolls a little more against the hips, also when it holds something. A figure that you made before moves as it did until you run `orc make` or `orc move` for it again.
 - Small files that an orc left beside Blood's cache when it was killed while writing them are cleared away by the next tidying.

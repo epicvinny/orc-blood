@@ -1317,7 +1317,7 @@ fn drift_of(p: kit.Picture) -> [f32; 5] {
 fn wind_floats(p: kit.Picture) -> [f32; 8] {
     let (way, eye) = (p.wind.way.level().unit_or(kit.RIGHT), p.camera.at)
     if !(way.is_finite() && p.wind.strong.is_finite() && p.wind.gusts.is_finite() && eye.is_finite()) { return [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
-    [way.x, way.z, p.wind.strong.clamp(0.0, 4.0), p.wind.gusts.clamp(0.0, 1.0), eye.x, eye.y, eye.z, if p.atmosphere { p.cloud_height } else { 0.0 }]
+    [way.x, way.z, p.wind.strong.clamp(0.0, 4.0), p.wind.gusts.clamp(0.0, 1.0), eye.x, eye.y, eye.z, 0.0]
 }
 /// No corner goes further than this, metres: the largest that each part of `swayed` in wind.wgsl can be, all together.
 fn wind_reach(w: kit.Wind, sway: f32) -> f32 {

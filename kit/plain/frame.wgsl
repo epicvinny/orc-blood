@@ -39,11 +39,11 @@ struct Frame {
   see: vec4f,
   // which way the wind blows (x, z), how strong, and how much of that comes in gusts; where the camera is in the world (wind.wgsl)
   wind: vec4f,
-  eye: vec4f, // w: height of the cloud layer for sky2
+  eye: vec4f,
   // shadows of clouds: how far their pattern has moved, how many clouds go on a metre, how dark they are, 0 for none (air.wgsl)
   drift: vec4f,
   // the game's own sky: how much of it, how turned, how bright, how much of its height a radian takes; then sixteen colours of its air, once
-  // round the horizon (air.wgsl, painted_sky.wgsl)
+  // round the horizon (air.wgsl, painted_sky.wgsl). For a scattering sky, painted[0].w is the cloud height in metres.
   painted: array<vec4f, 17>,
   // Edges, loss of colour, tint and night vision. Edge colour and lens rain. Tint and reduced motion.
   filter_a: vec4f,
