@@ -13,11 +13,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
-- Foam in rapids filters each fold as it moves. Changes in speed no longer stretch the pattern with elapsed time or distance downstream.
-- `Water.river_bed` tints river stones separately, fading to `bed_tint` at the mouth. Foam follows the height of a fall as well as its length.
-- Short waves with less than 1/256 history use the frame's fresh detail filter.
-- The wet mark on boots and posts follows the run of the breaker at the shore.
-- Rivers darken wet earth, posts and stones up to `Water.damp` above their local level. Set it to zero to skip this draw.
+- The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
+- `orc speed PLAY --walk` follows a play for up to a minute. It reports the slowest hundredth and thousandth, the worst interval and its moment, and estimated missed refreshes. `--json` includes each picture and its card time.
+- The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.
 - Rooted flames spread over their fuel. Their tips curl away in the wind and fade without extra particles.
 - `kit.Fog.clear` lets a moving point part banks of mist without using a bank or clearing dust from the whole view.
 - The high veil lets through a little less blue sky between the clouds. Near folds on the underside move with the base.
@@ -25,6 +23,11 @@ For those who change the engine: whoever changes something that a game notices w
 - At high and cinema the scattering sky shows rounded cloud tops above a level base, with the thin veil behind them. The same wind still carries their shadows.
 - One `kit.LightBlock` can have a `damp` top. It softens reflections on a small floor using the same indirect light passes.
 
+- Foam in rapids filters each fold as it moves. Changes in speed no longer stretch the pattern with elapsed time or distance downstream.
+- `Water.river_bed` tints river stones separately, fading to `bed_tint` at the mouth. Foam follows the height of a fall as well as its length.
+- Short waves with less than 1/256 history use the frame's fresh detail filter.
+- The wet mark on boots and posts follows the run of the breaker at the shore.
+- Rivers darken wet earth, posts and stones up to `Water.damp` above their local level. Set it to zero to skip this draw.
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
 - `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
@@ -122,6 +125,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Diffuse light in shade takes the colours of the sky and horizon once. The sky overhead no longer tints all sides a second time.
+
+- The page reuses render target descriptions and keeps unchanged lines of the last sign when just one number moves.
 - The sun skips work behind a ridge and on fully lit patches. Contact uses a slightly wider footprint and a single bounds check.
 - Outdoor High and Cinema keep contact at the feet of objects even in shade. Depth gaps over twelve centimetres do not count.
 
