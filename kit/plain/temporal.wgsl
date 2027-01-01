@@ -37,9 +37,6 @@ fn expanded(v: vec3f) -> vec3f {
   var low = vec3f(1.0);
   var high = vec3f(-1.0);
   var sum = vec4f(0.0);
-  var near_at = mid;
-  let z = textureLoad(depth, mid, 0);
-  var nearest = z;
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
       let p = clamp(mid + vec2i(x, y), vec2i(0), limit);
@@ -51,14 +48,12 @@ fn expanded(v: vec3f) -> vec3f {
       square += sample * sample;
       high = max(high, sample);
       low = min(low, sample);
-      // Give a subpixel silhouette its own motion, only within the reconstruction footprint.
-      let other = textureLoad(depth, p, 0);
-      if (other > nearest && w > 0.36) { nearest = other; near_at = p; }
     }
   }
   mean /= 9.0;
   let sigma = sqrt(max(square / 9.0 - mean * mean, vec3f(0.0)));
   let fresh = sum.rgb / sum.a;
+  let z = textureLoad(depth, mid, 0);
   let surface = textureLoad(motion, mid, 0);
   // A translucent surface may cover either the ground or clear sky.
   // Its own motion takes precedence. In its absence keep the waves of
@@ -73,6 +68,20 @@ fn expanded(v: vec3f) -> vec3f {
   if (forget) {
     let crisp = clamp(fresh + settings.screen.w * (fresh - mean), low, high);
     return vec4f(expanded(crisp), -1.0);
+  }
+  // Only centres within one pixel can have weight above 0.36. These are
+  // the four surrounding depth texels. Keep the centre on ties.
+  let first = vec2i(floor(loc - 0.5));
+  var nearest = z;
+  var near_at = mid;
+  for (var y = 0; y <= 1; y++) {
+    for (var x = 0; x <= 1; x++) {
+      let tap = first + vec2i(x, y);
+      let p = clamp(tap, vec2i(0), limit);
+      let other = textureLoad(depth, p, 0);
+      let d = vec2f(tap - mid) - cell;
+      if (other > nearest && 1.0 - 0.65 * dot(d, d) > 0.36) { nearest = other; near_at = p; }
+    }
   }
   var past = surface;
   if (any(near_at != mid)) { past = textureLoad(motion, near_at, 0); }

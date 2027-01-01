@@ -16,13 +16,14 @@ struct Draw {
   indices: u32, copies: atomic<u32>, first: u32, base: i32, start: u32,
 }
 @group(0) @binding(1) var<storage, read> plants: array<Plant>;
-@group(0) @binding(2) var<storage, read> offsets: array<u32>;
+@group(0) @binding(2) var<storage, read> offsets: array<vec2u>;
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 
 fn emit(slot: u32, item: Copy) {
-  let i = atomicAdd(&draws[slot].copies, 1u);
-  visible[offsets[slot] + i] = item;
+  let bin = offsets[slot];
+  let i = atomicAdd(&draws[bin.y].copies, 1u);
+  visible[bin.x + i] = item;
 }
 
 @compute @workgroup_size(64)
@@ -59,10 +60,18 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     item.z.y *= fade;
     item.surface.w = f32((u32(f32(u32(item.surface.w) >> 7u) * fade) << 7u) | (u32(item.surface.w) & 127u));
   }
+  if (casts) {
+    var shadow = mesh;
+    if (error.z > 0.0) {
+      // Keep branches for the sun, even beyond the last cut. Turning
+      // the camera must not bring back fine twigs behind the eye.
+      let cut = bound.w + error.x * view.full.x;
+      shadow = select(choice.x, choice.y, dot(at, at) >= cut * cut);
+    }
+    emit(shadow + 1u + choice.w, item);
+  }
+  if (!seen) { return; }
   if (error.z > 0.0 && mesh == choice.z) {
-    // The sun still sees the branches. A view-facing card would cast a thin line at noon.
-    if (casts) { emit(choice.y + 1u + choice.w, item); }
-    if (!seen) { return; }
     let height = error.z * length(vec3f(item.x.y, item.y.y, item.z.y));
     let width = error.z * length(vec3f(item.x.x, item.y.x, item.z.x));
     let centre = root + vec3f(0.0, height * 0.5, 0.0);
@@ -81,9 +90,6 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     item.z = vec4f(draw[2], centre.z);
     item.surface.z = 16777216.0 + 4.0 * f32(tile.x + 8u * tile.y);
     item.surface.w = f32(u32(item.surface.w) & 127u);
-    emit(mesh, item);
-    return;
   }
-  if (seen) { emit(mesh, item); }
-  if (casts) { emit(mesh + 1u + choice.w, item); }
+  emit(mesh, item);
 }

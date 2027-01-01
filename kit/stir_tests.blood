@@ -21,6 +21,15 @@ test "a ring runs outwards, gets lower, and is gone after a while" {
     w.go(still, 14.5)
     assert highest(w, 0.0, 9.0) == 0.0
 }
+test "a wake leaves a thinner thread of foam than the splash where it began" {
+    let (w, k) = (pond(), Wake {})
+    let _ = k.wade(mut w, vec3(0.0, 0.04, 0.0), 0.17)
+    let _ = k.wade(mut w, vec3(0.0, -0.08, 0.0), 0.17)
+    for i in 1..5u32 { let _ = k.wade(mut w, vec3(0.12 * i.to_f32(), -0.08, 0.0), 0.17) }
+    let rings = w.stirs()
+    assert rings.len() >= 2 && rings[0].foam > 0.9
+    assert rings[1].foam > 0.0 && rings[1].foam < rings[0].foam * 0.20
+}
 test "the last ring leaves the picture without another step in the water" {
     let w = pond()
     w.stir(Vec3 {}, 0.2, 0.1, 0.5)
