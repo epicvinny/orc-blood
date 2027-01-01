@@ -13,6 +13,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- With `Picture.hold_shadows`, High and Cinema can reuse the outer sun squares for up to two pictures within 16 ms. The nearest square always follows the current picture.
+
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
 

@@ -396,6 +396,9 @@ pub struct Picture {
     /// How far the sharpest shadows reach, metres. 0: by what stands near, in big steps. Somebody who walks through a wood would see them
     /// change; so a game like that says a number, 14 for example.
     pub shadow_reach: f32 = 0.0
+    /// On high and cinema, let the two outer sun maps follow the scene up to 16 ms late.
+    /// Leave off for fast distant casters. The first square is always current.
+    pub hold_shadows: bool = false
     /// The game's own sky, where `about` names a picture with `.sky(..)`: turned, exchanged, faded out.
     pub painted: Painted = Painted {}
     /// Light as a painter lays it: a warm side, a cool side and a soft edge between them. It saves the graphics card
