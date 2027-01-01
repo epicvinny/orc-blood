@@ -20,7 +20,7 @@ export function formatPlayMemory(e, { game = null, loadedFiles = [], level = 1, 
   let extra = '';
   const liveWasm = e.wasmBytes ?? wasmBytes ?? 0;
   if (liveWasm > 0 && !/\b\d+\s*MB wasm\b/.test(e.message ?? '')) extra += ` (${Math.round(liveWasm / 1e6)} MB wasm)`;
-  const levelName = ['low', 'medium', 'high'][level] ?? 'medium';
+  const levelName = ['low', 'medium', 'high', 'cinema'][level] ?? 'medium';
   if (e.file) {
     const [est] = game && e.file.toLowerCase().endsWith('.glb') ? heaviestModels(weighModels(game, [e.file]), levelName, 1) : [];
     extra += `; while delivering assets/${e.file}${est ? ` (estimated ${(est.bytes / 1e6).toFixed(1)} MB on ${levelName})` : ''}`;

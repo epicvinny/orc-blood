@@ -1,0 +1,51 @@
+namespace plain
+
+test "temporal jitter is bounded and restarts on a cut" {
+    let image = Image { choice: kit.level(2) }
+    image.sample(true, (256, 144))
+    assert image.shift[0] == 0.0 && image.shift[1] == 0.0
+    for _ in 0..33u32 {
+        image.sample(false, (256, 144))
+        assert image.shift[0].abs() * 256.0 <= 0.5 && image.shift[1].abs() * 144.0 <= 0.5
+    }
+    let m = from_afar().matrix(1.0)
+    let n = shifted(m, [0.01, 0.02])
+    assert n[10] == m[10] && n[14] == m[14]
+    assert (n[8] - m[8] - 0.02 * m[11]).abs() < 0.00001
+    assert (n[9] - m[9] + 0.04 * m[11]).abs() < 0.00001
+}
+
+test "temporal resolves the smaller picture to the same screen and swaps with history" {
+    for n in 0..4u32 {
+        let p = Painter.new(std.num.min(n, 2))
+        p.start_image(n)
+        p.prepare([])
+        let q = a_picture()
+        p.choose_image(q.display)
+        let a = painted(mut p, q, 5120, 1440)
+        assert frame_has(a, MOTION)
+        assert p.wide == 5120 && p.high == 1440
+        assert (p.inner.0.to_f32() - 51.2 * kit.level(n).scale.to_f32()).abs() < 1.01
+        assert p.image.next == 1
+        let b = painted(mut p, q, 5120, 1440)
+        assert !frame_has(b, MOTION)
+        assert p.image.next == 0
+        q.display.scale = .Some(100)
+        p.choose_image(q.display)
+        let c = painted(mut p, q, 5120, 1440)
+        assert frame_has(c, MOTION)
+        assert p.inner == (5120u32, 1440u32)
+    }
+}
+
+test "one upload cannot change scale, sustained pressure can" {
+    let b = Budget {}
+    for _ in 0..30u32 { b.record(6.9) }
+    assert b.level == 1 && b.share == 59
+    b.record(45.0)
+    assert b.share == 59
+    for _ in 0..300u32 { b.record(22.0) }
+    assert b.share == 50
+    for _ in 0..200u32 { b.record(6.0) }
+    assert b.share > 50 && b.share <= 59
+}

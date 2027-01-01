@@ -59,7 +59,7 @@ export function enrichMemoryProblem(p, { snapshot = null, game = null, level = '
     const bytes = formatBytesNote({ wasmBytes: wasmBytes ?? 0, ...(gpu ?? {}) }, { includeWasm: !hasWasm });
     if (bytes) what = `${what} (${bytes})`;
   }
-  const levelName = ['low', 'medium', 'high'][snapshot?.level] ?? level;
+  const levelName = ['low', 'medium', 'high', 'cinema'][snapshot?.level] ?? level;
   const inFlight = p.file ?? snapshot?.loadingFile ?? null;
   if (inFlight) {
     const [est] = game && inFlight.toLowerCase().endsWith('.glb') ? heaviestModels(weighModels(game, [inFlight]), levelName, 1) : [];
