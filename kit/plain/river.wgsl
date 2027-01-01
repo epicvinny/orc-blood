@@ -84,7 +84,7 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
-  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), ring.w);
+  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), wake_foam(ring.w));
   let scale = vec2f(3.1 * long, 3.1);
   let first_web = textureSampleGrad(lace, repeated, first_at / scale, dx / scale, dy / scale).r;
   let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
