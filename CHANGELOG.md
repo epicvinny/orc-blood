@@ -21,6 +21,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc see PLAY --around` follows an actor from ten sides as sheets or a film. Look closer with `--near`, alone with `--studio`, under the skin with `--bones`, or next to a recording with `--beside`.
 
 - A tool can read all posed actors and what they carry at a step without painting it. See mode 3 of `orc_inspect`.
+- A `twist` or `roll` joint that ends beside a knee no longer keeps the walker from finding the hip.
 
 - `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
 
