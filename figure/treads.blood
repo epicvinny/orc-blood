@@ -362,6 +362,26 @@ priv fn Figure.lacking(f: Figure, feet: Feet, s: Sole, g: Goal) -> f32 {
     // further off than the leg is long: as low as it makes sense, and the foot is drawn along
     std.f32.clamp(d.y - std.f32.max(reach * reach - flat, 0.0).sqrt(), 0.0, SINKS * reach)
 }
+/// Keep a swinging heel below the hip as it passes underneath. Projecting
+/// a nearly zero offset onto a sphere can send it across the leg in one step.
+fn clear_hip(offset: model.Vec3, near: f32, bears: f32) -> model.Vec3 {
+    let low = 0.64 * near * (1.0 - bears)
+    let d = model.Vec3 { x: offset.x, y: std.f32.min(offset.y, -low), z: offset.z }
+    if d.length() >= near { return d }
+    (if is_way(d) { d.normalized() } else { UPRIGHT.negated() }).times(near)
+}
+
+/// As a step gives way to a recording, give the knee back too. Keep the
+/// old bend around the new hip-to-heel axis, then turn towards the goal.
+fn step_pole(old: model.Vec3, knee: model.Vec3, way: model.Vec3, goal: model.Vec3, much: f32) -> model.Vec3 {
+    if much >= 1.0 || !is_way(way) || !is_way(old) { return goal }
+    let axis = way.normalized()
+    let from = model.arc(old.normalized(), axis).turned(knee).slide(axis)
+    if !is_way(from) { return goal }
+    let angle = std.f32.atan2(from.cross(goal).dot(axis), from.dot(goal))
+    about(axis, angle * much).turned(from.normalized())
+}
+
 /// Bends the leg, and lays the foot where it belongs.
 priv fn Figure.stands_on(mut f: Figure, b: Body, feet: Feet, s: Sole, x: Shown, g: Goal, much: f32) {
     let l = feet.legs[s.leg]
@@ -375,7 +395,7 @@ priv fn Figure.stands_on(mut f: Figure, b: Body, feet: Feet, s: Sole, x: Shown, 
         to = g.ball.plus(about(g.aside, angle).turned(g.ankle.minus(g.ball)))
         let d = to.minus(hip)
         let near = FOLDS * reach / NEARLY
-        if d.length() < near { to = hip.plus((if is_way(d) { d.normalized() } else { UPRIGHT.negated() }).times(near)) }
+        to = hip.plus(clear_hip(d, near, g.bears))
     }
     let rises = about(g.aside, angle)
     let was = f.places[l.ankle]
@@ -388,6 +408,7 @@ priv fn Figure.stands_on(mut f: Figure, b: Body, feet: Feet, s: Sole, x: Shown, 
     } else { to }
     let leads = goes.minus(hip)
     let pole = if is_way(leads) { about(leads.normalized(), g.out).turned(knee_way(leads, g.front)) } else { g.front }
+    pole = step_pole(ankle.minus(hip), knee.minus(hip), leads, pole, much)
     if bend_leg(hip, knee, ankle, goes, f.fronts(), .Some(pole)) is .Some(turn) {
         f.fold(b, l.hip, k, turn, 1.0)
         // the foot as the gaits have it, turned to where it stands; its toes stay on the ground when the heel comes up

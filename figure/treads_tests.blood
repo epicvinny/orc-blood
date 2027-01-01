@@ -220,3 +220,22 @@ test "a body without two legs side by side has no feet to plan" {
     assert b.walks(b.feet(), v3(1.0, 0.0, 0.0)).is_none()
     assert b.walks(Feet {}, AHEAD).is_none()
 }
+
+test "a heel passing under the hip stays below it on both sides" {
+    let a = clear_hip(v3(-0.001, 0.01, 0.0), 0.35, 0.0)
+    let b = clear_hip(v3(0.001, 0.01, 0.0), 0.35, 0.0)
+    assert a.y < -0.34 && a.minus(b).length() < 0.005
+    let low = v3(0.2, -0.7, 0.1)
+    assert clear_hip(low, 0.35, 0.0).minus(low).length() < 0.00001
+}
+
+test "the knee returns to the bend of the recording as the step fades" {
+    let down = v3(0.0, -0.45, 0.0)
+    let bent = v3(0.3, -0.2, 0.0)
+    let goal = v3(0.0, 0.0, 1.0)
+    let first = step_pole(down, bent, down, goal, 0.0)
+    let half = step_pole(down, bent, down, goal, 0.5)
+    assert first.x > 0.999
+    assert half.x > 0.7 && half.z > 0.7
+    assert step_pole(down, bent, down, goal, 1.0).z > 0.999
+}
