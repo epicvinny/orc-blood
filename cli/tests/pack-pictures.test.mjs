@@ -82,6 +82,23 @@ test('native modes, gradient PSNR, JPEG, normal variance and malformed bytes', {
   await run(source, 3);
   psnr(get('bc'), 8, bc4, ramp, 41);
   psnr(get('etc'), 8, eac, ramp, 39);
+  // Both axes vary independently. Exchanging the channels or one wrong block stride must fail.
+  const header = Buffer.alloc(13), slopes = Buffer.alloc(32 * 129);
+  header.writeUInt32BE(32);
+  header.writeUInt32BE(32, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const axis = (x) => 65 + 4 * x;
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const up = Math.sqrt(127.5 ** 2 - (axis(x) - 127.5) ** 2 - (axis(y) - 127.5) ** 2);
+    slopes.set([axis(x), axis(y), Math.round(127.5 + up), 255], y * 129 + 1 + x * 4);
+  }
+  await run(Buffer.concat([source.subarray(0, 8), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(slopes)), chunk('IEND', Buffer.alloc(0))]), 1);
+  const bc5 = (b, i, c) => bc4(b.subarray(8 * (c & 1)), i);
+  const eacRG = (b, i, c) => eac(b.subarray(8 * (c & 1)), i);
+  const tilt = (x, y) => axis(x % 3 === 1 ? y : x);
+  psnr(get('bc'), 16, bc5, tilt, 40);
+  psnr(get('etc'), 16, eacRG, tilt, 38);
   const rgb = Buffer.alloc(32 * 32 * 3);
   for (let i = 0; i < rgb.length; i += 3) rgb.set([i % 2 ? 230 : 26, 128, 204], i);
   await run(jpeg(rgb, 32, 32, 'relief'), 1);
@@ -89,15 +106,11 @@ test('native modes, gradient PSNR, JPEG, normal variance and malformed bytes', {
   assert.ok(get('variance').at(-1) > 50);
   await run(png(32, 32, () => 60), 2, 1);
   assert.ok(bc7(get('bc').subarray(-16), 0, 1) > 100);
-  const head = Buffer.alloc(13), rows = Buffer.alloc(32 * 129);
-  head.writeUInt32BE(32);
-  head.writeUInt32BE(32, 4);
-  head[8] = 8;
-  head[9] = 6;
+  const rows = Buffer.alloc(32 * 129);
   for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
     rows.set([60, 82, 52, x < 13 ? 255 : 0], y * 129 + 1 + x * 4);
   }
-  await run(Buffer.concat([source.subarray(0, 8), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]), 0, 0, true, 128);
+  await run(Buffer.concat([source.subarray(0, 8), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]), 0, 0, true, 128);
   for (const s of sizesOf(32, 32, 'color').slice(0, 4)) {
     let covered = 0;
     const mip = get('bc').subarray(s.offset, s.offset + s.bytes);
