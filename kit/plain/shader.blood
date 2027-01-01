@@ -3553,6 +3553,8 @@ struct Ribbon {
   @location(3) lies: vec4f,
   // where it was in the last picture
   @location(4) old: vec4f,
+  // Bubbles arriving from upstream, including where the bed levels out.
+  @location(5) trail: f32,
 }
 
 // How it goes up and down by itself. The same as in kit/river.blood.
@@ -3574,7 +3576,7 @@ fn heave(far: f32, side: f32) -> f32 {
   place.y += stirred(place.xz).z;
   let goes = vec2f(down.x * down.w - down.y * runs.x, down.y * down.w + down.x * runs.x);
   let old = then_at(place - vec3f(goes.x, dot(goes, lies.xy), goes.y) * water.past.w);
-  return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old);
+  return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old, runs.w);
 }
 
 // The game may have dry cells beside a bend. Fade according to the river's bed as well as the visible ground.
@@ -3596,13 +3598,17 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // two of it, each begins anew when the other is at its height (Vlachos, "Water Flow in Portal 2", 2010)
   // Keep one period across the stream. A period that varies with the current folds the pattern more
   // each second, and a back eddy can make it infinite. The signed flow still carries both pictures.
-  let round_ = 1.6;
-  let here = water.rest.w / round_ + 0.35 * sin(r.down.z * 0.21 + r.down.w * 0.47);
+  let round_ = 1.34;
+  let here = water.rest.w / round_ + 0.13 * sin(r.down.z * 0.21 + r.down.w * 0.47);
   let a = fract(here); let b = fract(here + 0.5);
-  let second = abs(2.0 * a - 1.0);
+  let second = smoothstep(0.0, 1.0, abs(2.0 * a - 1.0));
   // The survey measures distance on the map. On a steep fall the foam
   // travels down the face too, even where the map barely advances.
-  let spot = vec2f(r.down.z - (r.place.y + sun.eye.y) * 0.72, r.down.w);
+  let station = vec2f(r.down.z - (r.place.y + sun.eye.y) * 0.72, r.down.w);
+  // Long folds hold their place over the bed while the smaller ones
+  // travel through them. Shear pulls a thread round the nose of a rock.
+  let bar = textureSample(lace, repeated, station / vec2f(21.7, 9.3) + vec2f(0.08, 0.21)).ba - 0.5;
+  let spot = station + bar * vec2f(1.6, 0.62) - r.runs.yx * vec2f(0.20, 0.045);
   let gone = r.runs.xy * round_;
   let first_at = spot - gone * (a - 0.5);
   let second_at = spot - gone * (b - 0.5);
@@ -3613,7 +3619,7 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // Keep the length of a tile constant along the river. Changing the
   // scale with speed would stretch every metre from the head of the
   // river again across a single eddy. Only the local drift varies.
-  let size = vec2f(1.0 / 5.2, 1.0 / 2.6);
+  let size = vec2f(1.0 / 2.85, 1.0 / 1.83);
   // Filter the actual footprint of each fold. At a turn of the tile
   // the other picture has all the weight.
   let m = mix(textureSample(stream, repeated, first_at * size + first_tile),
@@ -3621,9 +3627,13 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let fine = mix(textureSample(stream, repeated, first_at.yx * 1.3 + first_tile.yx),
                  textureSample(stream, repeated, second_at.yx * 1.3 + second_tile.yx), second);
   // a pool is smooth, and the faster it runs the more it is torn
-  let wild = (0.10 + 0.55 * smoothstep(0.15, 2.6, speed) + 0.5 * r.runs.z) * water.banks.w;
-  let lean = ((m.xy * 2.0 - 1.0) * 1.1 + (fine.yx * 2.0 - 1.0) * 0.5) * wild;
-  let way = r.down.xy;
+  let current = smoothstep(0.1, 2.8, speed);
+  let breaking = smoothstep(0.09, 0.55, -dot(r.down.xy, r.lies.xy)) * current;
+  let wild = (0.24 + 0.40 * current + 0.28 * r.trail) * water.banks.w;
+  let crests = textureSample(stream, repeated, spot / vec2f(7.1, 8.6) + (m.xy - 0.5) * 0.028);
+  let lean = ((m.xy - 0.5) * 2.32 + (fine.yx - 0.5) * 1.12
+      + (crests.xy - 0.5) * vec2f(2.3, 1.74) * (0.4 + current)) * wild;
+  let way = normalize(r.down.xy + vec2f(0.00001, 0.0));
   var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
   // the waves that it makes by itself
   let h = heave(r.down.z, r.down.w);
@@ -3631,22 +3641,32 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let ring = stirred(r.place.xz);
   slope += ring.xy;
   // what a pixel can't show any more
-  let lost = (0.02 + 0.16 * wild * wild) * (0.25 + 0.75 * smoothstep(0.02, 0.5, along));
+  let lost = (0.006 + 0.085 * wild * wild) * (0.075 + 0.925 * smoothstep(0.018, 0.38, along));
   let toward = -normalize(r.place.xz + vec2f(0.0001, 0.0));
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
   // Clumps of bubbles have a body as well as a fine edge. Bend the edge
   // with the large folds so a long rapid doesn't leave straight streaks.
-  let white = max(saturate(r.runs.z * (0.45 + 0.72 * m.z) * water.banks.z), wake_foam(ring.w));
-  let scale = vec2f(4.45, 3.1);
-  let fold = 0.42 * (m.xy - 0.5) + 0.08 * (fine.xy - 0.5);
+  let scale = vec2f(2.72, 1.58);
+  let fold = 0.67 * (m.xy - 0.5) + 0.17 * (fine.xy - 0.5);
   let first_web = textureSample(lace, repeated, (first_at + fold) / scale + first_tile);
   let second_web = textureSample(lace, repeated, (second_at + fold) / scale + second_tile);
   let bubbles = mix(first_web, second_web, second);
-  let web = mix(0.29 * m.w + 0.16 * bubbles.r + 0.39 * bubbles.b + 0.21 * m.z, 0.5, smoothstep(0.08, 0.62, along));
+  let streak = mix(textureSample(stream, repeated, (first_at + fold) / vec2f(9.3, 2.71) + first_tile).w,
+                   textureSample(stream, repeated, (second_at + fold) / vec2f(9.3, 2.71) + second_tile).w, second);
+  let churn = max(r.runs.z, 0.87 * breaking);
+  // At the foot of the drop the crest itself breaks. Let narrow
+  // fingers of air ride the faster folds between the rocks.
+  let cap = smoothstep(0.33, 0.72, crests.z + 0.31 * m.z) * (1.0 - breaking);
+  let froth = max(max(churn, r.trail * 0.79), current * (0.31 + 0.51 * cap));
+  let white = max(saturate(froth * (0.52 + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
+  // Narrow seams with a crown of fine bubbles. Most of the pool is
+  // open even below a drop. Keep the submerged air between the seams.
+  let edges = 0.29 * streak + 0.11 * m.w + 0.32 * bubbles.r + 0.14 * bubbles.b + 0.14 * fine.w;
+  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current, 0.47, smoothstep(0.08, 0.62, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, vec4f(0.0, 0.0, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down, sun_on(r.place, r.at.xy));
+  var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;
@@ -5940,7 +5960,12 @@ struct Sheet {
   let gone = water.wind.xy * water.rest.w;
   let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
   let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
-  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  // The edge of a gust is shorter across the wind than along it.
+  let across = vec2f(-water.wind.y, water.wind.x) / max(0.01, length(water.wind.xy));
+  let stretch = (world - gone * 0.63);
+  let lanes = textureSampleLevel(lace, repeated, (stretch + across * dot(stretch, across) * 2.7) / 113.0, 1.0).b;
+  let gust_band = smoothstep(0.32, 0.65, wide * 0.39 + narrow * 0.32 + lanes * 0.29);
+  let gust = 1.0 + water.foam.y * (gust_band * 1.09 - 0.58);
   let far = max(length(place), 0.0001);
   let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
   let along = pixel / max(-place.y / far, 0.012);
@@ -5980,7 +6005,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
       if (i > 0u) { left_out += much; }
     }
   }
-  lean *= s.shore.w;
+  lean *= s.shore.w * mix(1.0, s.breeze.x, 0.27);
   white *= s.shore.w;
   if (s.shore.x < 9.0) {
     let surf = surf_at(s.shore.x, world);
@@ -6006,7 +6031,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
       bent += m * 0.022 / k.x;
     }
   }
-  lean += skin * gust;
+  lean += skin * gust * mix(0.54, 1.0, s.shore.w);
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
   lean += ring.xy;
@@ -6022,7 +6047,8 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // how high its ground is there, and how hard waves of this height break on what stands in it, now more, now less
   let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
   let wild = saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
-  let web = vec4f(world - water.wind.xy * 0.02 * water.rest.w, along, -1.0);
+  let trail = world - water.wind.xy * 0.02 * water.rest.w;
+  let web = vec4f(trail - s.shore.yz * (0.48 * sin(6.2831853 * (water.surf.w + s.shore.x * water.surf.z))), along, -1.0);
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
   let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
   // Over open water whole triangles see the sun. Look again at each pixel
@@ -6035,6 +6061,71 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // none in a boat
   light.a *= step(-1.0, ring.w);
   return light;
+}
+"#
+
+pub const WATER_DIVE_WGSL: str = r#"// Near the surface use the same net of light on overhanging faces.
+// When the eye goes under, trace to the bed or to the window into the air.
+// Behind water_light.wgsl. Only for a camera close to or below the water.
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(select(-1.0, 3.0, i == 1u), select(-1.0, 3.0, i == 2u), 1.0, 1.0);
+}
+
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let uv = at.xy * frame.size.zw;
+  let ray = frame.ahead.xyz + frame.right.xyz * (2.0 * uv.x - 1.0) + frame.up.xyz * (1.0 - 2.0 * uv.y);
+  let distance = min(metres_ahead(uv), 200.0);
+  let end = ray * distance;
+  let level = water.gravel.w;
+  let river = abs(level - water.rest.x) > max(0.45, water.rest.y);
+  let height = end.y - level;
+  let span = length(end.xz);
+  let normal = cross(dpdy(end), dpdx(end));
+  let fine = distance * length(frame.up.xyz) * 2.0 * frame.size.w;
+  let noon = saturate(sun.to_sun.y);
+  if (level <= 0.0) {
+    // An underside receives reflected sunlight only while it faces
+    // the water. Discard the sky, walls, tops and dry land first.
+    if (height <= 0.02 || height > 4.5 || span > select(17.0, 4.5, river) || normal.y >= 0.0 || noon == 0.0) { discard; }
+    let ground = textureSampleLevel(bed, soft_, water.bed.xy + end.xz * water.bed.zw, 0.0).x;
+    if (!river && ground >= water.foam.z) { discard; }
+    let facing = saturate(-normal.y / max(length(normal), 0.000001));
+    let focus = net_of_light(end.xz + sun.eye.xz, height, fine);
+    let strength = facing * (1.0 - smoothstep(0.3, 4.5, height)) * (1.0 - smoothstep(0.6, 1.0, span / select(17.0, 4.5, river)));
+    let colour = vec3f(0.24, 0.52, 0.48) * sun.sun_light.rgb * (noon / PI);
+    return vec4f(colour, strength * max(focus - 0.85, 0.0) * 0.046);
+  }
+
+  let air = level / max(ray.y, 0.0001);
+  let through = min(air, distance);
+  let view = normalize(ray);
+  let path = through * length(ray);
+  let day = ambient_from(vec3f(0.0, 1.0, 0.0)) + sun.sun_light.rgb * (noon / PI);
+  let green = vec3f(0.69, 1.47, 0.92);
+  let body = water.deep.rgb * green * day * exp(-level * 0.16);
+  let kept = exp(-water.absorbs.rgb * path * 0.61);
+  var seen = body;
+  if (air < distance && ray.y > 0.0) {
+    // Ripples tip the critical angle for total internal reflection.
+    let world = ray.xz * through + sun.eye.xz;
+    let t = water.rest.w;
+    let a = textureSampleLevel(stream, repeated, world / 3.9 - vec2f(0.042, 0.021) * t, 0.0).xy;
+    let b = textureSampleLevel(stream, repeated, world.yx / 1.19 + vec2f(0.033, 0.062) * t, 0.0).yx;
+    let lean = (a - 0.5) + (b - 0.5) * 0.46;
+    let up = normalize(vec3f(-lean.x, 1.0, -lean.y));
+    let window = smoothstep(0.643, 0.68, dot(view, up));
+    let bent = clamp(uv + lean * 0.13, vec2f(0.002), vec2f(0.998));
+    let outside = textureSampleLevel(scene, soft_, bent, 0.0).rgb;
+    let inside = textureSampleLevel(scene, soft_, vec2f(bent.x, 1.0 - bent.y), 1.0).rgb;
+    let reflection = mix(body, min(inside * green, day * 0.09), 0.36);
+    seen = mix(reflection, outside * vec3f(0.63, 0.91, 0.91), window);
+  } else if (path < 50.0) {
+    let light = net_of_light(end.xz + sun.eye.xz, max(-height, 0.0), fine);
+    let shade = sun_on(end, at.xy);
+    let share = saturate(shade.g * noon / max(day.g * PI, 0.0001));
+    seen = textureSampleLevel(scene, soft_, uv, 0.0).rgb * mix(1.0, light, share) * vec3f(0.68, 1.0, 0.81);
+  }
+  return vec4f(mix(body, seen, kept), 1.0);
 }
 "#
 
@@ -6223,6 +6314,16 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   let p = vec2f(dot(way, frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), dot(way, frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz)) / front;
   let end = p * vec2f(0.5, -0.5) + 0.5;
   var at = end;
+  // The far end of a reflected ray can miss a piling or the bow of
+  // a boat standing just above its foot. Check the nearer span first.
+  if (start < 25.0 && front > 0.1 && way.y > 0.04) {
+    let step_to = start + front * min(2.0, 0.49 / way.y);
+    let near_uv = mix(end, uv, start / step_to);
+    let near_depth = metres_ahead(near_uv);
+    if (near_depth > start && near_depth < step_to + 0.54) {
+      at = mix(end, uv, start / near_depth);
+    }
+  }
   for (var i = 0; i < i32(water.wind.w); i++) {
     let deep = metres_ahead(at);
     // something stands before the water there and hides what the water sees: then a far blurred look, without the thing's edge
@@ -6256,9 +6357,14 @@ fn net_of_light(world: vec2f, deep: f32, fine: f32) -> f32 {
   let at = world - sun.to_sun.xz / max(sun.to_sun.y, 0.4) * deep * 0.7;
   let size = log2(max(fine, 0.0001) * 200.0);
   let t = water.rest.w;
-  let a = textureSampleLevel(stream, repeated, at / 2.7 + vec2f(0.027, 0.017) * t, size).b;
-  let b = textureSampleLevel(stream, repeated, at.yx / 2.3 - vec2f(0.021, 0.030) * t + 0.37, size).b;
-  return 1.0 + much * (4.2 * pow(saturate((0.67 - max(a, b)) / 0.42), 1.5) - 1.0);
+  // Fold the two sets of ridges through one another, and narrow
+  // their sunward edge. Filter before a strand shrinks below a pixel.
+  let a = textureSampleLevel(stream, repeated, at / 2.7 + vec2f(0.027, 0.017) * t, size);
+  let b = textureSampleLevel(stream, repeated, at.yx / 2.3 - vec2f(0.021, 0.030) * t + 0.37 + (a.yx - 0.5) * 0.12, size);
+  let seams = min(abs(a.b + 0.19 * b.b - 0.32), abs(b.b - 0.24 * a.b - 0.17));
+  let strand = 1.0 - smoothstep(0.0, 0.057 + fine * 0.55, seams);
+  let broad = 1.0 - smoothstep(0.0, 0.15, seams);
+  return 1.0 + much * (1.83 * strand + 0.42 * broad - 0.46);
 }
 
 // How drops of rain make it lean: each square of the water has a ring that runs out, and begins anew at another place in it.
@@ -6291,7 +6397,7 @@ struct Point {
   lost: f32,
   // how white it is, and the threads of foam there
   much: f32,
-  // For the sea, where to sample the threads and how fine. For a river, fresh water in z and the threads in w.
+  // Sea: where to sample the threads and how fine. River: grain, height, freshness and threads.
   web: vec4f,
   // how much of a low sun comes through it
   crest: f32,
@@ -6310,7 +6416,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     up = normalize(up - vec3f(drops.x, 0.0, drops.y));
   }
   // no normal that looks away from the eye is seen
-  let n = normalize(up + view * max(0.02 - dot(up, view), 0.0));
+  let turn = dot(up, view);
+  let n = normalize(up + view * max(0.02 - turn, 0.0) * select(1.0, 1.65, p.web.w >= 0.0));
 
   // how much water lies between this point and the ground behind it, along the look
   let uv = pixel * frame.size.zw;
@@ -6325,10 +6432,14 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let day = sunny / PI * risen + ambient_from(vec3f(0.0, 1.0, 0.0));
 
   // At a river mouth the last cut takes the colour of the sea.
-  let stones = mix(water.stones.rgb, water.gravel.rgb, select(0.0, p.web.z, p.web.w >= 0.0));
+  let fresh = select(0.0, p.web.z, p.web.w >= 0.0);
+  let stones = mix(water.stones.rgb, water.gravel.rgb, fresh);
   // The ground, bent by the waves before it
   let bend = vec2f(dot(vec3f(n.x, 0.0, n.z), frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), -dot(vec3f(n.x, 0.0, n.z), frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz));
-  var under = uv - bend * min(through, 3.0) * 0.16 / max(here, 0.5);
+  // Do not pull the edge of the picture into a wide band below a wave.
+  let rim = min(uv, 1.0 - uv);
+  let offset = bend * min(through, 3.0) * 0.16 / max(here, 0.5);
+  var under = uv - offset * smoothstep(vec2f(0.0), abs(offset) + 0.001, rim);
   var path = (metres_ahead(under) / here - 1.0) * far;
   // something before the water would show in it
   if (path <= 0.0) { under = uv; path = through; }
@@ -6341,12 +6452,12 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
     ground *= mix(1.0, net_of_light((p.place + look * path).xz + sun.eye.xz, path * max(-look.y, 0.0), (far + path) * length(frame.up.xyz) * 2.0 * frame.size.w), sun_part);
   }
-  let body = water.deep.rgb * day * (1.0 - kept);
+  let body = water.deep.rgb * day * (1.0 - kept) * mix(vec3f(1.0), vec3f(0.86, 1.20, 0.62), fresh);
   // the low sun shines through the crests
   let lit_through = pow(saturate(dot(look.xz, normalize(sun.to_sun.xz + vec2f(0.0001, 0.0)))), 3.0) * p.crest * water.deep.w;
   let glow = water.deep.rgb * vec3f(0.9, 1.6, 1.25) * sunny / PI * lit_through * (1.0 - risen * 0.6);
   // where it has just broken it is full of air, and lighter
-  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * 0.35;
+  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.074 + 0.12 * p.web.y, fresh);
   let inside = ground * kept + body + glow + airy;
 
   // what it mirrors, less where it is rough (Bruneton, Neyret and Holzschuch, "Real-time Realistic Ocean Lighting", 2010)
@@ -6354,10 +6465,18 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   var r = reflect(look, n);
   r.y = max(r.y, 0.012 + 0.25 * max(-r.y, 0.0));
   r = normalize(r);
-  let sky = mirrored(uv, here, r, rough);
+  var sky = mirrored(uv, here, r, rough);
+  // Raised facets catch light above a dark bank. When that part of the
+  // sky is outside the frame the last row of trees cannot stand for it.
+  if (fresh > 0.0) {
+    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.20, 0.42, r.y) * 0.95);
+  }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
-  let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * water.paint.w;
+  let margin = smoothstep(1.2, 14.0, p.bed);
+  let sea = water.paint.w * mix(0.82, 1.0, margin);
+  let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.0), fresh);
+  let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * strength;
 
   // the sun in it
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.0, 0.00001, 0.0));
@@ -6369,7 +6488,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let glint = sunny * min(a2 / (PI * spread * spread) * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
-  var color = mix(inside, sky, mirror) * mix(vec3f(1.0), stones, bank) + glint;
+  let shaded = mix(vec3f(1.0), stones, bank);
+  var color = mix(inside * mix(shaded, vec3f(1.0), fresh), sky * shaded, mirror) + glint;
 
   // foam: thick it is white all over, and where it gets old only threads of it are left
   if (much > 0.01) {
@@ -6377,7 +6497,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     var web = p.web.w;
     if (web < 0.0) { web = threads(p.web.xy, p.web.z); }
     let cover = smoothstep(1.0 - much, 1.3 - much, web) * saturate(much * 3.0);
-    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n)), cover * 0.94);
+    let bubbles = mix(vec3f(1.0), vec3f(0.75, 0.87, 0.95) * (0.25 + 0.42 * web + 0.42 * p.web.x), fresh);
+    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n)) * bubbles, cover * mix(0.94, 0.81, fresh));
   }
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));
@@ -6718,7 +6839,7 @@ struct Water {
   stones: vec4f,
   // shade at the bank, foam at the beach, foam in the river and its small ripples
   banks: vec4f,
-  // tint of the river's bed above the reach of the sea
+  // tint of the river's bed and the local surface above a diving eye
   gravel: vec4f,
   // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
   lost: array<vec4f, 4>,
@@ -6766,7 +6887,7 @@ fn surf_at(shore: f32, at: vec2f) -> vec2f {
   let climb = sin(PI * sqrt(f));
   let high = many * (water.surf.x * smoothstep(9.0, 3.0, shore) * smoothstep(0.0, 1.2, shore) * crest + water.surf.y * smoothstep(2.0, 0.2, shore) * climb * climb);
   // it breaks when it comes near, and its foam lies behind it until the next one
-  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 2.6)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
+  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 7.3)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
   return vec2f(high, white);
 }
 "#
