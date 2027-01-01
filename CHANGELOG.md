@@ -11,10 +11,9 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
-- `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow maps.
-
+- `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
 - Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.
-
+- Reflections use the shared roughness and leave out leaves and distant crowd forms.
 - `Game.indirect` lets nearby surfaces return light and shade one another, with coarse boxes for what is outside the picture.
 
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.

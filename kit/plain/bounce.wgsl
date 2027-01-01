@@ -86,7 +86,7 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   var close = vec4f(0.0);
   if (local.amount.x + local.amount.y > 0.0) { close = gather(pixel, place, n, far, surface.y); }
   var world = vec4f(0.0);
-  if (local.amount.x > 0.0 || (local.amount.z > 0.0 && surface.x < 0.72)) { world = from_field(place, n); }
+  if (local.amount.x > 0.0 || (local.amount.z > 0.0 && surface.x > 0.0 && surface.x < 0.72 && surface.y < 0.5)) { world = from_field(place, n); }
   // HDR is already lit. Estimate the paint from it without giving bright emitters any extra light.
   let tint = clamp(base / (0.20 + 1.7 * dot(base, vec3f(0.25, 0.65, 0.1))), vec3f(0.015), vec3f(0.7));
   let amount = local.amount.x;

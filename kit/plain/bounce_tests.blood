@@ -71,3 +71,29 @@ test "reflections alone use the field when there are surfaces outside the pictur
     assert of(painted(mut p, q, 640, 360), 12).len() == near + 1
     assert p.wrong.is_empty()
 }
+
+test "indirect light shares only the surface and depth, and preserves other requests" {
+    for more in [false, true] {
+        let p = Painter.new(0)
+        p.require_frame(kit.FrameTargets { motion: more, history: more, pyramid: more })
+        p.needs_bounce()
+        p.prepare([])
+        let q = a_picture()
+        q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
+        let first = painted(mut p, q, 35, 19)
+        assert frame_has(first, FRAME_DEPTH) && frame_has(first, NORMAL_ROUGH)
+        assert frame_has(first, HISTORY) == more && frame_has(first, MOTION) == more && frame_has(first, PYRAMID) == more
+        assert p.seen.is_none()
+        assert (first.any { c => c.code == 12 && c.words[1] == 5 && c.words[2] == BOUNCE_HALF })
+        let next = painted(mut p, q, 35, 19)
+        assert !frame_has(next, NORMAL_ROUGH) && !frame_has(next, BOUNCE_HALF)
+        assert p.wrong.is_empty()
+    }
+}
+
+test "light sampling follows the level, including a separate cinema request" {
+    assert light_work(0, false).steps == 2
+    assert light_work(1, false).ways == 4
+    assert light_work(2, false).ways == 6
+    assert light_work(3, false).ways == 8 && light_work(2, true).ways == 8
+}

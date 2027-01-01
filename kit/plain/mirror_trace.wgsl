@@ -61,7 +61,8 @@ fn reflected(place: vec3f, n: vec3f, view: vec3f, rough: f32, far: f32) -> vec4f
 
 fn mirror_light(place: vec3f, normal: vec3f, surface: vec4f, far: f32, world: vec4f) -> vec4f {
   let rough = surface.x;
-  if (rough >= 0.72 || surface.y > 0.5 || local.amount.z <= 0.0) { return vec4f(0.0); }
+  // Zero marks forms without a material, such as distant crowds.
+  if (rough <= 0.0 || rough >= 0.72 || surface.y > 0.5 || local.amount.z <= 0.0) { return vec4f(0.0); }
   let view = normalize(-place);
   let facing = saturate(dot(normal, view));
   if (facing < 0.02) { return vec4f(0.0); }
