@@ -35,6 +35,8 @@ pub struct Fields { priv way: Way, priv at: u64 = 0, priv row: Row = Row {}, pri
 fn Fields.learning() -> Fields { Fields { way: .Learns } }
 fn Fields.writing() -> Fields { Fields { way: .Writes } }
 fn Fields.reading(s: Shown) -> Fields { Fields { way: .Reads, shown: s, row: s.row } }
+/// Only when a view arrives may a game put rounded values back into a body.
+pub fn Fields.restores(f: Fields) -> bool { f.way == .Reads }
 /// From the beginning again, for the next body.
 fn Fields.again(mut f: Fields) { f.at = 0 ; f.row = Row {} }
 fn Fields.again_with(mut f: Fields, s: Shown) { f.at = 0 ; f.shown = s ; f.row = s.row }
@@ -185,6 +187,8 @@ pub const MOST_WORDS: u64 = 96
 /// All that a body's next step depends on, to the last bit: only the player whose body it is gets it, to play ahead from. One function for both ways, as with `Fields`.
 @derive(Copy, Eq)
 pub struct Exact { priv v: [u32; 96] = [0u32; 96], priv n: u64 = 0, priv reads: bool = false }
+/// Only when a correction arrives may a game rebuild what depends on the numbers.
+pub fn Exact.restores(e: Exact) -> bool { e.reads }
 priv fn Exact.word(mut e: Exact, x: u32) -> u32 {
     let k = e.n
     assert k < MOST_WORDS

@@ -45,6 +45,10 @@ impl kit.Game for Play {
 | `seen(who, fields)` | What others see of a body, rounded: `f.place(mut b.at.x, -24.0, 24.0, 0.01)`. One function for writing and reading |
 | `own(who, exact)` | **All** that the body's next step depends on, to the bit. What is forgotten here comes back as a correction every second |
 
+Taking down a view must leave the body alone. When a field stands for something richer, such as a flag for which stone a walker stands on, put it back **only** if `fields.restores()` in `seen` or `exact.restores()` in `own`. A flag in the view must never replace the stone on the server.
+
+In a test compare `net.snapshot(mut page, who) == net.snapshot(mut server, who)` after the same orders. This compares every word of `own`. To try a correction, `net.carries(mut server, mut page, who)` puts those words through the line and into the page.
+
 Three things make a game feel right:
 
 - **Send where somebody looks, never how far he turned.** An order that is lost then turns nobody for good.

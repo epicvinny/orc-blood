@@ -66,10 +66,15 @@ fn Exact.sum_of(e: Exact, words: u64) -> u32 {
 @overflow(wrap)
 fn unwrapped(low: u32, near: u32) -> u32 { near + (low.to_u16() - near.to_u16()).to_i16().to_i32().to_u32() }
 
-/// For a game's tests: puts all that `own` tells of a body into another world, as the line would. Then both have to be the same, and have to stay so step by step.
-pub fn carries<W: World + std.Storable>(mut from: W, mut to: W, who: u32) {
+/// For comparing two bodies to the bit after the same order, even when neither has moved.
+pub fn snapshot<W: World + std.Storable>(mut from: W, who: u32) -> Exact {
     let e = Exact {}
     from.own(who, mut e)
+    e
+}
+/// For a game's tests: puts all that `own` tells of a body into another world, as the line would. Then both have to be the same, and have to stay so step by step.
+pub fn carries<W: World + std.Storable>(mut from: W, mut to: W, who: u32) {
+    let e = snapshot(mut from, who)
     let b = Bits.new()
     b.exact(e, Exact {}, e.n)
     let r = Reader.new()
