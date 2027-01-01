@@ -3681,12 +3681,12 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // At the foot of the drop the crest itself breaks. Let narrow
   // fingers of air ride the faster folds between the rocks.
   let cap = smoothstep(0.33, 0.72, crests.z + 0.31 * m.z) * (1.0 - breaking);
-  let froth = max(max(churn, r.trail * 0.79), current * (0.35 + 0.57 * cap));
-  let white = max(saturate(froth * (0.52 + 0.104 * head + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
+  let froth = max(max(churn, r.trail * 0.79), current * (0.30 + 0.53 * cap));
+  let white = max(saturate(froth * (0.45 + 0.169 * head + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
   // Narrow seams with a crown of fine bubbles. Most of the pool is
   // open even below a drop. Keep the submerged air between the seams.
-  let edges = 0.29 * streak + 0.11 * m.w + 0.32 * bubbles.r + 0.14 * bubbles.b + 0.14 * fine.w;
-  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current + 0.031 * head, 0.47, smoothstep(0.08, 0.62, along)));
+  let edges = 0.17 * streak + 0.17 * m.w + 0.36 * bubbles.r + 0.14 * bubbles.b + 0.16 * fine.w;
+  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.035 * cap * current + 0.067 * head - 0.045, 0.47, smoothstep(0.08, 0.62, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
   var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
@@ -3719,6 +3719,7 @@ struct Bank {
   let delta = ground - b.place;
   let under = dot(delta.xz, b.slope) - delta.y;
   let reach = water.stones.w;
+  if (under <= 0.0 || under >= reach + water.absorbs.w) { discard; }
   let grain = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 5.0, 0.0).b;
   let wet = smoothstep(0.0, 0.58, under / max(reach, 0.001) - grain * 0.28);
   let edge = 1.0 - smoothstep(reach, reach + water.absorbs.w, under);
@@ -6096,7 +6097,12 @@ pub const WATER_DIVE_WGSL: str = r#"// Near the surface use the same net of ligh
 // When the eye goes under, trace to the bed or to the window into the air.
 // Behind water_light.wgsl. Only for a camera close to or below the water.
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-  return vec4f(select(-1.0, 3.0, i == 1u), select(-1.0, 3.0, i == 2u), 1.0, 1.0);
+  // Above water, reject the sky and distant ground by depth before
+  // reading them. Include the diagonal up to the highest overhang.
+  let river = abs(water.gravel.w - water.rest.x) > max(0.45, water.rest.y);
+  let far = select(18.0, 6.5, river);
+  let depth = select(frame.matrix[3].z / far, 1.0, water.gravel.w > 0.0);
+  return vec4f(select(-1.0, 3.0, i == 1u), select(-1.0, 3.0, i == 2u), depth, 1.0);
 }
 
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
@@ -6121,7 +6127,7 @@ pub const WATER_DIVE_WGSL: str = r#"// Near the surface use the same net of ligh
     let focus = net_of_light(end.xz + sun.eye.xz, height, fine);
     let strength = facing * (1.0 - smoothstep(0.3, 4.5, height)) * (1.0 - smoothstep(0.6, 1.0, span / select(17.0, 4.5, river)));
     let colour = vec3f(0.24, 0.52, 0.48) * sun.sun_light.rgb * (noon / PI);
-    return vec4f(colour, strength * max(focus - 0.85, 0.0) * 0.046);
+    return vec4f(colour, strength * max(focus - 0.88, 0.0) * 0.11);
   }
 
   let air = level / max(ray.y, 0.0001);
@@ -6453,7 +6459,14 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let deep = through * max(down, 0.15);
 
   // there is less water than over its ground: a stone stands there, a post or a boat, and the water breaks at it
-  let much = max(p.much, smoothstep(0.34, 0.03, deep) * smoothstep(0.15, 0.55, p.bed) * p.wild);
+  let edge = smoothstep(0.34, 0.03, deep);
+  var much = max(p.much, edge * smoothstep(0.15, 0.55, p.bed) * p.wild);
+  // The last shallow part of a breaker clings to stones. Use the
+  // visible intersection rather than a smoothed height from the map.
+  if (p.web.w < 0.0) {
+    let wash = smoothstep(0.24, 0.04, deep) * smoothstep(0.65, 0.05, abs(p.bed));
+    much = max(much, wash * (0.36 + 0.91 * p.wild) * smoothstep(0.02, 0.13, water.rest.y) * water.banks.y);
+  }
 
   let risen = max(sun.to_sun.y, 0.0);
   // what a white sheet on the water would give back
@@ -6504,12 +6517,12 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let open = smoothstep(0.046, 0.22, ridge) * smoothstep(0.12, 0.34, r.y);
     let overhead = sky_along(r, rough);
     let clear = max(overhead, ambient_from(vec3f(0.0, 1.0, 0.0)) * vec3f(1.89, 2.21, 2.48));
-    sky = mix(sky, clear, fresh * open * (0.97 - 0.53 * smoothstep(0.24, 0.84, p.much)));
+    sky = mix(sky, clear, fresh * open * (0.98 - 0.77 * smoothstep(0.18, 0.56, p.much)));
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
   let margin = smoothstep(1.2, 14.0, p.bed);
-  let sea = water.paint.w * mix(0.82, 1.0, margin);
+  let sea = mix(water.paint.w * 0.82, 1.0 - pow(1.0 - water.paint.w, 1.54), margin);
   let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.7), fresh);
   let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * strength;
 

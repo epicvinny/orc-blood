@@ -2,7 +2,12 @@
 // When the eye goes under, trace to the bed or to the window into the air.
 // Behind water_light.wgsl. Only for a camera close to or below the water.
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-  return vec4f(select(-1.0, 3.0, i == 1u), select(-1.0, 3.0, i == 2u), 1.0, 1.0);
+  // Above water, reject the sky and distant ground by depth before
+  // reading them. Include the diagonal up to the highest overhang.
+  let river = abs(water.gravel.w - water.rest.x) > max(0.45, water.rest.y);
+  let far = select(18.0, 6.5, river);
+  let depth = select(frame.matrix[3].z / far, 1.0, water.gravel.w > 0.0);
+  return vec4f(select(-1.0, 3.0, i == 1u), select(-1.0, 3.0, i == 2u), depth, 1.0);
 }
 
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
@@ -27,7 +32,7 @@
     let focus = net_of_light(end.xz + sun.eye.xz, height, fine);
     let strength = facing * (1.0 - smoothstep(0.3, 4.5, height)) * (1.0 - smoothstep(0.6, 1.0, span / select(17.0, 4.5, river)));
     let colour = vec3f(0.24, 0.52, 0.48) * sun.sun_light.rgb * (noon / PI);
-    return vec4f(colour, strength * max(focus - 0.85, 0.0) * 0.046);
+    return vec4f(colour, strength * max(focus - 0.88, 0.0) * 0.11);
   }
 
   let air = level / max(ray.y, 0.0001);

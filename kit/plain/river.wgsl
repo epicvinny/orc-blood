@@ -129,12 +129,12 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // At the foot of the drop the crest itself breaks. Let narrow
   // fingers of air ride the faster folds between the rocks.
   let cap = smoothstep(0.33, 0.72, crests.z + 0.31 * m.z) * (1.0 - breaking);
-  let froth = max(max(churn, r.trail * 0.79), current * (0.35 + 0.57 * cap));
-  let white = max(saturate(froth * (0.52 + 0.104 * head + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
+  let froth = max(max(churn, r.trail * 0.79), current * (0.30 + 0.53 * cap));
+  let white = max(saturate(froth * (0.45 + 0.169 * head + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
   // Narrow seams with a crown of fine bubbles. Most of the pool is
   // open even below a drop. Keep the submerged air between the seams.
-  let edges = 0.29 * streak + 0.11 * m.w + 0.32 * bubbles.r + 0.14 * bubbles.b + 0.14 * fine.w;
-  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current + 0.031 * head, 0.47, smoothstep(0.08, 0.62, along)));
+  let edges = 0.17 * streak + 0.17 * m.w + 0.36 * bubbles.r + 0.14 * bubbles.b + 0.16 * fine.w;
+  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.035 * cap * current + 0.067 * head - 0.045, 0.47, smoothstep(0.08, 0.62, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
   var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
