@@ -154,6 +154,34 @@ test "with much 0 the clips have his feet, and in between they are between" {
     h.treads(Treads { much: 0.5, ..plan.clone() })
     assert h.ball(LEFT).z > 0.15
     assert h.ball(LEFT).z < 0.30
+    // on the way there it is lifted, and the one that stays where it is stays on the ground
+    assert h.ball(LEFT).y > 0.03
+    assert h.ball(RIGHT).y < 0.005
+}
+test "the feet that the clips have stand on the ground that he stands on" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    let up = v3(0.0, 1.0, -0.35).normalized()
+    let high = spot(h.f.place(Joint { node: HIPS })).y
+    h.treads(Treads { much: 0.0, ..both(Tread { up, ..stands(v3(0.1, 0.12, 0.1)) }, stands(v3(-0.1, 0.0, 0.1))) })
+    assert (h.ball(LEFT).y - 0.12).abs() < 0.01
+    assert h.ball(RIGHT).y.abs() < 0.01
+    let toes = h.f.place(Joint { node: LEFT + 3 })
+    assert spot(toes).minus(h.ball(LEFT)).normalized().dot(up) > 0.99
+    // one that is lower than the clips' floor takes the hips down
+    h.treads(Treads { much: 0.0, ..both(stands(v3(0.1, -0.12, 0.1)), stands(v3(-0.1, 0.0, 0.1))) })
+    assert (h.ball(LEFT).y + 0.12).abs() < 0.01
+    assert spot(h.f.place(Joint { node: HIPS })).y < high - 0.05
+    // in the air there is no ground
+    h.treads(Treads { much: 0.0, aloft: 1.0, ..both(stands(v3(0.1, -0.12, 0.1)), stands(v3(-0.1, 0.0, 0.1))) })
+    assert h.ball(LEFT).y.abs() < 0.005
+}
+test "ground that is known in two places is as it is there, and goes over from the one to the other" {
+    let g = Floor.Known { one: v3(0.0, 1.0, 0.0), one_up: UPRIGHT, other: v3(1.0, 2.0, 0.0), other_up: v3(-1.0, 1.0, 0.0).normalized() }
+    for (x, high) in [(0.0f32, 1.0f32), (1.0, 2.0), (0.5, 1.25)] {
+        if g.under(v3(x, 0.0, 0.0)) is .Some((y, _)) { assert (y - high).abs() < 0.001 } else { assert false }
+    }
+    let same = Floor.Known { one: v3(0.0, 1.0, 0.0), one_up: UPRIGHT, other: v3(0.0, 1.0, 0.0), other_up: UPRIGHT }
+    if same.under(v3(3.0, 0.0, 0.0)) is .Some((y, up)) { assert (y - 1.0).abs() < 0.001 ; assert up.y > 0.999 } else { assert false }
 }
 test "a body without two legs side by side has no feet to plan" {
     let b = of(sticks())?

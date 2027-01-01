@@ -11,6 +11,8 @@ pub enum Floor {
     Slab { middle: model.Vec3, half: model.Vec3, turn: model.Quat }
     /// A cylinder turned any way, such as a fallen trunk; its own axis is y. `round`: with half a ball on each end.
     Rod { middle: model.Vec3, radius: f32, half: f32, turn: model.Quat, round: bool }
+    /// Ground of which two places are known, and the way out of it there: near each it is as it is there, and from the one to the other it goes over.
+    Known { one: model.Vec3, one_up: model.Vec3, other: model.Vec3, other_up: model.Vec3 }
 }
 
 fn Floor.under(s: Floor, p: model.Vec3) -> Option<(f32, model.Vec3)> {
@@ -84,6 +86,15 @@ fn Floor.under(s: Floor, p: model.Vec3) -> Option<(f32, model.Vec3)> {
             let .Some((t, up)) = best else { return .None }
             if !is_way(up) { return .None }
             .Some((p.y + t, up.normalized()))
+        }
+        .Known { one, one_up, other, other_up } => {
+            if !(one_up.y > 0.0001 && other_up.y > 0.0001) { return .None }
+            let (a, b) = (p.minus(one), p.minus(other))
+            // by how near each is, the nearer one by far the most, and where both are the same place by halves
+            let (near, far) = (b.x * b.x + b.z * b.z + 0.000001, a.x * a.x + a.z * a.z + 0.000001)
+            let k = near * near / (near * near + far * far)
+            let (here, there) = (one.y - (a.x * one_up.x + a.z * one_up.z) / one_up.y, other.y - (b.x * other_up.x + b.z * other_up.z) / other_up.y)
+            .Some((there + (here - there) * k, one_up.times(k).plus(other_up.times(1.0 - k)).normalized()))
         }
     }
 }

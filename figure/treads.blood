@@ -166,15 +166,24 @@ priv struct Shown { ankle: model.Affine, tail: Vec<model.Affine>, high: f32, hee
 /// it is thrown up behind.
 fn knee_way(way: model.Vec3, front: model.Vec3) -> model.Vec3 { if is_way(way) { swing(UPRIGHT.negated(), way, front).turned(front) } else { front } }
 
-/// As `act`, with the feet where `t` says. The clips of `a` move everything else.
+/// As `act`, with the feet where `t` says. The clips of `a` move everything else, and as far as the plan doesn't count, the feet too: over the ground that the planned
+/// ones stand on, for whoever strikes on a hill has one foot higher than the other.
 pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: Treads) {
     if f.mark != b.mark || feet.mark != b.mark { return }
     f.clips_of(b, a, true)
     let (size, much) = (f.sized(), part(t.much))
     let back = f.turned().inverse()
     if size > 0.000001 { f.sways(b, w, back.turned(t.lean), t.low / size, t.twist) }
+    let stands = 1.0 - part(t.aloft)
+    if size > 0.000001 && much < 1.0 && stands > 0.0 {
+        // off the ground it is no nearer to his feet than the floor of the clips
+        let level = f.stood().y + feet.low * size
+        let (one, other) = (f.under(w.left, t.left, size), f.under(w.right, t.right, size))
+        one.y = level + (one.y - level) * stands
+        other.y = level + (other.y - level) * stands
+        f.on_ground(b, feet, [.Known { one, one_up: UPRIGHT.lerp(t.left.up, stands), other, other_up: UPRIGHT.lerp(t.right.up, stands) }])
+    }
     if size > 0.000001 && much > 0.0 {
-        let stands = 1.0 - part(t.aloft)
         let one = f.shown(b, feet, w, w.left, t.left, t.gaits, true)
         let two = f.shown(b, feet, w, w.right, t.right, t.gaits, false)
         // who is low in his knees lifts his feet less, or they would come up to his hips
@@ -190,6 +199,12 @@ pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: 
     f.reaching(b, a.reaches)
 }
 
+/// The ground under the middle of a foot, between its heel and its ball.
+priv fn Figure.under(f: Figure, s: Sole, t: Tread, size: f32) -> model.Vec3 {
+    let p = t.turn.turned(f.fronts()).times(-0.5 * s.long * size)
+    p.y = -(p.x * t.up.x + p.z * t.up.z) / std.f32.max(t.up.y, 0.2)
+    p.plus(t.at)
+}
 /// How much a foot has to do with the ground: in the air only just after it left it and just before it is back.
 priv fn Tread.near(t: Tread) -> f32 { if t.beat <= 1.0 { 1.0 } else { 1.0 - soft(1.0, 1.25, t.beat) + soft(1.80, 2.0, t.beat) } }
 /// How much the hips go down for it. Not for one that is about to lift: it lifts a moment sooner, and the hips go on evenly.
@@ -355,7 +370,12 @@ priv fn Figure.stands_on(mut f: Figure, b: Body, feet: Feet, s: Sole, x: Shown, 
     let rises = about(g.aside, angle)
     let was = f.places[l.ankle]
     let old: Vec<model.Affine> = [f.places[j] for j in s.tail]
-    let goes = if much < 1.0 { ankle.lerp(to, much) } else { to }
+    let goes = if much < 1.0 {
+        // from where the clips have it to where it is planned, and back, it takes a step and doesn't slide
+        let off = to.minus(ankle)
+        let lift = std.f32.min(0.5 * (off.x * off.x + off.z * off.z).sqrt(), 0.05 * feet.tall) * (much * std.f32.PI).sin() * g.bears
+        ankle.lerp(to, much).plus(UPRIGHT.times(lift))
+    } else { to }
     let leads = goes.minus(hip)
     let pole = if is_way(leads) { about(leads.normalized(), g.out).turned(knee_way(leads, g.front)) } else { g.front }
     if bend_leg(hip, knee, ankle, goes, f.fronts(), .Some(pole)) is .Some(turn) {
