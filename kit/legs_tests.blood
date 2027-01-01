@@ -127,6 +127,23 @@ test "in a leap the clip of the air has him, and his feet are down where he land
     for _ in 0..30u32 { p.step(AHEAD, AHEAD, false) ; deep = deep.max(p.legs().low) }
     assert deep > 0.10
 }
+test "in the last part of a leap the feet find the ground a little at a time" {
+    let p = pair()
+    let _ = p.goes(Vec3 {}, AHEAD, 10)
+    p.step(Vec3 {}, AHEAD, true)
+    let (high, last) = (0.0f32, p.legs().aloft)
+    for _ in 0..120u32 {
+        p.step(Vec3 {}, AHEAD, false)
+        let now = p.legs().aloft
+        assert last - now < 0.25
+        if p.w.on_ground() { assert last >= 0.19 }
+        high = high.max(now)
+        last = now
+        if p.w.on_ground() { break }
+    }
+    assert high > 0.99
+    assert p.w.on_ground() && last == 0.0
+}
 test "what he does in the air goes by how fast he rises, so a low leap shows all of the clip, too" {
     for high in [0.4f32, 1.6] {
         let p = pair()
