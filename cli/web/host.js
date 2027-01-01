@@ -252,6 +252,7 @@ export class Host {
     this.surfaces?.clear();
     this.runId += 1;
     this.freeTimer();
+    this.targets = null;
     for (const id of [...this.objects.keys()]) this.free(id);
     this.results.clear();
     this.looking.length = 0;
@@ -293,6 +294,10 @@ export class Host {
     const drawn = { passes: 0, draws: 0, instances: 0, triangles: 0, ...(skipBuffers ? { skipped: 0 } : {}) };
     const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), f = new Float32Array(stream.buffer, stream.byteOffset, stream.length >> 2);
     const encoder = device.createCommandEncoder();
+    const payload = (at, end) => {
+      if (w[at] > (end - at - 1) * 4) bad('its bytes are cut off');
+      return stream.subarray((at + 1) * 4, (at + 1) * 4 + w[at]);
+    };
     let pass = null, stands = null, screen = null, op = 0, skipDraw = false, hasSlot0 = false, passIndex = 0;
     const count = (vertices, instances) => { drawn.draws += 1; drawn.instances += instances; drawn.triangles += Math.floor(vertices / 3) * instances; };
     try {
@@ -303,7 +308,6 @@ export class Host {
         if (!(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
         if (IN_PASS(op) !== !!pass) bad(pass ? 'it stands inside a pass' : 'it stands outside a pass', pass ? 'Make and write things before `pass`, or after `end_pass`.' : 'Draw between `pass` and `end_pass`.');
         p = a + n;
-        const payload = (at) => { if (w[at] > (a + n - at - 1) * 4) bad('its bytes are cut off'); return stream.subarray((at + 1) * 4, (at + 1) * 4 + w[at]); };
         switch (op) {
           case 1: {
             const usage = w[a + 2] | GPUBufferUsage.COPY_DST | (this.rays?.reads(w[a + 2]) ? GPUBufferUsage.COPY_SRC : 0);
@@ -312,10 +316,12 @@ export class Host {
           }
           case 2: this.free(id); break;
           case 3: {
-            const data = payload(a + 2), { buffer } = this.get(id, 'buffer');
-            if (w[a + 1] + data.length > buffer.size) bad(`it writes ${data.length} bytes at ${w[a + 1]} into buffer ${id}, which has ${buffer.size}`, 'Make the buffer bigger, or write less.');
+            const bytes = w[a + 2];
+            if (bytes > (n - 3) * 4) bad('its bytes are cut off');
+            const { buffer } = this.get(id, 'buffer');
+            if (w[a + 1] + bytes > buffer.size) bad(`it writes ${bytes} bytes at ${w[a + 1]} into buffer ${id}, which has ${buffer.size}`, 'Make the buffer bigger, or write less.');
             // Whole words, with the zeros that the command was filled up with.
-            device.queue.writeBuffer(buffer, w[a + 1], stream, (a + 3) * 4, (data.length + 3) & ~3);
+            device.queue.writeBuffer(buffer, w[a + 1], stream, (a + 3) * 4, (bytes + 3) & ~3);
             break;
           }
           case 4: {
@@ -329,13 +335,13 @@ export class Host {
             this.put(id, { kind: 'texture', texture, own: true, screen: !!(usage & 0x10), view: texture.createView({ dimension: layers > 1 ? '2d-array' : '2d' }), bytes: mipBytes(width, height, layers, mips, fmt) });
             break;
           }
-          case 6: device.queue.writeTexture({ texture: this.get(id, 'texture').texture, mipLevel: w[a + 1], origin: [0, 0, w[a + 2]] }, payload(a + 6), { bytesPerRow: w[a + 5], rowsPerImage: w[a + 4] }, [w[a + 3], w[a + 4], 1]); break;
+          case 6: device.queue.writeTexture({ texture: this.get(id, 'texture').texture, mipLevel: w[a + 1], origin: [0, 0, w[a + 2]] }, payload(a + 6, p), { bytesPerRow: w[a + 5], rowsPerImage: w[a + 4] }, [w[a + 3], w[a + 4], 1]); break;
           case 7: {
             const filter = w[a + 1] ? 'linear' : 'nearest', wrap = w[a + 2] ? 'repeat' : 'clamp-to-edge';
             this.put(id, { kind: 'sampler', sampler: device.createSampler({ magFilter: filter, minFilter: filter, mipmapFilter: filter, addressModeU: wrap, addressModeV: wrap, addressModeW: wrap, maxAnisotropy: w[a + 4] || 1, ...(w[a + 3] && { compare: COMPARE[w[a + 3] - 1] ?? bad(`there is no comparison ${w[a + 3] - 1}`) }) }) });
             break;
           }
-          case 8: this.shader(id, new TextDecoder().decode(payload(a + 1))); break;
+          case 8: this.shader(id, new TextDecoder().decode(payload(a + 1, p))); break;
           case 9: {
             const entries = Array.from(w.subarray(a + 1, p), (k, binding) => ({
               binding,
@@ -365,15 +371,22 @@ export class Host {
           case 12: {
             let q = a + 2;
             if (n < 3 + id * 8 || (w[q + id * 8] && n < 7 + id * 8)) bad('it is cut off');
-            const colorAttachments = [];
+            // beginRenderPass copies its dictionaries. Keep the small arrays by
+            // target count so changing between one and several colours is cheap.
+            const targets = this.targets ??= [];
+            const colorAttachments = id <= 8 ? targets[id] ??= [] : [];
             for (let i = 0; i < id; i++, q += 8) {
               if (!w[q] && !this.context) bad('there is no screen here');
-              colorAttachments.push({ view: w[q] ? this.layer(w[q], w[q + 1], w[q + 2]) : (screen ??= this.context.getCurrentTexture().createView()), loadOp: w[q + 3] ? 'clear' : 'load', storeOp: 'store', clearValue: [...f.subarray(q + 4, q + 8)] });
+              const target = colorAttachments[i] ??= { storeOp: 'store', clearValue: [0, 0, 0, 0] };
+              target.view = w[q] ? this.layer(w[q], w[q + 1], w[q + 2]) : (screen ??= this.context.getCurrentTexture().createView());
+              target.loadOp = w[q + 3] ? 'clear' : 'load';
+              for (let j = 0; j < 4; j++) target.clearValue[j] = f[q + 4 + j];
             }
             const depthStencilAttachment = !w[q] ? undefined : w[q] === 2 ? { view: this.layer(w[q + 1], w[q + 2]), depthReadOnly: true }
               : { view: this.layer(w[q + 1], w[q + 2]), depthLoadOp: w[q + 3] ? 'clear' : 'load', depthStoreOp: 'store', depthClearValue: f[q + 4] };
             const timestampWrites = timer ? { querySet: timer.querySet, beginningOfPassWriteIndex: passIndex * 2, endOfPassWriteIndex: passIndex * 2 + 1 } : undefined;
             pass = encoder.beginRenderPass({ colorAttachments, depthStencilAttachment, ...(timestampWrites && { timestampWrites }) });
+            for (const target of colorAttachments) target.view = null;
             skipDraw = false;
             hasSlot0 = false;
             stands = null;

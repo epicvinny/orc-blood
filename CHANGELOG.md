@@ -109,6 +109,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The page reuses render target descriptions and keeps unchanged lines of the last sign when just one number moves.
 - When a bar appears or disappears, the page keeps the unchanged labels and boxes that follow it in place.
 
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
