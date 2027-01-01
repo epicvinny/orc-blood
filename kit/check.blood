@@ -139,7 +139,7 @@ priv fn odd_mesh(m: Mesh) -> str {
     ""
 }
 
-/// The parts that a game has to ask for (`Game.meshes_change`, `decals`, `monitors`, `filters`) are looked through by themselves, so that a game
+/// The parts that a game has to ask for (`Game.meshes_change`, `decals`, `monitors`, `waters`, `filters`) are looked through by themselves, so that a game
 /// without them has nothing of it.
 /// Not for games: the kit alone calls it. It stops being `pub` in 0.12.0.
 pub fn Picture.mend_meshes(mut p: Picture) -> str {
@@ -172,6 +172,11 @@ pub fn Picture.mend_decals(mut p: Picture) -> str {
         }
     }
     p.decals.retain { d => !odd_decal(d) }
+    why
+}
+fn Picture.mend_water(mut p: Picture) -> str {
+    let why = ""
+    if p.water is .Some(w) && !w.is_finite() { complain(mut why, "The picture's `water` has a number that is infinite or none at all (NaN). $WHY") ; p.water = .None }
     why
 }
 /// Not for games: the kit alone calls it. It stops being `pub` in 0.12.0.

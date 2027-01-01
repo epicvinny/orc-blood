@@ -1,6 +1,5 @@
 namespace figure
 
-priv const AHEAD: model.Vec3 = model.Vec3 { z: 1.0 }
 /// A joint of the walker below by its name.
 priv const HIPS: u64 = 0
 priv const HEAD: u64 = 2

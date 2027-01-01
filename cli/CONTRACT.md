@@ -25,7 +25,7 @@ Blood drops the `@export`s of a fetched package, so they stand in a small entry 
 |---|---|
 | `orc_abi() -> u32` | `1`, the version of this contract |
 | `orc_about(out: [u8]) -> u32` | JSON, see below: the game's name, its actions and what the mouse does |
-| `orc_new(seed: u64, level: u32) -> u64` | A new game. `level` is the picture quality: 0 low, 1 medium, 2 high |
+| `orc_new(seed: u64, level: u32) -> u64` | A new game. `level` is the picture quality: 0 low, 1 medium, 2 high, 3 cinema (high for older kit games) |
 | `orc_step(h, held: u32, look_x: f32, look_y: f32, point_x: f32, point_y: f32, wheel: f32)` | One step of 1/60 second |
 | `orc_draw(h, width: u32, height: u32, between: f32)` | Writes the commands for one picture. `between`, 0 to 1, is how far the screen is from the last step but one to the last one; the tools always give 1 |
 | `orc_commands(h, out: [u8]) -> u32` | The command stream, with the codes of `commands.blood` in the engine's package `render` |
@@ -257,3 +257,17 @@ AGENTS.md
 ```
 
 A starter in this repository is the same without `engine/`.
+
+### Optional main camera attachments
+
+These are ordinary commands. They require no new host operation. A native Vulkan or D3D12 host can use the same passes and sampled attachment views, with transitions between draws and barriers between mip levels. It can also use compute reduction, descriptor indexing or hardware ray queries when available. None is assumed by this stream. Software drawing runs the same shaders.
+
+- `FRAME_DEPTH` is the main reverse depth (Depth32, near 1, sky 0). After depth, `PYRAMID` holds min and max in RG16Float, starting at half size rounded down, ending at 1 by 1. Odd reductions overlap. Allow for half precision before using it for rejection.
+- `NORMAL_ROUGH` has the base roughness, the foliage flag and the two signed octahedral components of the world normal (the lens layout). Both this and `MOTION` are RGBA16Float, the size of depth. Add motion.xy to the current top-left UV to look into the last picture. Motion.z is the reverse depth expected there. Ignore it if w is zero or the frame was cut. Coverage is for opaque geometry, including cutouts. A figure uses the last joints and the current morph. Distant crowd cards have no motion.
+- `HISTORY` has the last linear HDR light and reverse depth in alpha. Check `p.shared.valid` before reading. A resize or a camera cut starts over. Read before `keep_frame`, which runs after transparencies and before glow. Only the main eye owns this history.
+
+### Temporal pictures
+
+The optional boolean `temporal` in the description says that this game can resolve successive jittered pictures. Quality 3 selects cinema. The host still supplies the final screen dimensions. The kit keeps two screen-size linear HDR pictures with reverse depth in alpha, distinct from the optional inner-size raw light history. A first picture or a camera cut has no history weight. The same passes run in software. A single still cannot show convergence or motion stability.
+
+On a live page with no fixed level, prefer the sum of GPU pass durations in milliseconds as the work argument of `orc_took` for these games. Read timestamps asynchronously, skip unavailable samples and use queue completion time on devices without queries. Never send wall time into a written play. Timer 3 groups the scaler, film and glow in the default painter, timer 4 the requested depth ranges and raw light copy. A native host can keep a ring of timestamp buffers and read older completed frames. The timer totals exclude the time between passes and the desktop compositor.

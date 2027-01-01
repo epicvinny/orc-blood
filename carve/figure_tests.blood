@@ -131,6 +131,18 @@ test "lines that can't be are said, by their name" {
     assert std.text.contains(why(beast(), std.f32.NAN), "above 0")
     assert std.text.contains(why([], 0.6), "0 lines")
 }
+priv fn why_held(h: Carry) -> str {
+    try { let c = Figure { lines: beast(), moves: [.Rest("Idle"), .Act("Strike", 0.5, [])], holds: [h.clone()] } ; all_there(rig(c)?, c)? ; "" } catch { Error { detail, .. } => detail }
+}
+test "what a figure says that it carries has to hang on a joint that is there, in moves that are, at a place that is one" {
+    assert why_held(Carry { on: "hips", model: "saddle", at: (0.0, 0.1, 0.0), clips: ["Idle", "Strike"] }) == "" && why_held(Carry { on: "chest" }) == ""
+    assert why_held(Carry { on: "saddle", model: "bag" }).contains("holds bag on a joint saddle")
+    assert why_held(Carry { on: "hips", clips: ["Idel"] }).contains("holds hips in Idel")
+    assert why_held(Carry { on: "hips", model: "bag", turn: (0.0, std.f32.NAN, 0.0) }).contains("no number")
+    let long = "a"
+    for _ in 0..8u64 { long = "$long$long" }
+    for h in [Carry { on: long.clone() }, Carry { on: "hips", model: long.clone() }, Carry { on: "hips", clips: [long.clone()] }] { let said = why_held(h) ; assert said != "" && said.len() < 200 }
+}
 test "a name that is far too long is refused before anything is written with it" {
     let long = "a"
     for _ in 0..12u64 { long = "$long$long" }

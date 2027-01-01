@@ -53,7 +53,7 @@ const OUTLINES = [0, 1, 4, 6];
 const FRONTS = ['+z', '-z', '+x', '-x'];
 
 /** The viewer for a model or for a figure, built once for each state of the engine. */
-async function viewer(kind) {
+export async function viewer(kind) {
   const home = path.join(HOME, 'viewer', kind), stage = path.join(home, 'new'), game = path.join(home, 'game');
   const web = path.join(process.env.ORC_REPO ? path.resolve(process.env.ORC_REPO) : path.join(CLI, '..'), 'kit/example/game/web.blood');
   remove(stage);
@@ -294,6 +294,7 @@ export async function model(argv, { clips: own = null } = {}) {
       // a bird does so in the air; a snake that does it sinks
       for (const c of seen.moved) if (c.up) lines.push(`  ${plainly(c.name, 64)} goes ${higher(c)} deeper than its lowest place at rest, in the file's own units, so the sheet shows it that much higher. If it is to lie on the ground, it sinks in there`);
     }
+    if (card.clips.length && card.joints.some((j) => /hand|wrist/i.test(j))) unchecked.push(`whether its joints turn as people's can, and what it holds stays out of it: orc bones ${plain[0]}`);
     if (card.clips.length) unchecked.push(clipSheet ? 'how its clips look: look at their sheet. What lies between two of its moments is not on it' : 'how its clips look: the sheet shows it at rest');
   }
   if (whole) {

@@ -21,7 +21,12 @@ pub enum Move { Go(str, Gait, f32), GoWith(str, Gait, f32, Vec<Do>), Rest(str), 
 /// Whose legs it goes on, in `.Walk` and `.Trot`. `.Plain`: as every figure does. `.Cat`: on four legs, as a cat was measured; see cat.blood.
 @derive(Copy, Eq)
 pub enum Like { Plain, Cat }
-pub struct Figure { pub lines: Vec<Line>, pub moves: Vec<Move>, pub like: Like = .Plain }
+/// What a joint carries, for `orc bones`: it is no part of the skin, and the game puts it there with `p.held`. `model`: its file in assets/, without .glb; left out, it is a part of the
+/// figure itself, the line that `on` begins. `at` and `turn`: as in `p.held`, in metres with -z ahead, and in degrees about x, then y, then z. `edge`: the side of it that cuts, in its own
+/// axes; without one it is no weapon. `clips`: in which moves it is carried so; left out, in all.
+pub struct Carry { pub on: str, pub model: str = "", pub at: (f32, f32, f32) = NOUGHT, pub turn: (f32, f32, f32) = NOUGHT, pub edge: (f32, f32, f32) = NOUGHT, pub clips: Vec<str> = [] }
+const NOUGHT: (f32, f32, f32) = (0.0, 0.0, 0.0)
+pub struct Figure { pub lines: Vec<Line>, pub moves: Vec<Move>, pub like: Like = .Plain, pub holds: Vec<Carry> = [] }
 
 /// A turn as four numbers, as the file has it.
 @derive(Copy)
@@ -48,6 +53,19 @@ priv fn aimed(from: V3, to: V3) -> Turn {
     if w < 0.000001 { let s = a.cross(if a.x.abs() < 0.7 { at3(1.0, 0.0, 0.0) } else { at3(0.0, 1.0, 0.0) }).unit() ; return Turn { x: s.x, y: s.y, z: s.z, w: 0.0 } }
     let k = 1.0 / std.f32.sqrt(c.dot(c) + w * w)
     Turn { x: c.x * k, y: c.y * k, z: c.z * k, w: w * k }
+}
+
+priv fn name_of(m: Move) -> str { match m { .Go(n, _, _) => n.clone(), .GoWith(n, _, _, _) => n.clone(), .Rest(n) => n.clone(), .RestWith(n, _) => n.clone(), .Act(n, _, _) => n.clone() } }
+/// What is wrong with what a figure says that it carries, if anything is.
+fn all_there(r: Rig, c: Figure) fails { Error } {
+    if c.holds.len() > 32 { fail beyond("it holds ${c.holds.len()} things: at most 32") }
+    for h in c.holds {
+        if h.on.len() > 64 || h.model.len() > 64 { fail beyond("something that it holds has a name of more than 64 letters") }
+        let thing = if h.model == "" { h.on.clone() } else { h.model.clone() }
+        if !(r.names.any { n => n == h.on }) { fail beyond("it holds $thing on a joint ${h.on}, and it has none of that name") }
+        for p in [h.at, h.turn, h.edge] { if !(p.0.abs() <= 1000.0 && p.1.abs() <= 1000.0 && p.2.abs() <= 1000.0) { fail beyond("it holds $thing at a place that is no number, or far too large") } }
+        for name in h.clips { if name.len() > 64 || !(c.moves.any { m => name_of(m) == name }) { fail beyond("it holds $thing in ${if name.len() > 64 { "a move" } else { name.clone() }}, and it has no move of that name") } }
+    }
 }
 
 /// Where a joint is, in the world.

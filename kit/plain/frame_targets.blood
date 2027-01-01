@@ -1,0 +1,144 @@
+/// Shared by the passes of one eye. Nothing here makes an attachment for a mirror or a monitor.
+namespace plain
+
+const FRAME_DEPTH: u32 = DEPTH
+const NORMAL_ROUGH: u32 = NORMALS
+const MOTION: u32 = 98000
+const HISTORY: u32 = 98001
+const PYRAMID: u32 = 98002
+priv const RANGE_READ: u32 = 98003
+priv const RANGE_SHADER: u32 = 98004
+priv const RANGE_PASS: u32 = 98006
+priv const HISTORY_SHADER: u32 = 98008
+priv const HISTORY_PASS: u32 = 98009
+priv const OLD_FRAME: u32 = 98010
+priv const OLD_THINGS: u32 = 98011
+priv const OLD_JOINTS: u32 = 98012
+priv const MOVE_LAYOUT: u32 = 98013
+priv const MOVE_GROUP: u32 = 98014
+priv const POSE_LAYOUT: u32 = 98015
+priv const POSE_GROUP: u32 = 98016
+priv const RANGE_VIEWS: u32 = 98020
+priv const RANGE_GROUPS: u32 = 98052
+
+struct SharedFrame {
+    want: kit.FrameTargets = kit.FrameTargets {}
+    sizes: u32 = 0
+    valid: bool = false
+    eye: kit.Camera = kit.Camera { at: kit.UP }
+    before: Vec<u8> = []
+    things: Vec<(kit.Shape, u32)> = []
+    offsets: Vec<u64> = []
+    places: Vec<u8> = []
+    room: u64 = 0
+    joints: u64 = 0
+}
+
+/// Ask before prepare. A second caller can only add to the list.
+fn Painter.require_frame(mut p: Painter, request: kit.FrameTargets) {
+    let had = p.shared.want
+    p.shared.want = kit.FrameTargets {
+        pyramid: had.pyramid || request.pyramid,
+        normal_rough: had.normal_rough || request.normal_rough,
+        motion: had.motion || request.motion,
+        history: had.history || request.history,
+    }
+}
+
+fn Painter.has_normals(p: Painter) -> bool { p.seen.is_some() || p.shared.want.normal_rough }
+fn Painter.has_form(p: Painter) -> bool { p.has_normals() || p.shared.want.motion }
+fn Painter.form_layout(p: Painter) -> u32 { if p.shared.want.motion { MOVE_LAYOUT } else { FRAME_LAYOUT } }
+fn Painter.pose_layout(p: Painter) -> u32 { if p.shared.want.motion { POSE_LAYOUT } else { FIGURE_LAYOUT } }
+fn Painter.form_targets(p: Painter) -> Vec<render.Format> {
+    if p.shared.want.motion && p.has_normals() { [.Rgba16Float, .Rgba16Float] } else { [.Rgba16Float] }
+}
+
+fn Painter.frame_pipelines(mut p: Painter) {
+    let want = p.shared.want
+    if want.motion {
+        p.out.buffer(OLD_FRAME, FRAME_BYTES, render.UNIFORM)
+        p.out.layout(MOVE_LAYOUT, [.Uniform, .Storage, .Uniform])
+    }
+    if want.pyramid {
+        p.out.layout(RANGE_READ, [.Texture])
+        for i in 0..2u32 {
+            let code = if i == 0 {
+                FRAME_RANGE_WGSL.replace("texture_2d<f32>", "texture_depth_2d").replace("textureLoad(ranges, at, 0).xy", "vec2f(textureLoad(ranges, at, 0))")
+            } else { FRAME_RANGE_WGSL.clone() }
+            p.out.shader(RANGE_SHADER + i, code)
+            p.out.pipeline(RANGE_PASS + i, render.Pipeline { shader: RANGE_SHADER + i, layouts: [if i == 0 { DEPTH_LAYOUT } else { RANGE_READ }], targets: [.Rg16Float], cull: 0 })
+        }
+    }
+    if want.history {
+        p.out.shader(HISTORY_SHADER, FRAME_HISTORY_WGSL)
+        p.out.pipeline(HISTORY_PASS, render.Pipeline { shader: HISTORY_SHADER, layouts: [ONE_LAYOUT, DEPTH_LAYOUT], targets: [.Rgba16Float], cull: 0 })
+    }
+}
+
+fn Painter.release_frame(mut p: Painter) {
+    if p.shared.want.pyramid {
+        for i in 0..p.shared.sizes { p.out.free(RANGE_GROUPS + i) ; p.out.free(RANGE_VIEWS + i) }
+        p.out.free(PYRAMID)
+    }
+    if p.shared.want.motion { p.out.free(MOTION) }
+    if p.shared.want.history { p.out.free(HISTORY) }
+    if p.has_normals() { p.out.free(NORMALS) }
+}
+
+fn Painter.fit_frame(mut p: Painter, wide: u32, high: u32) {
+    p.shared.valid = false
+    let use = render.SAMPLED | render.TARGET
+    if p.has_normals() { p.out.texture(NORMALS, wide, high, 1, 1, .Rgba16Float, use) }
+    if p.shared.want.motion { p.out.texture(MOTION, wide, high, 1, 1, .Rgba16Float, use) }
+    if p.shared.want.history { p.out.texture(HISTORY, wide, high, 1, 1, .Rgba16Float, use) }
+    if !p.shared.want.pyramid { return }
+    let (w, h) = (std.num.max(wide / 2, 1), std.num.max(high / 2, 1))
+    let size = std.num.max(w, h)
+    p.shared.sizes = 1
+    while size > 1 { size /= 2 ; p.shared.sizes += 1 }
+    p.out.texture(PYRAMID, w, h, 1, p.shared.sizes, .Rg16Float, use)
+    for i in 0..p.shared.sizes {
+        p.out.view(RANGE_VIEWS + i, PYRAMID, i, 0)
+        p.out.group(RANGE_GROUPS + i, RANGE_READ, [(.Texture, RANGE_VIEWS + i)])
+    }
+}
+
+fn Painter.begin_form(mut p: Painter) {
+    let clear: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 0.0])
+    let depth = render.DepthTarget { texture: DEPTH, clear: .Some(0.0) }
+    let normal = render.ColorTarget { texture: NORMALS, clear: .Some([1.0, 0.0, 0.0, 1.0]) }
+    let motion = render.ColorTarget { texture: MOTION, clear }
+    if !p.shared.want.motion {
+        p.out.pass(1, [normal], .Some(depth))
+    } else if p.has_normals() {
+        p.out.pass(1, [normal, motion], .Some(depth))
+    } else { p.out.pass(1, [motion], .Some(depth)) }
+    p.out.use_group(0, if p.shared.want.motion { MOVE_GROUP } else { FRAME_GROUP })
+}
+
+fn Painter.depth_ranges(mut p: Painter) {
+    for i in 0..p.shared.sizes {
+        p.out.pass(4, [render.ColorTarget { texture: PYRAMID, mip: i, clear: .Some([0.0; 4]) }], .None)
+        p.out.use_pipeline(if i == 0 { RANGE_PASS } else { RANGE_PASS + 1 })
+        p.out.use_group(0, if i == 0 { DEPTH_GROUP } else { RANGE_GROUPS + i - 1 })
+        p.out.draw(3, 1, 0, 0)
+        p.out.end_pass()
+    }
+}
+
+fn Painter.keep_frame(mut p: Painter, camera: kit.Camera) {
+    if p.shared.want.history {
+        p.out.pass(4, [render.ColorTarget { texture: HISTORY, clear: .Some([0.0; 4]) }], .None)
+        p.out.use_pipeline(HISTORY_PASS)
+        p.out.use_group(0, LIGHT_GROUP)
+        p.out.use_group(1, DEPTH_GROUP)
+        p.out.draw(3, 1, 0, 0)
+        p.out.end_pass()
+    }
+    p.shared.eye = camera
+    p.shared.valid = true
+}
+
+fn SharedFrame.continues(s: SharedFrame, camera: kit.Camera) -> bool {
+    s.valid && s.eye.at.minus(camera.at).length() < 3.0 && s.eye.ahead.dot(camera.ahead) > 0.9 && (s.eye.lens - camera.lens).abs() < 0.15 && s.eye.near == camera.near
+}

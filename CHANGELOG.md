@@ -10,6 +10,21 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc bones FILE.glb` looks at how a figure that is built like a person moves, 60 moments a second, and says the worst first what people can't do: an elbow or a knee that bends the wrong way, a shoulder, wrist, hip, back or neck turned too far, a joint too fast or that turns over at once, and a hand, a forearm, a weapon or a shield that goes into the own body, or a sword through the shield. Of a blow it says when the point of the weapon is fastest, and whether that is before the figure and within reach, whether the edge leads, or the point in a thrust, whether hips and chest drive the arm, and whether both feet carry it. A strip shows skeleton and volumes from two sides, red where something is wrong. Limits are published ranges of healthy adults.
+- `.Turn("leg.L.foot", 0.0, 90.0, 0.0)` turns heel and knee of that leg with the toes. So a figure can turn round on its feet in an act: turn the hips by as much, and `.Put` the feet where it steps.
+- `holds: [carve.Carry { .. }]` in a figure's `carve.Figure`: what it carries in the game, for `orc bones`. `orc make` writes it into the file; `orc move` refuses it. For files from elsewhere say it behind the command, with `--holds`.
+- `p.float_text(at, size, color, text)`: words at a place in the world without a ground, such as what a blow took. They stay where they are, also when they cover each other.
+- `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
+- Games can opt into temporal scaling and film with four quality levels, live adjustment and separate controls for the parts of a picture.
+
+- Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
+
+- The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+
+- Outdoor shadows keep lamp pages steady while the light flickers. High and Cinema can use the depth before the light to catch fine shadows close to a surface.
+- A game can choose outdoor shadows with `Game.shadows(level)`. The sun keeps its detail through turns, blends the maps at their edges and can keep a separate map of distant ground. See `ShadowRange` in the kit.
+- Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.
+- `orc speed --size` accepts wide screens up to 5120 pixels across, with the same limit on the total number of pixels. `orc speed --prices --whole` times a whole picture on the card and samples the game's step and draw without going through each shader and item.
 - Run `node tools/check-all.mjs` for seven checks of the engine. Use `--fast` for a shorter run.
 - `orc open --window` opens the game in a Chrome window of its own, for when it can't start in your browser: WebGPU is switched on there also where Chrome holds it back, as it often does on Linux. It has its own profile, reaches nothing but this computer, and your browser stays as it is. When a game can't start, `orc open` says why and offers it.
 - Games should run on more older Android phones, in Chrome 146 or newer: where the browser finds no chip for all of WebGPU, the page asks for WebGPU's compatibility mode and draws the same picture there. Nobody has tried it on a real older phone yet. Some of those chips can't draw games with figures or crowds; then the page says so. Not in a page made with `--one-file`.

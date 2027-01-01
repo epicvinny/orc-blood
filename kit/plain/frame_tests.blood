@@ -1,0 +1,56 @@
+namespace plain
+
+fn frame_has(commands: [Command], id: u32) -> bool {
+    for c in commands { if c.code == 4 && c.words[0] == id { return true } }
+    false
+}
+
+test "a low picture asks only for the parts of the frame it uses" {
+    for want in [kit.FrameTargets {}, kit.FrameTargets { motion: true }, kit.FrameTargets { normal_rough: true }, kit.FrameTargets { pyramid: true }, kit.FrameTargets { history: true }] {
+        let p = Painter.new(0)
+        p.require_frame(want)
+        p.prepare([])
+        let first = painted(mut p, a_picture(), 35, 19)
+        assert frame_has(first, FRAME_DEPTH)
+        assert frame_has(first, NORMAL_ROUGH) == want.normal_rough
+        assert frame_has(first, MOTION) == want.motion
+        assert frame_has(first, HISTORY) == want.history
+        assert frame_has(first, PYRAMID) == want.pyramid
+        if want.pyramid { assert p.shared.sizes == 5 }
+        let next = painted(mut p, a_picture(), 35, 19)
+        assert !frame_has(next, FRAME_DEPTH)
+        assert !frame_has(next, HISTORY)
+        assert !frame_has(next, MOTION)
+        let small = painted(mut p, a_picture(), 1, 1)
+        assert frame_has(small, PYRAMID) == want.pyramid
+        if want.pyramid { assert p.shared.sizes == 1 }
+    }
+}
+
+test "the same frame survives a step but not a cut" {
+    let p = Painter.new(1)
+    p.require_frame(kit.FrameTargets { motion: true, history: true })
+    p.require_frame(kit.FrameTargets { pyramid: true, normal_rough: true })
+    p.prepare([])
+    let q = a_picture()
+    assert !p.shared.continues(q.camera)
+    let first = painted(mut p, q, 300, 201)
+    assert frame_has(first, NORMAL_ROUGH) && frame_has(first, HISTORY) && frame_has(first, MOTION)
+    assert p.shared.continues(q.camera)
+    q.camera.at.x += 4.0
+    assert !p.shared.continues(q.camera)
+    let next = painted(mut p, q, 300, 201)
+    assert p.shared.continues(q.camera)
+    assert p.shared.before.len() == FRAME_BYTES
+    assert p.shared.things.len() == q.things.len()
+    assert !frame_has(next, PYRAMID)
+}
+
+test "compacted runs keep the same places in the last picture" {
+    let whose: Vec<u64> = [3u64, 4, 6]
+    let more = std.bytes.Bytes.new()
+    more.push_bytes([0u8; 80])
+    let draws = compact_runs([Draw { mesh: 0, count: 3, casting: 0, first: 0 }], [true, false, true], [0u8; 240], 3, mut more, mut whose)
+    assert draws[0].first == 4
+    assert whose[4] == 3 && whose[5] == 6
+}

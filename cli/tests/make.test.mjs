@@ -193,14 +193,15 @@ test('of what broke off by itself only the last line is told', () => {
 });
 
 /** The numbers that a shape's program would write for one triangle with two joints. `clips`: [[name, seconds, [[kinds, ...numbers], ...], held]], one row for each joint; `held`: [joint, from, to, 1 + the joint that it holds], and the metres a second. */
-const part = (names, clips = [], ups = [-1, 0], arms = []) => {
+const part = (names, clips = [], ups = [-1, 0], arms = [], holds = []) => {
   const size = 16, u = (...x) => Buffer.from(Uint32Array.from(x).buffer), n = (...x) => Buffer.from(Float32Array.from(x).buffer), text = (s) => [u(Buffer.byteLength(s)), Buffer.from(s)];
   const b = [u(3, 3, size, ups.length), n(0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1), u(0, 1, 2), Buffer.alloc(size * size * 9, 128)];
   for (let i = 0; i < 3; i++) b.push(u(0), n(1, 0, 0, 0));
   for (const up of ups) b.push(u(up + 1), n(0, 1, 0));
   b.push(...text(names), u(clips.length));
   for (const [name, seconds, rows, held = [], speed = 0, round = 0, lands = held[0]?.[1] % 1 || 0] of clips) { b.push(...text(name), n(seconds, speed, lands), u(round, 2, held.length)); for (const [joint, ...x] of held) b.push(u(joint), n(...x.slice(0, 2)), u(x[2] ?? 0)); for (const [kinds, ...x] of rows) b.push(u(kinds), n(...x)); }
-  b.push(u(arms.length, ...arms.flat()));
+  b.push(u(arms.length, ...arms.flat()), u(holds.length));
+  for (const h of holds) b.push(...text(h.model), ...text(h.on), n(...h.at, ...h.turn, ...h.edge), u(h.clips.length), ...h.clips.flatMap(text));
   const file = g.file(`${parts++}.part`);
   fs.writeFileSync(file, Buffer.concat(b));
   return [['thing', file]];
@@ -232,6 +233,10 @@ test('names, joints and movements that don\'t fit are told in words', async () =
   assert.deepEqual(await arms([0, 1, 2]), [[0, 1, 2]]);
   assert.equal(await arms(), undefined);
   await assert.rejects(arms([0, 1, 3]), /one of its arms has a joint that can't be/);
+  // and what it holds, just as it was written
+  const sword = { model: 'sword', on: 'hand', at: [0.03, -0.07, 0], turn: [0, 90, 0], edge: [0, -1, 0], clips: ['Strike'] }, holds = async (...list) => readGlb((await packed(part('upper lower hand', [['Strike', 1, [...good[2], [0]], [], 0, 2]], [-1, 0, 1], [], list))).bytes).json.skins[0].extras.holds;
+  assert.deepEqual(await holds(sword), [sword]);
+  assert.equal(await holds(), undefined);
   for (const [names, clips, what] of [
     ['hips', [], /2 bones and 1 names/], ['hips chest arm', [], /2 bones and 3 names/], ['hips hips', [], /two of its joints are called hips/], ['hips ', [], /one of its names is ""/],
     ['hips chest', [['Idle', 1, [[0], [0]]]], /the clip Idle moves nothing/], ['hips chest', [['Idle', 0, [[0], [0]]]], /takes 0 seconds/], ['hips chest', [['Idle', NaN, [[0], [0]]]], /takes NaN seconds/],

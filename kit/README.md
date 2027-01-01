@@ -49,6 +49,7 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `panel3d.blood` | Buttons on a sign | `kit.Panel3d`, `kit.PanelHit`, `kit.PanelButton`, `kit.panel3d(at, turn, wide, high)`, `panel.button`, `panel.set_label`, `panel.set_enabled`, `panel.hit`, `panel.step`, `panel.draw` |
 | `actor.blood` | A figure with a skeleton, a person or a fox: what it does in every step | `g.fox.play("Walk")`, `g.fox.step(at, way)`, `p.actor(g.fox)` |
 | `daylight.blood` | Sun, moon, sky, horizon and shade by hour of the day | `p.daylight(g.hour, kit.Day {})`, `kit.daylight(hour, shape)` |
+| `water.blood` | A sea whose waves come from its wind, the same for the rules and for the picture | `g.waves.go(g.water, seconds)` in each step, then `g.waves.at(raft)`: its `level`, `normal` and `flow`; `p.water = .Some(g.water)`; `kit.Water.calm()`, `.breeze()`, `.fresh()`, `.storm()`; `g.water.mix(wanted, 0.002)`. "Water that lifts things" below |
 | `weather.blood` | Rain, snow, wind and storms | `kit.WeatherKind`, `kit.Weather`, `kit.weather(seed)`, `sky.set(kind, steps)`, `sky.step()`, `sky.apply(mut p, focus)` |
 | `words.blood` | Text, boxes, bars, key tags, icons, images and pointer hit-testing fixed to corners, never to pixels; `width(size, text)` for a box that fits its words | `p.words.text(.TopLeft, 3.0, 3.0, 5.0, white, "Coins 2")`, `p.words.key(.BottomLeft, 3.0, 3.0, 3.5, "Q")`, `p.words.image(.TopLeft, 3.0, 3.0, 9.0, 9.0, "ui/badge.webp", 1.0)`, `kit.over(i.now, x, y, 11.4, 11.4)`, `p.words.tap(.Bottom, 0.0, 6.0, 40.0, 10.0, ASK, "Ask")` for a button, `p.words.field(..)` for a line to type into |
 | `radar.blood` | Map and hit directions | `kit.Radar`, `radar.project(target, true)`, `kit.damage_angle(at, yaw, source)`, `kit.damage_offset(at, yaw, source, radius)` |
@@ -113,6 +114,7 @@ A struct called `Play` that implements `kit.Game`: `about`, `meshes`, `start`, `
 - A capsule has two round ends. `kit.capsule(at, 0.3, 1.8)` stands upright, 0.3 metres in radius and 1.8 metres high including its ends. At a diameter or less it is a ball. A longer capsule draws as three things, all painted by the same `p.of` and `p.old`.
 - **Boxes** up to 3 high are bars and marks and get round ends; dark ones from 5 high are panels, with an edge and depth. Everything else stays as it is.
 - **Icons and images:** `p.words.icon(corner, x, y, size, color, path)` draws a one-colour SVG path on a 100 by 100 field (only `MLHVCSQTAZ`, digits, space, comma, point and minus, up to 1,500 signs). `p.words.image(corner, x, y, w, h, file, dim)` draws a `.webp`, `.jpg` or `.png` below `assets/` fitted into a `w` by `h` box (`dim` 1.0 is full brightness; e.g. 0.35 dims and desaturates an unavailable skill). Every image file needs its line in `CREDITS.md`, and `orc see` waits until images have decoded and tells when an icon or image runs out of the picture.
+- **Words that float:** `p.float_text(at, size, color, text)` puts words without a ground at a place in the world, for example the damage of a blow that rises for half a second. They stay where they are and count among the ten labels.
 - **Labels over places in the world:** `p.label(at, size, color, text)` places words over a 3D point on a fitted dark ground, nearest first, moved up so they never overlap, ten at most, none behind the camera or off-screen.
 - **Bars over places in the world**. `p.bar_at(at, 8.0, 1.2, health / limit, kit.rgb(0xDE623E))` puts a bar at a 3D point. The nearest sixteen make room for labels and each other. Like labels they show through walls, so check `kit.can_see` first if needed.
 - **Pointer over a box (`kit.over` / `kit.over_at`):** in `step`, `kit.over(i.now, x, y, w, h)` checks whether the arrow is on a `.Middle` box of that place and size, and `kit.over_at(i.now, corner, x, y, w, h)` checks `.Middle`, `.Top` or `.Bottom`. Needs `.mouse(.Point).even()` in `about()`, and matches `kit.placed` in landscape windows (`width >= height`, where the shorter side is the height); left/right corners depend on window width and return `false`.
@@ -1027,6 +1029,12 @@ Choose `.Splat`, `.Footprint`, `.Tread`, `.Scorch`, `.Crack` or `.Puddle`. Set `
 
 **Surfaces** of a thing without a file: `rough` (0 a mirror, 1 chalk), `metal`, and `glow` (1 is as bright as white in the sun, from 3 on it spills over). In a model `glow` is for its glowing parts: 0 as made, 1 twice as bright, -1 off. `casts: false` for what throws no shadow, such as a flame. `shaded: false` for what no shadow of others falls on: clouds made as a shape, for with sharp shadows on it a sea of clouds looks like snow. A coloured glow keeps its colour up to about 2; then it gets paler, as a real light does, and with 6 red is pink. 0.5 to 1 for a sign or a stone that shines, 1.4 to 2 for embers and lamps, 3 and more for what is to dazzle.
 
+**Pictures on an own shape.** Say `fn mapped_meshes() -> bool { true }` in the game's impl. Name the model with `.model("sheet.glb")`. Its first material must be on a mesh and have two pictures, base colour and metallic-roughness. They are shared with the shape. The second is read as data, with the channels described below. Give both pictures at least two pixels across.
+
+- `m.mapping = .Some(.Foliage(0))` takes the pictures of model 0. Use `m.mapped(at, normal, light, kit.vec3(u, v, 0.0))` for every corner. The top left is (0, 0), the bottom right (1, 1). Both sides take light by the normal you give. Alpha below half makes a hole in the picture and its shadows. The smaller sizes keep close to the same share covered across the whole picture. Leave a margin round each leaf in a sheet. The four data channels are the normal to the right and up (half means level), occlusion (1 open) and roughness.
+- `m.mapping = .Some(.Layers(0, 3.0))` lays four tiles on the shape's x and z axes. Each repeats about every 3 metres here. Put them two by two in each picture, in reading order. Wrap a sixteenth of each tile's side round every edge inside its square. The data channels are slopes to the right and up, height (half at the surface) and roughness. Give `m.mapped` the shares of the first three as its last argument, all non-negative, together at most 1. The last tile gets the rest. Higher spots show through first. Give the corner the colour to see from far away.
+- `light` is linear, as for `painted`. The thing's own colour tints both kinds. Use `rough: 1.0` for the roughness in the picture. Neither takes harm. Keep the mapping unchanged in `update_mesh`. Wind works as before.
+
 **Many small round things:** a `p.ball` has 224, 960 or 2,208 triangles on low, medium and high. For a hundred apples put `kit.ball_mesh(10)` into `meshes` and draw it as `.Own(0)`: 80 triangles each.
 
 **What it is made of:** `stuff` on a thing, or `p.of(.Stone)` right after `p.box(..)` and the like: `Stone`, `Brick`, `Tile`, `Wood`, `Metal`, `Rust`, `Sand`, `Earth`, `Grass`, `Snow`, `Cloth`, `Limestone` (pale and even, for paving and columns; also by the name sandstone), `Leaves` (treetops, bushes, hedges: green all round, while `Grass` is ground, green on top and earth on its sides). Cracks, joints, boards and scratches are worked out in metres; `color` stays the colour. In a model the material's name does it: anything with `stone`, `brick`, `wood`, `rust`, `steel` and so on in it, as long as the material has no pictures. On the low level the finest layers and the relief are left out. A `match` over `kit.Stuff` should have a line `_ => ..`: later versions bring more names.
@@ -1077,6 +1085,20 @@ p.leaves_lie(g.seed, trees, kit.Thing { shape: .Model(LITTER), at: kit.Vec3 {} }
 
 **Shadows while one walks:** how far the sharpest shadows reach is chosen by what stands near, in big steps, and in a wood one would see them change. `p.shadow_reach = 14.0` holds it, metres, 4 to 64.
 
+**Long views outdoors.** In the game use
+
+```blood
+fn shadows(level: u32) -> kit.Shadows {
+    if level == 0 { .Low } else if level == 1 { .Medium } else { .High }
+}
+```
+
+- Choose once when opening the game. Leave it out for `.Usual`, the shadows above. `.Off` keeps the lights and skips their maps. `.Cinema` is also a choice for the shadows alone.
+- High and Cinema also look along the first 6.8 cm of a sun ray for contact shadows within 12 metres. They need the depth pass before the light, so this part is off on a low picture and in games with monitors. It only sees the nearest surfaces in the main view.
+- Outdoor lamp shadows use one depth array. Low holds two lamps with 192 pixels per side, Medium four with 256, High six with 320 and Cinema eight with 384. Among the casting lamps chosen for the picture, apparent reach decides which get maps. Keep a flame's place, reach and clearance fixed and vary its brightness. Brightness alone never makes a page dirty.
+- The sun looks straight down its own rays onto squares centred on the camera, independent of where it faces. Their half widths are 9, 36 and 144 metres. `p.shadow_reach` sets the first, the others follow at four and sixteen times that. The first two run on Low (768 pixels across) and Medium (1280). High (1536) and Cinema (2048) have all three. Where squares meet, the painter blends them. On Medium and up, the farther the caster, the softer the edge.
+- A thing with `casts: false` casts nothing. Leave `shadow_range` at `.All` for a tree. Use `.Near` for little things like grass that only the first square needs. Use `.Ridge` for still ground, such as a mesh built from heights. It shades all three squares and beyond, up to about 1.5 km from the centre, from a layer of its own. Keep its shape and place still and the painter keeps this layer across frames. A change of sun, a different set of hills, a new shape or crossing a 128 m cell draws it again. Moving leaves and figures never go on it. A ridge casts no lamp shadow. With `.Usual` the painter ignores `shadow_range`.
+
 **Old stone:** `stuff: .Limestone` with `old: true` (or `p.old()` after `p.of(.Limestone)`) is pale stone that has stood outside for long, with rain streaks, lichen, dirt in its corners and moss on what looks up. Without `old` it is the same stone, kept clean. Old limestone is worked out by the shader and asks for no picture.
 
 **A corner's own colour:** `m.painted(at, normal, kit.rgb(0x4F7233).light())` instead of `m.corner(at, normal)`; it is multiplied with the thing's `color`.
@@ -1103,6 +1125,26 @@ Keep meshes small (65536 corners at most). In one WebAssembly run, building a mo
 - It is off unless a game asks, and changes nothing but the picture. It has shaders of its own. A game whose first picture asks for it opens with them. If a later picture is the first to ask, or the picture of a loaded save, they are made beside the game, which can take several seconds on somebody's first visit: until all are there it goes on in the light it had, and then it changes in one picture. After that it may change from one picture to the next. `orc see` and films always show the light that was asked for. Compare both with `orc see` before you choose.
 
 **Water:** `p.sea = .Some(kit.Sea { level: -1.0 })` is a sea up to the horizon, with waves, foam where something stands in it, the sky and the sun on it. `clear` says how far down one sees the ground, and `foam` (0 to 2, default 1.0) controls shore foam (`0.0` for a calm brook or pond). It is only a picture: whoever falls in is the game's business.
+
+**Water that lifts things:** `kit.Water` is a sea that the rules know as well as the picture does. Its waves come from its wind, and one function says where the surface is, for both.
+
+```blood
+g.water = kit.Water { level: -1.0, wind: kit.vec3(7.0, 0.0, -4.0) }   // metres a second, and where it blows to
+g.waves.go(g.water, g.clock.to_f32() * kit.STEP)                    // once in each step; `waves: kit.Waves` in the game, `kit.Waves {}` in start
+let here = g.waves.at(g.raft.at)                                    // here.level, here.normal, here.flow
+p.water = .Some(g.water)                                            // in draw
+p.time = (g.clock.to_f32() - 1.0 + p.between) * kit.STEP            // the moment between the last two steps that the picture shows
+```
+
+- Say `fn waters() -> bool { true }` in `impl kit.Game`, or the picture has none and the game is told so. A game that doesn't say it carries nothing of it.
+- `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, from 0.15 m to 3.8 m high. `wind` and `fetch`, the metres of open water before it, make the waves; `high`, `chop` and `straight` change them by hand, and `swell` adds old waves from far away. `foam`, `gusts`, `color`, `absorbs`, `glow` and `mirrors` are only for the eye.
+- Let the weather turn slowly: `g.water = g.water.mix(kit.Water.storm(), 0.002)` in each step. No wave jumps: each keeps its length and way and only gets higher or lower.
+- The answer comes only from the settings and the time, to the bit, so a game may ask for any place at any moment. One costs about as much as a ray through a level. `here.flow` is how the water itself moves, up and down too.
+- Waves from 2 m on lift things and the sheet that is drawn. Shorter ones are only seen. Foam lies where the waves break, as much of it as was counted at sea at that wind.
+- `p.time` has to be the moment that the picture shows, as above, or the water is seen a little before or behind what swims in it.
+- From below it isn't drawn, and it needs the eye above its level.
+
+**Main camera targets for new passes.** In `impl kit.Game`, ask for the ones you will read with `fn frame_targets() -> kit.FrameTargets { kit.FrameTargets { pyramid: true, normal_rough: true, motion: true, history: true } }`. Each defaults to false. This alone does not change the colours on screen. See `kit/plain/frame_targets.blood` and the host contract for sizes, channels and the point at which each picture is ready. Keep things and actors in the same order between draws for motion. Give each thing a stable seed. A change of order can look like a jump. The surface is the geometric one before bumps, wetness and decals. Motion leaves out glass, particles, water and distant crowd cards.
 
 **Speed (dynamic resolution):** played in a live host (such as the built-in browser runner) on `medium` without `?level=`, the kit scales internal 3D rendering height live across eight steps capped at up to 432p to 1760p (beginning on the third step, up to 680p, alongside shadow/lamp detail and SSAO from that step upward), richer while the graphics card has room to spare and cheaper when pictures come too late (`pace.blood`). HUD words (`p.words`) stay sharp at screen resolution, and it changes only the picture, never the game. Whoever puts `?level=low`, `medium` or `high` into the address gets that fixed level and nothing else, and so do `orc see`, `orc check` and `orc speed`. On a live page, `window.orcTook` exposes `{ between, work }` (milliseconds since the previous picture, and milliseconds until the card reported it done; set with `?level=` too; for looking, may change).
 
@@ -1137,3 +1179,11 @@ Keep meshes small (65536 corners at most). In one WebAssembly run, building a mo
 
 When model and figure textures exceed the graphics budget, the least recently seen files keep only a copy up to 64 pixels across. Returning to a room brings the full textures back automatically. If a file can't be loaded then, its small copy stays, the game goes on, and it is tried again later.
 If the current picture alone goes over budget, the largest textures lose detail first, down to 512 pixels on the long side. A page at default quality may retry once at low before play if the card runs out of memory. It never restarts in play or with an explicit level.
+
+### Draw at one size and show at another
+
+A game opts in with `fn temporal() -> bool { true }` in its Game implementation. The three existing level numbers keep their meaning. Cinema is 3. Use `?level=cinema`, `level cinema` in a play or `orc see --level cinema`. A game without the opt-in still gets high for 3.
+
+The four rows of `kit.LEVELS` give the scale, budget, and quality choices for each part. `kit.level(n)` clamps an index. Low uses 42–50 percent of each dimension, medium 50–59, high 60–67, cinema 67–80. Tools and fixed levels use the upper end. A live page without a level starts on medium. After thirty usable measurements (six for warm-up) the painter chooses a row. It changes scale within the row after sustained pressure or spare time. `p.measured` tells draw which row it chose, with no change to simulation. The choice of meshes, shadow map allocation and some textures at opening still depend on the starting level.
+
+In draw, `p.display.preset = .Some(2)` selects high, `p.display.scale = .Some(75)` asks for 75 percent (42 through 100). Set any of `shadow`, `light`, `foliage`, `textures`, `water` the same way. Read `p.display.chosen(p.measured ?? level)` when placing things. Use `p.display.adapt = false` for a fixed exposure, `sharpen = false` for an unsharpened picture, `p.bloom = 0.0` for no glow. Set `p.display.focus` in metres only for a title or conversation. Leave it zero during play. Motion blur is off unless `blur` is true and the player permits motion. The painter needs motion vectors and adds that request itself. The labels and words stay at full size. Compare several successive pictures while walking. One still cannot test history.
