@@ -14,6 +14,8 @@ test('only what the contract says of pictures counts, however its lines are brok
   assert.deepEqual(apart(OURS, OURS.replaceAll('\n\n', '\r\n\r\n')), []);
   assert.deepEqual(apart(OURS, OURS.replace('### Saves\n', '### Saves\nA new word about saves.\n')), []);
   assert.deepEqual(apart(OURS, OURS.replace('### Pictures\n', '### Pictures\nThere is a fifth kind.\n')), ['Pictures']);
+  // how a play is timed is no picture, wherever it stands
+  assert.deepEqual(apart(OURS, OURS.replace('### Timing a moving play\n\n', '').replace('`traffic` counts', '`traffic` tells')), []);
 });
 
 test('an engine that draws differently is refused with what to do, and can be drawn all the same', async () => {

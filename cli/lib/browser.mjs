@@ -18,7 +18,8 @@ const FLAGS = ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--
   // of its own and dies on a bare one: tests/fresh.sh finds that.
   ...(process.platform === 'linux' ? ['--use-vulkan=swiftshader', '--enable-features=Vulkan', '--disable-vulkan-surface'] : [])];
 // For orc speed alone: the real graphics card, and pictures as fast as they come instead of as fast as a screen shows them.
-const CARD = ['--mute-audio', '--force-color-profile=srgb', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync',
+// `webgpu-developer-features` gives the card's own times as they are. Without it they are rounded to a tenth of a millisecond, and most passes take less.
+const CARD = ['--enable-webgpu-developer-features', '--mute-audio', '--force-color-profile=srgb', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync',
   ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []), ...(process.platform === 'linux' ? ['--enable-unsafe-webgpu', '--use-angle=vulkan', '--enable-features=Vulkan'] : [])];
 const ANEW = 'Run: orc doctor --install --again';
 const ENGINES_ANEW = 'Run: orc doctor --install --engines --again';

@@ -14,6 +14,8 @@ export function saysOf(text) {
   let name = null;
   for (const line of text.split(/\r?\n/)) {
     const head = /^#{1,3} (.+)$/.exec(line)?.[1];
+    // how a play is timed stood among the pictures once, and it changes none
+    if (/^For a moving view use `orc speed/.test(line)) name = null;
     if (head) { name = ABOUT.includes(head) ? head : null; if (name) out.set(name, ''); } else if (name) out.set(name, `${out.get(name)} ${line}`.replace(/\s+/g, ' ').trim());
   }
   return out;

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { unjudged } from '../lib/aside.mjs';
 import { faults } from '../lib/check.mjs';
 import { sum } from '../lib/project.mjs';
 import { PARTS, wrong } from '../lib/tools.mjs';
@@ -156,6 +157,25 @@ test('--yes: the game\'s own changes stay, it is checked, and --back brings ever
     assert.match(now['AGENTS.md'], /^# g: for agents\n\nNew rules/);
     assert.equal(JSON.parse(now['engine/sums.json']).version, '0.2.0');
     assert.match((await e.orc('g', ['upgrade'])).said, /"verdict": "pass"/);
+    assert.equal((await e.orc('g', ['upgrade', '--back'])).code, 0);
+    assert.deepEqual(e.all('g'), before);
+  } finally { e.end(); }
+});
+
+test('--unchecked brings the engine in without a check, and the next whole check is still owed', async () => {
+  const e = engine();
+  try {
+    e.release({ version: '0.1.0' });
+    await e.game('g');
+    const before = e.all('g');
+    e.release({ version: '0.2.0', kit: KIT });
+    assert.equal((await e.orc('g', ['upgrade', '--unchecked'])).code, 2);
+    const { code, json, said } = await e.orc('g', ['upgrade', '--yes', '--unchecked']);
+    assert.equal(code, 0, said);
+    assert.ok(json.upgraded && !json.checks && json.unchecked.some((s) => /whether the game passes/.test(s)));
+    const now = e.all('g');
+    assert.deepEqual(Object.keys(now).filter((f) => now[f] !== before[f]), ['engine/kit/kit.blood', 'engine/sums.json']);
+    assert.ok(unjudged(e.in('g', '.')));
     assert.equal((await e.orc('g', ['upgrade', '--back'])).code, 0);
     assert.deepEqual(e.all('g'), before);
   } finally { e.end(); }

@@ -9,7 +9,9 @@ export async function walk({ game, player, host, words, settle, width, height },
   const slots = [{}, {}, {}], rows = [];
   const soon = () => new Promise((done) => requestAnimationFrame(done));
   const start = game.steps, until = start + steps;
-  let from, last, owed = 0, error = null;
+  let from, last, owed = 0, error = null, given = game.loadedFiles?.length ?? 0;
+  // by this mark the browser's own record of what it does is laid beside the pictures
+  const mark = performance.mark?.('orc walk')?.startTime ?? null;
   try {
     // Like pace(), submit the third before waiting for the first. A read is part of
     // its own picture, even if the browser returns several answers together.
@@ -35,7 +37,8 @@ export async function walk({ game, player, host, words, settle, width, height },
       if (why) throw Error(why);
       const stream = game.draw(width, height, Math.min(1, owed));
       const made = performance.now();
-      const row = { step: game.steps, at: now - (from ?? now), callback: now - asked, files: begun - now, game: made - begun, bytes: stream.byteLength };
+      const row = { step: game.steps, at: now - (from ?? now), callback: now - asked, files: begun - now, game: made - begun, bytes: stream.byteLength, ...(game.memory && { memory: game.memory() }) };
+      if ((game.loadedFiles?.length ?? 0) > given) { row.given = game.loadedFiles.slice(given); given = game.loadedFiles.length; }
       slot.ready = host.runTimed(stream, null, slot).then((t) => {
         row.ready = performance.now();
         if (!t.valid) { error = Error(t.reason); return; }
@@ -73,7 +76,7 @@ export async function walk({ game, player, host, words, settle, width, height },
       delete r.end;
       delete r.ready;
     }
-    return { steps: game.steps - start, frames: rows.slice(1) };
+    return { steps: game.steps - start, frames: rows.slice(1), ...(mark !== null && { mark: mark - from }) };
   } finally {
     await Promise.all(slots.map((s) => s.ready));
     for (const slot of slots) host.freeTimer(slot);
