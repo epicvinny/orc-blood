@@ -1,0 +1,16 @@
+namespace plain
+
+test "what is held follows a cut even when the earlier picture was never drawn" {
+    let s = a_stage(1)
+    let a = post(1.8, kit.Vec3 {})
+    a.step(kit.Vec3 {}, kit.AHEAD)
+    a.cut_to("Raise", 0.4, true)
+    a.step(kit.Vec3 {}, kit.AHEAD)
+    a.cut_to("Raise", 0.1, true)
+    let hand = s.held(a, kit.Thing { shape: .Box, at: kit.UP })
+    let b = post(1.8, kit.Vec3 {})
+    b.step(kit.Vec3 {}, kit.AHEAD)
+    b.cut_to("Raise", 0.1, false)
+    // This clip holds the same turn at both keys, so there must be no change.
+    assert close_to(hand.at, s.held(b, kit.Thing { shape: .Box, at: kit.UP }).at)
+}
