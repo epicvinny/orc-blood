@@ -16,7 +16,7 @@ import { assetsOf, build, findGame, short } from './project.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
 import { listen, LONG, serving, where, workshop } from './pose-page.mjs';
 import { clipsOf, ofClip, ofPlay } from './takes.mjs';
-import { verdictOf } from './trace.mjs';
+import { rowsOf, verdictOf } from './trace.mjs';
 
 const NAMES = Object.keys(SIDES);
 export const help = `orc pose PLAY|MARK [--at TIME | --from TIME --to TIME [--every N]] [--who NAME] [--sides all] [--out FILE.png] [--json]
@@ -83,7 +83,7 @@ export async function pose(argv, { json = false, folder = '.', shared = null } =
     // a skeleton without a skin is drawn by its bones
     for (const { about, steps } of taken.all) for (const x of steps) if (x) x.held = x.held.filter((h) => models.has(h.file));
     const making = makingOf(taken);
-    const pack = packed({ title, first: taken.first, ...(making && { making }) }, taken.all), figure = new Figure({ ...pack.about.figures[0], frames: pack.about.frames }, pack.floats), m = measured(figure), odd = figure.person ? strange(figure, m) : [];
+    const pack = packed({ title, first: taken.first, said: rowsOf(taken.words ?? []), ...(making && { making }) }, taken.all), figure = new Figure({ ...pack.about.figures[0], frames: pack.about.frames }, pack.floats), m = measured(figure), odd = figure.person ? strange(figure, m) : [];
     const bare = named['no-skin'] || !figure.file, server = await shown(pack, models);
     const show = { bones: !!named.bones || bare, axes: !!named.axes, path: !!named.path, clip: !!named['clip-too'], ghosts, skin: !bare, held: true, lines: figure.person, feet: true };
     for (const f of pack.about.figures) if (named.plain) f.plain = true;

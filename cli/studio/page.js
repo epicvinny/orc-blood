@@ -1,6 +1,6 @@
 // The page of orc pose. With ?sheet it only answers orc, which wants a picture of some moments from some sides. Else somebody looks at the take here: all sides at once beside a
 // free one, forwards and backwards in any speed, with bones, feet, ways and the last poses over it.
-import { PLAIN, SIDES, Studio } from './scene.js';
+import { PLAIN, ROW, SIDES, Studio } from './scene.js';
 import { opened } from './take.js';
 import { add, wayOf } from './space.js';
 
@@ -44,7 +44,7 @@ async function sheet(studio, { frames, sides, tile: [w, h], across, title, note 
   for (let y = 0; y < tall; y++) image.data.set(all.subarray(y * row, y * row + width * 4), y * width * 4);
   back.destroy();
   target.destroy();
-  const paper = new OffscreenCanvas(width, head + top + tall + (lanes ? lanes + 4 : 0)), g = paper.getContext('2d');
+  const low = lanes ? lanes + studio.rows(from, to).length * ROW : 0, paper = new OffscreenCanvas(width, head + top + tall + (low ? low + 4 : 0)), g = paper.getContext('2d');
   g.fillStyle = '#12151b';
   g.fillRect(0, 0, paper.width, paper.height);
   const drawn = new OffscreenCanvas(width, tall);
@@ -66,7 +66,7 @@ async function sheet(studio, { frames, sides, tile: [w, h], across, title, note 
   for (const [k, s] of seen.entries()) studio.label(g, s, { ...PLAIN, ...show }, { small: h < 300, name: one || k % columns === 0 ? `${s.side}${s.set === 1 ? `  ${studio.lead(1).label}` : ''}` : false });
   g.restore();
   if (!one) frames.forEach((i, c) => { g.fillStyle = '#8a93a3'; g.font = `12px ${FONT}`; g.textBaseline = 'top'; const clip = studio.take.figures[0].clip(i), text = `${i + studio.take.first}${clip ? `  ${clip.name}` : ''}`; g.fillText(text, c * (w + gap) + 4, head + 3, w - 6); });
-  if (lanes) studio.lanes(g, [0, head + top + tall + 4, width, lanes], { from, to, shown: frames });
+  if (lanes) studio.lanes(g, [0, head + top + tall + 4, width, low], { from, to, shown: frames });
   const bytes = new Uint8Array(await (await paper.convertToBlob({ type: 'image/png' })).arrayBuffer());
   let s = '';
   for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
@@ -98,8 +98,8 @@ function live(studio, { again }) {
   on('as it was before', 'N', () => { if (!take.hasBefore) return; state.before = !state.before; again(state.before); }, () => state.before).hides = () => !take.hasBefore;
   on('over each other', 'V', () => { state.over = !state.over; }, () => state.over).hides = () => studio.leads.length < 2;
   function changed() { dirty = true; for (const b of keys.children) { b.look?.(); if (b.hides) b.hidden = b.hides(); } }
-  let centreAt, every;
-  const resize = () => { const k = Math.min(devicePixelRatio || 1, 2); for (const c of [canvas, over]) { c.width = Math.max(64, Math.round(c.clientWidth * k)); c.height = Math.max(64, Math.round(c.clientHeight * k)); } lanes.width = Math.round(lanes.clientWidth * k); lanes.height = Math.round(lanes.clientHeight * k); dirty = true; };
+  let centreAt, every, most = 0;      // rows below the curves that leave room for the picture
+  const resize = () => { const k = Math.min(devicePixelRatio || 1, 2); most = Math.max(0, Math.floor((innerHeight - 620) / ROW)); const low = `${230 + Math.min(most, studio.rows(0, take.frames - 1).length) * ROW}px`; if (lanes.style.height !== low) lanes.style.height = low; for (const c of [canvas, over]) { c.width = Math.max(64, Math.round(c.clientWidth * k)); c.height = Math.max(64, Math.round(c.clientHeight * k)); } lanes.width = Math.round(lanes.clientWidth * k); lanes.height = Math.round(lanes.clientHeight * k); dirty = true; };
   new ResizeObserver(resize).observe($('#stage'));
   resize();
   const known = new Map(), fits = (aspect) => { const k = aspect.toFixed(2); if (!known.has(k)) known.set(k, studio.fits(every, aspect)); return known.get(k); };
@@ -118,7 +118,7 @@ function live(studio, { again }) {
     g.clearRect(0, 0, w, h);
     for (const s of seen) studio.label(g, s, show, { name: s.set === 1 ? `${s.side}  ${studio.lead(1).label}` : s.side });
     l.setTransform(k, 0, 0, k, 0, 0);
-    lane = studio.lanes(l, [0, 0, lanes.width / k, lanes.height / k], { from: 0, to: take.frames - 1, now: state.i, keys: ['hips', 'knees', 'elbows', 'lean', 'speed', 'down'] });
+    lane = studio.lanes(l, [0, 0, lanes.width / k, lanes.height / k], { from: 0, to: take.frames - 1, now: state.i, keys: ['hips', 'knees', 'elbows', 'lean', 'speed', 'down'], most });
     $('#words').textContent = `${studio.words(state.i)}   ${studio.leads.length > 1 ? `${studio.lead(1).label}: ${studio.words(state.i, 1).split('   ').slice(1).join('   ')}   ` : ''}${state.rate === 1 ? '' : `at ${state.rate < 1 ? `1/${1 / state.rate}` : state.rate} of its speed`}`;
     $('#why').textContent = take.making?.steps[state.i]?.says ?? '';
   };
@@ -132,6 +132,7 @@ function live(studio, { again }) {
   const turnsTo = ({ same = false, at = 0 } = {}) => {
     const step = same ? state.i + take.first : at;
     take = studio.take;
+    resize();
     state.i = Math.max(0, Math.min(take.frames - 1, step - take.first));
     if (!same) { state.plays = false; state.before = false; }
     centreAt = take.figures[0].feet(state.i);

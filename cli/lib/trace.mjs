@@ -52,16 +52,31 @@ export function chosenIn(steps) {
   return all;
 }
 const choiceLine = (c) => `step ${c.step}, ${c.what}: ${c.took.name} for ${c.took.sum.toFixed(1)} (${costsOf(c.took)})${c.beat.length ? `; it beat ${c.beat.slice(0, 2).map((w) => `${w.name.replace(', to go on', '')}${/, to go on$/.test(w.name) ? ' (to go on)' : ''} for ${w.sum.toFixed(1)} (${costsOf(w, 3)})`).join(' and ')}` : ''}`;
-/** What the game itself says and what of it changed: words, flags and whole numbers, [{ step, changes: ['does stands -> goes'] }]. What changes nearly always is a clock and says nothing. */
+/** What the game itself says and how that changed: words, flags and whole numbers, by name as [[i, value], ..], the first as it was in the beginning. What changes nearly always is a clock and
+ *  says nothing, and so does a number that is now and then whole. */
+function telling(words) {
+  const all = new Map(), not = new Set(), plain = (v) => typeof v === 'string' || typeof v === 'boolean' || Number.isInteger(v);
+  words.forEach((now, i) => {
+    for (const [k, v] of Object.entries(now ?? {})) {
+      if (k.startsWith('sound.')) continue;
+      if (!plain(v)) { not.add(k); continue; }
+      const row = all.get(k) ?? all.set(k, []).get(k);
+      if (row.at(-1)?.[1] !== v) row.push([i, v]);
+    }
+  });
+  for (const [k, row] of all) { const counts = typeof row[0][1] === 'number'; if (not.has(k) || row.length < 2 || row.length - 1 > Math.max(counts ? 3 : 6, words.length / (counts ? 100 : 8))) all.delete(k); }
+  return all;
+}
+/** That step by step: [{ step, changes: ['does stands -> goes'] }]. */
 export function saidIn(words, from) {
-  const often = new Map(), all = [], plain = (v) => typeof v === 'string' || typeof v === 'boolean' || Number.isInteger(v);
-  for (let i = 1; i < words.length; i++) {
-    const [was, now] = [words[i - 1], words[i]];
-    if (!was || !now) continue;
-    for (const k of Object.keys(now)) if (now[k] !== was[k] && plain(now[k]) && plain(was[k]) && !k.startsWith('sound.')) { often.set(k, (often.get(k) ?? 0) + 1); all.push({ step: from + i, k, counts: typeof now[k] === 'number', text: `${k} ${was[k] === '' ? '-' : was[k]} -> ${now[k] === '' ? '-' : now[k]}` }); }
-  }
-  const kept = all.filter((c) => often.get(c.k) <= Math.max(c.counts ? 3 : 6, words.length / (c.counts ? 100 : 8))), steps = [...new Set(kept.map((c) => c.step))];
-  return steps.map((step) => ({ step, changes: kept.filter((c) => c.step === step).map((c) => c.text) }));
+  const at = new Map(), say = (v) => (v === '' ? '-' : v);
+  for (const [k, row] of telling(words)) for (let n = 1; n < row.length; n++) { const step = from + row[n][0]; (at.get(step) ?? at.set(step, []).get(step)).push(`${k} ${say(row[n - 1][1])} -> ${say(row[n][1])}`); }
+  return [...at].sort(([a], [b]) => a - b).map(([step, changes]) => ({ step, changes }));
+}
+/** And as rows for the lanes of orc pose: [{ name, spans: [[i, value], ..] }], each value until the next one. Words say most, then flags, then counts. */
+export function rowsOf(words, most = 7) {
+  const rank = { string: 0, boolean: 1, number: 2 };
+  return [...telling(words)].map(([name, spans]) => ({ name, spans })).sort((a, b) => rank[typeof a.spans[0][1]] - rank[typeof b.spans[0][1]] || a.spans[1][0] - b.spans[1][0]).slice(0, most);
 }
 
 export async function trace(argv) {

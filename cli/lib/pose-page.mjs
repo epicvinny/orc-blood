@@ -11,6 +11,7 @@ import { marks } from './marks.mjs';
 import { assetsOf, madeFrom } from './project.mjs';
 import { stopped, tell } from './say.mjs';
 import { ONLY_HERE, TYPES } from './stage.mjs';
+import { rowsOf } from './trace.mjs';
 
 const STUDIO = path.join(CLI, 'studio'), HOST = '127.0.0.1';
 export const listen = (server, port = 0) => new Promise((done, fail) => { server.once('error', (e) => fail(stopped(`the page can't be served on this computer: ${e.code ?? e.message}`, e.code === 'EADDRINUSE' ? `Something else uses port ${port}. Take another: --port ${port + 1}` : 'Look whether 127.0.0.1 may be used here.'))); server.listen(port, HOST, () => done(server)); });
@@ -116,7 +117,7 @@ export async function workshop({ game, take, first, extra = [], port = 0 }) {
     if (!packs.has(key)) {
       const { taken, title, making, notes } = e.now, before = both && e.before ? e.before.taken.all.map(({ about, steps }) => ({ about: { ...about, set: 1, label: 'before' }, steps })) : [];
       if (packs.size >= 4) packs.delete(packs.keys().next().value);
-      packs.set(key, packed({ title, first: taken.first, notes, ...(making && { making }), v: e.v, ms: e.now.ms, at: e.now.at, hasBefore: !!e.before, there: taken.there ?? [], steps: taken.steps ?? 0 }, [...taken.all, ...before]));
+      packs.set(key, packed({ title, first: taken.first, notes, said: rowsOf(taken.words ?? []), ...(making && { making }), v: e.v, ms: e.now.ms, at: e.now.at, hasBefore: !!e.before, there: taken.there ?? [], steps: taken.steps ?? 0 }, [...taken.all, ...before]));
     }
     return packs.get(key);
   };

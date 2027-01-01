@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readMaking, reckoned } from '../studio/making.js';
-import { verdictOf } from '../lib/trace.mjs';
+import { rowsOf, saidIn, verdictOf } from '../lib/trace.mjs';
 import { game } from './kit.mjs';
 
 const at = (y, x = 0) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0];
@@ -53,4 +53,16 @@ test('without a play, a sensible time or a figure it says what to do', async () 
       assert.match(json.problems[0].what, what);
     }
   } finally { g.end(); }
+});
+
+test('what the game says becomes sentences and rows: words first, then flags, then counts, and neither clocks nor numbers with a part', () => {
+  const words = Array.from({ length: 200 }, (_, i) => ({ clock: i, height: i / 7, half: i % 2 ? 1 : 0.5, blows: i < 120 ? 0 : 1, armed: i >= 40, does: i < 50 ? '' : i < 90 ? 'strikes' : 'guards', 'sound.hit': i > 60 ? 1 : 0, steady: 'yes' }));
+  assert.deepEqual(rowsOf(words), [
+    { name: 'does', spans: [[0, ''], [50, 'strikes'], [90, 'guards']] },
+    { name: 'armed', spans: [[0, false], [40, true]] },
+    { name: 'blows', spans: [[0, 0], [120, 1]] },
+  ]);
+  assert.deepEqual(rowsOf(words, 1).map((r) => r.name), ['does']);
+  assert.deepEqual(saidIn(words, 300), [{ step: 340, changes: ['armed false -> true'] }, { step: 350, changes: ['does - -> strikes'] }, { step: 390, changes: ['does strikes -> guards'] }, { step: 420, changes: ['blows 0 -> 1'] }]);
+  assert.deepEqual([rowsOf([]), rowsOf([undefined, { does: 'a' }, { does: 'b' }])], [[], [{ name: 'does', spans: [[1, 'a'], [2, 'b']] }]]);
 });

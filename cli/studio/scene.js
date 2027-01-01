@@ -9,6 +9,8 @@ import { add, both, cross, placed, point, seenAt, sub, times, unit, view, wayOf 
 export const SIDES = { front: 0, 'front left': 45, left: 90, 'back left': 135, back: 180, 'back right': 225, right: 270, 'front right': 315, above: null, low: null };
 export const LEFT = '#4cc9f0', RIGHT = '#f72585', MIDDLE = '#ffd166';
 const LENS = 20, DOWN = [90, 220, 120, 255], UP = [255, 160, 60, 255];
+/** So high is a row below the curves, in points. */
+export const ROW = 15;
 /** The parts of its making that move the hips, each in its colour. */
 const STAGE = { clips: '#8d99ae', 'limbs over it': '#adb5bd', 'what is left of a cut': '#90be6d', 'low in the knees': '#ff6b6b', 'hips turned to the way': '#c77dff', leans: '#b5e48c', 'feet of the clip on the ground': '#f4a261', 'down for a short leg': '#4cc9f0' };
 /** How many steps lie between two of the last poses. */
@@ -145,12 +147,24 @@ export class Studio {
     g.restore();
   }
 
-  /** The curves, each in a lane of its own: `shown`: the steps that are marked; `from` and `to`: the steps there are to see. `traces`: lanes of orc trace. */
-  lanes(g, [x, y, w, h], { from, to, shown = [], keys = ['hips', 'knees', 'lean', 'speed', 'down'], now = null }) {
+  /** What goes on meanwhile, in rows below the curves: which clip leads, and what the game says of itself. [{ name, spans: [[i, text], ..] }], each until the next one. */
+  rows(from, to) {
+    const key = `${from} ${to}`;
+    if (this.kept?.take === this.take && this.kept.key === key) return this.kept.rows;
+    const f = this.lead(0), clips = [];
+    for (let i = from; i <= to; i++) { const name = f.clip(i)?.name ?? ''; if (clips.at(-1)?.[1] !== name) clips.push([i, name]); }
+    const rows = [...(clips.length > 1 ? [{ name: 'clip', spans: clips }] : []), ...(this.take.said ?? []).filter(({ spans }) => spans.some(([i]) => i > from && i <= to))];
+    this.kept = { take: this.take, key, rows };
+    return rows;
+  }
+
+  /** The curves, each in a lane of its own, and below them the rows, `most` of them: `shown`: the steps that are marked; `from` and `to`: the steps there are to see. `traces`: lanes of orc trace. */
+  lanes(g, [x, y, w, h], { from, to, shown = [], keys = ['hips', 'knees', 'lean', 'speed', 'down'], now = null, most = Infinity }) {
     const { making } = this.take;
     if (making) keys = keys.toSpliced(keys.indexOf('hips') + 1, 0, 'making');
     // the height of the hips says most, so it has the highest lane
-    const WEIGHT = { hips: 2.4, making: 2.4, knees: 1.5, elbows: 1.2, lean: 1, speed: 0.9, down: 1.3 }, whole = keys.reduce((n, k) => n + WEIGHT[k], 0);
+    const WEIGHT = { hips: 2.4, making: 2.4, knees: 1.5, elbows: 1.2, lean: 1, speed: 0.9, down: 1.3 }, whole = keys.reduce((n, k) => n + WEIGHT[k], 0), rows = this.rows(from, to).slice(0, most), deep_ = h;
+    h -= rows.length * ROW;
     const all = this.leads.map((k) => this.curves[k]), m = all[0], left = 100, wide = w - left - 8, at = (i) => x + left + (to > from ? (i - from) / (to - from) : 0.5) * wide, font = 'system-ui, "Segoe UI", sans-serif';
     g.save();
     g.fillStyle = '#12151b'; g.fillRect(x, y, w, h);
@@ -202,6 +216,19 @@ export class Studio {
         g.stroke(); g.setLineDash([]); g.lineWidth = 1; g.globalAlpha = 1;
       }
     });
+    rows.forEach(({ name, spans }, k) => {
+      const q = y + h + k * ROW, end = x + w - 8;
+      g.fillStyle = (keys.length + k) % 2 ? '#171b22' : '#1b2028'; g.fillRect(x, q, w, ROW);
+      g.font = `11px ${font}`; g.textBaseline = 'middle'; g.fillStyle = '#8a93a3'; g.fillText(name, x + 6, q + ROW / 2 + 0.5, left - 12);
+      spans.forEach(([i, v], n) => {
+        const a = Math.max(x + left, at(i - 0.5)), b = Math.min(end, at((spans[n + 1]?.[0] ?? to + 1) - 0.5));
+        if (v === '' || v === false || b <= a) return;
+        g.fillStyle = v === true ? '#ffd166b0' : n % 2 ? '#2f3b52' : '#3b4a66'; g.fillRect(a, q + 1, Math.max(1, b - a - 0.5), ROW - 2);
+        if (v === true || b - a < 12) return;
+        g.save(); g.beginPath(); g.rect(a, q, b - a - 1, ROW); g.clip(); g.fillStyle = '#e8ecf2'; g.fillText(`${v}`, a + 3, q + ROW / 2 + 0.5); g.restore();
+      });
+    });
+    h = deep_;
     // seconds and steps along the top, and the moments that are shown
     g.fillStyle = '#aeb6c4'; g.textBaseline = 'top'; g.font = `10px ${font}`;
     const every = [1, 2, 5, 10, 20, 30, 60, 120, 300, 600].find((n) => (to - from) / n <= 16) ?? 1200;
