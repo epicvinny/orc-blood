@@ -39,6 +39,8 @@ struct Water {
   past: vec4f,
   // tint of submerged ground, then metres wetted above the highest run
   stones: vec4f,
+  // shade at the bank, foam at the beach, foam in the river and its small ripples
+  banks: vec4f,
   // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
   lost: array<vec4f, 4>,
   // for each row: metres from the camera, metres to the next, how many waves it can follow
@@ -85,6 +87,6 @@ fn surf_at(shore: f32, at: vec2f) -> vec2f {
   let climb = sin(PI * sqrt(f));
   let high = many * (water.surf.x * smoothstep(9.0, 3.0, shore) * smoothstep(0.0, 1.2, shore) * crest + water.surf.y * smoothstep(2.0, 0.2, shore) * climb * climb);
   // it breaks when it comes near, and its foam lies behind it until the next one
-  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 2.6)) * smoothstep(0.2, 0.7, water.rest.y);
+  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 2.6)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
   return vec2f(high, white);
 }

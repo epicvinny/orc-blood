@@ -205,7 +205,9 @@ fn water_light(p: Point, pixel: vec2f) -> vec4f {
   let spread = nh * nh * (a2 - 1.0) + 1.0;
   let vis = 0.5 / max(nl * sqrt(facing * facing * (1.0 - a2) + a2) + facing * sqrt(nl * nl * (1.0 - a2) + a2), 0.001);
   let glint = sunny * min(a2 / (PI * spread * spread) * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
-  var color = mix(inside, sky, mirror) + glint;
+  // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
+  let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
+  var color = mix(inside, sky, mirror) * mix(vec3f(1.0), water.stones.rgb, bank) + glint;
 
   // foam: thick it is white all over, and where it gets old only threads of it are left
   if (much > 0.01) {

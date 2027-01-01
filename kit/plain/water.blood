@@ -184,7 +184,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     p.out.write_buffer(WATER_ROWS, 0, corners.view_of())
     p.prepare_rivers(level)
 }
-priv const WATER_BYTES: u64 = 15968
+priv const WATER_BYTES: u64 = 15984
 priv const TERMS_BYTES: u64 = 18944
 
 /// What the picture's mark for its group was made with may be gone: the depth and the small copy of the light are as large as the light.
@@ -397,6 +397,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     ])
     let tint = w.bed_tint.light()
     let _ = put(mut b, [tint.x, tint.y, tint.z, w.damp.clamp(0.0, 1.0)])
+    let _ = put(mut b, [w.bank_shade.clamp(0.0, 1.0), w.surf_foam.clamp(0.0, 4.0), w.river_foam.clamp(0.0, 4.0), w.riffles.clamp(0.0, 4.0)])
     p.water.then = time
     let _ = put(mut b, p.water.lost.view_of())
     for i in 0..ROWS_ROOM.to_u64() {

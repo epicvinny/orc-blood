@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Games can tune the shade cast by the banks, foam on the beach and in rapids, and ripples on a stream independently of the open sea.
+
 - Set `RiverCut.down` where a survey gives the direction of the current across a fall or through a bend, even when the middle of the bed moves sideways.
 
 - Water reports the wetness of a bank and its deep colour. A game can set the time between breakers, their run up a beach, the wet strip, the soft edge and the tint of the bed.

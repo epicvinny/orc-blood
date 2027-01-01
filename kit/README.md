@@ -374,6 +374,8 @@ let here = g.waves.at(g.man.at)
 | `foam`, `foam_color`, `foam_lasts` | Wind foam from 0 to 4 times the usual share, colour of froth and seconds to about a third of the foam, 0.2 to 20. River cells and wakes carry their own foam. |
 | `mirrors`, `land`, `net` | Reflection strength, share of the reflection taken by land in the picture, and strength of the sun's moving pattern on the bed. Each runs from 0 to 1. |
 | `gusts`, `rain` | Patches of wind and rings from rain, each from 0 to 1. Draw falling rain separately. |
+| `bank_shade` | Between 0 and 1, how much of the surrounding light takes the tint of the bed in water less than 1.35 m deep. White leaves the light alone. |
+| `surf_foam`, `river_foam`, `riffles` | Foam at the beach, foam in rapids, and small ripples on the stream. Each runs from 0 to 4, with 1 the usual amount. They leave the rules and the wakes alone. |
 
 For a spring or pool use slow cuts and a deep, wide bed. For a fall lower successive cuts and narrow them. A cut normally lies square to the line between the previous and next centres. Where one bank widens suddenly, give `RiverCut.down` the horizontal direction downstream, square to the measured cut. Keep neighbouring cuts from crossing. In `kit.river_of` a `RiverCell` gives the height over the cut, depth, speed downstream and to the right, foam and local wave height (`over`, `deep`, `along`, `aside`, `white`, `uneven`). A negative speed makes an eddy. End at sea level for a mouth without a step.
 

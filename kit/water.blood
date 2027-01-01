@@ -61,6 +61,12 @@ pub struct Water {
     pub edge: f32 = 0.12
     /// Colour of wet stones compared with dry ones, before the water takes away light.
     pub bed_tint: Color = Color { r: 255, g: 255, b: 255 }
+    /// How much of the surrounding light the banks take away in the shallows.
+    pub bank_shade: f32 = 0.0
+    /// Foam near the beach and in rapids, and the small ripples a stream makes, each 0 to 4 times as much.
+    pub surf_foam: f32 = 1.0
+    pub river_foam: f32 = 1.0
+    pub riffles: f32 = 1.0
     /// Another number, other waves.
     pub seed: u64 = 0
 }
@@ -104,11 +110,16 @@ pub fn Water.mix(a: Water, b: Water, k: f32) -> Water {
         damp: a.damp.lerp(b.damp, part)
         edge: a.edge.lerp(b.edge, part)
         bed_tint: a.bed_tint.mix(b.bed_tint, part)
+        bank_shade: a.bank_shade.lerp(b.bank_shade, part)
+        surf_foam: a.surf_foam.lerp(b.surf_foam, part)
+        river_foam: a.river_foam.lerp(b.river_foam, part)
+        riffles: a.riffles.lerp(b.riffles, part)
         seed: a.seed
     }
 }
 /// Whether all its numbers are numbers.
 pub fn Water.is_finite(w: Water) -> bool {
+    if !(w.bank_shade.is_finite() && w.surf_foam.is_finite() && w.river_foam.is_finite() && w.riffles.is_finite()) { return false }
     if !(w.period.is_finite() && w.run_up.is_finite() && w.damp.is_finite() && w.edge.is_finite()) { return false }
     [w.foam, w.foam_lasts, w.gusts, w.glow, w.mirrors, w.land, w.net, w.rain, w.shore].all { x => x.is_finite() } && w.absorbs.is_finite() && w.level.is_finite() && w.wind.is_finite() && w.fetch.is_finite() && w.high.is_finite() && w.chop.is_finite() && w.straight.is_finite() && w.swell.is_finite() && w.swell_way.is_finite() && w.swell_long.is_finite()
 }

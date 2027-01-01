@@ -64,7 +64,7 @@ fn coverage(r: Ribbon) -> f32 {
   let m = mix(textureSampleGrad(stream, repeated, first_at * size, dx * size, dy * size), textureSampleGrad(stream, repeated, second_at * size, dx * size, dy * size), second);
   let fine = mix(textureSampleGrad(stream, repeated, first_at.yx * 1.3, dx.yx * 1.3, dy.yx * 1.3), textureSampleGrad(stream, repeated, second_at.yx * 1.3, dx.yx * 1.3, dy.yx * 1.3), second);
   // a pool is smooth, and the faster it runs the more it is torn
-  let wild = 0.10 + 0.55 * smoothstep(0.15, 2.6, speed) + 0.5 * r.runs.z;
+  let wild = (0.10 + 0.55 * smoothstep(0.15, 2.6, speed) + 0.5 * r.runs.z) * water.banks.w;
   let lean = ((m.xy * 2.0 - 1.0) * 1.1 + (fine.yx * 2.0 - 1.0) * 0.5) * wild;
   let way = r.down.xy;
   var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
@@ -79,13 +79,13 @@ fn coverage(r: Ribbon) -> f32 {
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, view.y);
 
   // white where it breaks, in threads that the water carries along
-  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z)), ring.w);
+  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), ring.w);
   let scale = vec2f(3.1 * long, 3.1);
   let first_web = textureSampleGrad(lace, repeated, first_at / scale, dx / scale, dy / scale).r;
   let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
   let web = mix(mix(m.w, mix(first_web, second_web, second), 0.5), 0.5, smoothstep(0.1, 0.9, along));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, web, 0.25 * m.z, r.lies.w, smoothstep(0.35, 1.8, speed)), r.at.xy);
+  var light = water_light(Point(r.place, n, lost, white, web, 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy);
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;

@@ -82,13 +82,19 @@ test "its numbers fill their buffers to the byte" {
 }
 test "the tint of the bed and the two edges reach the water" {
     let p = ready([])
-    let w = kit.Water { bed_tint: kit.rgb(0x527184), damp: 0.2, edge: 0.3 }
+    let w = kit.Water { bed_tint: kit.rgb(0x527184), damp: 0.2, edge: 0.3, bank_shade: 0.7, river_foam: 0.0, surf_foam: 2.0, riffles: 6.0 }
     let q = sea_picture(w)
     let sent = of(painted(mut p, q, 640, 360), 3).filter { b => b[0] == WATER_NUMBERS }
     let words = sent[0]
     assert std.f32.from_bits(words[3 + 16 * 4 + 3]) == w.edge
     assert std.f32.from_bits(words[3 + 21 * 4]) == w.bed_tint.light().x
     assert std.f32.from_bits(words[3 + 21 * 4 + 3]) == w.damp
+    assert std.f32.from_bits(words[3 + 22 * 4]) == w.bank_shade
+    assert std.f32.from_bits(words[3 + 22 * 4 + 1]) == 2.0
+    assert std.f32.from_bits(words[3 + 22 * 4 + 2]) == 0.0
+    assert std.f32.from_bits(words[3 + 22 * 4 + 3]) == 4.0
+    let mixed = w.mix(kit.Water {}, 0.5)
+    assert mixed.bank_shade == 0.35 && mixed.river_foam == 0.5 && mixed.surf_foam == 1.5 && mixed.riffles == 3.5
 }
 test "the waves that one sees are those of the picture's own moment" {
     let p = ready([])
