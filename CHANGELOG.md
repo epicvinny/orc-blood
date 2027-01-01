@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- A live temporal game at `?level=cinema` follows the card's timestamps within the cinema row. Show the automatic percentage with `Picture.measured_scale` or see the actual one in `?stats`. Explicit scales and tools keep their fixed sizes.
+
 - Temporal pictures use a cubic history filter, keep fine lines across short changes in coverage and sample surfaces at the size shown. No game changes needed.
 
 - The blade shader avoids a name reserved by the graphics card.

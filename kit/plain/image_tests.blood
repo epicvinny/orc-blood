@@ -164,6 +164,36 @@ test "one upload cannot change scale, sustained pressure can" {
     assert b.share > 50 && b.share <= 59
 }
 
+test "named cinema changes only the inner scale after two slow pictures and heals slowly" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.choose_image(kit.Display {})
+    assert p.image.choice == kit.level(3)
+    p.took(8.3, 9.7)
+    p.took(8.3, 0.0)
+    assert p.image.budget.share == 80
+    p.took(8.3, 9.8)
+    p.choose_image(kit.Display {})
+    let wanted = kit.level(3)
+    wanted.scale = 75
+    assert p.image.choice == wanted
+    for _ in 0..100u32 { p.took(9.0, 9.0) }
+    p.choose_image(kit.Display {})
+    wanted.scale = 67
+    assert p.image.choice == wanted
+    for _ in 0..119u32 { p.took(4.1, 4.0) }
+    assert p.image.budget.share == 67
+    for _ in 0..20u32 { p.took(4.1, 4.0) }
+    assert p.image.budget.share == 68
+    p.choose_image(kit.Display { scale: .Some(90) })
+    assert p.image.choice.scale == 90
+    p.choose_image(kit.Display { preset: .Some(1) })
+    assert p.image.choice == kit.level(1)
+    for _ in 0..2000u32 { p.took(4.1, 4.0) }
+    p.choose_image(kit.Display {})
+    assert p.image.choice == kit.level(3)
+}
+
 test "a new inside scale keeps the screen history, a cut or new screen starts afresh" {
     let p = Painter.new(2)
     p.start_image(3)

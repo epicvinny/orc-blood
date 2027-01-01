@@ -35,6 +35,7 @@ struct Image {
 fn Painter.start_image(mut p: Painter, level: u32) {
     p.image.on = true
     p.image.level = std.num.min(level, 3)
+    p.image.budget = if p.image.level == 3 { Budget { named: true, level: 3, share: kit.level(3).scale } } else { Budget {} }
     // Files can arrive before the first draw. Give them the right room from the start.
     p.store.budget = texture_budget(kit.level(p.image.level).textures)
     p.require_frame(kit.FrameTargets { motion: true })
@@ -56,9 +57,9 @@ fn screen_samples(text: str) -> str {
 
 fn Painter.choose_image(mut p: Painter, display: kit.Display) {
     let b = p.image.budget
-    let auto = b.count >= 30 && display.preset.is_none()
+    let auto = !b.named && b.count >= 30 && display.preset.is_none()
     let choice = display.chosen(if auto { b.level } else { p.image.level })
-    if auto && display.scale.is_none() { choice.scale = b.share }
+    if display.scale.is_none() && (auto || b.named && (display.preset ?? p.image.level) == 3) { choice.scale = b.share }
     p.image.choice = choice
     p.ease.scale = choice.scale.to_f32() * 0.01
     p.ease.least = p.ease.scale

@@ -310,7 +310,7 @@ pub fn About.json_with_scenes(a: About, scenes: [str], temporal: bool = false, o
         w.end_object()
     }
     w.end_array()
-    if temporal { w.key("temporal") ; w.bool(true) }
+    if temporal { w.key("temporal") ; w.bool(true) ; w.field_bool("liveScale", true) }
     if a.even { w.key("even") ; w.bool(true) }
     if a.touch { w.key("touch") ; w.bool(true) }
     if a.modifiers { w.key("modifiers") ; w.bool(true) }
@@ -553,9 +553,10 @@ pub fn Run.calm<G: Game>(mut r: Run<G>, on: bool) {
     r.seen = 0
 }
 /// The picture as the game gave it, for tools that must leave the camera and problems alone.
-pub fn Run.preview<G: Game>(r: Run<G>, between: f32, measured: Option<u32> = .None) -> Picture {
+pub fn Run.preview<G: Game>(r: Run<G>, between: f32, measured: Option<u32> = .None, scale: Option<u32> = .None) -> Picture {
     let p = Picture.new()
     p.measured = measured
+    p.measured_scale = scale
     p.words.own_letters = r.own_letters
     p.calm = r.calm
     p.between = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
@@ -566,8 +567,8 @@ pub fn Run.preview<G: Game>(r: Run<G>, between: f32, measured: Option<u32> = .No
 /// What a game hears that uses a part and doesn't say so: the part isn't in it then (`Game.decals` and its like).
 priv fn unsaid(what: str, word: str) -> str { "The picture $what, and the game doesn't say that it uses that. Write `fn $word() -> bool { true }` into its `impl kit.Game`." }
 /// Nothing in it is infinite or no number at all: what was is left out, and `problem` tells of it.
-pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32, measured: Option<u32> = .None) -> Picture {
-    let p = r.preview(between, measured)
+pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32, measured: Option<u32> = .None, scale: Option<u32> = .None) -> Picture {
+    let p = r.preview(between, measured, scale)
     r.note(p.mend(r.camera))
     // asked like this the compiler leaves all of it out where there are none
     if !G.figures().is_empty() { r.note(p.mend_figures()) } else if p.crowds.len() + p.actors.len() + p.held.len() + p.borne.len() + p.sprites_on.len() + p.sweeps.len() + p.lines.len() > 0 {
