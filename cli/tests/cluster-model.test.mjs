@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hierarchy } from '../lib/cluster.mjs';
+import { hierarchy, separation } from '../lib/cluster.mjs';
 
 function grid(n) {
   const points = [], faces = [];
@@ -75,4 +75,24 @@ test('the projection of a shallow sheet bounds the error across all its levels',
       assert.ok((b[x] - a[x]) * (c[y] - a[y]) > (b[y] - a[y]) * (c[x] - a[x]));
     }
   }
+});
+
+test('the largest change may be between corners, where the two diagonals cross', () => {
+  const old = [[0, 1, 2], [2, 3, 0]], replacement = [[0, 1, 3], [1, 2, 3]];
+  const sheet = [[0, 0, 2], [1, 0, 0], [1, 1, 2], [0, 1, 0], [0.5, 0.5, 3]];
+  assert.equal(separation(sheet, old, old, 2), 0);
+  assert.equal(separation(sheet, old, replacement, 2), 2);
+  const fan = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
+  assert.equal(separation(sheet, fan, old, 2), 1);
+  assert.equal(separation(sheet, old, fan, 2), 1);
+});
+
+test('a shallow cut preserves the rim while fitting the measured height change', () => {
+  const { points, faces } = grid(48);
+  const nodes = hierarchy(points, faces);
+  const selected = nodes.filter(n => n.error <= 0.1 && (n.parent < 0 || nodes[n.parent].error > 0.1));
+  const cut = selected.flatMap(n => n.faces);
+  assert.deepEqual(boundary(cut), boundary(faces));
+  assert.ok(separation(points, faces, cut, 1) <= 0.1);
+  assert.ok(cut.length < faces.length / 2);
 });

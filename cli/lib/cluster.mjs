@@ -118,6 +118,58 @@ function simplify(points, faces, axis) {
   return { faces, error };
 }
 
+// On a sheet the height difference is linear inside each overlap of
+// two triangles. Its extreme is at a corner or where two edges cross.
+// Compare the two cuts directly so distant, unrelated collapses in
+// successive rounds do not add up at one point.
+export function separation(points, before, after, h) {
+  const x = (h + 1) % 3, y = (h + 2) % 3;
+  const bounds = (face) => {
+    const [a, b, c] = face.map((i) => points[i]);
+    return { p: [a, b, c], left: Math.min(a[x], b[x], c[x]), right: Math.max(a[x], b[x], c[x]),
+      low: Math.min(a[y], b[y], c[y]), high: Math.max(a[y], b[y], c[y]) };
+  };
+  let gap = 0;
+  function corners(p, [a, b, c]) {
+    const dx = b[x] - a[x], dy = b[y] - a[y], ex = c[x] - a[x], ey = c[y] - a[y];
+    const det = dx * ey - dy * ex;
+    for (const q of p) {
+      if (q === a || q === b || q === c) continue;
+      const u = q[x] - a[x], v = q[y] - a[y];
+      const s = (u * ey - v * ex) / det, t = (v * dx - u * dy) / det;
+      if (s >= -1e-9 && t >= -1e-9 && s + t <= 1.000000001) {
+        gap = Math.max(gap, Math.abs(q[h] - a[h] - s * (b[h] - a[h]) - t * (c[h] - a[h])));
+      }
+    }
+  }
+  const coarse = after.map(bounds);
+  for (const face of before) {
+    const f = bounds(face);
+    for (const g of coarse) {
+      if (f.left >= g.right || f.right <= g.left || f.low >= g.high || f.high <= g.low) continue;
+      corners(f.p, g.p);
+      corners(g.p, f.p);
+      for (let i = 0; i < 3; i++) {
+        const a = f.p[i], b = f.p[(i + 1) % 3];
+        const dx = b[x] - a[x], dy = b[y] - a[y];
+        for (let j = 0; j < 3; j++) {
+          const c = g.p[j], d = g.p[(j + 1) % 3];
+          if (a === c || a === d || b === c || b === d) continue;
+          const ex = d[x] - c[x], ey = d[y] - c[y], det = dx * ey - dy * ex;
+          if (!det) continue;
+          const u = c[x] - a[x], v = c[y] - a[y];
+          const s = (u * ey - v * ex) / det, t = (u * dy - v * dx) / det;
+          if (s > 0 && s < 1 && t > 0 && t < 1) {
+            gap = Math.max(gap, Math.abs(a[h] - c[h] + s * (b[h] - a[h]) - t * (d[h] - c[h])));
+          }
+        }
+      }
+    }
+  }
+  return gap;
+}
+
+
 // Sort once by interleaved centroid coordinates. Every parent replaces an
 // entire pair of children. Each child's sphere lies inside its parent's,
 // so the two decisions agree even on the very first pixel of a silhouette.
@@ -199,7 +251,8 @@ export function hierarchy(points, triangles) {
         const [x, y] = heights[level[i]], [u, v] = heights[level[i + 1]];
         const low = Math.min(x, u), high = Math.max(y, v);
         heights.push([low, high]);
-        error = Math.min(error, Math.max(previous, high - low) + side * 1e-9);
+        const gap = separation(points, joined, coarse.faces, axis);
+        error = Math.min(error, Math.max(previous, high - low) + side * 1e-9, previous + gap + side * 1e-8);
       }
       nodes.push({ at, radius, faces: coarse.faces, error, parent: -1 });
     }
