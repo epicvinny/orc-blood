@@ -11,6 +11,9 @@ For those who change the engine: whoever changes something that a game notices w
 - `Game.assemblies()` builds a planted shape near the eye from pieces of its own, a tree from its limbs for instance. Each piece has up to three shapes, its own place, turn and share of the sky, and sways with the whole. Further off the one shape stands as before.
 
 - `Mesh.leaf(corner, open, thin)` tells how much of the sky a leaf sees past its own plant and how much light goes through it. The depth of such a plant mirrors less sky, its leaves are read a little sharper, and the rim of a round twig no longer counts as the back of a leaf.
+- `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
+- Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
+- River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
 
 - The blade shader avoids a name reserved by the graphics card.
 
@@ -21,6 +24,11 @@ For those who change the engine: whoever changes something that a game notices w
 - `Mesh.first_tile` lets the nearest layer of a tiled surface follow the colours painted at the corners.
 
 - `Mesh.blade_edge` keeps narrow ribbons of foliage visible at a distance, including their shadows and motion.
+- `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
+- `orc see PLAY --around` follows an actor from ten sides as sheets or a film. Look closer with `--near`, alone with `--studio`, under the skin with `--bones`, or next to a recording with `--beside`.
+
+- A tool can read all posed actors and what they carry at a step without painting it. See mode 3 of `orc_inspect`.
+- A `twist` or `roll` joint that ends beside a knee no longer keeps the walker from finding the hip.
 
 - `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
 
@@ -36,6 +44,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- A game is built once on a computer: the same files in another folder, and a change that was taken back, are there at once. Several commands that need the same build wait for one. `ORC_BUILDS` names one folder for several `ORC_HOME`s.
+- `orc see`, `play`, `sense`, `sound`, `marks`, `model` and `bones` build without the linker's last optimizing: some 3 seconds after a changed line in a large game instead of 20, and the same game to the bit. `orc check`, `open`, `speed` and `publish` use the full build as before.
+- On a page of `orc open` or `orc serve` with `?stats`, F8 keeps the last seconds of play: every input since the game began, what came over the line, a picture, and with a second F8 a word about it. A game that falls there is kept by itself. `orc marks` lists them and says whether the game still does the same. `orc see mark-3`, `orc play mark-3` and every other command that takes a play takes one. `--as-played` uses the build that was played.
 - `Actor.step_out` gives the first or last step a leading foot and a reach. The back foot presses off its toes, then the front one carries the stop without sliding.
 - `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.
 - `Picture.held` can pass one thing between two joints along an arc with `kit.Handover`.

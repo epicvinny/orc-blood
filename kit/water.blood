@@ -69,6 +69,9 @@ pub struct Water {
     pub surf_foam: f32 = 1.0
     pub river_foam: f32 = 1.0
     pub riffles: f32 = 1.0
+    /// Show the view through water for a submerged camera, and reflected
+    /// sunlight on nearby undersides when the eye is just above water.
+    pub dive: bool = false
     /// Another number, other waves.
     pub seed: u64 = 0
 }

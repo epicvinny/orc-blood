@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Game, lacks } from '../web/game.js';
 import { wholeGame } from './aside.mjs';
+import { keep, once, taken } from './builds.mjs';
 import { inLine } from './line.mjs';
 import { move, removeFile } from './move.mjs';
 import { stopped, tell } from './say.mjs';
-import { BLOOD, HOME, NO_GIT, bloodEnv, bringsGit, folderOf, haveBlood, runBlood, stampOf, systemGit } from './tools.mjs';
+import { BLOOD, HOME, MINE, NO_GIT, bloodEnv, bringsGit, folderOf, haveBlood, runBlood, stampOf, systemGit } from './tools.mjs';
 import { VERSION } from './version.mjs';
 
 /** The game that the current folder belongs to, or the one in `from`. Not one whose upgrade was killed halfway, unless
@@ -121,19 +122,21 @@ export async function bringPackages(game) {
   throw stopped(`what package.lock names can't be fetched: ${why}`, itself ? 'Bring package.lock back from Git, or mend in it what that line names. The network is not to blame.' : 'Check the network and run the same command again. It is needed only this once.', 'package.lock');
 }
 
-const BUILDS = ['--json', '--all-errors', 'build', 'game', '--release', '--emit', 'cdylib', '--target', 'wasm32-unknown-unknown'];
-/** One sum of all that the browser's module is made from: the tools, how they are called, and every file of the game's packages.
- *  With it when each was last written: one that is changed and put back while Blood reads has the same sum.
+/** How Blood builds the module: `full` as it goes to players, and `quick` for looking and trying. The linker optimizes the full one once more over all its parts, and that is most
+ *  of the work after each changed line. Without it the game is the same to the bit and only somewhat slower. */
+const BUILDS = Object.fromEntries(Object.entries({ full: ['--release'], quick: ['--dev', '--opt', '1'] }).map(([how, args]) => [how, ['--json', '--all-errors', 'build', 'game', ...args, '--emit', 'cdylib', '--target', 'wasm32-unknown-unknown']]));
+/** One sum for each way to build of all that the browser's module is made from: the tools, how they are called, and every file of the game's packages. Where it all lies is not in it.
+ *  `files` is the sum of the tools and files alone. With it when each was last written: one that is changed and put back while Blood reads has the same sum.
  *  Null when that isn't surely all, as with a link or a package from elsewhere, and when a file can't be read. */
-function madeFrom(game) {
+export function madeFrom(game) {
   // Each piece says what it is and how long, so that no two lists of pieces look the same.
   const all = crypto.createHash('sha256'), piece = (kind, name, bytes) => all.update(JSON.stringify([kind, name, bytes.length])).update(bytes);
   const times = [], look = (file) => { const s = fs.lstatSync(path.join(game, file), { bigint: true }); times.push(`${file} ${s.mtimeNs} ${s.ctimeNs}`); return s; };
   const add = (file) => { if (!look(file).isFile()) throw Error(`${file} is no plain file`); const bytes = fs.readFileSync(path.join(game, file)); piece('file', file, bytes); return bytes.toString(); };
   try {
-    piece('orc', '', Buffer.from(JSON.stringify([VERSION, BLOOD, BUILDS])));
+    piece('orc', '', Buffer.from(JSON.stringify([VERSION, BLOOD])));
     for (const part of ['blood', 'llvm']) piece('tool', part, stampOf(part));
-    for (const [k, v] of Object.entries(bloodEnv({ wasm: true })).filter(([k]) => /^BLOOD_/i.test(k)).sort(([a], [b]) => (a < b ? -1 : 1))) piece('setting', k, Buffer.from(v));
+    for (const [k, v] of Object.entries(bloodEnv({ wasm: true })).filter(([k]) => /^BLOOD_/i.test(k) && !MINE.includes(k.toUpperCase())).sort(([a], [b]) => (a < b ? -1 : 1))) piece('setting', k, Buffer.from(v.replaceAll(HOME, '')));
     // One list of plain folders, whatever remarks stand around it, or it isn't known which they are.
     const lists = add('workspace.blood').replace(/\/\/.*$/gm, '').split(/\bmembers\b/), members = /^\s*:\s*\[([^\]]*)\]/.exec(lists[1])?.[1].split(/[\s,]+/).filter(Boolean);
     if (lists.length !== 2 || !members?.length || !members.every((m) => /^"[\w-]+(\/[\w-]+)*"$/.test(m))) return null;
@@ -144,61 +147,43 @@ function madeFrom(game) {
       for (const { e, file } of inside) if (e.isFile() ? /\bPath\b|\.\.[\\/]/.test(add(file)) && e.name === 'package.blood' : !look(file).isDirectory()) return null;
     }
   } catch { return null; }
-  return { sum: all.digest('hex'), times: times.join('\n') };
+  const made = all.digest('hex');
+  return { files: made, ...Object.fromEntries(Object.entries(BUILDS).map(([how, args]) => [how, sum(JSON.stringify([args, made]))])), times: times.join('\n') };
 }
 
-/** Where orc remembers what a game's last build was made from, and what came out: in its own folder, one short note for each game. */
-export const noteOf = (game) => path.join(HOME, 'builds', sum(fs.realpathSync.native(game)));
-/** The bytes of a plain file, read once. Null for a link, for anything else, and for more than a browser would take. */
-function plainBytes(file) {
-  if (!fs.lstatSync(file).isFile()) return null;
-  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants, fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-  try { const s = fs.fstatSync(fd); return s.isFile() && s.size <= 1 << 29 ? fs.readFileSync(fd) : null; } finally { fs.closeSync(fd); }
-}
-/** The last build, when it was made from the same and nothing has touched it since. Null otherwise. */
-function lastBuild(game, from) {
-  try {
-    const note = noteOf(game), s = fs.lstatSync(note);
-    if (!s.isFile() || s.size > 256) return null;
-    const { inputs, wasm } = JSON.parse(fs.readFileSync(note, 'utf8')), bytes = inputs === from.sum ? plainBytes(built(game)) : null;
-    return bytes && sum(bytes) === wasm ? bytes : null;
-  } catch { return null; }
-}
-/** Without this note the next build only takes its few seconds again. */
-function remember(game, from, bytes) {
-  try {
-    const note = noteOf(game), next = `${note}.${process.pid}`;
-    fs.mkdirSync(path.dirname(note), { recursive: true });
-    try { fs.writeFileSync(next, JSON.stringify({ inputs: from.sum, wasm: sum(bytes) }), { flag: 'wx' }); move(next, note); } finally { removeFile(next); }
-  } catch { /* a folder that nobody may write to */ }
-}
-
-/** Builds the browser's module, or takes the last one when it was made from the very same files: Blood needs seconds to find that out.
- *  `anew`: builds in any case. { module, bytes, problems }; `module` is missing when it didn't work. */
-export async function build(game, { anew = false } = {}) {
+/** Builds the browser's module, or takes what any folder of this computer made from the very same files (builds.mjs). `anew`: builds in any case. `quick`: for a command that only
+ *  looks or tries; it takes the full one if that is there. { module, bytes, problems, known }; `module` is missing when it didn't work, and `known` says that nobody had to build. */
+export async function build(game, { anew = false, quick = false } = {}) {
   const file = built(game), next = `${file}.new`;
   if (fs.lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isSymbolicLink()) throw stopped('.orc is a link to somewhere else', 'Take the link away: orc makes the folder itself.', '.orc');
-  const from = madeFrom(game);
-  let bytes = null;
-  if (from && !anew) { haveBlood({ wasm: true }); bytes = lastBuild(game, from); }
-  const fresh = !bytes;
-  if (fresh) {
+  haveBlood({ wasm: true });
+  const from = madeFrom(game), how = quick ? 'quick' : 'full';
+  const make = async () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     removeFile(next);
     await bringPackages(game);
-    const r = await runBlood([...BUILDS, '-o', next], { cwd: game, wasm: true });
+    const r = await runBlood([...BUILDS[how], '-o', next], { cwd: game, wasm: true });
     if (r.code !== 0 || !fs.existsSync(next)) return { problems: fromBlood(game, { ...r, code: r.code || 1 }) };
     move(next, file);
-    bytes = fs.readFileSync(file);
-  }
-  const module = new WebAssembly.Module(bytes), wrong = lacks(module).map((w) => ({ ...w, where: 'game/web.blood' }));
-  if (wrong.length) return { problems: wrong, bytes };
-  if (fresh && from) {
+    const bytes = fs.readFileSync(file), module = new WebAssembly.Module(bytes), problems = lacks(module).map((w) => ({ ...w, where: 'game/web.blood' }));
+    if (problems.length) return { problems, bytes };
     // Not when a file changed meanwhile: nobody knows whether Blood read it before or after.
-    const now = madeFrom(game);
-    if (now && now.sum === from.sum && now.times === from.times) remember(game, from, bytes);
-  }
-  return { module, bytes, problems: [] };
+    const now = from && madeFrom(game);
+    if (now && now[how] === from[how] && now.times === from.times) keep(from[how], bytes);
+    return { module, bytes, problems: [] };
+  };
+  const full = quick && from && !anew ? taken(from.full) : null, r = full ? { bytes: full, known: true } : from && !anew ? await once(from[how], make) : await make();
+  if (!r.known) return r;
+  put(file, r.bytes);
+  return { module: new WebAssembly.Module(r.bytes), bytes: r.bytes, problems: [], known: true };
+}
+/** A folder's own copy of a module that was there already, for whoever looks for it. */
+function put(file, bytes) {
+  const s = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (s?.isFile() && s.size === bytes.length && fs.readFileSync(file).equals(bytes)) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const next = `${file}.${process.pid}`;
+  try { fs.writeFileSync(next, bytes); move(next, file); } finally { removeFile(next); }
 }
 
 /** Every file a game may ask for: its name to the place where it lies. Its own are in assets/. Those whose name begins with
@@ -249,6 +234,6 @@ export const asProblem = (e, where) => ({ what: e.message, fix: e.fix ?? 'Look a
 export const isGameError = (e) => e?.name === 'GameError';
 
 /** The same play for the page (`start` and `again` in main.js). All that a play says at its top is in here, or orc see plays another game than orc play. */
-export const onPage = (play, scene = play.scene) => ({ seed: String(play.seed), level: play.level, ...(scene && { scene }), ...(play.voice && { voice: play.voice }), orders: play.orders });
-export const newGame = (module, play) => new Game(module, { seed: play.seed, level: play.level, scene: play.scene ?? null, voice: play.voice });
+export const onPage = (play, scene = play.scene) => ({ seed: String(play.seed), level: play.level, ...(scene && { scene }), ...(play.voice && { voice: play.voice }), orders: play.orders, ...(play.mark && { mark: { save: play.mark.save, told: play.mark.told.map((t) => ({ ...t, bytes: Buffer.from(t.bytes).toString('base64') })) } }) });
+export const newGame = (module, play) => new Game(module, { seed: play.seed, level: play.level, scene: play.scene ?? null, voice: play.voice ?? undefined });
 export const sum = (bytes, letters) => crypto.createHash('sha256').update(bytes, letters).digest('hex');

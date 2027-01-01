@@ -11,6 +11,8 @@ struct Ribbon {
   @location(3) lies: vec4f,
   // where it was in the last picture
   @location(4) old: vec4f,
+  // Bubbles arriving from upstream, including where the bed levels out.
+  @location(5) trail: f32,
 }
 
 // How it goes up and down by itself. The same as in kit/river.blood.
@@ -32,7 +34,7 @@ fn heave(far: f32, side: f32) -> f32 {
   place.y += stirred(place.xz).z;
   let goes = vec2f(down.x * down.w - down.y * runs.x, down.y * down.w + down.x * runs.x);
   let old = then_at(place - vec3f(goes.x, dot(goes, lies.xy), goes.y) * water.past.w);
-  return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old);
+  return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old, runs.w);
 }
 
 // The game may have dry cells beside a bend. Fade according to the river's bed as well as the visible ground.
@@ -54,13 +56,17 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // two of it, each begins anew when the other is at its height (Vlachos, "Water Flow in Portal 2", 2010)
   // Keep one period across the stream. A period that varies with the current folds the pattern more
   // each second, and a back eddy can make it infinite. The signed flow still carries both pictures.
-  let round_ = 1.6;
-  let here = water.rest.w / round_ + 0.35 * sin(r.down.z * 0.21 + r.down.w * 0.47);
+  let round_ = 1.34;
+  let here = water.rest.w / round_ + 0.13 * sin(r.down.z * 0.21 + r.down.w * 0.47);
   let a = fract(here); let b = fract(here + 0.5);
-  let second = abs(2.0 * a - 1.0);
+  let second = smoothstep(0.0, 1.0, abs(2.0 * a - 1.0));
   // The survey measures distance on the map. On a steep fall the foam
   // travels down the face too, even where the map barely advances.
-  let spot = vec2f(r.down.z - (r.place.y + sun.eye.y) * 0.72, r.down.w);
+  let station = vec2f(r.down.z - (r.place.y + sun.eye.y) * 0.72, r.down.w);
+  // Long folds hold their place over the bed while the smaller ones
+  // travel through them. Shear pulls a thread round the nose of a rock.
+  let bar = textureSample(lace, repeated, station / vec2f(21.7, 9.3) + vec2f(0.08, 0.21)).ba - 0.5;
+  let spot = station + bar * vec2f(1.6, 0.62) - r.runs.yx * vec2f(0.20, 0.045);
   let gone = r.runs.xy * round_;
   let first_at = spot - gone * (a - 0.5);
   let second_at = spot - gone * (b - 0.5);
@@ -71,7 +77,7 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // Keep the length of a tile constant along the river. Changing the
   // scale with speed would stretch every metre from the head of the
   // river again across a single eddy. Only the local drift varies.
-  let size = vec2f(1.0 / 5.2, 1.0 / 2.6);
+  let size = vec2f(1.0 / 2.85, 1.0 / 1.83);
   // Filter the actual footprint of each fold. At a turn of the tile
   // the other picture has all the weight.
   let m = mix(textureSample(stream, repeated, first_at * size + first_tile),
@@ -79,9 +85,13 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let fine = mix(textureSample(stream, repeated, first_at.yx * 1.3 + first_tile.yx),
                  textureSample(stream, repeated, second_at.yx * 1.3 + second_tile.yx), second);
   // a pool is smooth, and the faster it runs the more it is torn
-  let wild = (0.10 + 0.55 * smoothstep(0.15, 2.6, speed) + 0.5 * r.runs.z) * water.banks.w;
-  let lean = ((m.xy * 2.0 - 1.0) * 1.1 + (fine.yx * 2.0 - 1.0) * 0.5) * wild;
-  let way = r.down.xy;
+  let current = smoothstep(0.1, 2.8, speed);
+  let breaking = smoothstep(0.09, 0.55, -dot(r.down.xy, r.lies.xy)) * current;
+  let wild = (0.24 + 0.40 * current + 0.28 * r.trail) * water.banks.w;
+  let crests = textureSample(stream, repeated, spot / vec2f(7.1, 8.6) + (m.xy - 0.5) * 0.028);
+  let lean = ((m.xy - 0.5) * 2.32 + (fine.yx - 0.5) * 1.12
+      + (crests.xy - 0.5) * vec2f(2.3, 1.74) * (0.4 + current)) * wild;
+  let way = normalize(r.down.xy + vec2f(0.00001, 0.0));
   var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
   // the waves that it makes by itself
   let h = heave(r.down.z, r.down.w);
@@ -89,22 +99,32 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let ring = stirred(r.place.xz);
   slope += ring.xy;
   // what a pixel can't show any more
-  let lost = (0.02 + 0.16 * wild * wild) * (0.25 + 0.75 * smoothstep(0.02, 0.5, along));
+  let lost = (0.006 + 0.085 * wild * wild) * (0.075 + 0.925 * smoothstep(0.018, 0.38, along));
   let toward = -normalize(r.place.xz + vec2f(0.0001, 0.0));
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
   // Clumps of bubbles have a body as well as a fine edge. Bend the edge
   // with the large folds so a long rapid doesn't leave straight streaks.
-  let white = max(saturate(r.runs.z * (0.45 + 0.72 * m.z) * water.banks.z), wake_foam(ring.w));
-  let scale = vec2f(4.45, 3.1);
-  let fold = 0.42 * (m.xy - 0.5) + 0.08 * (fine.xy - 0.5);
+  let scale = vec2f(2.72, 1.58);
+  let fold = 0.67 * (m.xy - 0.5) + 0.17 * (fine.xy - 0.5);
   let first_web = textureSample(lace, repeated, (first_at + fold) / scale + first_tile);
   let second_web = textureSample(lace, repeated, (second_at + fold) / scale + second_tile);
   let bubbles = mix(first_web, second_web, second);
-  let web = mix(0.29 * m.w + 0.16 * bubbles.r + 0.39 * bubbles.b + 0.21 * m.z, 0.5, smoothstep(0.08, 0.62, along));
+  let streak = mix(textureSample(stream, repeated, (first_at + fold) / vec2f(9.3, 2.71) + first_tile).w,
+                   textureSample(stream, repeated, (second_at + fold) / vec2f(9.3, 2.71) + second_tile).w, second);
+  let churn = max(r.runs.z, 0.87 * breaking);
+  // At the foot of the drop the crest itself breaks. Let narrow
+  // fingers of air ride the faster folds between the rocks.
+  let cap = smoothstep(0.33, 0.72, crests.z + 0.31 * m.z) * (1.0 - breaking);
+  let froth = max(max(churn, r.trail * 0.79), current * (0.31 + 0.51 * cap));
+  let white = max(saturate(froth * (0.52 + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
+  // Narrow seams with a crown of fine bubbles. Most of the pool is
+  // open even below a drop. Keep the submerged air between the seams.
+  let edges = 0.29 * streak + 0.11 * m.w + 0.32 * bubbles.r + 0.14 * bubbles.b + 0.14 * fine.w;
+  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current, 0.47, smoothstep(0.08, 0.62, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, vec4f(0.0, 0.0, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down, sun_on(r.place, r.at.xy));
+  var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;

@@ -14,6 +14,37 @@ priv const RIVER_FAR: f32 = 170.0
 struct RiverStretch { middle: kit.Vec3, half: kit.Vec3, first: u32, count: u32, far_first: u32, far_count: u32 }
 struct RiverMesh { stretches: Vec<RiverStretch> }
 
+// Trace one row back along the measured current. A standing wave can
+// keep shedding bubbles for many metres into a pool. Store their supply
+// once in the spare word of the mesh. The small threads move each draw.
+priv fn wash(points: [kit.RiverPoint], across: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(points.len())
+    for i in 0..points.len() {
+        let p = points[i]
+        let v = p.cell
+        if v.deep <= 0.0 { out.push(0.0) ; continue }
+        let white = v.white.clamp(0.0, 1.0)
+        if i >= across && v.along > 0.0 {
+            let prev = i - across
+            let before = points[prev]
+            let width = across - 1
+            let first = prev - prev % across
+            let span = points[first + width].side - points[first].side
+            let run = (p.far - before.far).max(0.0)
+            let speed = (0.5 * (v.along + before.cell.along)).max(0.15)
+            let drift = v.aside * (run / speed).min(0.65)
+            let from = ((p.side - drift - points[first].side) * width.to_f32() / span.max(0.001)).clamp(0.0, width.to_f32())
+            let j = from.to_u64()
+            let supply = out[first + j].lerp(out[first + std.num.min(j + 1, width)], from - j.to_f32())
+            // Small bubbles disappear in still water first. Don't carry
+            // the source back upstream through a recirculating cell.
+            white = white.max(supply / (1.0 + run / (0.45 + 0.85 * speed).min(4.0)))
+        }
+        out.push(white)
+    }
+    out
+}
+
 fn Painter.prepare_rivers(mut p: Painter, level: f32) {
     if p.water.waves.basin.rivers.is_empty() { return }
     p.shader(WATER_SHADERS + 7, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$RIVER_WGSL")
@@ -27,10 +58,12 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
         let points = p.water.waves.basin.rivers[n].points(RIVER_CLOSE)
         if points.is_empty() { p.water.rivers.push(RiverMesh { stretches: [] }) ; continue }
         let b = std.bytes.Bytes.with_capacity(points.len() * RIVER_BYTES.to_u64())
-        for q in points {
+        let trail = wash(points, across)
+        for i in 0..points.len() {
+            let q = points[i]
             let _ = put(mut b, [
                 q.at.x, q.at.y, q.at.z, q.far, q.down.x, q.down.z, q.side, q.cell.along,
-                q.cell.aside, q.cell.white, q.cell.uneven, 0.0, q.lean_x, q.lean_z, kit.sea_share(q.at.y, level), q.cell.deep,
+                q.cell.aside, q.cell.white, q.cell.uneven, trail[i], q.lean_x, q.lean_z, kit.sea_share(q.at.y, level), q.cell.deep,
             ])
         }
         let (rows, corners) = (points.len() / across, std.bytes.Bytes.new())

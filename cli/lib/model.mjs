@@ -66,7 +66,7 @@ export async function viewer(kind) {
   // The files go over the old ones, so that Blood builds only what is new.
   for (const f of ['engine', 'game']) remove(path.join(game, f));
   fs.cpSync(stage, game, { recursive: true });
-  const made = await build(game);
+  const made = await build(game, { quick: true });
   if (!made.module) throw fault(`its viewer doesn't build: ${made.problems[0].where ?? ''} ${made.problems[0].what}`);
   return { game, bytes: made.bytes, module: made.module };
 }

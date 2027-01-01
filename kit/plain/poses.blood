@@ -1,0 +1,103 @@
+/// For tools only. Use the same solver as the picture, before the next actor borrows its figure.
+/// No rendering commands, camera culling, inspection cut-off or game-specific numbers.
+namespace plain
+
+/// Preserve wind and handovers. Taking them away changes the very pose we want to see.
+fn studio_picture(p: kit.Picture, who: u64) -> kit.Picture {
+    let actor = p.actors[who]
+    let q = kit.Picture.new()
+    q.between = p.between
+    q.camera = p.camera
+    q.wind = p.wind
+    q.grow_range = 0.0
+    q.shade = 0.67
+    q.sky = kit.rgb(0xADBED0)
+    q.horizon = kit.rgb(0xBBC2CA)
+    q.sun = kit.vec3(0.45, 0.72, 0.54)
+    q.sun_color = kit.rgb(0xFFF6EF)
+    q.exposure = 1.3
+    q.actor(actor)
+    for h in p.held { if h.by == actor { q.held.push(h.clone()) } }
+    let at = actor.seen(p.between).at
+    q.box(at.minus(kit.UP.times(0.055)), kit.vec3(30.0, 0.1, 30.0), kit.rgb(0x717C89))
+    q
+}
+
+priv fn pose_word(mut out: std.bytes.Bytes, name: str) {
+    out.push_u32_le(std.bytes.of_str(name).len().to_u32())
+    out.push_str(name)
+}
+priv fn pose_numbers(mut out: std.bytes.Bytes, numbers: [f32]) {
+    for x in numbers { out.push_u32_le(x.to_bits()) }
+}
+
+fn Stage.poses<G: kit.Game>(mut s: Stage<G>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(1)
+    if G.figures().is_empty() { out.push_u32_le(0) ; out.push_u32_le(0) ; return out }
+    let p = s.run.picture(1.0, s.measured())
+    s.order.shows(places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps))
+    // A caller can settle late files and ask again without advancing the game.
+    if !s.order.lacks.is_empty() { return std.bytes.Bytes.new() }
+    s.cast[0].names(p, mut s.painter)
+    s.cast[0].poses_of(p, s.files, mut out, s.beside)
+    out
+}
+
+fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.Bytes, beside: str = "") {
+    c.wind = p.wind
+    c.eye = p.camera.at
+    c.ahead = p.camera.ahead
+    c.high = 2.0 * (p.camera.lens * 0.5).tan()
+    c.poses = 0
+    for role in mut c.roles { if !role.guest.is_empty() { role.guest[0].shared.clear() } }
+    out.push_u32_le(p.crowds.len().to_u32())
+    out.push_u32_le(p.actors.len().to_u32())
+    for a in p.actors {
+        let s = a.seen(1.0)
+        pose_word(mut out, s.file)
+        let .Some(r) = c.stand_up(a, 1.0) else { out.push_u32_le(0) ; continue }
+        let g = c.roles[r].guest[0]
+        out.push_u32_le(g.body.model.nodes.len().to_u32())
+        pose_numbers(mut out, [s.at.x, s.at.y, s.at.z, s.yaw, g.figure.size, g.low, g.tall])
+        pose_numbers(mut out, g.figure.stands().m)
+        if s.legs is .Some(l) {
+            out.push_u32_le(1)
+            pose_numbers(mut out, [l.shows, l.much, l.aloft])
+            for f in [l.left, l.right] {
+                pose_numbers(mut out, [f.at.x, f.at.y, f.at.z, f.up.x, f.up.y, f.up.z, f.beat, f.flat, f.sinks])
+            }
+        } else { out.push_u32_le(0) }
+        // Use the strongest whole-body cue alone for comparison, before cuts, overlays and planting.
+        let q = figure.Cue { clip: "", at: 0.0, share: 0.0 }
+        for v in s.clips {
+            if v.share > q.share { q = figure.Cue { clip: v.clip.clone(), at: v.at, once: v.once, share: v.share, still: v.still } }
+        }
+        if !beside.is_empty() {
+            for v in s.clips { if v.clip == beside { q.at = v.at ; q.once = v.once ; q.share = v.share ; q.still = v.still } }
+            q.clip = beside.clone()
+        }
+        pose_word(mut out, q.clip)
+        let length = if g.body.model.find_clip(q.clip) is .Some(k) { g.body.model.clips[k].length.to_f32() } else { 0.0f32 }
+        pose_numbers(mut out, [q.at.to_f32(), length, q.share, if q.still { 1.0 } else { 0.0 }])
+        let raw = figure.Figure.new(g.body)
+        q.share = 1.0
+        if length > 0.0 { raw.act(g.body, figure.Act { cues: [q] }) }
+        for n in 0..g.body.model.nodes.len() {
+            let node = g.body.model.nodes[n]
+            pose_word(mut out, node.name)
+            out.push_u32_le(if node.parent is .Some(k) { (k + 1).to_u32() } else { 0 })
+            pose_numbers(mut out, g.figure.places()[n].m)
+            pose_numbers(mut out, raw.places()[n].m)
+        }
+        for h in p.held {
+            if h.by.place() != a.place() || h.by != a { continue }
+            let .Some(t) = c.carried(r, h, 1.0) else { continue }
+            out.push_u32_le(1)
+            pose_word(mut out, h.joint)
+            pose_word(mut out, if t.shape is .Model(i) && i.to_u64() < files.len() { files[i.to_u64()].clone() } else { "" })
+            pose_numbers(mut out, [t.at.x, t.at.y, t.at.z, t.turn.x, t.turn.y, t.turn.z, t.turn.w, t.size.x, t.size.y, t.size.z])
+        }
+        out.push_u32_le(0)
+    }
+}

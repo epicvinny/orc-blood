@@ -182,6 +182,27 @@ test "only the first tile follows the corner paint when its mean is known" {
     assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("first_tile")
 }
 
+test "a wrapped picture uses the whole tile on three axes, without enlarging the vertex" {
+    let p = Painter.new(3)
+    let m = mapped_triangle(.Layers(0, 2.75))
+    m.triplanar = true
+    p.map_shapes([m.clone()], 1)
+    let b = p.pack_mapped(m, 4)
+    assert b.len() == 192 && float(b.view_of(), 14) == -2.75
+    let text = map_light(false, p.triplanar)
+    assert text.contains("if (p.layer.y < 0.0) { return wrapped(")
+    assert text.contains("fn wrapped(") && text.contains("lean - n * dot(lean, n)")
+    assert !map_light(false).contains("fn wrapped(") && !map_light(true).contains("fn wrapped(")
+}
+
+test "a leaf cannot take a wrapped picture" {
+    let p = Painter.new(2)
+    let leaf = mapped_triangle(.Foliage(0))
+    leaf.triplanar = true
+    p.map_shapes([leaf], 1)
+    assert p.wrong.contains("triplanar")
+}
+
 test "bad shares, tile widths and missing pictures are reported" {
     for k in 0..5u32 {
         let p = Painter.new(0)
