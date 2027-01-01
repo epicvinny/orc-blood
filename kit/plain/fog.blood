@@ -44,7 +44,7 @@ priv fn Painter.fit_fog(mut p: Painter, grid: FogGrid) {
 fn Painter.fog(mut p: Painter, picture: kit.Picture) {
     let .Some(f) = picture.fog else { return }
     if f.dust == 0.0 && f.banks.is_empty() { return }
-    let grid = fog_grid(p.inner.0, p.inner.1, picture.air_level ?? p.level)
+    let grid = fog_grid(p.inner.0, p.inner.1, p.air_detail(picture))
     let b = std.bytes.Bytes.with_capacity(288)
     let _ = put(mut b, [grid.x.to_f32(), grid.y.to_f32(), grid.z.to_f32(), f.reach.clamp(0.1, 2000.0),
         f.dust.min(10.0), f.sun.min(20.0), f.lamps.min(20.0), f.banks.len().to_f32()])

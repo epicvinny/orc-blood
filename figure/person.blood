@@ -1,0 +1,173 @@
+/// Who a skeleton is: which of its joints are the hips, the hands and the feet of somebody who stands upright, whatever program named them, and how each
+/// piece of that body lies. For `orc bones`. Only three names have to be known, the hand, the foot and the head: the rest follows from what hangs on what.
+namespace figure
+
+/// A piece of a body, called by the joint that it hangs on: a `Forearm` begins at the elbow.
+@derive(Copy, Eq)
+enum Limb { Hips, Belly, Chest, Neck, Head, Arm, Forearm, Hand, Thigh, Shin, Foot }
+/// Three directions, square to each other: for a body that stands, x is its left, y up and z ahead.
+@derive(Copy)
+struct Axes { x: model.Vec3, y: model.Vec3, z: model.Vec3 }
+/// A direction as somebody sees it who is turned like that, and back.
+fn Axes.seen(a: Axes, d: model.Vec3) -> model.Vec3 { model.Vec3 { x: d.dot(a.x), y: d.dot(a.y), z: d.dot(a.z) } }
+fn Axes.told(a: Axes, d: model.Vec3) -> model.Vec3 { a.x.times(d.x).plus(a.y.times(d.y)).plus(a.z.times(d.z)) }
+/// How one is turned for the other.
+fn Axes.within(a: Axes, above: Axes) -> Axes { Axes { x: above.seen(a.x), y: above.seen(a.y), z: above.seen(a.z) } }
+
+/// `side`: 1 on its left, -1 on its right, 0 in the middle. `up`: the piece whose turning counts for its joint, itself for the hips. `axes`: how it lies at rest, so that
+/// somebody who lets the arms hang down, thumbs ahead, has no joint turned at all: y goes up along the piece, and z to where an elbow or a knee has its front.
+@derive(Copy)
+struct Piece { limb: Limb, side: f32, node: u64, up: u64, at: model.Vec3, axes: Axes }
+struct Person {
+    /// The hips, up the back and the neck to the head, then the arms and the legs.
+    pieces: Vec<Piece>
+    /// For each node the piece that its skin goes with. NOWHERE: what hangs loose on a body, such as a cape or a skirt.
+    of: Vec<u64>
+    /// What a body looks at, and its left.
+    stands: Axes
+    chest: u64
+    head: u64
+}
+fn Person.piece(p: Person, limb: Limb, side: f32) -> Option<u64> { p.pieces.view_of().find_index { x => x.limb == limb && (x.side == side || side == 0.0) } }
+
+/// The words of a joint's name in small letters: `mixamorig:LeftForeArm` is left, fore, arm. Numbers count for nothing, and so does what stands before a colon.
+fn words_of(name: str) -> Vec<str> {
+    let (out, now, was_small): (Vec<str>, str, bool) = ([], "", false)
+    for c in name.chars() {
+        let (small, large) = (c >= 97 && c <= 122, c >= 65 && c <= 90)
+        if c == 58 { out.clear() ; now = "" ; was_small = false ; continue }
+        if (!small && !large || large && was_small) && !now.is_empty() { out.push(now) ; now = "" }
+        if small || large { std.text.push_scalar(mut now, if large { c + 32 } else { c }) }
+        was_small = small
+    }
+    if !now.is_empty() { out.push(now) }
+    out
+}
+/// What stands beside a limb and is none: fingers, helpers that only twist skin, what an animator pulls at, and ends.
+priv const NONE_OF_THEM: [str; 26] = ["thumb", "index", "middle", "ring", "pinky", "little", "finger", "twist", "roll", "ik", "pole", "target", "ctrl", "end", "tip", "nub", "top", "prop", "weapon", "item", "attach", "grip", "socket", "holder", "helper", "toe"]
+priv fn Body.says(b: Body, node: u64, names: [str]) -> bool {
+    let words = words_of(b.model.nodes[node].name)
+    words.any { w => names.any { n => n == w } } && !(words.any { w => NONE_OF_THEM.any { n => n == w } })
+}
+fn Body.hangs_on(b: Body, node: u64, over: u64) -> bool {
+    let at: Option<u64> = .Some(node)
+    while at is .Some(n) { if n == over { return true } ; at = b.model.nodes[n].parent }
+    false
+}
+/// The joints of such a name that hang on no other of them.
+priv fn Body.called(b: Body, names: [str]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in 0..b.model.nodes.len() { if b.model.nodes[n].mesh.is_none() && b.says(n, names) && !(out.any { o => b.hangs_on(n, o) }) { out.push(n) } }
+    out
+}
+/// The joint that it hangs on, past those that only share out its twist: a helper, or one more of the same name.
+priv fn Body.above(b: Body, node: u64) -> Option<u64> {
+    let own = words_of(b.model.nodes[node].name)
+    let at = b.model.nodes[node].parent
+    while at is .Some(n) {
+        let words = words_of(b.model.nodes[n].name)
+        if words != own && !(words.any { w => w == "twist" || w == "roll" || w == "helper" }) { return .Some(n) }
+        at = b.model.nodes[n].parent
+    }
+    .None
+}
+priv fn Body.both_hang_on(b: Body, one: u64, other: u64) -> Option<u64> {
+    let at = b.model.nodes[one].parent
+    while at is .Some(n) { if b.hangs_on(other, n) { return .Some(n) } ; at = b.model.nodes[n].parent }
+    .None
+}
+/// What of a direction is square to another one, one long; `or` where nothing is left.
+fn square_to(d: model.Vec3, n: model.Vec3, or: model.Vec3) -> model.Vec3 {
+    let (one, other) = (d.minus(n.times(d.dot(n))), or.minus(n.times(or.dot(n))))
+    if one.length() > 0.05 { one.normalized() } else { other.normalized() }
+}
+/// A piece that goes down to `end`, with its front as near to `front` as can be.
+priv fn hung(from: model.Vec3, end: model.Vec3, front: model.Vec3, or: model.Vec3) -> Axes {
+    let y = from.minus(end).normalized()
+    let z = square_to(front, y, or)
+    Axes { x: y.cross(z), y, z }
+}
+
+/// None for an animal, a machine, and a skeleton whose names say nothing.
+fn Body.person(b: Body, front: model.Vec3) -> Option<Person> {
+    let places: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut places)
+    let (up, ahead) = (model.Vec3 { y: 1.0 }, front.normalized())
+    let stands = Axes { x: up.cross(ahead), y: up, z: ahead }
+    let (hands, feet, heads) = (b.called(["hand", "wrist"]), b.called(["foot", "ankle", "heel"]), b.called(["head"]))
+    if hands.len() != 2 || feet.len() != 2 || heads.len() != 1 { return .None }
+    // each with the two joints above it
+    let limbs: Vec<(u64, u64, u64)> = []
+    for end in [hands[0], hands[1], feet[0], feet[1]] {
+        let .Some(mid) = b.above(end) else { return .None }
+        let .Some(top) = b.above(mid) else { return .None }
+        if spot_of(places[top]).minus(spot_of(places[mid])).length() < 0.00001 || spot_of(places[mid]).minus(spot_of(places[end])).length() < 0.00001 { return .None }
+        limbs.push((top, mid, end))
+    }
+    let (.Some(chest), .Some(hips)) = (b.both_hang_on(limbs[0].0, limbs[1].0), b.both_hang_on(limbs[2].0, limbs[3].0)) else { return .None }
+    let pieces: Vec<Piece> = []
+    let plain = Piece { limb: .Hips, side: 0.0, node: hips, up: 0, at: spot_of(places[hips]), axes: stands }
+    pieces.push(plain)
+    // from the hips to the chest, and on to the head
+    for (from, to) in [(hips, chest), (chest, heads[0])] {
+        let (between, at): (Vec<u64>, Option<u64>) = ([], .Some(to))
+        while at is .Some(n) { if n == from { break } ; between.push(n) ; at = b.model.nodes[n].parent }
+        if at is .None { between = [to] }
+        for k in 0..between.len() {
+            let n = between[between.len() - 1 - k]
+            let limb = if n == chest { Limb.Chest } else if n == heads[0] { Limb.Head } else if to == chest { Limb.Belly } else { Limb.Neck }
+            pieces.push(Piece { limb, node: n, up: 0, at: spot_of(places[n]), ..plain })
+        }
+    }
+    let breast = pieces.view_of().find_index { p => p.node == chest } ?? 0
+    // one that has no back at all: its arms and legs hang on one joint
+    let head = pieces.view_of().find_index { p => p.limb == .Head } ?? 0
+    for i in breast + 1..pieces.len() { pieces[i].up = breast }
+    for k in 0..4u64 {
+        let (top, mid, end) = limbs[k]
+        let (a, e, w) = (spot_of(places[top]), spot_of(places[mid]), spot_of(places[end]))
+        let side: f32 = if a.minus(pieces[0].at).dot(stands.x) < 0.0 { -1.0 } else { 1.0 }
+        let (first, arms) = (pieces.len(), k < 2)
+        let upper = hung(a, e, ahead, up)
+        // an elbow that is a little bent shows where its front is; a knee bends the other way
+        if arms {
+            let bent = upper.seen(w.minus(e).normalized())
+            let aside = model.Vec3 { x: bent.x, z: bent.z }
+            if bent.z > 0.0 && aside.length() > 0.12 { upper = hung(a, e, upper.told(aside), ahead) }
+        }
+        let y = e.minus(w).normalized()
+        let x = square_to(upper.x, y, stands.x)
+        let lower = Axes { x, y, z: x.cross(y) }
+        pieces.push(Piece { limb: if arms { .Arm } else { .Thigh }, side, node: top, up: if arms { breast } else { 0 }, at: a, axes: upper })
+        pieces.push(Piece { limb: if arms { .Forearm } else { .Shin }, side, node: mid, up: first, at: e, axes: lower })
+        // a hand goes on as its forearm does, until its skin says more; a sole lies flat
+        pieces.push(Piece { limb: if arms { .Hand } else { .Foot }, side, node: end, up: first + 1, at: w, axes: if arms { hung(w, w.plus(w.minus(e)), ahead, up) } else { stands } })
+    }
+    if pieces[breast + 1].limb != .Neck && pieces[breast + 1].limb != .Head || pieces.view_of().find_index({ p => p.limb == .Arm && p.side > 0.0 }).is_none() || pieces.view_of().find_index({ p => p.limb == .Arm && p.side < 0.0 }).is_none() { return .None }
+    // whose skin is whose: a finger's the hand's, a collarbone's the chest's; what hangs on the trunk and leads to no limb is loose
+    let of: Vec<u64> = []
+    for n in 0..b.model.nodes.len() {
+        if pieces.view_of().find_index({ p => p.node == n }) is .Some(i) { of.push(i) ; continue }
+        let .Some(over) = b.model.nodes[n].parent else { of.push(NOWHERE) ; continue }
+        let i = of[over]
+        let trunk = if i == NOWHERE { true } else { pieces[i].side == 0.0 && pieces[i].limb != .Head }
+        of.push(if !trunk || i != NOWHERE && (pieces.any { p => p.node != n && b.hangs_on(p.node, n) }) { i } else { NOWHERE })
+    }
+    .Some(Person { pieces, of, stands, chest: breast, head })
+}
+/// Where each piece is in a pose, and how it is turned.
+@derive(Copy)
+struct Now { at: model.Vec3, axes: Axes }
+fn Person.stands_in(p: Person, b: Body, places: [model.Affine]) -> Vec<Now> {
+    let out: Vec<Now> = []
+    for x in p.pieces {
+        let by = b.turned_at(places, x.node)
+        out.push(Now { at: spot_of(by), axes: Axes { x: along(by, x.axes.x), y: along(by, x.axes.y), z: along(by, x.axes.z) } })
+    }
+    out
+}
+/// Where a joint is, and how it is turned from how it was at rest: as `Figure.holds`, in the model's own axes.
+fn Body.turned_at(b: Body, places: [model.Affine], node: u64) -> model.Affine {
+    let p = places[node]
+    if b.back[node] is .Some(rest) { upright(p.times(rest), spot_of(p)) } else { model.Trs { move_by: spot_of(p) }.to_affine() }
+}

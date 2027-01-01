@@ -18,6 +18,10 @@ priv const AIR_DRAW: u32 = 97118
 priv const AIR_SKY: u32 = 97123
 priv const AIR_AROUND: u32 = 97124
 
+fn Painter.air_detail(p: Painter, picture: kit.Picture) -> u32 {
+    picture.air_level ?? (if p.image.on { p.image.choice.air } else { p.level })
+}
+
 /// One table for a whole turn. The sun, moon and stars are drawn at full size.
 fn sky_work(level: u32) -> (u32, u32, u32) {
     if level == 0 { (160, 10, 4) } else if level == 1 { (240, 14, 6) } else if level == 2 { (320, 20, 8) } else { (448, 28, 12) }

@@ -1,0 +1,48 @@
+/// The shadow budget is independent of how many lights the material sees.
+/// Each slot owns six adjacent layers of one texture, allocated on the first request.
+namespace plain
+
+fn Painter.lamp_budget(p: Painter) -> (u64, u32, f32) {
+    let level = p.level.to_u64()
+    match p.shadows {
+        .Usual => (LAMP_SLOTS[level], LAMP_PIXELS[level], LAMP_LOOKS[level])
+        .Off => (0u64, 0u32, 0.0f32)
+        .Low => (2u64, 192u32, 1.0f32)
+        .Medium => (4u64, 256u32, 5.0f32)
+        .High => (6u64, 320u32, 5.0f32)
+        .Cinema => (8u64, 384u32, 9.0f32)
+    }
+}
+
+/// First choose among the lamps admitted to the picture. At the edge of the budget
+/// two fires should not swap shadows on each flicker. Rank by angle, then place.
+fn shadow_lamps(lamps: [Light], eye: kit.Vec3, most: u64, steady: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..lamps.len() { if lamps[i].casts { out.push(i) } }
+    if steady && out.len() > most {
+        let order: Vec<(f32, f32, f32, f32, u64)> = []
+        for i in out {
+            let at = lamps[i].at
+            let size = lamps[i].reach / (1.0 + at.minus(eye).length())
+            order.push((size, at.x, at.y, at.z, i))
+        }
+        order.sort_by { (a: (f32, f32, f32, f32, u64), b: (f32, f32, f32, f32, u64)) -> std.Ordering =>
+            if a.0 != b.0 { if a.0 > b.0 { .Less } else { .Greater } }
+            else if a.1 != b.1 { if a.1 < b.1 { .Less } else { .Greater } }
+            else if a.2 != b.2 { if a.2 < b.2 { .Less } else { .Greater } }
+            else if a.3 != b.3 { if a.3 < b.3 { .Less } else { .Greater } }
+            else { .Equal }
+        }
+        for i in 0..most { out[i] = order[i].4 }
+    }
+    [out[i] for i in 0..std.num.min(most, out.len())]
+}
+
+/// A conservative box test. Include the full sway in the same bounds as the sun sees.
+fn Block.in_reach(b: Block, at: kit.Vec3, reach: f32) -> bool {
+    let d = b.middle.minus(at)
+    let (x, y, z) = (b.halves[0], b.halves[1], b.halves[2])
+    d.x.abs() <= reach + x.x.abs() + y.x.abs() + z.x.abs()
+        && d.y.abs() <= reach + x.y.abs() + y.y.abs() + z.y.abs()
+        && d.z.abs() <= reach + x.z.abs() + y.z.abs() + z.z.abs()
+}

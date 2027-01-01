@@ -1,5 +1,25 @@
 namespace plain
 
+test "air follows the display across a resize unless the picture chooses it" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.prepare([])
+    let q = a_picture()
+    q.atmosphere = true
+    q.fog = .Some(kit.Fog { dust: 0.002 })
+    q.emit(kit.Emitter { kind: .Smoke, at: kit.UP })
+    p.choose_image(q.display)
+    p.paint(q, 640, 360)
+    assert p.sky_detail == 3 && p.fog_grid.z == 32 && p.mote_room.fitted
+    q.display.preset = .Some(0)
+    p.choose_image(q.display)
+    p.paint(q, 320, 180)
+    assert p.sky_detail == 0 && p.fog_grid.z == 12 && p.mote_room.fitted
+    q.air_level = .Some(1)
+    p.paint(q, 320, 180)
+    assert p.sky_detail == 1 && p.fog_grid.z == 16 && p.wrong.is_empty()
+}
+
 test "the cloud height stays out of the water settings" {
     let p = Painter.new(2)
     p.prepare([])
