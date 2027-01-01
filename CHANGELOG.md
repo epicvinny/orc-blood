@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc pack --gzip` optionally stores smaller level files while keeping the same blocks on the card.
+
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
 - `orc bones` measures speed through the last key even when the clip ends between thirtieths of a second.

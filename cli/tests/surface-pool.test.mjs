@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { SurfacePool, surfaceSizes, wanted } from '../web/surfaces.js';
 import { streamInfo } from '../web/host.js';
 
@@ -229,6 +230,26 @@ test('a capture still settles when the last draw completed an upload', async () 
     assert.equal(await pool.settle(), true);
     assert.equal(pool.groups.get(1).side, pixels === 100 ? 256 : 4096);
     assert.equal(await pool.settle(), false);
+    pool.clear();
+    assert.equal(live.size, 0);
+  }
+});
+
+test('a smaller gzip level must restore the exact number of blocks', async () => {
+  globalThis.GPUTextureUsage = { TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2 };
+  for (const offset of [0, -1, 1, null]) {
+    const { pool, words, problems, live } = scene();
+    words[3] = 80;
+    pool.ask(words);
+    const size = surfaceSizes(256, 256)[0].total;
+    const raw = new Uint8Array(size + (offset ?? 0));
+    raw.set([31, 139]);
+    pool.settings.read = async () => offset === null ? raw.buffer : gzipSync(raw);
+    pool.tick();
+    await pool.settle();
+    const reject = offset === 1 || offset === -1;
+    assert.equal(problems.length, reject ? 1 : 0);
+    assert.equal(pool.bytes, reject ? 0 : 3 * size);
     pool.clear();
     assert.equal(live.size, 0);
   }

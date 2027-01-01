@@ -50,6 +50,24 @@ export function wanted(pixels, current, cap) {
   return n;
 }
 
+// The exact size is known from the dimensions. A full file is always raw, even
+// if its first two bytes happen to look like gzip. Bound the output as we read.
+async function unpack(bytes, expected, signal) {
+  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'), { signal }).getReader();
+  const result = new Uint8Array(expected);
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return result.subarray(0, at);
+    if (at + value.length > expected) {
+      await reader.cancel();
+      throw Error('the compressed picture has too many blocks');
+    }
+    result.set(value, at);
+    at += value.length;
+  }
+}
+
 export class SurfacePool {
   constructor(host, settings) {
     this.host = host;
@@ -160,8 +178,10 @@ export class SurfacePool {
       if (!c.name) return;
       const expected = c.top === c.m.tail ? c.level.total : c.level.bytes;
       const r = await this.settings.read(c.name, controller.signal);
-      if (!r || r.byteLength !== expected) throw Error(`${c.name} needs ${expected} bytes`);
-      c.data = new Uint8Array(r);
+      let data = new Uint8Array(r);
+      if (data.length < expected && data[0] === 31 && data[1] === 139) data = await unpack(data, expected, controller.signal);
+      if (data.length !== expected) throw Error(`${c.name} needs ${expected} bytes`);
+      c.data = data;
     };
     const done = Promise.all(changes.map(request)).then(() => {
       if (!g.dead && !controller.signal.aborted) this.upload = { ...plan, at: 0 };
