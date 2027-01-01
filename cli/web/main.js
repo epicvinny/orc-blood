@@ -1091,6 +1091,8 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       const width = canvas.width = innerWidth, height = canvas.height = innerHeight;
       const wantInspect = Boolean(opts?.inspect);
       if (wantInspect) game.setInspect(true);
+      // An older kit took all large mode numbers for studio actors. Disarm it before drawing.
+      if (opts?.hideSigns && !game.i.call('orc_inspect', game.h, 0xfffffffe, 0, 0)) game.setInspect(false);
       if (opts?.studio !== undefined) game.i.call('orc_inspect', game.h, 4 + opts.studio, 0, 0);
       try {
         // The picture itself may be the first to want a file. Then the same moment is drawn again, as it is with that file.
@@ -1113,13 +1115,14 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
           finally { if (opts.beside) game.setInspect(false); }
         }
         const memory = { textureBytes: mem.textureBytes, screenBytes: mem.screenBytes, bufferBytes: mem.bufferBytes, wasmBytes: game.memory(), peakWaitingBytes: mem.peakWaitingBytes };
+        if (opts?.sight) return { step: game.steps, camera: game.camera(), depth: await (await import('./poses.js')).centreDepth(host), problem: game.problem() };
         if (host.surfaces) {
           const { bytes, peak, groups } = host.surfaces;
           memory.surfaces = { bytes, peak, sides: [...groups.values()].map((g) => g.side) };
         }
         return { ...(game.steps === 0 && { spare: game.spare() }), step: game.steps, camera: game.camera(), drawn: { ...drawn, ...(stats?.lights && { lights: stats.lights }), ...(stats?.things && { things: stats.things }), ...(stats?.planted && { planted: stats.planted }), memory, words: words.place.childElementCount, width, height }, ...(wantInspect && { inspect, hasInspect: game.hasInspect() }), files: [...game.files], numbers: game.numbers(), problem: game.problem() };
       } finally {
-        if (wantInspect || opts?.studio !== undefined) game.setInspect(false);
+        if (wantInspect || opts?.hideSigns || opts?.studio !== undefined) game.setInspect(false);
       }
     },
     /** Freezes one settled, replayable steady picture for `orc speed --prices`. */

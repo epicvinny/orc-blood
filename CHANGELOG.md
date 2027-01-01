@@ -14,6 +14,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
+
+- The ten views of `orc see PLAY --around` leave out words, bars and signs. Give `--words` to see them again.
+
 - The play judge has a regression test for the directions in which fingers close on either hand and a toe bends.
 
 - Pose inspection also follows the people in a crowd who have a live skeleton. It leaves the baked meshes and flat cards alone.

@@ -254,6 +254,10 @@ The built-in browser runner sees to this by itself, and a game isn't told of it:
 With `?stats` in its address the built-in browser runner writes down all that goes into the game from its first step on: the input of each step, `orc_tell`, `orc_wire`, `orc_receive` and the save. Nothing of it reaches the game, and without `?stats` nobody writes. F8 hands it over with a picture, unless an action of the game has that key or `?truth` is there. Under `orc open` and `orc serve` it goes to `orc-mark` on the same address and lies in `.orc/marks/` as a play; from any other host the browser saves it as a file. The same calls in the same order give the same game to the bit, and a sum of `orc_numbers` for each second shows whether they did.
 ### Reading final poses
 
+For a close view of a joint, the built-in host samples the centre of the main eye's reverse depth (texture 50) before putting the bones on top. An opaque surface closer than the chosen joint, allowing a little for the skin, marks the view as blocked. The cameras stay in order even in films. A host without access to this depth reports it as unavailable.
+
+Mode 0xfffffffe of `orc_inspect` hides in-world signs until mode 0 and returns 1. An older kit can return zero and take this for a studio request. In that case send mode 0 before drawing. For the ten views leave out the separate words and bars as well unless asked for them.
+
 For inspection pictures only, mode 4 plus the actor index asks for a bare studio with this actor and its loads until mode 0. Hide the words separately. The flat floor marks the actor origin and may differ from the actual ground. Mode 0xffffffff takes a UTF-8 clip name in the byte buffer. Until mode 0 it replaces the comparison clip of mode 3 at its own cue time if playing, otherwise at the dominant cue time. A clip length of zero means there was no recording to show.
 
 Mode 3 of `orc_inspect` poses every actor of the current step at 1, without drawing. If it returns zero while `orc_waits` is positive, supply the missing files and ask again at the same step. Older hosts can leave it out. The page and tools read it in `web/poses.js`.
