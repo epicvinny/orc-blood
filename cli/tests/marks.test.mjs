@@ -149,7 +149,7 @@ test('F8 on a live page: a mark, a word about it, and the same game again; anoth
     assert.match(fell, /again: +this very build falls at the same step, \d+: .*an index past the end of a list/);
 
     // other rules: said, and from which second on
-    fs.writeFileSync(g.file('game/game.blood'), g.read('game/game.blood').toString().replace('g.x += 0.0625', 'g.x += 0.125'));
+    fs.writeFileSync(g.file('game/game.blood'), g.read('game/game.blood').toString().replace('g.x += 0.0625', 'g.x += 0.0620'));
     const other = (await g.orc('marks', 'mark-1', '--json')).json;
     assert.equal(other.verdict, 'pass');
     assert.equal(other.again.parts.name, 'x');

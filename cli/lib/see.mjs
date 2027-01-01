@@ -149,7 +149,7 @@ export async function see(argv) {
   const layout = named.around && aroundOptions(named, play, ...size);
 
   return inLine(game, 'orc see', async (ended) => {
-    const { bytes, module, problems } = named['as-played'] ? asPlayed(play.mark) : await build(game);
+    const { bytes, module, problems } = named['as-played'] ? asPlayed(play.mark) : await build(game, { quick: true });
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so there is nothing to see.'] };
     const [width, height] = size, seed = play?.seed ?? BigInt(named.seed ?? 1), level = play ? Object.keys(LEVELS)[play.level] : named.level ?? 'medium', scene = play?.scene ?? named.scene ?? null;
     const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, ownEnd: named.film, samples });

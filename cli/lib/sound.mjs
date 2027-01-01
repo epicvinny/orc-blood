@@ -256,7 +256,7 @@ export function picture(x) {
 export async function sound(argv) {
   const { plain } = options(argv, {}), game = findGame();
   return inLine(game, 'orc sound', async () => {
-    const { module, problems } = await build(game);
+    const { module, problems } = await build(game, { quick: true });
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so no sound was made.'] };
     try {
       const list = readSounds(new Instance(module)), out = path.join(game, '.orc/sound');
