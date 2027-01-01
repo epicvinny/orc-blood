@@ -136,8 +136,10 @@ priv fn relative(b: Body, places: [model.Affine], n: u64) -> Axes {
 @derive(Copy)
 priv struct TurnHistory { last: Axes, speed: model.Vec3 = model.Vec3 {}, rise: model.Vec3 = model.Vec3 {} }
 
-priv fn Judge.turns(j: Judge, b: Body, s: Sample, mut history: Vec<TurnHistory>, mut r: Review) -> f32 {
+priv fn Judge.turns(j: Judge, b: Body, s: Sample, before: Sample, mut history: Vec<TurnHistory>, mut r: Review) -> f32 {
     let moving = 0.0f32
+    let base = j.who.pieces[0].node
+    let (at, was) = (spot_of(s.final_pose[base]), spot_of(before.final_pose[base]))
     for n in 0..b.model.nodes.len() {
         let node = b.model.nodes[n]
         let a = relative(b, s.final_pose, n)
@@ -152,6 +154,12 @@ priv fn Judge.turns(j: Judge, b: Body, s: Sample, mut history: Vec<TurnHistory>,
         let hips = n == j.who.pieces[0].node
         let current = if hips { axes_in(s.world.times(s.final_pose[n])) } else { a }
         if r.steps == 0 { history.push(TurnHistory { last: current }) ; continue }
+        // Discard travel, but keep the figure's turn and size. A jump at
+        // the fingertips still counts when every local turn is small.
+        let now = along(s.world, spot_of(s.final_pose[n]).minus(at))
+        let previous = along(before.world, spot_of(before.final_pose[n]).minus(was))
+        let distance = now.minus(previous).length()
+        r.limit(s.step, name, "jump", distance, 0.0, 0.25, "m", "moves too far relative to the hips in one step")
         let old = history[n]
         let turn = change_of(old.last, current)
         let speed = apart(old.last, current) * 60.0
@@ -214,7 +222,7 @@ pub fn Body.review(b: Body, samples: [Sample], shapes: [CarriedShape]) -> Review
         j.check_pose(b, s.final_pose, now, s.step, s.size, mut r)
         j.loads_in(b, now, s, shapes, mut r)
         j.compare(s, before, mut r)
-        let moving = j.turns(b, s, mut history, mut r)
+        let moving = j.turns(b, s, before, mut history, mut r)
         j.check_extra(b, s, extra, mut r)
         j.gait(b, s, before, now, moving, mut gait, mut r)
         r.steps += 1

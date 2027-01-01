@@ -932,6 +932,8 @@ To follow a moving point call `director.chase("ride", eye, target, 45.0, 20)` in
 
 ### What moves in a play
 
+The judge reports a `jump` when a joint moves more than 0.25 m in one step relative to the hips. It subtracts the position of the hips in each picture in world space. This counts turns and changes of size, even through a change of recording, and leaves out travel. All joints count, including fingertips.
+
 `orc bones --play NAME` runs without a browser. A full `orc check` uses the same judgement on every kept play. Use `orc see NAME --around --at STEP --studio --bones` to look from ten directions. Choose `--actor 1` for the second actor, `--near hand.L` for a joint, `--beside Walk` for a recording, or `--film --for 1s` to see what leads up to a fault. The studio floor marks the origin. Check a slope again with the scenery on.
 
 The text gives the worst example in each direction per joint, rule and continuous track, with a count. `--json` gives the whole list in `faults`. Each track has peak deviations in degrees for every joint, height differences and the measured strides. Tracks follow the actor number and file in the picture. An absence, a file change or a jump of more than a body length starts a new one. Keep the order of actors stable. The main cue is sampled alone at its own time, before the other layers, aiming and foot placement. A large change can be quite deliberate.

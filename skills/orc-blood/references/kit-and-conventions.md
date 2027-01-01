@@ -129,6 +129,8 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 ## Models, figures, and sound pitfalls
 
+A `jump` is over 0.25 m in one step after subtracting the world position of the hips. Look at the whole chain from the hips out to the named joint. A quick turn can move a hand too far even when the wrist hardly turns.
+
 Run `orc bones --play NAME --json` to find the step and the joint. A full `orc check` repeats this on kept plays. Inspect the worst step with its neighbours. Only for a deliberate move, copy `play`, `actor`, `file`, `joint`, `rule` and `side` from the finding into a row of the array in `plays/bones.json`, with a numeric `limit` in the same units and a specific `reason`.
 
 For a bad pose in a play, check the actor after blending, planting and aiming. The tools use `figure.Body.review` on a track of `figure.Sample` values from mode 3 of `orc_inspect`. The original recording at the same cue time is the comparison. A missing finger, collarbone or back link remains unchecked. `orc see PLAY --around --at STEP --studio --bones` shows the final pose from ten sides. Add `--near JOINT` for a close view or `--beside CLIP` for the recording.

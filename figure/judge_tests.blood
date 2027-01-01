@@ -101,6 +101,31 @@ test "in a play the planted hips and the recording can be far apart even when bo
     assert (try b.review(all, [])) is .Err(_)
 }
 
+test "a jump counts world turns and fingertips, without counting travel, across a cut with no recording" {
+    let m = doll(OURS, [])
+    m.nodes.push(model.Node { name: "LeftIndex1", parent: .Some(5), rest: model.Trs { move_by: p3(0.0, -0.04, 0.0) }, mesh: .None, skin: .None, first_morph: 0, extras: "" })
+    let b = of(move m)?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let a = Sample { step: 4, root: model.Vec3 {}, world: model.Trs {}.to_affine(), size: 1.0, yaw: 0.0, cue: 1, second: 0.0, length: 1.0, still: false, feet: [], plant: 0.0, air: 0.0, final_pose: rest.clone(), recording: rest.clone(), loads: [] }
+    let s = a.clone()
+    s.step = 5
+    s.cue = 2
+    s.length = 0.0
+    s.root = p3(0.6, 0.0, 0.0)
+    s.world = model.Trs { move_by: s.root }.to_affine()
+    for p in mut s.final_pose { p.m[7] += 0.5 }
+    s.final_pose[17].m[3] += 0.249
+    let near = b.review([a.clone(), s.clone()], [])?
+    assert !(near.faults.any { f => f.rule == "jump" })
+    s.final_pose[17].m[3] += 0.002
+    let far = b.review([a.clone(), s.clone()], [])?
+    assert far.faults.any { f => f.rule == "jump" && f.joint == "LeftIndex1" && f.step == 5 && f.much > 0.25 && f.most == 0.25 && f.unit == "m" }
+    s.world = model.Trs { move_by: s.root, turn: round(120.0) }.to_affine()
+    let turned = b.review([a, s], [])?
+    assert turned.faults.any { f => f.rule == "jump" && f.joint == "arm.R.hand" }
+}
+
 test "mirrored fingers close together, an extension on either hand and a curled toe are named" {
     let m = doll(OURS, [])
     for (name, parent) in [("LeftIndex1", 5u64), ("RightIndex1", 8u64), ("LeftToe", 11u64)] {
