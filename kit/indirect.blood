@@ -1,0 +1,23 @@
+/// Local light on solid surfaces. Use with Game.indirect. The numbers multiply the separate effects. Zero leaves one out.
+namespace kit
+
+pub struct Indirect {
+    pub bounce: f32 = 1.0
+    pub corners: f32 = 1.0
+    pub mirrors: f32 = 1.0
+    /// Nearby clusters for the lamps beyond the ordinary limit.
+    pub many_lamps: bool = false
+    /// A coarser shape for what lies outside the picture. Up to 48 boxes near the eye, including ground and roofs.
+    pub blocks: Vec<LightBlock> = []
+    /// Use the finest sampling even on a host whose highest level is high.
+    pub cinema: bool = false
+}
+
+/// In world metres. Colour of the surface, without light. A crown lets some light through.
+@derive(Copy)
+pub struct LightBlock {
+    pub at: Vec3
+    pub size: Vec3
+    pub color: Color
+    pub cover: f32 = 1.0
+}

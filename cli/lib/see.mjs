@@ -452,7 +452,9 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
           tell(`${n + 1} pictures in ${Math.round(each * (n + 1) / 1000)}s: ${play ? 'at most ' : ''}${all - n - 1} more, about ${left < 90 ? `${Math.ceil(left)}s` : `${Math.round(left / 60)} minutes`}. ${name} grows as it goes and can be played whenever you end this.${n === 9 && left > 30 ? ' Quicker: --level low, --size 320x180, or --for 2s.' : ''}`);
         }
         if (count ? n === stops.length - 1 : over || step >= most) break;
-        if (!await go(count ? stops[n + 1] - step : Math.min(2, most - step))) return finish();
+        // A strip compares stills. Give each one the same history as --at.
+        // A film instead plays continuously at its own frame rate.
+        if (count ? !await advance(stops[n + 1]) : !await go(Math.min(2, most - step))) return finish();
       }
       look = await stage.colours(plain ? png : await stage.bare());
       if (reel) {

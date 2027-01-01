@@ -19,6 +19,8 @@ pub struct RiverCut {
     /// From bank to bank, and how deep it is in the middle, metres.
     pub wide: f32 = 4.0
     pub deep: f32 = 0.6
+    /// Which way is downstream, square to the cut. Leave it at zero to follow the line of the middles.
+    pub down: Vec3 = Vec3 {}
 }
 /// The water at one point of a cut.
 @derive(Copy, Eq, Show)
@@ -80,13 +82,14 @@ pub fn river(cuts: [RiverCut], flow: f32) -> River {
 }
 /// With `across` cells for each cut, from its left bank to its right. Nothing of it where the numbers don't fit together.
 pub fn river_of(cuts: [RiverCut], across: u32, move cells: Vec<RiverCell>) -> River {
-    let ok = cuts.len() >= 2 && across >= 2 && cells.len() == cuts.len() * across.to_u64() && cuts.all { c => c.at.is_finite() && c.wide.is_finite() && c.deep.is_finite() }
+    let ok = cuts.len() >= 2 && across >= 2 && cells.len() == cuts.len() * across.to_u64() && cuts.all { c => c.at.is_finite() && c.down.is_finite() && c.wide.is_finite() && c.deep.is_finite() }
     if !ok || !(cells.all { c => c.over.is_finite() && c.deep.is_finite() && c.along.is_finite() && c.aside.is_finite() && c.white.is_finite() && c.uneven.is_finite() }) { return River {} }
     let r = River { across, cells }
     let far = 0.0f32
     for i in 0..cuts.len() {
         let (before, here, after) = (cuts[i.saturating_sub(1)], cuts[i], cuts[std.num.min(i + 1, cuts.len() - 1)])
-        let down = after.at.minus(before.at).level().unit_or(AHEAD)
+        // At a bend or a fall the centre of the wet cells can shift sideways between two parallel cuts.
+        let down = here.down.level().unit_or(after.at.minus(before.at).level().unit_or(AHEAD))
         if i > 0 { far += here.at.minus(before.at).level().length() }
         r.cuts.push(Across { x: here.at.x, y: here.at.y, z: here.at.z, down_x: down.x, down_z: down.z, half: here.wide.max(0.1) * 0.5, far })
     }

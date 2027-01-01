@@ -43,6 +43,18 @@ test "it is white where it falls and breaks, and clear in its pools" {
     if rapid is .Some(h) { assert h.cell.white > 0.6 }
     if pool is .Some(h) { assert h.cell.white < 0.05 }
 }
+test "a horizontal look meets the face of a fall" {
+    let points = brook().points(0.5)
+    let face = false
+    for p in points {
+        if (p.at.x - 21.0).abs() < 0.3 && p.side.abs() < 0.4 {
+            let up = vec3(-p.lean_x, 1.0, -p.lean_z).unit()
+            assert up.dot(RIGHT) > 0.65 && p.cell.deep > 0.0
+            face = true
+        }
+    }
+    assert face
+}
 test "down a fall it runs along its surface" {
     let here = valley(brook()).at(vec3(21.0, 0.0, 0.0))
     assert here.flow.y < -1.0
@@ -60,6 +72,37 @@ test "where it meets the sea there is no step in its surface" {
         }
         assert w.at(vec3(49.5, 0.0, 0.0)).kind == .Sea
     }
+}
+test "a back eddy runs upstream in both the ribbon and the answer" {
+    let cuts = [RiverCut { at: vec3(0.0, 3.0, 0.0), wide: 5.0 }, RiverCut { at: vec3(5.0, 3.0, 0.0), wide: 5.0 }]
+    let eddy = RiverCell { deep: 0.6, along: -1.0, aside: 0.2 }
+    let r = river_of(cuts, 2, [eddy, eddy, eddy, eddy])
+    let points = r.points(0.6)
+    assert !points.is_empty()
+    for p in points { assert p.cell.along == -1.0 }
+    let w = valley(r)
+    let here = w.at(vec3(2.0, 0.0, 0.0))
+    assert here.flow.x == -1.0 && here.flow.z == 0.2
+}
+test "dry cells beside a bend have neither water nor motion" {
+    let r = brook()
+    let points = r.points(0.6)
+    assert points[0].cell.deep == 0.0 && points[r.across().to_u64() - 1].cell.deep == 0.0
+    let w = valley(r)
+    let bank = w.at(vec3(10.0, 0.0, 2.0))
+    assert bank.kind == .Dry && bank.flow == (Vec3 {})
+}
+test "parallel cuts keep their bearings when the wet bed shifts sideways" {
+    let a = RiverCut { at: vec3(0.0, 4.0, 0.0), down: vec3(3.0, 2.0, 0.0) }
+    let b = RiverCut { at: vec3(5.0, 4.0, 2.0), down: RIGHT }
+    let r = river([a, b], 1.5)
+    let points = r.points(0.5)
+    let last = r.across().to_u64() - 1
+    assert points[0].at == vec3(0.0, 4.0, -2.0)
+    assert points[last].at == vec3(0.0, 4.0, 2.0)
+    let w = valley(r)
+    let here = w.at(vec3(2.5, 0.0, 1.0))
+    assert here.kind == .River && here.flow.x > 0.0 && here.flow.z == 0.0
 }
 test "a bend is found on all its width" {
     let cuts: Vec<RiverCut> = []

@@ -108,7 +108,7 @@ fn Painter.draw_trees(mut p: Painter, pass: u32) {
         if pass == FORM && p.clusters.motion { p.out.use_group(0, tree.base + 7) ; changed = true }
         if pass == THING {
             p.out.use_group(2, if p.sets_of[m] is .Some(k) { p.sets[k].group } else { NO_PICTURES })
-            p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP })
+            p.out.use_group(3, if p.old_corners() { SEEN_GROUP } else { OPEN_GROUP })
         }
         p.out.vertices(0, MESHES + tree.mesh * 2, 0)
         p.out.vertices(1, tree.base + 2, 0)

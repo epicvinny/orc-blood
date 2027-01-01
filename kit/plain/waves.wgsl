@@ -14,7 +14,7 @@ struct Water {
   sheet: vec4f,
   // four maps of the waves, each coarser: their middle (x, z), metres across, how many waves are in it
   maps: array<vec4f, 4>,
-  // four pictures of the short waves: how many go on a metre, and where each begins under the camera
+  // four pictures of the short waves: pictures and cells per metre, and where each begins under the camera
   skins: array<vec4f, 4>,
   // the share of all water that is white; how much the gusts change the short waves; how much higher the water stands than when its ground was told;
   // how soon the waves get lower where it is shallow
@@ -25,7 +25,7 @@ struct Water {
   stirs: array<vec4f, 2>,
   // the waves at the shore: metres high, metres up the beach, turns a second, and how many there have been
   surf: vec4f,
-  // how the wind blows (x, z), its speed, rain
+  // how the wind blows (x, z), how often to look for shadow and for reflected land
   wind: vec4f,
   // what it takes of red, green and blue in a metre; metres until the shore's edge is water
   absorbs: vec4f,
@@ -37,6 +37,10 @@ struct Water {
   more: vec4f,
   // how far the camera has come since then, and the seconds
   past: vec4f,
+  // tint of submerged ground, then metres wetted above the highest run
+  stones: vec4f,
+  // shade at the bank, foam at the beach, foam in the river and its small ripples
+  banks: vec4f,
   // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
   lost: array<vec4f, 4>,
   // for each row: metres from the camera, metres to the next, how many waves it can follow
@@ -75,13 +79,14 @@ fn surf_at(shore: f32, at: vec2f) -> vec2f {
   // no beach is straight, and no wave comes to all of it at once
   let turn = water.surf.w + shore * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
   let f = fract(turn);
-  let many = 0.72 + 0.28 * of_turn(floor(turn) * 0.3876953 + 0.011 * at.x - 0.017 * at.y).x;
+  let wave = floor(turn) + smoothstep(0.55, 0.90, f);
+  let many = 0.72 + 0.28 * of_turn(wave * 0.3876953125 + 0.011 * at.x - 0.017 * at.y).x;
   // steep before its crest and long behind it
   let behind = f / 0.20; let before = (1.0 - f) / 0.085;
   let crest = exp(-behind * behind) + exp(-before * before);
   let climb = sin(PI * sqrt(f));
   let high = many * (water.surf.x * smoothstep(9.0, 3.0, shore) * smoothstep(0.0, 1.2, shore) * crest + water.surf.y * smoothstep(2.0, 0.2, shore) * climb * climb);
   // it breaks when it comes near, and its foam lies behind it until the next one
-  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 2.6)) * smoothstep(0.2, 0.7, water.rest.y);
+  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 2.6)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
   return vec2f(high, white);
 }

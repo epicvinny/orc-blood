@@ -349,7 +349,37 @@ p.hollows.push(g.boat.hollow(p.between))                             // no water
 
 - It lies as deep as its weight of water, pitches and rolls with the waves, drifts with wind and current, and rights itself unless it is pushed over too far. `g.boat.push(place, shove)` is a blow or a weight, in kilograms times metres a second.
 
-**What one sees of it:** `color` is what shows where no ground does, and `absorbs` how clear it is. `mirrors` says how much it mirrors and `land` how much of the sky the land hides in that mirror, `net` how bright the net of sunlight on shallow ground is, and `rain` how hard it rains on it.
+### Choosing water
+
+Start with `kit.Water.calm()`, `.breeze()`, `.fresh()` or `.storm()`. Each returns a whole `kit.Water`. To go from a breeze to a rainy storm, change it in small steps and give the painter the same water and time.
+
+```blood
+let storm = kit.Water { rain: 0.85, ..kit.Water.storm() }
+g.water = g.water.mix(storm, 0.002)
+g.waves.go(g.water, g.clock.to_f32() * kit.STEP)
+let here = g.waves.at(g.man.at)
+```
+
+`here.level` is the surface in metres, `here.depth` its height over the bed, `here.flow` metres a second, `here.normal` up from the surface. `here.kind` is `.Dry`, `.River` or `.Sea`. `here.tint` gives the deep colour before lighting. `here.wet` runs from 0 on dry land to 1 under water. A wet bank can still be `.Dry`. To tell whether a boot is in it, check both the kind and the boot's height against `here.level`.
+
+| What to set on `kit.Water` | What changes |
+|---|---|
+| `level`, `seed` | Height at rest in metres and the arrangement of the waves. Keep the seed while changing weather. Make the basin for that level. |
+| `wind`, `fetch` | A horizontal vector in metres a second and the metres of open water the wind came over. Zero wind and zero swell give a mirror. |
+| `high`, `chop`, `straight` | Multiply wave height by 0 to 4. Turn crests from round at 0 to pointed at 1.15. Use 0.3 for waves going many ways or 3 for long ranks. |
+| `swell`, `swell_way`, `swell_long` | Old waves from afar, their height in metres, travel direction and spacing from 8 to 200 m. |
+| `shore`, `period`, `run_up` | Multiply surf height by 0 to 4. Breakers are 3.5 seconds apart in a breeze, slower in a storm. By default they climb 0.28 of the wave height, at most 0.9 m. |
+| `damp`, `edge` | Wet another 0.07 m above the run. Fade the picture over 0.12 m of depth. For no wet strip use `run_up: 0.0, damp: 0.0`. |
+| `color`, `bed_tint`, `absorbs`, `glow` | Deep colour, tint of wet stones, light lost per metre of red, green and blue (0.69 takes half), and low sun through the crests. Use white for a bed already painted wet. |
+| `foam`, `foam_color`, `foam_lasts` | Wind foam from 0 to 4 times the usual share, colour of froth and seconds to about a third of the foam, 0.2 to 20. River cells and wakes carry their own foam. |
+| `mirrors`, `land`, `net` | Reflection strength, share of the reflection taken by land in the picture, and strength of the sun's moving pattern on the bed. Each runs from 0 to 1. |
+| `gusts`, `rain` | Patches of wind and rings from rain, each from 0 to 1. Draw falling rain separately. |
+| `bank_shade` | Between 0 and 1, how much of the surrounding light takes the tint of the bed in water less than 1.35 m deep. White leaves the light alone. |
+| `surf_foam`, `river_foam`, `riffles` | Foam at the beach, foam in rapids, and small ripples on the stream. Each runs from 0 to 4, with 1 the usual amount. They leave the rules and the wakes alone. |
+
+For a spring or pool use slow cuts and a deep, wide bed. For a fall lower successive cuts and narrow them. A cut normally lies square to the line between the previous and next centres. Where one bank widens suddenly, give `RiverCut.down` the horizontal direction downstream, square to the measured cut. Keep neighbouring cuts from crossing. In `kit.river_of` a `RiverCell` gives the height over the cut, depth, speed downstream and to the right, foam and local wave height (`over`, `deep`, `along`, `aside`, `white`, `uneven`). A negative speed makes an eddy. End at sea level for a mouth without a step.
+
+In a game using temporal reconstruction, `p.display.water = .Some(3)` chooses Cinema for the sheet and reflections. Use 0, 1 or 2 for low, medium or high. Map sizes follow the opening level, so changing detail while walking needs no new maps. Neither the picture size nor this choice changes what floats.
 
 ## Ground made of triangles
 
@@ -1069,6 +1099,14 @@ In a game with temporal scaling, a photo uses the current view down to its fract
 **Rays for another painter.** `plain.ray_tree(faces)` takes a slice of `plain.RayTriangle { a, b, c, id }` with three points in metres and a u32 of your own. It returns `.None` for empty input, non-finite points or centres, or more than 2,796,202 faces. Keep the result for as long as the mesh stays put. In a host with storage buffers, bind `nodes` and `triangles` at group 0, bindings 0 and 1, read only, with their exact byte lengths. They take 32 bytes per box (twice the number of groups of four faces, less one) and 48 per triangle. Append your shader to `plain.RAYS_WGSL`. `ray_hit(origin, unit_direction, near, far)` returns `found`, distance `t` in [near, far), `id` and weights `uv` of b and c. Both sides count. A miss has t equal to far.
 
 For moving corners keep the triangle order. With `plain.RAYS_REFIT_WGSL`, make the box buffer writable and bind one uniform u32 at binding 2. For each row, deepest first, set it to the row's first index (one less than a power of two) and dispatch `refit` in groups of 64 covering that row. Use distinct uniform offsets if recording together. This also builds all boxes from scratch. Sort again after large changes of neighbourhood. These are building blocks for a painter, with no new commands for the game to send.
+**Local light.** Say `fn indirect() -> bool { true }` in the game's impl and set `p.indirect = .Some(kit.Indirect {})`. On solid surfaces this replaces the usual corner shade with a half-size visibility mask and light from nearby parts of the picture. Set `corners` and `bounce` separately from 0 to 2 (1 as given). Leave out `p.indirect` for the usual picture. It reads depth and normals even on low. It looks along four spokes on low and medium, six on high and eight on cinema. It follows the host level or, with temporal reconstruction, the chosen light level. Set `cinema: true` only to force eight spokes on every level.
+
+Set `mirrors` from 0 to 2 for nearby reflections on smooth solid surfaces. Roughness widens the reflection and above 0.72 only the usual environment remains. Where a ray misses the picture, the field and the existing reflection of the surroundings remain. Leaves and distant crowd forms keep their usual reflection. Glass, sprites and the sea come later and stay out of these reflections.
+
+**Larger groups of lamps.** Set `many_lamps: true` in `kit.Indirect` to raise the selection limit to 512. The strongest keep their highlights and the usual shadow budget. With temporal reconstruction the light level picks 4, 10, 14 or 16 for this group. The rest light solid objects within about 50 metres horizontally and 24 vertically, fading at the edge. Every five metres a cluster keeps two sources and a broad light for the others. Four neighbouring clusters share a point. The same field stays on the card until a lamp, its rank or the camera cell changes. The extra lamps use estimated diffuse colour. They cast no shadows and can light through walls. Give lamps near a wall priority and `casts: true`.
+
+For light from behind the camera give `blocks: [kit.LightBlock { at, size, color: kit.rgb(0x908478) }]` to `kit.Indirect`. World axes, whole sizes in metres. Give the bare colour of each wall, floor or crown. A crown can have `cover: 0.6`. Keep up to 48 near the eye, even those out of sight. A field of probes follows the eye and samples them in six directions, with sunlight, shade and nearby lamps. Each probe keeps the distance to a wall in each direction. A narrow object between the rays can still leak light. These boxes never show or change the rules.
+
 A game fills `kit.Picture` and never paints. What it gets without asking: sunlight with soft shadows (`packages/sun`), automatic half-resolution screen-space ambient occlusion / SSAO (`packages/lens`: darkens corners, folds and the ground under things in ambient and diffuse lamp light, and to a lesser extent direct sunlight; off on low and on the two lowest steps of medium), the sky mirrored in what is smooth, light that may be brighter than white with a tone curve that brings it to the screen, glow around whatever is bright, clouds, worn edges on boxes and cylinders, a little unevenness in every plain colour, smooth edges. So leave out painted shadows and stand-in lights, and don't fill large surfaces with full-strength or pure white colours: `0xE9E4D8` looks better than `0xFFFFFF`.
 
 **Models.** Name them in `about`: `kit.about("Moon Race").model("ship.glb").model("ring.glb")`, files below `assets/`, and draw them with `p.add(kit.Thing { shape: .Model(0), at, turn })`. `color` tints a model, `size` stretches it. A file that is missing or broken stops the game with its name. `orc publish` takes the game only with a line in CREDITS.md for each file, and `orc check` prints the line to write: `- assets/ship.glb: WHO MADE IT, WHERE FROM, LICENCE`.
@@ -1230,7 +1268,7 @@ p.time = (g.clock.to_f32() - 1.0 + p.between) * kit.STEP            // the momen
 - `p.time` has to be the moment that the picture shows, as above, or the water is seen a little before or behind what swims in it.
 - From below it isn't drawn, and it needs the eye above its level.
 
-**Main camera targets for new passes.** In `impl kit.Game`, ask for the ones you will read with `fn frame_targets() -> kit.FrameTargets { kit.FrameTargets { pyramid: true, normal_rough: true, motion: true, history: true } }`. Each defaults to false. This alone does not change the colours on screen. See `kit/plain/frame_targets.blood` and the host contract for sizes, channels and the point at which each picture is ready. Keep things and actors in the same order between draws for motion. Give each thing a stable seed. A change of order can look like a jump. The surface is the geometric one before bumps, wetness and decals. Motion leaves out glass, particles, water and distant crowd cards.
+**Main camera targets for new passes.** In `impl kit.Game`, ask for the ones you will read with `fn frame_targets() -> kit.FrameTargets { kit.FrameTargets { pyramid: true, normal_rough: true, motion: true, history: true } }`. Each defaults to false. This alone does not change the colours on screen. See `kit/plain/frame_targets.blood` and the host contract for sizes, channels and the point at which each picture is ready. Keep things and actors in the same order between draws for motion. Give each thing a stable seed. A change of order can look like a jump. The surface is the geometric one before bumps, wetness and decals. The waves of `kit.Water` tell their motion. Glass, particles and distant crowd cards leave none.
 
 **Speed (dynamic resolution):** played in a live host (such as the built-in browser runner) on `medium` without `?level=`, the kit scales internal 3D rendering height live across eight steps capped at up to 432p to 1760p (beginning on the third step, up to 680p, alongside shadow/lamp detail and SSAO from that step upward), richer while the graphics card has room to spare and cheaper when pictures come too late (`pace.blood`). HUD words (`p.words`) stay sharp at screen resolution, and it changes only the picture, never the game. Whoever puts `?level=low`, `medium` or `high` into the address gets that fixed level and nothing else, and so do `orc see`, `orc check` and `orc speed`. On a live page, `window.orcTook` exposes `{ between, work }` (milliseconds since the previous picture, and milliseconds until the card reported it done; set with `?level=` too; for looking, may change).
 
