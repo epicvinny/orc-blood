@@ -32,6 +32,7 @@ For those who change the engine: whoever changes something that a game notices w
 - A still follows the camera's subpixel shift, gathers without motion blur and keeps the game's moving light history separate.
 - Large stills gather in short passes. Their running averages no longer have to fit in a single storage binding.
 - A still can show water on the first picture after opening the game or changing the window size.
+- Stills read back the triangles and planted copies selected on the card, including matching shadow casters.
 - A painter can build a triangle tree once with `plain.ray_tree`, update bounds on the card and look for hits in a shader. Nothing in the usual picture asks for a tree.
 
 - Planted copies with Near shadows cast only in the first outdoor square. The cached ground map never takes them.

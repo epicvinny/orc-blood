@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { throwAway } from '../lib/cache.mjs';
-import { casters, photoPasses, strips } from '../lib/rays-page.mjs';
+import { casters, indirect, photoPasses, strips } from '../lib/rays-page.mjs';
 import { kitGame } from './kit-game.mjs';
 
 test('a large still covers every pixel once with bounded passes and distinct averages', () => {
@@ -69,6 +69,23 @@ test('a shadow caster needs a known material and appears only once across cascad
   assert.deepEqual(one[0].extra, things.slice(20, 40));
   assert.deepEqual(casters([draw], things, [[1001, 2, 1]]), []);
   assert.throws(() => casters([draw], things, [[1001, 4, 1]]), /shadow instance/);
+});
+
+test('an indirect shadow bin keeps the planted copies outside the eye exactly once', () => {
+  const args = new Uint32Array([6, 1, 0, 0, 0, 6, 2, 0, 0, 0]);
+  const list = new Uint32Array(4 * 20);
+  list[20] = list[40] = 5;
+  list[60] = 9;
+  const card = new Map([[16, args], [17, list]]);
+  const draw = { slots: [[1000, 0], [17, 80]], key: 1001, first: 0, n: 1 };
+  const bin = [1001, 2, 0, 17, 16, 20];
+  const extra = casters([draw], null, [bin, bin], card);
+  assert.equal(extra.length, 1);
+  assert.equal(extra[0].n, 1);
+  assert.deepEqual(extra[0].extra, list.slice(60));
+  assert.deepEqual(indirect(card, 16, 20), args.slice(5));
+  assert.throws(() => indirect(card, 16, 24), /Missing indirect/);
+  assert.throws(() => indirect(card, 18, 0), /Missing indirect/);
 });
 
 test('a still traces the same paths twice and leaves game numbers alone', () => {

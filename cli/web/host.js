@@ -295,7 +295,11 @@ export class Host {
         p = a + n;
         const payload = (at) => { if (w[at] > (a + n - at - 1) * 4) bad('its bytes are cut off'); return stream.subarray((at + 1) * 4, (at + 1) * 4 + w[at]); };
         switch (op) {
-          case 1: this.put(id, { kind: 'buffer', buffer: device.createBuffer({ size: w[a + 1], usage: w[a + 2] | GPUBufferUsage.COPY_DST }), bytes: w[a + 1] }); break;
+          case 1: {
+            const usage = w[a + 2] | GPUBufferUsage.COPY_DST | (this.rays?.reads(w[a + 2]) ? GPUBufferUsage.COPY_SRC : 0);
+            this.put(id, { kind: 'buffer', buffer: device.createBuffer({ size: w[a + 1], usage }), bytes: w[a + 1] });
+            break;
+          }
           case 2: this.free(id); break;
           case 3: {
             const data = payload(a + 2), { buffer } = this.get(id, 'buffer');

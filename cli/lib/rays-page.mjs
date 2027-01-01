@@ -11,20 +11,22 @@ export function photographer(host, samples) {
   if (!Number.isInteger(samples) || samples < 1 || samples > 4096) fail('Use ?truth=64 for 64 samples.');
   host.enablePrices();
   host.beside = false;
-  const indices = new Map(), groups = new Map();
+  const indices = new Map(), groups = new Map(), generated = new Set();
   let frozen, caption, overlays, paused = false, busy = false;
   return {
     get paused() { return paused || busy; },
+    reads(usage) { return Boolean(usage & B.INDIRECT || (usage & B.STORAGE && usage & (B.VERTEX | B.INDEX))); },
     // Index buffers can arrive much earlier than the first photo. The other buffers stay on the card.
     record(stream) {
       const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length / 4);
       const shadow = [];
-      let casting = false, instances, index, things;
+      let casting = false, instances, offset, index, things;
       for (let i = 0; i < w.length;) {
         const op = w[i], a = i + 2, id = w[a];
         i = a + w[i + 1];
-        if (op === 1 && (w[a + 2] & B.INDEX)) indices.set(id, new Uint32Array(w[a + 1] / 4));
-        if (op === 2) { indices.delete(id); groups.delete(id); }
+        if (op === 1 && this.reads(w[a + 2])) generated.add(id);
+        else if (op === 1 && (w[a + 2] & B.INDEX)) indices.set(id, new Uint32Array(w[a + 1] / 4));
+        if (op === 2) { indices.delete(id); groups.delete(id); generated.delete(id); }
         if (op === 3 && indices.has(id)) indices.get(id).set(w.subarray(a + 3, i), w[a + 1] / 4);
         if (op === 10) groups.set(id, w[a + 3]);
         if (op === 3 && id === THINGS && w[a + 1] === 0) things = w.slice(a + 3, i);
@@ -33,15 +35,17 @@ export function photographer(host, samples) {
           instances = index = undefined;
           if (id === 1 && w[a + 2] === LIGHT && w[a + 5]) frozen = { pass: w.slice(a - 2), shadow, things };
         }
-        if (casting && op === 15 && id === 1) instances = w[a + 1];
+        if (casting && op === 15 && id === 1) { instances = w[a + 1]; offset = w[a + 2]; }
         if (casting && op === 16) index = id;
         if (casting && op === 18 && instances === THINGS) shadow.push([index, w[a + 4], w[a + 1]]);
+        if (casting && op === 34 && generated.has(instances)) shadow.push([index, offset / 80, 0, instances, id, w[a + 1]]);
       }
     },
     async picture(show = false) {
       if (!frozen) fail('No kit light pass. Take a picture with the plain painter.');
       const saved = frozen;
-      const scene = collect(host, saved, indices, groups);
+      const card = await readLists(host, generated);
+      const scene = collect(host, saved, indices, groups, card);
       const resources = [];
       try {
         return await trace(host, scene, resources, samples, show ? (n) => {
@@ -71,24 +75,55 @@ export function photographer(host, samples) {
   };
 }
 
+// Read the results of culling only when the frame is frozen. Repeating the computation
+// could select different triangles or assign a different instance to the same slot.
+async function readLists(host, generated) {
+  const card = new Map();
+  if (!generated.size) return card;
+  const d = host.device, encoder = d.createCommandEncoder(), copies = [];
+  try {
+    for (const id of generated) {
+      const { buffer } = host.get(id, 'buffer');
+      const read = d.createBuffer({ size: buffer.size, usage: B.COPY_DST | B.MAP_READ });
+      copies.push([id, read]);
+      encoder.copyBufferToBuffer(buffer, 0, read, 0, buffer.size);
+    }
+    d.queue.submit([encoder.finish()]);
+    for (const [id, read] of copies) {
+      await read.mapAsync(GPUMapMode.READ);
+      card.set(id, new Uint32Array(read.getMappedRange()).slice());
+      read.unmap();
+    }
+  } finally { for (const [, read] of copies) read.destroy(); }
+  return card;
+}
+
+export function indirect(card, id, offset) {
+  const words = card.get(id), i = offset / 4;
+  if (!words || !Number.isInteger(i) || i < 0 || i + 5 > words.length) fail('Missing indirect draw arguments.');
+  return words.subarray(i, i + 5);
+}
+
 // Read only the opaque pass. The tail (water, glass, sprites, glow, tone and edges) runs again
 // on the traced light, so an exposure change affects the ordinary and the reference picture alike.
-function collect(host, { pass: w, shadow, things }, indices, groups) {
+function collect(host, { pass: w, shadow, things }, indices, groups, card) {
   const draws = [], textures = [], bound = [], slots = [];
-  let pipeline, index, key, indexBuffer, offset, vertices = 0, triangles = 0;
+  let pipeline, index, key, indexBuffer, offset, vertices = 0, triangles = 0, indirectTriangles = 0;
   for (let i = 0; i < w.length;) {
     const op = w[i], a = i + 2, id = w[a];
     i = a + w[i + 1];
     if (op === 13) pipeline = id;
     if (op === 14) bound[id] = w[a + 1];
     if (op === 15) slots[id] = [w[a + 1], w[a + 2]];
-    if (op === 16) { key = id; index = indices.get(id); indexBuffer = host.get(id, 'buffer').buffer; offset = w[a + 1] / 4; }
-    if (op === 18 && id && w[a + 1]) {
+    if (op === 16) { key = id; index = card.get(id) ?? indices.get(id); indexBuffer = host.get(id, 'buffer').buffer; offset = w[a + 1] / 4; }
+    if (op === 18 || op === 34) {
+      const [length, n, begin, bias, first] = op === 18 ? w.subarray(a, a + 5) : indirect(card, id, w[a + 1]);
+      if (!length || !n) continue;
       const { spec, shader } = host.get(pipeline, 'pipeline'), { code } = host.get(shader, 'shader');
       if (!code.includes('fn light_at(p: Point)')) fail('An indexed draw has its own material shader. Use the kit shaders.');
-      const start = offset + w[a + 2], n = w[a + 1], base = w[a + 3] | 0, first = w[a + 4];
-      if (!index || start + id > index.length || id % 3) fail('The triangle index list is missing or incomplete.');
-      const list = index.subarray(start, start + id);
+      const start = offset + begin, base = bias | 0;
+      if (!index || start + length > index.length || length % 3) fail('The triangle index list is missing or incomplete.');
+      const list = index.subarray(start, start + length);
       let count = 0;
       for (const k of list) count = Math.max(count, k + base + 1);
       const texture = groups.get(bound[2]);
@@ -101,7 +136,8 @@ function collect(host, { pass: w, shadow, things }, indices, groups) {
       draws.push({ pipeline, spec, code, key, indexBuffer, indexOffset: start * 4, groups: bound.slice(0, 4), slots: slots.slice(0, spec[11]),
         list, n, base, first, count, from: vertices, tag: (layer ? 0 : sheet + 1) | (mask ? 65536 : 0) | (leaf ? 131072 : 0) });
       vertices += count * n;
-      triangles += id / 3 * n;
+      triangles += length / 3 * n;
+      if (op === 34) indirectTriangles += length / 3 * n;
     }
     if (op === 19) {
       if (!triangles) fail('There are no solid triangles in this view.');
@@ -109,12 +145,12 @@ function collect(host, { pass: w, shadow, things }, indices, groups) {
       // The painter compacts each cascade separately. A tree behind the camera can still
       // stand between a surface and the sun. Reuse the light material of its visible siblings.
       const visible = triangles;
-      for (const draw of casters(draws, things, shadow)) {
+      for (const draw of casters(draws, things, shadow, card)) {
         draws.push({ ...draw, from: vertices });
         triangles += draw.list.length / 3 * draw.n;
         vertices += draw.count * draw.n;
       }
-      return { draws, triangles, extra: triangles - visible, vertices, textures, sun: groups.get(draws[0].groups[1]), main: bytes(0, i), ...photoPasses(bytes(i, w.length)) };
+      return { draws, triangles, indirectTriangles, extra: triangles - visible, vertices, textures, sun: groups.get(draws[0].groups[1]), main: bytes(0, i), ...photoPasses(bytes(i, w.length)) };
     }
   }
   fail('The kit light pass is incomplete.');
@@ -130,7 +166,7 @@ export function photoPasses(frame) {
   let used = 0;
   for (let i = 0; i < source.length;) {
     const op = source[i], next = i + 2 + source[i + 1];
-    if ((op >= 12 && op <= 19) || (op === 3 && source[i + 2] === IMAGE_SETUP)) {
+    if ((op >= 12 && op <= 19) || op === 34 || (op === 3 && source[i + 2] === IMAGE_SETUP)) {
       commands.set(source.subarray(i, next), used);
       used += next - i;
     }
@@ -166,24 +202,33 @@ export function photoPasses(frame) {
   return { tail: new Uint8Array(still.buffer), restore: stream.subarray(0, screen * 4) };
 }
 
-export function casters(draws, things, shadow) {
-  if (!things || !shadow.length) return [];
+export function casters(draws, things, shadow, card = new Map()) {
+  if (!shadow.length) return [];
   const meshes = new Map();
   // Each instance is five vec4s. Compare the actual bytes because firstInstance can differ
   // between any two passes. A mesh without an observed material has no safe substitute.
-  const instance = (i) => things.subarray(i * 20, i * 20 + 20);
+  const instance = (buffer, i) => {
+    const source = buffer === THINGS ? things : card.get(buffer);
+    const words = source?.subarray(i * 20, i * 20 + 20);
+    if (!Number.isInteger(i) || words?.length !== 20) fail('A shadow instance is missing.');
+    return words;
+  };
   for (const draw of draws) {
-    if (draw.slots[1]?.[0] !== THINGS) continue;
-    if (!meshes.has(draw.key)) meshes.set(draw.key, { draw, seen: new Set(), more: [] });
-    const { seen } = meshes.get(draw.key);
-    for (let j = 0; j < draw.n; j++) seen.add(instance(draw.first + j).join(','));
+    const [buffer, offset] = draw.slots[1] ?? [];
+    if (buffer === THINGS ? !things : !card.has(buffer)) continue;
+    const key = buffer + '/' + draw.key;
+    if (!meshes.has(key)) meshes.set(key, { draw, seen: new Set(), more: [] });
+    const { seen } = meshes.get(key);
+    for (let j = 0; j < draw.n; j++) seen.add(instance(buffer, offset / 80 + draw.first + j).join(','));
   }
-  for (const [key, first, count] of shadow) {
+  for (const [index, start, length, buffer = THINGS, args, offset] of shadow) {
+    const key = buffer + '/' + index;
     if (!meshes.has(key)) continue;
+    const command = args == null ? null : indirect(card, args, offset);
+    const first = start + (command?.[4] ?? 0), count = command?.[1] ?? length;
     const { seen, more } = meshes.get(key);
     for (let i = first; i < first + count; i++) {
-      const words = instance(i), tag = words.join(',');
-      if (words.length !== 20) fail('A shadow instance is missing.');
+      const words = instance(buffer, i), tag = words.join(',');
       if (seen.has(tag)) continue;
       seen.add(tag);
       more.push(...words);
@@ -482,5 +527,5 @@ async function trace(host, scene, resources, count, live) {
       await host.done();
     }
   }
-  return { samples, triangles: scene.triangles, shadowTriangles: scene.extra, corners: scene.vertices, width, height, limit: LIMIT };
+  return { samples, triangles: scene.triangles, indirectTriangles: scene.indirectTriangles, shadowTriangles: scene.extra, corners: scene.vertices, width, height, limit: LIMIT };
 }
