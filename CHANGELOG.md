@@ -13,9 +13,29 @@ For those who change the engine: whoever changes something that a game notices w
 - A reaching arm swings into place without a change of roll throwing the elbow across the body. A swinging heel stays clear of the hip and the knee returns to its recorded bend as a step ends.
 
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
+### Breaks
+
+- A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
+
+### New
+
+- `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
+
+- The ten views of `orc see PLAY --around` leave out words, bars and signs. Give `--words` to see them again.
+
+- The play judge has a regression test for the directions in which fingers close on either hand and a toe bends.
+
+- Pose inspection also follows the people in a crowd who have a live skeleton. It leaves the baked meshes and flat cards alone.
+
+- `orc bones --play NAME` checks every actor after posing. For each deliberate exception give a bound and a reason in `plays/bones.json`. See the figures chapter of the kit guide.
+
+- The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
+- Games can skip the sea and its wave maps behind solid ground with `Game.sea_visible`. Rivers keep flowing there.
+
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
 - Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
-- River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
+- River foam gathers under a ledge and follows the current beyond a rapid. Raised waves catch patches of sky between reflected banks and the bed keeps its own tint in shallow water.
+- Narrow gaps between boards and overlapping leaves keep more of their contact shade. Cinema still samples every direction in the three nearest rings.
 
 - The blade shader avoids a name reserved by the graphics card.
 
@@ -48,6 +68,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 - A game is built once on a computer: the same files in another folder, and a change that was taken back, are there at once. Several commands that need the same build wait for one. `ORC_BUILDS` names one folder for several `ORC_HOME`s.
 - `orc see`, `play`, `sense`, `sound`, `marks`, `model` and `bones` build without the linker's last optimizing: some 3 seconds after a changed line in a large game instead of 20, and the same game to the bit. `orc check`, `open`, `speed` and `publish` use the full build as before.
+- `orc pose` shows a figure of a play, a mark or a clip from ten sides in one picture, in a bare studio, with the height of its hips, its knees, its trunk, its speed and its feet as curves below it. Without a time it takes the moment that looks worst. `--beside` puts another version of the game, a clip or a recording in step with it, and `--over` lays it on top.
+- `orc pose --open` is a page with every play, mark, figure and movement of the game to choose from, each seen from all sides at any speed. It stays open while you work: what changes in the folder is taken anew at the same step, and the version before can be laid beside the new one.
+- `orc trace PLAY` says why a figure stands as it does: how high its hips are after each part of its making, which part took how much, and what that part went by. `Game.reasons` lets a game tell its choices, with `Reasons.walk` for the moment of a recording and what it beat.
 - On a page of `orc open` or `orc serve` with `?stats`, F8 keeps the last seconds of play: every input since the game began, what came over the line, a picture, and with a second F8 a word about it. A game that falls there is kept by itself. `orc marks` lists them and says whether the game still does the same. `orc see mark-3`, `orc play mark-3` and every other command that takes a play takes one. `--as-played` uses the build that was played.
 - `Actor.step_out` gives the first or last step a leading foot and a reach. The back foot presses off its toes, then the front one carries the stop without sliding.
 - `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.

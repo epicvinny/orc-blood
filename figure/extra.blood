@@ -1,0 +1,72 @@
+/// Check links that are lost when the back, the hand or the foot is treated as one piece.
+namespace figure
+
+@derive(Copy, Eq)
+enum LinkKind { Back, Neck, Collar, Toe, Finger, Thumb, Ankle }
+@derive(Copy)
+struct SmallJoint { node: u64, on: u64, kind: LinkKind, side: f32, frame: Axes, first: bool }
+
+fn Judge.extra_joints(j: Judge, b: Body, mut r: Review) -> Vec<SmallJoint> {
+    let extra: Vec<SmallJoint> = []
+    let parts = j.who.pieces
+    let back = 0u64
+    for p in parts {
+        let .Some(on) = b.model.nodes[p.node].parent else { continue }
+        let one = SmallJoint { node: p.node, on, kind: .Back, side: p.side, frame: j.who.stands, first: true }
+        if p.limb == .Chest || p.limb == .Belly { back += 1 ; extra.push(one) }
+        if p.limb == .Neck || p.limb == .Head { extra.push(SmallJoint { kind: .Neck, ..one }) }
+        let side = if p.side > 0.0 { "left" } else { "right" }
+        if p.limb == .Arm {
+            if on == parts[j.who.chest].node { r.missing.push("$side collarbone") }
+            else if b.model.nodes[on].parent is .Some(parent) { extra.push(SmallJoint { node: on, on: parent, kind: .Collar, ..one }) }
+        }
+        if p.limb != .Foot && p.limb != .Hand { continue }
+        if p.limb == .Foot { extra.push(SmallJoint { kind: .Ankle, ..one }) }
+        let links = 0u64
+        for n in 0..b.model.nodes.len() {
+            if n == p.node || !b.hangs_on(n, p.node) { continue }
+            let .Some(parent) = b.model.nodes[n].parent else { continue }
+            let names = words_of(b.model.nodes[n].name)
+            if names.any({ w => w == "end" || w == "tip" || w == "helper" || w == "socket" }) { continue }
+            let toe = names.any { w => w == "toe" || w == "toes" || w == "foot" || w == "ball" }
+            let finger = names.any { w => w == "thumb" || w == "finger" || w == "little" || w == "index" || w == "middle" || w == "ring" || w == "pinky" || w == "pinkie" }
+            if p.limb == .Foot && !toe || p.limb == .Hand && !finger { continue }
+            let kind = if toe { LinkKind.Toe } else if names.contains("thumb") { LinkKind.Thumb } else { LinkKind.Finger }
+            extra.push(SmallJoint { node: n, on: parent, kind, first: parent == p.node, frame: p.axes, ..one })
+            links += 1
+        }
+        if p.limb == .Hand && links < 14 { r.missing.push("$side fingers ($links joints found)") }
+        if p.limb == .Foot && links == 0 { r.missing.push("$side toes") }
+    }
+    if back < 3 { r.missing.push("back ($back links found)") }
+    if j.who.head <= j.who.chest + 1 { r.missing.push("neck") }
+    extra
+}
+
+fn Judge.check_extra(j: Judge, b: Body, s: Sample, extra: [SmallJoint], mut r: Review) {
+    for x in extra {
+        let name = b.model.nodes[x.node].name
+        let at = axes_in(b.turned_at(s.final_pose, x.node))
+        let on = axes_in(b.turned_at(s.final_pose, x.on))
+        // Cancel the parent and the bind rotations before measuring in the body or hand axes.
+        let delta = at.within(on)
+        let d = Axes { x: delta.told(x.frame.x), y: delta.told(x.frame.y), z: delta.told(x.frame.z) }.within(x.frame)
+        let angle = change_of(j.who.stands.within(j.who.stands), d)
+        r.limit(s.step, name, "local turn", apart(at, on), 0.0, 135.0, "degrees", "turns too far on its parent")
+        let (bend, lo, hi, aside, width, roll, twist): (f32, f32, f32, f32, f32, f32, f32) = match x.kind {
+            .Back => (angle.x, -25.0, 45.0, angle.z, 25.0, angle.y, 35.0)
+            .Neck => (angle.x, -50.0, 50.0, angle.z, 45.0, angle.y, 60.0)
+            .Collar => (angle.z * x.side, -25.0, 45.0, angle.y, 40.0, angle.x, 45.0)
+            .Toe => (angle.x, -85.0, 50.0, angle.y, 25.0, angle.z, 25.0)
+            .Ankle => (angle.x, -65.0, 77.0, angle.z, 45.0, angle.y, 50.0)
+            .Thumb => (-x.side * angle.z, -55.0, 100.0, angle.x, 70.0, angle.y, 70.0)
+            .Finger => (-x.side * angle.z, if x.first { -45.0 } else { -20.0 }, 120.0, angle.x, if x.first { 35.0 } else { 15.0 }, angle.y, 25.0)
+        }
+        if x.kind != .Ankle { r.limit(s.step, name, "local bend", bend, lo, hi, "degrees", "bends too far on its parent") }
+        r.limit(s.step, name, "local side", aside, -width, width, "degrees", "leans too far sideways on its parent")
+        r.limit(s.step, name, "local twist", roll, -twist, twist, "degrees", "twists too far on its parent")
+        if x.kind == .Toe && s.air < 0.2 {
+            r.limit(s.step, name, "toe height", s.height(s.world.point(spot_of(s.final_pose[x.node])), x.side), -0.015, 1.0e9, "m", "passes through the ground")
+        }
+    }
+}

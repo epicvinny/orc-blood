@@ -10,6 +10,7 @@ struct Stage<G> {
     aspect: f32
     has_drawn: bool
     studio: Option<u64> = .None
+    hide_signs: bool = false
     beside: str = ""
     drawn_camera: kit.Camera
     drawn_labels: Vec<kit.Label>
@@ -106,7 +107,9 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
     let measured = s.measured()
     let p = s.run.picture(between, measured)
-    if !G.figures().is_empty() && s.studio is .Some(who) {
+    if s.hide_signs { p.signs.clear() }
+    if s.studio is .Some(who) && !G.figures().is_empty() {
+        if !p.crowds.is_empty() { s.cast[0].march(mut p, mut s.painter, true) }
         if who >= p.actors.len() { s.painter.says("There is no actor number $who at this step.") ; return }
         p = studio_picture(p, who)
     }
@@ -514,6 +517,10 @@ pub fn draw_stats<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     std.hot.box_put(h, move s)
     give(mut out, std.bytes.of_str(text))
 }
+/// From this mode on `inspect` gives the making of the actor of that number.
+priv const MAKING: u32 = 1 << 30
+/// In this mode what the game says about its choices.
+priv const REASONS: u32 = 1 << 29
 /// Opt-in scene inspection for `orc see --inspect` and `--debug` (cli/CONTRACT.md).
 /// mode 1: arm capture for the next `draw`; mode 0: disarm and clear; mode 2: read last captured JSON (read-only).
 pub fn inspect<G: kit.Game + std.Storable>(h: u64, mode: u32, mut out: [u8]) -> u32 {
@@ -524,6 +531,7 @@ pub fn inspect<G: kit.Game + std.Storable>(h: u64, mode: u32, mut out: [u8]) -> 
         s.painter.model_files = s.files.clone()
     } else if mode == 0 {
         s.studio = .None
+        s.hide_signs = false
         if kit.Game.clusters<G>() { s.painter.clusters.hidden = false }
         s.beside = ""
         s.painter.want_inspect = false
@@ -534,8 +542,17 @@ pub fn inspect<G: kit.Game + std.Storable>(h: u64, mode: u32, mut out: [u8]) -> 
     } else if mode == 3 {
         let poses = s.poses()
         n = give(mut out, poses.view_of())
+    } else if mode >= MAKING && mode < std.u32.MAX - 1 {
+        let making = s.making((mode - MAKING).to_u64())
+        n = give(mut out, making.view_of())
+    } else if mode == REASONS {
+        let reasons = s.reasons()
+        n = give(mut out, reasons.view_of())
     } else if mode == std.u32.MAX {
         s.beside = std.text.from_utf8_lossy(out)
+    } else if mode == std.u32.MAX - 1 {
+        s.hide_signs = true
+        n = 1
     } else if mode >= 4 {
         s.studio = .Some(mode.to_u64() - 4)
         if kit.Game.clusters<G>() { s.painter.clusters.hidden = true }

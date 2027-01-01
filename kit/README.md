@@ -930,6 +930,26 @@ To follow a moving point call `director.chase("ride", eye, target, 45.0, 20)` in
 
 ## Figures
 
+### What moves in a play
+
+The ten views normally leave out words, signs and bars. Give `--words` to keep them in the scene.
+
+`orc bones --play NAME` runs without a browser. A full `orc check` uses the same judgement on every kept play. Use `orc see NAME --around --at STEP --studio --bones` to look from ten directions. Choose `--actor 1` for the second actor, `--near hand.L` for a joint, `--beside Walk` for a recording, or `--film --for 1s` to see what leads up to a fault. The studio floor marks the origin. Check a slope again with the scenery on.
+
+The text gives the worst example in each direction per joint, rule and continuous track, with a count. `--json` gives the whole list in `faults`. Each track has peak deviations in degrees for every joint, height differences and the measured strides. Tracks follow the actor number and file in the picture. An absence, a file change or a jump of more than a body length starts a new one. Keep the order of actors stable. The main cue is sampled alone at its own time, before the other layers, aiming and foot placement. A large change can be quite deliberate.
+
+Judge the gait on level ground first. Foot targets and their normals give local contact planes. Without targets the origin gives a flat floor. The tool measures motion of the planted sole in world space. A moving platform needs a look in the picture. A mesh fitted to a body part includes its armour. Samples on the carried meshes can miss narrow contacts. The recorded height, bend and gait ranges are guides for ordinary walking and running, including 94 to 99 percent of standing height over a stride and about 30 percent flight in a run. The two fastest rows, at 5 and 6 m/s, are estimates. See `figure/gait.blood` for the table and tolerances. Figures need names identifying two hands, two feet and a head. Missing links and groups without individual skeletons are reported as unchecked.
+
+To allow an intentional fault, give `plays/bones.json` an array like this. Copy the six identifying fields from `faults`, choose the furthest value to allow in the same units and say why. The example lowers the floor for one actor's turn. The original floor still applies to every other play, actor, file, joint and rule. A measurement beyond the new limit still fails.
+
+```json
+[
+  { "play": "race", "actor": 0, "file": "doll.glb", "joint": "hips", "rule": "turn height", "side": "low", "limit": 0.78, "reason": "Ducks under a branch on the bend" }
+]
+```
+
+For a recorded play the figure viewer takes the final matrices from the engine after blending, foot placement, aiming and posing. `figure.Body.review` measures one actor of one file for consecutive steps, in sixtieths of a second. Each `figure.Sample` pairs the final model-space places with the recording alone. Give the actor's transform in `world`, its origin at the feet in `root`, and carried objects as world transforms and mesh indices. Start a fresh track after a cut. Missing links are listed separately in `figure.Review.missing`. This work belongs to the tools and adds no measurement loop to a running game.
+
 To share captured clips, name the files together in `fn figures() -> Vec<str> { ["guard.glb", "far.glb", "steps.glb"] }`. Add `fn moves() -> Vec<(str, str)> { [("guard.glb", "steps.glb"), ("far.glb", "steps.glb")] }` beside it. Each pair gives a figure and a file from `orc retarget` (see `docs/models.md`). Only the figure can be an actor. It waits for all its files. Clip names must be unique on that figure. The animated joints must agree in name, rest pose and parent. Credit the moves file too.
 
 Models with a skeleton that move: a person, a fox. What is stiff in itself, a golem or a robot, needs none: it is models that hang on each other, see "An opponent of stone or metal" in `docs/looks.md` of the engine. Any ordinary `.glb` will do, whatever its size and its joints' names. Name the file, keep an actor in the game, tell it in every step what it does, and draw it:
@@ -1038,6 +1058,8 @@ A recording may already carry the body forward as the runner sets off. In `kit.L
 For a sharp change of course at a run, `pivots: true` in `kit.Legs` brings the outside foot down earlier and lets it bear the turn while that leg can reach. In a reversal either planted foot can take the weight.
 
 On a figure with legs keep a `kit.MotionWalk.new()` instead of the bare player. Call `walk.choose(actor, set, walker, wish, group)` after `treads`. It takes the past from the last twelve steps, the foot places from the plan and the path ahead from the same steering and springs. Give the resulting `pick` to `actor.cut_to(name, pick.at(), pick.jump, pick.rate, 0.16, pick.twist)`. It fits the pace by at most 15 percent and steers the hips by at most 30 degrees. For a straight repeating stride pass `true` as the fourth argument to `set.add`, including a last sample with the first pose one stride further along. The search sees across the seam.
+
+Why did it take that moment? Give `fn reasons(g: Play, mut r: kit.Reasons) { r.walk(g.hero.man, g.hero.walk, g.steps, g.names) }` in `impl kit.Game`, with the names of the clips by their numbers. `orc trace` then says what each choice cost by part, and what it beat. `r.chose(actor, "what next", ways)` tells any other choice, the one taken first. Only that tool asks, so it costs the game nothing.
 
 ### Thousands of walkers
 
@@ -1375,6 +1397,7 @@ p.time = (g.clock.to_f32() - 1.0 + p.between) * kit.STEP            // the momen
 ```
 
 - Say `fn waters() -> bool { true }` in `impl kit.Game`, or the picture has none and the game is told so. A game that doesn't say it carries nothing of it.
+- If the shape of the land rules out the sea in some views, `fn sea_visible(camera: kit.Camera, aspect: f32) -> bool` can return `false` there. This skips the open sheet, wet shore and wave maps. Rivers, wakes and `Waves.at` keep working. Allow for the corners of the picture, the highest tides and the whole surf. When in doubt return `true`, the default.
 - `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, from 0.15 m to 3.8 m high. `wind` and `fetch`, the metres of open water before it, make the waves; `high`, `chop` and `straight` change them by hand, and `swell` adds old waves from far away. `foam`, `gusts`, `color`, `absorbs`, `glow` and `mirrors` are only for the eye.
 - Let the weather turn slowly: `g.water = g.water.mix(kit.Water.storm(), 0.002)` in each step. No wave jumps: each keeps its length and way and only gets higher or lower.
 - The answer comes only from the settings and the time, to the bit, so a game may ask for any place at any moment. One costs about as much as a ray through a level. `here.flow` is how the water itself moves, up and down too.

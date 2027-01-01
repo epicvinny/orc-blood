@@ -1152,6 +1152,7 @@ impl kit.Game for InspectGame {
     fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) { g.n += 1 }
     fn draw(g: Self, mut p: kit.Picture) {
         p.camera = kit.camera_beside(kit.vec3(0.0, 2.0, 8.0), kit.vec3(0.0, 1.0, 0.0), 50.0, 0.25)
+        p.sign(kit.Sign { at: kit.vec3(0.0, 1.0, 0.0), text: "OK" })
         p.box(kit.vec3(0.0, 0.0, 0.0), kit.vec3(2.0, 1.0, 2.0), kit.rgb(0x88AA88))
         p.ball(kit.vec3(0.0, 1.5, 0.0), 0.5, kit.rgb(0xFFAA44))
         // Three casting lamps on low level (2 shadow slots) + two duplicate-position lamps + 140 extra lamps to test capping.
@@ -1171,6 +1172,22 @@ impl kit.Game for InspectGame {
     fn state(g: Self) -> kit.State { .Playing }
     fn numbers(g: Self, mut n: kit.Numbers) { n.count("n", g.n) }
     fn auto(g: Self) -> Option<kit.Moves> { .None }
+}
+
+test "signs can be hidden for inspection and return on the next ordinary picture" {
+    let h = new_game<InspectGame>(1, 0)
+    let none: Vec<u8> = []
+    for hide in [true, false] {
+        if hide { assert inspect<InspectGame>(h, std.u32.MAX - 1, mut none) == 1 }
+        else { assert inspect<InspectGame>(h, 0, mut none) == 0 }
+        draw<InspectGame>(h, 640, 360, 1.0)
+        let n = commands<InspectGame>(h, mut none).to_u64()
+        let bytes: Vec<u8> = Vec.filled(n, 0u8)
+        assert commands<InspectGame>(h, mut bytes).to_u64() == n
+        assert (of(read(bytes), 11).any { w => w[0] == SIGN_PIPELINE }) != hide
+        clear<InspectGame>(h)
+    }
+    free<InspectGame>(h)
 }
 
 test "inspect capture is opt-in, byte-identical on commands, read-only, retains selected lights over cap, and reports shadow slots and solids" {

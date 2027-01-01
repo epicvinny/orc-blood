@@ -157,8 +157,11 @@ priv fn heights(a: kit.Person, eye: kit.Camera, high: f32) -> f32 {
     high * front.max(delta.length() * 0.35) / a.tall
 }
 
-fn Cast.march(mut c: Cast, mut q: kit.Picture, mut p: Painter) {
+/// Inspection uses the very same cut to find everyone who has a live skeleton.
+/// It needs no baked poses and must leave the painter and the counts alone.
+fn Cast.march(mut c: Cast, mut q: kit.Picture, mut p: Painter, only_actors: bool = false) {
     for k in 0..c.marches.len() {
+        if only_actors { break }
         c.marches[k].walkers = 0
         c.marches[k].middle = 0
         c.marches[k].far = 0
@@ -191,7 +194,7 @@ fn Cast.march(mut c: Cast, mut q: kit.Picture, mut p: Painter) {
         let r = c.marches[k].role
         if c.roles[r].guest.is_empty() { continue }
         let mid = std.bytes.Bytes.new()
-        let far = std.bytes.Bytes.with_capacity(group.people.len() * 48)
+        let far = std.bytes.Bytes.with_capacity(if only_actors { 0u64 } else { group.people.len() * 48 })
         let long = c.roles[r].guest[0].body.length(c.marches[k].clip).to_f32()
         for index in 0..group.people.len() {
             let a = group.people[index]
@@ -208,6 +211,7 @@ fn Cast.march(mut c: Cast, mut q: kit.Picture, mut p: Painter) {
                 q.actors.push(move actor)
                 continue
             }
+            if only_actors { continue }
             let at = a.at.plus(kit.UP.times(a.tall * 0.5))
             let rel = at.minus(q.camera.at)
             // A card has no shadow of its own. Leave it out only if neither the eye nor a mirror can see it.
@@ -233,6 +237,7 @@ fn Cast.march(mut c: Cast, mut q: kit.Picture, mut p: Painter) {
                 let _ = put(mut far, [rel.x, rel.y, rel.z, a.tall, x, z, instant, -fade, tint.x, tint.y, tint.z, index.to_f32() + lift * 0.15])
             }
         }
+        if only_actors { continue }
         c.marches[k].middle = (mid.len() / 48).to_u32()
         c.marches[k].far = (far.len() / 48).to_u32()
         mid.push_bytes(far.view_of())

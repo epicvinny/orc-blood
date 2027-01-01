@@ -151,7 +151,11 @@ pub fn MotionSet.len(s: MotionSet) -> u64 { s.rows.len() }
 pub struct MotionPlayer {
     priv row: u64 = 0, priv part: f32 = 0.0, priv left: u32 = 0, priv playing: bool = false
     priv rate: f32 = 1.0, priv twist: f32 = 0.0
+    priv asked: Option<Asked> = .None, priv ago: u32 = 0
 }
+/// What the last search was asked, so that `why` can look again: `next` would have come without it, `pick` came.
+@derive(Copy, Eq)
+priv struct Asked { q: MotionQuery, weights: MotionWeights, group: u32, next: u64, pick: u64 }
 
 /// A jump begins at a whole sample. Otherwise the recording has gone on at its fitted rate.
 @derive(Copy, Eq)
@@ -177,7 +181,7 @@ priv fn path_cost(a: MotionPoint, b: MotionPoint, at: Vec3, front: Vec3) -> f32 
     x * x * at.x + z * z * at.z + u * u * front.x + v * v * front.z
 }
 
-priv fn motion_price(a: MotionQuery, b: MotionQuery, k: [Vec3; 13], best: f32) -> f32 {
+fn motion_price(a: MotionQuery, b: MotionQuery, k: [Vec3; 13], best: f32) -> f32 {
     // Begin with the furthest point. Most paths are wrong already.
     let cost = path_cost(a.path[3], b.path[3], k[0], k[1])
     if cost >= best { return cost }
@@ -189,10 +193,14 @@ priv fn motion_price(a: MotionQuery, b: MotionQuery, k: [Vec3; 13], best: f32) -
     cost + motion_cost(a.pose.left_speed, b.pose.left_speed, k[10]) + motion_cost(a.pose.right_speed, b.pose.right_speed, k[11]) + motion_cost(a.pose.hips_speed, b.pose.hips_speed, k[12])
 }
 
-fn MotionSet.nearest(s: MotionSet, q: MotionQuery, group: u32, stay: u64, w: MotionWeights) -> u64 {
+fn MotionSet.weighed(s: MotionSet, w: MotionWeights) -> [Vec3; 13] {
     let k = s.scales
     let weights = [w.travel, w.facing, w.travel, w.facing, w.travel, w.facing, w.travel * w.past, w.facing * w.past, w.feet, w.feet, w.speed, w.speed, w.hips]
     for i in 0..13u64 { k[i] = k[i].times(weights[i].max(0.0)) }
+    k
+}
+fn MotionSet.nearest(s: MotionSet, q: MotionQuery, group: u32, stay: u64, w: MotionWeights) -> u64 {
+    let k = s.weighed(w)
     let (pick, best) = (s.len(), std.f32.MAX)
     if stay < s.len() && s.rows[stay].group == group {
         pick = stay
@@ -242,5 +250,50 @@ pub fn MotionPlayer.step(mut p: MotionPlayer, s: MotionSet, q: MotionQuery, grou
     p.row = pick
     p.left = if searched { 5 } else { p.left - 1 }
     p.playing = true
+    p.ago = if searched { 0 } else { p.ago + 1 }
+    if searched { p.asked = .Some(Asked { q, weights, group, next, pick }) }
     .Some(MotionPick { clip: m.clip, frame: m.frame, part: p.part, rate: p.rate, twist: p.twist, jump, searched })
+}
+
+/// A moment that a search could have taken, and what it costs by part. The smallest sum wins.
+pub struct MotionReason { pub clip: u64, pub frame: u64, pub taken: bool, pub goes_on: bool, pub costs: Vec<(str, f32)> }
+pub fn MotionReason.sum(r: MotionReason) -> f32 {
+    let n = 0.0f32
+    for (_, x) in r.costs { n += x }
+    n
+}
+priv fn MotionSet.reason(s: MotionSet, a: Asked, i: u64, k: [Vec3; 13]) -> MotionReason {
+    let (m, costs): (Moment, Vec<(str, f32)>) = (s.rows[i], [])
+    let (xs, ys) = (a.q.parts(), m.query.parts())
+    for (name, from, until, each) in [("way", 0u64, 6u64, 2u64), ("front", 1, 6, 2), ("past", 6, 8, 1), ("feet", 8, 10, 1), ("speed of the feet", 10, 12, 1), ("speed of the hips", 12, 13, 1)] {
+        let (sum, j) = (0.0f32, from)
+        while j < until { sum += motion_cost(if j < 8 { xs[j].level() } else { xs[j] }, if j < 8 { ys[j].level() } else { ys[j] }, k[j]) ; j += each }
+        costs.push((name.clone(), sum))
+    }
+    if i == a.next { costs.push(("saves a change", -a.weights.change.max(0.0))) }
+    MotionReason { clip: m.clip, frame: m.frame, taken: i == a.pick, goes_on: i == a.next, costs }
+}
+/// Why the last search took what it took, and how many steps ago that was: first the moment that it took, then the one that would have gone on and the best of each other recording,
+/// the cheapest first. This looks at all of them once more, so it is for tools and not for each step.
+pub fn MotionPlayer.why(p: MotionPlayer, s: MotionSet) -> (u32, Vec<MotionReason>) {
+    let .Some(a) = p.asked else { return (0, []) }
+    if a.pick >= s.len() { return (p.ago, []) }
+    let (k, best): ([Vec3; 13], Vec<(f32, u64)>) = (s.weighed(a.weights), [])
+    for i in 0..s.len() {
+        let m = s.rows[i]
+        if m.group != a.group || i == a.pick || i == a.next || m.clip == s.rows[a.pick].clip { continue }
+        let (cost, known) = (motion_price(a.q, m.query, k, std.f32.MAX), false)
+        for j in 0..best.len() {
+            if s.rows[best[j].1].clip != m.clip { continue }
+            known = true
+            if cost < best[j].0 { best[j] = (cost, i) }
+        }
+        if !known { best.push((cost, i)) }
+    }
+    let goes_on = a.next < s.len() && a.next != a.pick && s.rows[a.next].group == a.group
+    if goes_on { best.push((motion_price(a.q, s.rows[a.next].query, k, std.f32.MAX) - a.weights.change.max(0.0), a.next)) }
+    best.sort_by { (x: (f32, u64), y: (f32, u64)) -> std.Ordering => if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { x.1.cmp(y.1) } }
+    let all: Vec<MotionReason> = [s.reason(a, a.pick, k)]
+    for (_, i) in best { all.push(s.reason(a, i, k)) }
+    (p.ago, move all)
 }

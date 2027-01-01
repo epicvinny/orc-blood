@@ -15,6 +15,19 @@ fn march_stage() -> Set2 {
     Set2 { p, cast }
 }
 
+test "the pose reader gets crowd actors without baking cards or changing drawing counts" {
+    let s = march_stage()
+    let q = kit.Picture.new()
+    q.camera = kit.Camera { at: kit.UP }
+    q.crowd(0, [kit.Person { at: kit.vec3(0.0, 0.0, z), phase: -0.125 } for z in [-2.0f32, -30.0, -100.0]])
+    s.cast.march(mut q, mut s.p, true)
+    assert s.p.wrong.is_empty() && q.actors.len() == 1
+    assert s.cast.marches[0].walkers == 0 && s.cast.marches[0].far == 0 && s.cast.marches[0].middle == 0
+    let out = std.bytes.Bytes.new()
+    s.cast.poses_of(q, [], mut out)
+    assert out.len() > 100
+}
+
 test "one bake, all three rings, moving lamp shadows and an empty picture after" {
     let s = march_stage()
     let q = kit.Picture.new()

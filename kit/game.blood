@@ -44,6 +44,9 @@ pub trait Game {
     fn waters() -> bool { false }
     /// The ground that this water lies in and the rivers that run into it. Asked for once. Without it there is open water everywhere. See `kit.Basin`.
     fn basin() -> Basin { Basin {} }
+    /// False when the ground hides the whole sea from this camera, including
+    /// its wet shore. Rivers and the waves used by play are independent of it.
+    fn sea_visible(camera: Camera, aspect: f32) -> bool { true }
     /// ... and for colours and drops over the whole picture (`Picture.filter`).
     fn filters() -> bool { false }
     /// Main camera targets for additional passes. Each can be requested independently.
@@ -69,6 +72,8 @@ pub trait Game {
     fn numbers(g: Self, mut n: Numbers)
     /// What the game's own simple player would press next. `.None` if there is no such player.
     fn auto(g: Self) -> Option<Moves>
+    /// Why its actors do what they do, for `orc trace` and nobody else: `r.walk(g.hero.man, g.hero.walk, g.steps, g.names)`. It can't change the game. See `kit.Reasons`.
+    fn reasons(g: Self, mut _r: Reasons) {}
     /// What is to be there again at the next visit: `s.count("level", g.level.to_i64())`. It can't change the game. `about` has to say
     /// `.saves(..)`. See `kit.Save`.
     fn save(g: Self, mut s: Save) {}

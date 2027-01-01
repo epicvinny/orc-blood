@@ -226,13 +226,20 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // Raised facets catch light above a dark bank. When that part of the
   // sky is outside the frame the last row of trees cannot stand for it.
   if (fresh > 0.0) {
-    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.20, 0.42, r.y) * 0.95);
+    // A narrow gap between the banks can still show the brighter sky.
+    // Use the reflected elevation of each fold. A flatter reflection
+    // keeps the actual silhouette, including posts and passing feet.
+    let ridge = r.y - max(view.y, 0.09) + (p.web.y - 0.34) * 0.28;
+    let open = smoothstep(0.046, 0.22, ridge) * smoothstep(0.12, 0.34, r.y);
+    let overhead = sky_along(r, rough);
+    let clear = max(overhead, ambient_from(vec3f(0.0, 1.0, 0.0)) * vec3f(1.89, 2.21, 2.48));
+    sky = mix(sky, clear, fresh * open * (0.97 - 0.53 * smoothstep(0.24, 0.84, p.much)));
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
   let margin = smoothstep(1.2, 14.0, p.bed);
   let sea = water.paint.w * mix(0.82, 1.0, margin);
-  let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.0), fresh);
+  let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.7), fresh);
   let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * strength;
 
   // the sun in it
@@ -255,7 +262,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     if (web < 0.0) { web = threads(p.web.xy, p.web.z); }
     let cover = smoothstep(1.0 - much, 1.3 - much, web) * saturate(much * 3.0);
     let bubbles = mix(vec3f(1.0), vec3f(0.75, 0.87, 0.95) * (0.25 + 0.42 * web + 0.42 * p.web.x), fresh);
-    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n)) * bubbles, cover * mix(0.94, 0.81, fresh));
+    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n) * (1.0 + 0.48 * fresh)) * bubbles, cover * mix(0.94, 0.81, fresh));
   }
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));

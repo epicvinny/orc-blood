@@ -352,7 +352,10 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
     let axis = vec2f(cos(a), sin(a));
     var mask = 0u;
     var contact = 0.0;
-    for (var j = 1u; j <= steps; j++) {
+    // Keep the close ring complete. Four diametrically paired spokes
+    // suffice on the outer ring where the weight is already falling.
+    let last = steps - select(0u, i & 1u, ways == 8u && steps == 4u);
+    for (var j = 1u; j <= last; j++) {
       let s = f32(j) / f32(steps);
       let p = pixel + vec2i(round(axis * (1.0 + s * s * s * radius)));
       if (any(p < vec2i(0)) || any(p >= vec2i(frame.size.xy))) { break; }
@@ -378,8 +381,8 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       let weight = f32(fresh) * (1.0 - smoothstep(0.03, 3.24, r2));
       covered += weight;
       let other = textureLoad(form, p, 0);
-      let raised = smoothstep(0.025, 0.12, dot(delta, n));
-      contact = max(contact, raised * (1.0 - 0.58 * other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
+      let raised = smoothstep(0.009, 0.078, dot(delta, n));
+      contact = max(contact, raised * (1.0 - 0.36 * other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
       if (local.amount.x > 0.0) {
         let facing = saturate(-dot(towards, unpack_normal(other.zw)));
         let colour = textureSampleLevel(lit, soft_, (vec2f(p) + 0.5) * frame.size.zw, 0.0).rgb;
@@ -391,8 +394,10 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   // Opposing silhouettes close the gap between feet or stones. On an open side
   // the direction sum is large, so the same samples leave the ground in the light.
   let closed = max(0.0, sides.z - length(sides.xy)) / f32(ways);
-  let floor_weight = smoothstep(0.52, 0.92, n.y) * (1.0 - leaf);
-  let shade = 0.46 * floor_weight * smoothstep(0.015, 0.36, closed);
+  // Between boards or leaves the joint can face in any direction.
+  // Keep a weaker contact there and let a lone silhouette cancel out.
+  let strength = mix(0.21 + 0.25 * smoothstep(0.52, 0.92, n.y), 0.23, leaf);
+  let shade = strength * smoothstep(0.015, 0.36, closed);
   let share = 1.0 / (16.0 * f32(ways));
   return vec4f(light * share, saturate(covered * share + shade));
 }
@@ -548,8 +553,13 @@ pub const BOUNCE_ON_WGSL: str = r#"// Joint bilateral upsampling. Test the plane
   let pixel = vec2i(at.xy);
   let z = metres(pixel);
   if (z >= 85.0) { return vec4f(0.0); }
-  let n = unpack_normal(textureLoad(form, pixel, 0).zw);
+  let surface = textureLoad(form, pixel, 0);
+  let n = unpack_normal(surface.zw);
   let place = ray_at(pixel) * z;
+  // Nearby cutouts can face either way. Share contact across their
+  // different normals only when both depths agree.
+  let radius = 0.018 + 0.006 * z;
+  let thin = 0.45 * surface.y;
   let q = (at.xy - 1.5) / f32(light_step());
   let last = vec2i(textureDimensions(lit)) - 1;
   var sum = vec4f(0.0);
@@ -561,9 +571,9 @@ pub const BOUNCE_ON_WGSL: str = r#"// Joint bilateral upsampling. Test the plane
     let depth = metres(p);
     let normal = unpack_normal(textureLoad(form, p, 0).zw);
     let plane = abs(dot(n, ray_at(p) * depth - place));
-    let away = max(plane, abs(depth - z) * 0.14) / (0.018 + 0.006 * z);
+    let away = max(plane, abs(depth - z) * 0.14) / radius;
     let axis = 0.86 - 0.72 * abs(fract(q) - vec2f(o));
-    let w = axis.x * axis.y * saturate(1.4 * dot(normal, n)) * saturate(1.0 - away * away);
+    let w = axis.x * axis.y * max(thin, saturate(1.4 * dot(normal, n))) * saturate(1.0 - away * away);
     sum += textureLoad(lit, tap, 0) * w;
     weight += w;
   }
@@ -3636,8 +3646,15 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let way = normalize(r.down.xy + vec2f(0.00001, 0.0));
   var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
   // the waves that it makes by itself
-  let h = heave(r.down.z, r.down.w);
-  slope += (way * (heave(r.down.z + 0.1, r.down.w) - h) + vec2f(-way.y, way.x) * (heave(r.down.z, r.down.w + 0.1) - h)) * 10.0 * r.runs.w;
+  // Differentiate all three waves at the same point. A forward
+  // difference both shifted the crest and evaluated each wave thrice.
+  let t = water.rest.w;
+  let bend = r.down.w * 0.9;
+  let h = vec3f(0.45 * cos(r.down.z * 1.9 + 1.3 * sin(bend) + 0.5 * sin(t * 1.1)),
+                0.3 * cos(r.down.z * 3.7 - r.down.w * 1.7 + t * 2.3),
+                0.25 * cos(r.down.z * 0.83 + r.down.w * 2.3 - t * 1.7));
+  let tilt = vec2f(dot(h, vec3f(1.9, 3.7, 0.83)), dot(h, vec3f(1.17 * cos(bend), -1.7, 2.3)));
+  slope += (way * tilt.x + vec2f(-way.y, way.x) * tilt.y) * r.runs.w;
   let ring = stirred(r.place.xz);
   slope += ring.xy;
   // what a pixel can't show any more
@@ -3653,18 +3670,23 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let first_web = textureSample(lace, repeated, (first_at + fold) / scale + first_tile);
   let second_web = textureSample(lace, repeated, (second_at + fold) / scale + second_tile);
   let bubbles = mix(first_web, second_web, second);
-  let streak = mix(textureSample(stream, repeated, (first_at + fold) / vec2f(9.3, 2.71) + first_tile).w,
-                   textureSample(stream, repeated, (second_at + fold) / vec2f(9.3, 2.71) + second_tile).w, second);
+  // The long folds carry a web too. Use the same fold as the
+  // surface slope so the seams stay on it as the current turns.
+  let streak = crests.w;
+  // Entrained air is densest along the steep face and in the
+  // recirculating pocket beside a stone. It thins after the lip.
+  let pocket = smoothstep(0.74, 1.0, r.runs.z) * (1.0 - smoothstep(0.1, 2.1, speed));
+  let head = max(breaking, pocket);
   let churn = max(r.runs.z, 0.87 * breaking);
   // At the foot of the drop the crest itself breaks. Let narrow
   // fingers of air ride the faster folds between the rocks.
   let cap = smoothstep(0.33, 0.72, crests.z + 0.31 * m.z) * (1.0 - breaking);
-  let froth = max(max(churn, r.trail * 0.79), current * (0.31 + 0.51 * cap));
-  let white = max(saturate(froth * (0.52 + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
+  let froth = max(max(churn, r.trail * 0.79), current * (0.35 + 0.57 * cap));
+  let white = max(saturate(froth * (0.52 + 0.104 * head + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
   // Narrow seams with a crown of fine bubbles. Most of the pool is
   // open even below a drop. Keep the submerged air between the seams.
   let edges = 0.29 * streak + 0.11 * m.w + 0.32 * bubbles.r + 0.14 * bubbles.b + 0.14 * fine.w;
-  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current, 0.47, smoothstep(0.08, 0.62, along)));
+  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current + 0.031 * head, 0.47, smoothstep(0.08, 0.62, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
   var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
@@ -6469,13 +6491,20 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // Raised facets catch light above a dark bank. When that part of the
   // sky is outside the frame the last row of trees cannot stand for it.
   if (fresh > 0.0) {
-    sky = mix(sky, sky_along(r, rough), fresh * smoothstep(0.20, 0.42, r.y) * 0.95);
+    // A narrow gap between the banks can still show the brighter sky.
+    // Use the reflected elevation of each fold. A flatter reflection
+    // keeps the actual silhouette, including posts and passing feet.
+    let ridge = r.y - max(view.y, 0.09) + (p.web.y - 0.34) * 0.28;
+    let open = smoothstep(0.046, 0.22, ridge) * smoothstep(0.12, 0.34, r.y);
+    let overhead = sky_along(r, rough);
+    let clear = max(overhead, ambient_from(vec3f(0.0, 1.0, 0.0)) * vec3f(1.89, 2.21, 2.48));
+    sky = mix(sky, clear, fresh * open * (0.97 - 0.53 * smoothstep(0.24, 0.84, p.much)));
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
   let margin = smoothstep(1.2, 14.0, p.bed);
   let sea = water.paint.w * mix(0.82, 1.0, margin);
-  let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.0), fresh);
+  let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.7), fresh);
   let mirror = (0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5))) * strength;
 
   // the sun in it
@@ -6498,7 +6527,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     if (web < 0.0) { web = threads(p.web.xy, p.web.z); }
     let cover = smoothstep(1.0 - much, 1.3 - much, web) * saturate(much * 3.0);
     let bubbles = mix(vec3f(1.0), vec3f(0.75, 0.87, 0.95) * (0.25 + 0.42 * web + 0.42 * p.web.x), fresh);
-    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n)) * bubbles, cover * mix(0.94, 0.81, fresh));
+    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n) * (1.0 + 0.48 * fresh)) * bubbles, cover * mix(0.94, 0.81, fresh));
   }
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));

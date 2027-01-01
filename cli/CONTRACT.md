@@ -254,17 +254,30 @@ The built-in browser runner sees to this by itself, and a game isn't told of it:
 With `?stats` in its address the built-in browser runner writes down all that goes into the game from its first step on: the input of each step, `orc_tell`, `orc_wire`, `orc_receive` and the save. Nothing of it reaches the game, and without `?stats` nobody writes. F8 hands it over with a picture, unless an action of the game has that key or `?truth` is there. Under `orc open` and `orc serve` it goes to `orc-mark` on the same address and lies in `.orc/marks/` as a play; from any other host the browser saves it as a file. The same calls in the same order give the same game to the bit, and a sum of `orc_numbers` for each second shows whether they did.
 ### Reading final poses
 
+For a close view of a joint, the built-in host samples the centre of the main eye's reverse depth (texture 50) before putting the bones on top. An opaque surface closer than the chosen joint, allowing a little for the skin, marks the view as blocked. The cameras stay in order even in films. A host without access to this depth reports it as unavailable.
+
+Mode 0xfffffffe of `orc_inspect` hides in-world signs until mode 0 and returns 1. An older kit can return zero and take this for a studio request. In that case send mode 0 before drawing. For the ten views leave out the separate words and bars as well unless asked for them.
+
 For inspection pictures only, mode 4 plus the actor index asks for a bare studio with this actor and its loads until mode 0. Hide the words separately. The flat floor marks the actor origin and may differ from the actual ground. Mode 0xffffffff takes a UTF-8 clip name in the byte buffer. Until mode 0 it replaces the comparison clip of mode 3 at its own cue time if playing, otherwise at the dominant cue time. A clip length of zero means there was no recording to show.
 
 Mode 3 of `orc_inspect` poses every actor of the current step at 1, without drawing. If it returns zero while `orc_waits` is positive, supply the missing files and ask again at the same step. Older hosts can leave it out. The page and tools read it in `web/poses.js`.
 
-Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Matrices have three rows of four numbers, translation last in each row. The header holds three counts, version 1, crowd lists (reported separately) and actors. In picture order each actor has
+Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Matrices have three rows of four numbers, translation last in each row. The header holds three counts, version 1, crowd lists and actors. Individual actors from the near ring of a crowd follow the explicit actors. Baked meshes and flat cards have no live skeleton. In picture order each actor has
 
 - File string and node count. Zero nodes means the pose failed and ends this actor.
 - World x y z at the feet, yaw, scale, file bottom and height, then a matrix from file to world.
 - A count, 0 or 1. With legs, 1 and three numbers (share on own feet, weight of planting, share aloft), then left and right foot with a target xyz, up xyz, beat, flat and sink.
 - Strongest body clip string, second, length, share and still flag as four numbers. For each node in file order its name, parent index plus one (zero for a root), final matrix and clip matrix, both in model space. Without a clip the second matrix is rest.
 - A count of 1 before each thing it holds, ending with 0. Joint and model strings (empty for a shape), world xyz, quaternion xyzw, size xyz. This includes the journey between two joints.
+
+Mode 2^30 + N gives how the pose of actor N came about, for `orc trace` (`studio/making.js`). Nothing is written down for it unless it is asked, and asking changes no number. In the same encoding:
+
+- Version 1, file string, scale.
+- A count of clips: name, second, length, share, once, still. A count of cuts that still fade: from, to, seconds ago, seconds long.
+- A count of pairs (string, number): why it is low in its knees.
+- The count of stages, the count of nodes, and for each stage its name, a count of pairs that it went by, and a matrix for each node in the axes of the figure.
+
+Mode 2^29 gives what the game says about its choices (`Game.reasons`): version 1, and a count of file string, world xyz, what it is about, steps ago, and a count of ways, the one taken first, each a name with a count of pairs (part, cost).
 
 ## What `orc sense` says
 `orc sense --json` has every statement of its text as data, for programs that use or check it. These names stay.

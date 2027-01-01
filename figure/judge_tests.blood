@@ -72,6 +72,65 @@ priv fn held_so(parts: [(u64, model.Quat)]) -> Vec<str> fails { Trouble } {
 priv fn wrongs(r: Judged) -> Vec<str> { [ "${f.rule} ${f.joint}" for f in r.faults] }
 priv fn has(all: [str], one: str) -> bool { all.any { x => x == one } }
 
+test "in a play the planted hips and the recording can be far apart even when both sets of joints turn little" {
+    let b = of(doll(OURS, []))?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let all: Vec<Sample> = []
+    for i in 1..=12u64 {
+        let root = p3(0.0, 0.0, i.to_f32() * 0.06)
+        let s = Sample { step: i, root, world: model.Trs { move_by: root }.to_affine(), size: 1.0, yaw: 0.0, cue: 1, second: i.to_f32() / 30.0, length: 1.0, still: false, feet: [], plant: 0.0, air: 0.0, final_pose: rest.clone(), recording: rest.clone(), loads: [] }
+        if i >= 4 { s.final_pose[0].m[7] -= 0.31 }
+        if i == 6 { s.final_pose[2] = model.Trs { move_by: stand_of(2), turn: round(95.0) }.to_affine() }
+        all.push(move s)
+    }
+    let r = b.review(all, [])?
+    assert r.person && r.steps == 12 && r.compared == 12 && !r.missing.is_empty()
+    assert r.lowest < 0.70 && r.low_step == 4 && r.hip_gap < -0.3
+    assert r.faults.any { f => f.rule == "run height" }
+    assert r.faults.any { f => f.rule == "clip rate" && f.much > 1.99 }
+    assert r.faults.any { f => f.rule == "speed" && f.joint == "head" }
+    assert r.faults.any { f => f.rule == "jerk" && f.joint == "head" }
+    assert r.changes[2].degrees > 94.0 && r.changes[2].step == 6
+    assert r.faults.any { f => f.rule == "slide" }
+    // In mid-air the old mark is gone, even if the foot target has not changed yet.
+    all[1].air = 1.0
+    let hop = b.review(all[0..3], [])?
+    assert !(hop.faults.any { f => f.rule == "slide" })
+    all[4].step = 24
+    assert (try b.review(all, [])) is .Err(_)
+}
+
+test "mirrored fingers close together, an extension on either hand and a curled toe are named" {
+    let m = doll(OURS, [])
+    for (name, parent) in [("LeftIndex1", 5u64), ("RightIndex1", 8u64), ("LeftToe", 11u64)] {
+        m.nodes.push(model.Node { name: name.clone(), parent: .Some(parent), rest: model.Trs { move_by: p3(0.0, 0.0, 0.05) }, mesh: .None, skin: .None, first_morph: 0, extras: "" })
+    }
+    let b = of(move m)?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let s = Sample { step: 1, root: model.Vec3 {}, world: model.Trs {}.to_affine(), size: 1.0, yaw: 0.0, cue: 1, second: 0.0, length: 1.0, still: false, feet: [], plant: 0.0, air: 0.0, final_pose: rest.clone(), recording: rest.clone(), loads: [] }
+    for (i, angle) in [(17u64, -80.0f32), (18u64, 80.0f32)] {
+        s.final_pose[i] = rest[i].times(model.Trs { turn: tip(angle) }.to_affine())
+    }
+    let closed = b.review([s.clone()], [])?
+    assert closed.person && !(closed.faults.any { f => f.rule == "local bend" })
+    s.final_pose[17] = rest[17].times(model.Trs { turn: tip(80.0) }.to_affine())
+    s.final_pose[18] = rest[18].times(model.Trs { turn: tip(-80.0) }.to_affine())
+    s.final_pose[19] = rest[19].times(model.Trs { turn: bow(80.0) }.to_affine())
+    let bent = b.review([s], [])?
+    for name in ["LeftIndex1", "RightIndex1", "LeftToe"] {
+        assert bent.faults.any { f => f.rule == "local bend" && f.joint == name }
+    }
+}
+
+test "a stride goes from one landing to the next of the same foot" {
+    let (metres, rate) = typical(4.0)
+    assert metres > 2.2 && metres < 2.3 && rate > 3.3 && rate < 3.4
+    let (fast, frequent) = typical(6.0)
+    assert fast > metres && frequent > rate
+}
+
 test "a person is known by the names of hands, feet and head, whatever program gave them" {
     for names in [OURS
         ["mixamorig:Hips", "mixamorig:Spine", "mixamorig:Head", "mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand", "mixamorig:RightArm", "mixamorig:RightForeArm", "mixamorig:RightHand", "mixamorig:LeftUpLeg", "mixamorig:LeftLeg", "mixamorig:LeftFoot", "mixamorig:RightUpLeg", "mixamorig:RightLeg", "mixamorig:RightFoot", "cape", "doll"]
