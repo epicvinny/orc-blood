@@ -11,7 +11,7 @@ pub struct StrideReading {
 struct Print {
     down: bool = false, at: model.Vec3 = model.Vec3 {}, mark: model.Vec3 = model.Vec3 {}
     fixed: bool = false, cue: u64 = 0, phase: f32 = -1.0, support: u64 = 0
-    since: u64 = 0, knee: f32 = 0.0, middle: u64 = 0
+    planted: u64 = 0, since: u64 = 0, knee: f32 = 0.0, middle: u64 = 0
 }
 
 struct GaitHistory {
@@ -119,7 +119,7 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
         r.limit(s.step, key, "toes", toe, -0.015, 1.0e9, "m", "puts the toes through the ground")
         if down && s.air < 0.2 {
             if !was.down { out.since = s.step }
-            if !holds { out.mark = mark }
+            if !holds { out.mark = mark ; out.planted = s.step }
             let at = s.world.point(ankle.at.plus(ankle.axes.told(out.mark)))
             let here = s.on_ground(at)
             if !holds { out.at = here } else if s.support == 0 { out.at = out.at.plus(s.carried) }
@@ -128,7 +128,7 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
             }
             if s.height(at, side) > 0.045 { out.fixed = false }
             if holds && out.fixed && (!tracked || phase <= 0.8) {
-                r.limit(s.step, key, "slide", level_distance(here.minus(out.at)), 0.0, 0.045, "m", "slides from the point of contact")
+                r.limit(s.step, key, "slide", level_distance(here.minus(out.at)), 0.0, 0.045, "m", "slides from the point of contact", out.planted)
             }
         }
     }

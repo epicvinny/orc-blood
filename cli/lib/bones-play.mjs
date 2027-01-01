@@ -35,7 +35,8 @@ export function exceptions(game) {
 const number = (n) => Number(n.toFixed(4));
 const range = (f) => f.most >= 1e8 ? `at least ${number(f.least)}` : f.least <= -1e8 ? `at most ${number(f.most)}` : `${number(f.least)} to ${number(f.most)}`;
 export const byScreen = (a, b) => b.score - a.score || b.over - a.over || a.step - b.step;
-export const line = (f) => `score ${number(f.score)}, step ${f.step} (${f.second.toFixed(3)} s), actor ${f.actor} ${plainly(f.file)}${f.clip ? ' in ' + plainly(f.clip) : ''}, ${plainly(f.joint)} ${plainly(f.what)}. ${number(f.much)} ${f.unit}, allowed ${range(f)} ${f.unit} (${f.count} times)`;
+const contact = (f) => f.planted ? ` at step ${f.planted} (${((f.step - f.planted) / 60).toFixed(3)} s earlier)` : '';
+export const line = (f) => `score ${number(f.score)}, step ${f.step} (${f.second.toFixed(3)} s), actor ${f.actor} ${plainly(f.file)}${f.clip ? ' in ' + plainly(f.clip) : ''}, ${plainly(f.joint)} ${plainly(f.what)}${contact(f)}. ${number(f.much)} ${f.unit}, allowed ${range(f)} ${f.unit} (${f.count} across the track)`;
 
 export function findings(name, result, table) {
   const play = name.replace(/^plays\//, '').replace(/\.play$/, '');

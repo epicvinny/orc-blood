@@ -84,6 +84,15 @@ test "screen time adds the excess of each step, while the worst example keeps it
     assert (r.faults[0].score - 0.5).abs() < 0.0001
 }
 
+test "a slide reports the mark of its worst example and counts the whole track" {
+    let r = Review {}
+    for (step, distance, planted) in [(3u64, 0.12f32, 1u64), (8, 0.23, 6), (11, 0.08, 10)] {
+        r.limit(step, "foot", "slide", distance, 0.0, 0.045, "m", "slips", planted)
+    }
+    assert r.faults.len() == 1
+    assert r.faults[0].count == 3 && r.faults[0].step == 8 && r.faults[0].planted == 6
+}
+
 test "a change of recording or a raised foot releases the mark even under a held support target" {
     let b = of(doll(OURS, []))?
     let rest: Vec<model.Affine> = []
@@ -126,7 +135,7 @@ test "a planted foot may ride and turn around a different centre, but may not sl
     assert !(rides.faults.any { f => f.rule == "slide" })
     all[2].world.m[3] += 0.16
     let slips = b.review(all, [])?
-    assert slips.faults.any { f => f.rule == "slide" && f.step == 3 && (f.much - 0.16).abs() < 0.001 }
+    assert slips.faults.any { f => f.rule == "slide" && f.step == 3 && f.planted == 1 && (f.much - 0.16).abs() < 0.001 }
     all[2].support = 2
     let changed = b.review(all, [])?
     assert !(changed.faults.any { f => f.rule == "slide" })

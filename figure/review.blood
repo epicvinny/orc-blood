@@ -6,6 +6,8 @@ pub struct Finding {
     pub step: u64, pub joint: str, pub rule: str, pub much: f32, pub least: f32, pub most: f32
     pub unit: str, pub what: str, pub over: f32, pub count: u64 = 1
     pub score: f32 = 0.0
+    /// Only for a slide. The count is for the whole track, this footprint is the one at the worst step.
+    pub planted: u64 = 0
 }
 @derive(std.Json)
 pub struct Difference { pub joint: str, pub step: u64, pub degrees: f32 }
@@ -22,7 +24,7 @@ pub struct Review {
 }
 
 /// Keep the worst example in each direction, with the number of steps on that side of the limit.
-fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo: f32, hi: f32, unit: str, what: str) {
+fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo: f32, hi: f32, unit: str, what: str, planted: u64 = 0) {
     if value >= lo && value <= hi { return }
     let bound = if value < lo { lo } else { hi }
     let least: f32 = if unit == "m" { 0.02 } else if unit == "degrees" { 10.0 } else { 0.1 }
@@ -36,6 +38,7 @@ fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo:
         if over > old.over {
             old.over = over
             old.step = step
+            old.planted = planted
             old.much = value
             old.least = lo
             old.most = hi
@@ -43,7 +46,7 @@ fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo:
         }
         return
     }
-    r.faults.push(Finding { step, joint: joint.clone(), rule: rule.clone(), much: value, least: lo, most: hi, unit: unit.clone(), what: what.clone(), over, score })
+    r.faults.push(Finding { step, joint: joint.clone(), rule: rule.clone(), much: value, least: lo, most: hi, unit: unit.clone(), what: what.clone(), over, score, planted })
 }
 
 /// One picture. The matrices are in model space, so motion of the whole actor can be counted separately.

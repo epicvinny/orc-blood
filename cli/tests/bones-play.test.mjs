@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { exceptions, findings } from '../lib/bones-play.mjs';
+import { exceptions, findings, line } from '../lib/bones-play.mjs';
 import { checkBones } from '../lib/bones-check.mjs';
 import { Tracks } from '../lib/tracks.mjs';
 
@@ -12,6 +12,13 @@ const cast = { actor: 0, file: 'doll.glb', first: 1, last: 12, steps: 12, person
 const fault = { step: 12, joint: 'hips', rule: 'run height', much: 0.62, least: 0.88, most: 1.08, unit: 'of standing', what: 'drop', over: 1.3, count: 3 };
 const result = { count: 12, tracks: [{ ...cast, faults: [fault, { ...fault, much: 1.6, over: 1.5 }] }], crowds: 0, cuts: [] };
 const row = { play: 'race', actor: 0, file: 'doll.glb', joint: 'hips', rule: 'run height', side: 'low', limit: 0.61, reason: 'Ducks under a branch' };
+
+test('the footprint at the peak is separate from all the bad steps across the track', () => {
+  const text = line({ ...fault, step: 121, second: 121 / 60, joint: 'foot', what: 'slides from contact', rule: 'slide',
+    unit: 'm', much: 0.14, planted: 115, file: 'doll.glb', actor: 0, count: 27, score: 0.6 });
+  assert.match(text, /contact at step 115 \(0.100 s earlier\)/);
+  assert.match(text, /27 across the track/);
+});
 
 test('only an explicit check keeps counts, and fewer faults in one play cannot pay for more in another', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'counts-'));
