@@ -67,10 +67,13 @@ cd my-game
 | `see` | Pictures, a strip of pictures or a film, without a window or GPU (`--at`, `--from`, `--to`, `--strip`, `--film`, `--scene`) |
 | `sense` | Says in words, without a browser, what the player has before them, and goes on with the player's own keys (`--at`, `--do "look round"`, `--find`, `--map`, `--try`) |
 | `play` | Plays written input from `plays/` (including optional `scene NAME`), twice to prove determinism, and checks `expect` lines (`--auto --write` records a play) |
+| `marks` | What somebody kept with F8 while they played in `orc open` with `?stats`: a picture, a word about it and all that they pressed. Says whether the game still does the same. `see` and `play` take a mark by its name |
 | `speed` | Measures pictures a second and the processor's share on this computer's real graphics card (`--scene` supported; `--prices` breaks down GPU cost by shader part and costliest drawn items on one frozen picture). Loads the card fully: ask the person first, and never run it on a stranger's game |
 | `sound` | Makes the game's sounds and measures them (plus `.png` and `.wav` for named sounds, showing non-`sfx` mixer channels); warns when `.preload(..)` exceeds 8 cues or 10 MB |
 | `make` | Makes a model, machine, or animated figure (`fn figure`) with baked pictures out of formulas in `models/`. Needs clang 16. Runs `models/` as a program: never in a stranger's game |
 | `move` | Puts movements (`impl carve.Moves`) from `models/` onto an existing `.glb`, with a skeleton or without one, without overwriting it. Needs clang 16. Runs `models/` as a program: never in a stranger's game |
+| `retarget` | Fits BVH and glTF movements to another skeleton and writes a separate file with clips and ground paths |
+| `pack` | Makes smaller pictures and their compressed sizes |
 | `model` | Measures a `.glb` model or figure, checks how its clips move (sliding/slipping feet or hands, hanging/sunk feet, stretched/squeezed/folded/coarse skin, arms that flip or are wrung, loop jumps/jolts), shows eight sides and animation clips |
 | `bones` | Whether a figure built like a person moves as people can: joints turned too far or too fast, hands, weapon and shield that go into its own body, and whether a blow hits ahead with its edge. Run it after every change to a movement |
 | `talk` | Who speaks for the people in a game (`kit.Talk`): a pretended voice, or a real one with a person's own key and their yes, only in `orc open`. Shows what is missing. `key`, `limit` and `try --yes` are the person's: ask first |

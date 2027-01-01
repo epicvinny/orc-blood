@@ -1,6 +1,17 @@
 /// Numbers that are none: where they are stopped, and that they are told of.
 namespace kit
 
+test "daylight asks for a finite reading and room" {
+    let p = Picture.new()
+    let last = p.camera
+    for stops in [std.f32.NAN, -0.1, 2.6] {
+        p.day_meter = .Some(DayMeter { stops })
+        assert p.mend(last).contains("day_meter") && p.day_meter.is_none()
+    }
+    p.day_meter = .Some(DayMeter { stops: 1.0, room: .Some(ball(UP, std.f32.NAN)) })
+    assert p.mend(last).contains("day_meter") && p.day_meter.is_none()
+}
+
 const NONE: f32 = std.f32.NAN
 const ENDLESS_FAR: f32 = std.f32.INFINITY
 

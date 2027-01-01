@@ -44,7 +44,7 @@ fn Painter.fit_target(mut p: Painter, id: u32, size: (u32, u32)) {
         p.targets[i].size = size
     } else {
         p.targets.push(Target { id, size })
-        p.out.buffer(id + 3, FRAME_BYTES, render.UNIFORM)
+        p.out.buffer(id + 3, p.frame_room(), render.UNIFORM)
         p.out.group(id + 4, FRAME_LAYOUT, [(.Uniform, id + 3)])
     }
     p.out.texture(id, size.0, size.1, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
@@ -56,7 +56,7 @@ struct OtherView { id: u32, view: View, draws: Vec<Draw> }
 fn Painter.other_view(mut p: Painter, id: u32, size: (u32, u32), frame: [u8], matrix: [f32; 16], eye: kit.Vec3, rise: f32, right: kit.Vec3, up: kit.Vec3, ahead: kit.Vec3, wet: [f32; 4], see: [f32; 4], draws: [Draw], blocks: [Block], bytes: [u8], first: u32, mut more: std.bytes.Bytes) -> OtherView {
     p.fit_target(id, size)
     let (w, h) = (size.0.to_f32(), size.1.to_f32())
-    let b = std.bytes.Bytes.with_capacity(FRAME_BYTES)
+    let b = std.bytes.Bytes.with_capacity(p.frame_room())
     // Keep the tone and mist beside the rays. Turn off relief and the main eye's peephole.
     let _ = put(mut b, matrix) && put(mut b, [right.x, right.y, right.z, 0.0, up.x, up.y, up.z])
     b.push_bytes(frame[92..96])

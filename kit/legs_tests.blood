@@ -1,6 +1,34 @@
 namespace kit
 
 fn strides() -> Legs { Legs { rest: "Idle", gaits: [Gait { clip: "Walk", speed: 2.0, long: 1.0, rounds: 1.06, down: 0.52, apart: 0.19 }, Gait { clip: "Run", speed: 4.0, long: 0.667, rounds: 1.47, down: 0.28, apart: 0.09, behind: 0.04 }] } }
+test "a recorded push can be left alone without losing the bend, the feet or a later lean" {
+    let (p, q) = (pair(), pair())
+    let l = strides()
+    l.push = 0.0
+    q.a = actor("man.glb", 1.8, Vec3 {}).with_legs(l)
+    q.goes(Vec3 {}, AHEAD, 10)
+    p.goes(AHEAD, AHEAD, 20)
+    q.goes(AHEAD, AHEAD, 20)
+    let .Some(full) = p.a.seen(1.0).legs else { assert false ; return }
+    let .Some(own) = q.a.seen(1.0).legs else { assert false ; return }
+    assert full.lean.dot(AHEAD) > 0.1 && own.lean.length() < 0.001
+    assert own.left.at == full.left.at && own.right.at == full.right.at
+    // At full speed, still facing ahead, swerve towards his right.
+    q.w.steer.speed = 5.6
+    q.goes(AHEAD, AHEAD, 54)
+    q.goes(vec3(0.45, 0.0, -0.89), AHEAD, 15)
+    let .Some(bend) = q.a.seen(1.0).legs else { assert false ; return }
+    assert bend.lean.x > 0.01
+    q.a.lean_by(0.4)
+    q.goes(Vec3 {}, AHEAD, 70)
+    let .Some(stop) = q.a.seen(1.0).legs else { assert false ; return }
+    assert stop.lean.dot(AHEAD) > 0.39
+    q.a.lean_by(0.0)
+    q.goes(Vec3 {}, AHEAD, 70)
+    let .Some(rest) = q.a.seen(1.0).legs else { assert false ; return }
+    assert rest.lean.length() < 0.001
+}
+
 fn plate() -> Vec<Solid> { [block(vec3(0.0, -0.5, 0.0), vec3(200.0, 1.0, 200.0))] }
 /// A walker with weight and somebody who goes after him over `land`.
 struct Pair { w: Walker, a: Actor, land: Vec<Solid> }
@@ -23,6 +51,61 @@ fn Pair.goes(mut p: Pair, want: Vec3, way: Vec3, steps: u32) -> u64 {
     n
 }
 fn Pair.legs(p: Pair) -> SeenLegs { if p.a.seen(1.0).legs is .Some(l) { l } else { Strider { legs: strides() }.seen(1.0, 1.8, 0.0, 0.0, 0.0) } }
+test "a long first step can lead on either foot without dragging the other or moving the walker" {
+    for left in [true, false] {
+        let (p, plain) = (pair(), pair())
+        let at = if left { p.legs().right.at } else { p.legs().left.at }
+        let down = false
+        for _ in 0..30 {
+            p.a.step_out(left, 0.52, 0.20)
+            p.step(AHEAD, AHEAD, false)
+            plain.step(AHEAD, AHEAD, false)
+            assert p.w.at == plain.w.at
+            let l = p.legs()
+            let foot = if left { l.right } else { l.left }
+            if foot.beat < 1.0 { assert foot.at == at }
+            if !p.a.footfalls().is_empty() {
+                let f = p.a.footfalls()[0]
+                assert f.left == left
+                assert f.at.minus(p.a.place()).dot(AHEAD) > 0.30
+                down = true
+                break
+            }
+        }
+        assert down
+        // A request lasts just one step. Neither foot keeps reaching.
+        p.goes(AHEAD, AHEAD, 80)
+        p.goes(Vec3 {}, AHEAD, 120)
+        let l = p.legs()
+        assert l.left.at.minus(l.right.at).dot(AHEAD).abs() < 0.35
+    }
+}
+
+test "the last step takes the weight before the feet close again" {
+    let p = pair()
+    p.goes(AHEAD, AHEAD, 115)
+    let feet = p.legs()
+    let left = feet.left.at.minus(feet.right.at).dot(AHEAD) > 0.0
+    p.a.stance(0.30, if left { 1.08 } else { -1.08 }, 0.03, -0.09)
+    let widest = 0.0f32
+    for _ in 0..34 {
+        let was = p.legs()
+        p.a.step_out(left, 0.56, 0.56)
+        p.step(Vec3 {}, AHEAD, false)
+        let now = p.legs()
+        for (a, b) in [(was.left, now.left), (was.right, now.right)] {
+            if a.beat < 1.0 && b.beat < 1.0 { assert a.at == b.at }
+        }
+        if p.w.steer.velocity.length() < 0.1 {
+            widest = widest.max(now.left.at.minus(now.right.at).dot(AHEAD).abs())
+        }
+    }
+    assert widest > 0.70
+    p.a.stance(0.30, 0.0, 0.0)
+    p.goes(Vec3 {}, AHEAD, 160)
+    assert p.legs().left.at.minus(p.legs().right.at).dot(AHEAD).abs() < 0.20
+}
+
 test "a foot that is down stays exactly where it is, whatever he does" {
     let p = pair()
     let (falls, was) = (0u64, p.legs())

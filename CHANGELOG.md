@@ -8,11 +8,47 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- The blade shader avoids a name reserved by the graphics card.
+
+- `Picture.pushers` bends marked foliage under up to two passing feet. Roots stay in place.
+
+- The first tile shares existing inputs so tiled surfaces fit the fragment stage limit.
+
+- `Mesh.first_tile` lets the nearest layer of a tiled surface follow the colours painted at the corners.
+
+- `Mesh.blade_edge` keeps narrow ribbons of foliage visible at a distance, including their shadows and motion.
+
+- `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
+
+- A short hanging link no longer swings up when only the far end of a limb moves beyond its reach.
+
+- Start with `MotionSet.new()`, `MotionPlayer.new()` and `MotionWalk.new()` so a game needs no private fields.
+- `kit.MotionWalk` follows the walker and its planned feet through a recording, including across the seam of a stride.
+- A `kit.MotionPlayer` can find the next pose in a shared set of recordings by the path, feet and hips.
+- `Actor.cut_to` carries the offset and speed of each joint into a new clip, even if no picture was drawn at the cut.
+
 - Open sea triangles share sunlight. Shadow edges, the shore and rivers keep samples at each pixel.
 - Sea triangles share raised corners across four rows. Slowly varying gusts and roughness travel with the sheet. Storms keep their full crest density.
 
 ### New
 
+- On a page of `orc open` or `orc serve` with `?stats`, F8 keeps the last seconds of play: every input since the game began, what came over the line, a picture, and with a second F8 a word about it. A game that falls there is kept by itself. `orc marks` lists them and says whether the game still does the same. `orc see mark-3`, `orc play mark-3` and every other command that takes a play takes one. `--as-played` uses the build that was played.
+- `Actor.step_out` gives the first or last step a leading foot and a reach. The back foot presses off its toes, then the front one carries the stop without sliding.
+- `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.
+- `Picture.held` can pass one thing between two joints along an arc with `kit.Handover`.
+- A figure can let a branch hang from its moving parent after the feet and hands are in place.
+- `Actor.with_soft` lets chains swing with starts, turns, stops and wind, even between steps. Use `settle` on a camera cut.
+- Hanging links can rest against the ground and wide flaps can clear named limbs with `kit.Avoid`.
+- A raised limb keeps lifting a flap even as it passes the height of the attachment.
+- Set `Soft.slide` in metres to let the top of a fold ride up over a bent limb.
+
+- The movement reader takes joint keys from BVH and glTF 2.0, including binary files and stepped keys.
+- `orc retarget` fits captured movements to another body, keeps hands and feet within reach and gives the ground path separately.
+- Figures with the same joints can share files of clips through `Game.moves`.
+- With `Picture.hold_shadows`, High and Cinema can reuse the outer sun squares for up to two pictures within 16 ms. The nearest square always follows the current picture.
+
+- With temporal rendering, `Picture.day_meter` can follow a daylight reading even beside bright lamps. An optional room restores automatic exposure as the camera enters.
+- `orc pack --gzip` optionally stores smaller level files while keeping the same blocks on the card.
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
 
@@ -128,6 +164,16 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
+
+- Mapped ground and leaves that face up keep more of the sky when a nearby branch hides the sun. The branch still blocks the direct light.
+- Packed cutouts take one anisotropic sample on the lower levels and two on the highest, the same in the picture, depth and shadows. Leaves seen at a slant keep their gaps. The filtering of solid surfaces stays the same.
+
+- Fine ground grain keeps the broad slopes and the height at the edge of each material.
+
+- Nearby ground grain takes one extra pair of samples per contributing material. A game using only shared tiles skips the coating and parallax calculations.
+
+- A capture waits for the remaining picture sizes even if the last draw finished an upload.
 - Large pictures share indirect light across three pixels on each axis. The final blend still checks depth and normals at every pixel.
 
 - Outdoor sun maps skip planted shapes that fall outside each square, keeping the same branches in overlapping shadows.

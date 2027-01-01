@@ -8,16 +8,18 @@ struct Sheet {
     high: f32 = 0.0
 }
 
-fn Painter.sheet(mut p: Painter, set: u64, place: u64, image: [u8]) {
+fn Painter.sheet(mut p: Painter, set: u64, place: u64, image: [u8], masked: bool = false) {
     // Private PNG chunk orCT, immediately after IHDR. Never accept a path from a model.
     if image.len() < 69 || image[0] != 137 || image[36] != 24 || image[37] != 111 || image[38] != 114 || image[39] != 67 || image[40] != 84 { return }
-    if image[41] != 1 || image[42] < 1 || image[42] > 3 || image[43] != (if place == 1 { 1u8 } else if place == 2 { 2 } else { 0 }) {
+    if image[41] != 1 || image[42] < 1 || image[42] > 3 || image[44] != 0 || image[43] != (if place == 1 { 1u8 } else if place == 2 { 2 } else { 0 }) {
         p.says("The packed picture in material $set has the wrong use or version. Pack the original again.")
         return
     }
     p.attach_sheet(set)
     let n = p.sets[set].sheet - 1
     for k in 0..24u64 { p.sheets[n].hints[place][k] = image[41 + k] }
+    // The same picture may be solid on another model. Only the command carries the cutout flag.
+    if masked && place == 0 { p.sheets[n].hints[place][3] = 1 }
 }
 
 fn Painter.attach_sheet(mut p: Painter, set: u64) {

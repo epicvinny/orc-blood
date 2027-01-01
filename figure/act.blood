@@ -18,7 +18,7 @@ pub struct Gaze { pub joint: str, pub tip: Option<str> = .None, pub to: model.Ve
 pub struct Morph { pub name: str, pub weight: f32 }
 
 /// What a figure does in one picture. The shares of `cues` add up to 1.
-pub struct Act { pub cues: Vec<Cue>, pub over: Vec<Over> = [], pub gazes: Vec<Gaze> = [], pub reaches: Vec<Reach> = [], pub floors: Vec<Floor> = [], pub morphs: Vec<Morph> = [] }
+pub struct Act { pub cues: Vec<Cue>, pub cuts: Vec<Cut> = [], pub over: Vec<Over> = [], pub gazes: Vec<Gaze> = [], pub reaches: Vec<Reach> = [], pub floors: Vec<Floor> = [], pub morphs: Vec<Morph> = [] }
 
 /// Poses it. `at`, `turn` and `size` are the figure's, as ever. What isn't in the file is left out: `Body.lacks` says what.
 pub fn Figure.act(mut f: Figure, b: Body, a: Act) {
@@ -43,6 +43,7 @@ fn Figure.clips_of(mut f: Figure, b: Body, a: Act, later: bool = false) {
         if f.mix.count() > first { f.mix.over(0, first, shows, b.model.branch(j)) }
     }
     f.mix.apply(b.model, .Sum, mut f.pose)
+    if !a.cuts.is_empty() { f.carry(b, a.cuts) }
     for (at, much) in f.shapes { f.pose.morphs[at] = much }
     for m in a.morphs {
         let .Some((slots, x)) = b.shape_slots(m.name, m.weight) else { continue }
@@ -97,6 +98,7 @@ priv fn Cue.there(q: Cue, long: f64, fade: f64) -> (f32, f32) {
 /// The first name in it that the file doesn't have, in a sentence for a person, with those that it has.
 pub fn Body.lacks(b: Body, a: Act, file: str) -> Option<Trouble> {
     let clips: Vec<str> = [q.clip.clone() for q in a.cues]
+    for c in a.cuts { clips.push(c.from.clone()) ; clips.push(c.to.clone()) }
     let joints: Vec<str> = []
     for o in a.over { joints.push(o.from.clone()) ; for q in o.cues { clips.push(q.clip.clone()) } }
     for g in a.gazes { joints.push(g.joint.clone()) ; if g.tip is .Some(name) { joints.push(name.clone()) } }

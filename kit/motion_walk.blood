@@ -1,0 +1,72 @@
+/// The path and the stance that the planner expects, in the axes of the actor now.
+namespace kit
+
+@derive(Copy, Eq)
+pub struct MotionWalk {
+    priv player: MotionPlayer = MotionPlayer {}
+    priv past: [MotionPoint; 12] = [MotionPoint {}; 12]
+    priv head: u64 = 0, priv fresh: bool = true
+    priv wish: Vec3 = Vec3 {}, priv front: Vec3 = AHEAD
+    priv speed: f32 = 0.0
+}
+
+pub fn MotionWalk.new() -> MotionWalk { MotionWalk {} }
+
+priv fn coming(s: Strider, w: Walker, want: Vec3, at: Vec3, yaw: f32, past: MotionPoint) -> [MotionPoint; 4] {
+    let path = [MotionPoint {}; 4]
+    path[0] = MotionPoint { at: past.at.minus(at).level().turned(-yaw), front: past.front.turned(-yaw) }
+    // Run the same steering and springs once through all three horizons. No collisions or change to the walker.
+    let (t, root, body, speed, y, spin) = (w.steer, w.at, at, s.speed, yaw, s.spin)
+    let (bend, turn) = (0.0f32, 0.0f32)
+    for i in 0..36u64 {
+        let on = 1.0 - i.to_f32() * 0.022
+        bend += s.bends * STEP * on
+        turn += s.turns * STEP * on
+        t.velocity = t.changes(if bend != 0.0 { want.turned(bend) } else { want }, true)
+        root = root.plus(t.velocity.times(STEP))
+        let (place, goes) = trails(body, speed, root, t.velocity, s.pulls, s.keeps)
+        let (face, rate) = swings(y, spin, s.faced + turn, s.turns * on, s.pulls_round)
+        body = place
+        speed = goes
+        y = face
+        spin = rate
+        if i % 12 == 11 {
+            path[(i + 1) / 12] = MotionPoint { at: body.minus(at).level().turned(-yaw), front: way_of(y - yaw, 0.0) }
+        }
+    }
+    path
+}
+
+priv fn feet_now(s: Strider, at: Vec3, yaw: f32) -> MotionPose {
+    let (l, r) = (s.feet[0], s.feet[1])
+    MotionPose {
+        left: l.at.minus(at).turned(-yaw), right: r.at.minus(at).turned(-yaw)
+        left_speed: l.at.minus(l.was).times(60.0).turned(-yaw), right_speed: r.at.minus(r.was).times(60.0).turned(-yaw)
+        hips_speed: s.speed.turned(-yaw)
+    }
+}
+
+/// Call after treads. A fresh walk starts with a still past. No prediction is made between searches.
+pub fn MotionWalk.choose(mut m: MotionWalk, a: Actor, set: MotionSet, w: Walker, want: Vec3, group: u32, weights: MotionWeights = MotionWeights {}) -> Option<MotionPick> {
+    let .Some(s) = a.strider else { return .None }
+    let wish = want.level().at_most(1.0)
+    let now = MotionPoint { at: a.at, front: way_of(a.yaw, 0.0) }
+    let front = way_of(s.faced, 0.0)
+    if m.fresh {
+        m.past = [now; 12]
+        m.fresh = false
+    }
+    let past = m.past[m.head]
+    m.past[m.head] = now
+    m.head = (m.head + 1) % 12
+    let changed = wish.far_from(m.wish) > 0.01 || front.far_from(m.front) > 0.01 || (w.steer.speed - m.speed).abs() > 0.01
+    m.wish = wish
+    m.front = front
+    m.speed = w.steer.speed
+    let q = MotionQuery { path: [MotionPoint {}; 4] }
+    if changed || m.player.due(set, group) {
+        q.path = coming(s, w, wish, a.at, a.yaw, past)
+        q.pose = feet_now(s, a.at, a.yaw)
+    }
+    m.player.step(set, q, group, changed, weights)
+}

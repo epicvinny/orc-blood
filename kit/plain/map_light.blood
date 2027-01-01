@@ -28,6 +28,7 @@ fn map_light(leaves: bool) -> str {
     // At full roughness and normal incidence GGX gives 0.04 / 4 of white paint.
     let body = painted_shader().replace(GLOW_READ, "let shine = vec4f(1.0);")
         .replace(SURFACE_READ, "let more = vec4f(data.b, data.a, 0.0, 1.0);")
+        .replace("shade *= cloud;", "shade *= cloud;\n  // mapped sky")
         .replace("// mapped lamp reflections", "glint = mix(glint, min(glint, 0.01 * given), smoothstep(0.45, 0.70, s.roughness));")
     if leaves {
         // The normal follows the whole spray, including on its underside. A leaf scatters the light
@@ -42,11 +43,12 @@ fn map_light(leaves: bool) -> str {
             .replace("let lamps = s.albedo", "given *= leaf_share; glint *= leaf_share;\n  let lamps = s.albedo")
         return "var<private> leaf_share: f32;\n$body"
     }
-    body = body.replace("// mask varying", "@location(13) layer: vec2f, @location(14) tint: vec3f,")
-        .replace("// mask corner", "out.layer = shine.yz; out.tint = color.rgb;")
+    // The facing flag needs the last input. Share two rows with the first tile.
+    body = body.replace("// mask varying", "@location(13) layer: vec4f, @location(14) tint: vec4f,")
+        .replace("// mask corner", "let first_tile = select(vec3f(1.0), paint.rgb * unpack4x8unorm(u32(shine.w)).rgb * (255.0 / 8.0), shine.w > 0.0); out.layer = vec4f(shine.yz, first_tile.rg); out.tint = vec4f(color.rgb, first_tile.b);")
         .replace(COLOR_READ, "let coat = on_ground(p, within_right, within_down); let paint = coat.color; let data = coat.detail;")
         .replace(NORMAL_READ, "let bump = vec3f(0.0, 0.0, 1.0);")
-        .replace("s.albedo = p.color * paint.rgb;", "s.albedo = mix(p.color, paint.rgb * p.tint, paint.a);")
+        .replace("s.albedo = p.color * paint.rgb;", "s.albedo = mix(p.color, paint.rgb * p.tint.rgb, paint.a);")
         .replace("s.normal = n;", "s.normal = normalize(n + 0.75 * (p.side_x * (2.0 * data.r - 1.0) - p.side_z * (2.0 * data.g - 1.0)));")
     "$body$LAYERS_WGSL"
 }
@@ -81,21 +83,23 @@ fn Painter.map_pipelines(mut p: Painter) {
         if !leaves && !(p.maps.any { m => m is .Some(.Layers(_, _)) }) { continue }
         let shader = if leaves { FOLIAGE_SHADER } else { TILE_SHADER }
         let base = if leaves { FOLIAGE } else { TILES }
-        let body = if leaves { crown_shader(map_light(true), p.clusters.card, false) } else { map_light(false) }
-        p.shader(shader, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL$body")
+        let body = if leaves { p.blade_text(crown_shader(map_light(true), p.clusters.card, false)) } else { map_light(false) }
+        let frame = p.blade_frame()
+        p.shader(shader, "$frame$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL$body")
         for pass in [THING, THING_ALONE] {
             let equal = before && pass == THING
             p.pipeline(base + pass, render.Pipeline { shader, layouts: [FRAME_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(if equal { .Equal } else { .Greater }), depth_write: !equal, cull: if leaves { 0 } else { 1 } })
         }
         if !leaves || p.own_light.again { continue }
         if before {
-            p.out.shader(FOLIAGE_FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${p.form_text(crown_shader(foliage_form(), p.clusters.card, true), false, true)}")
+            let depth = p.form_text(crown_shader(foliage_form(), p.clusters.card, true), false, true)
+            p.out.shader(FOLIAGE_FORM, "$frame$WIND_WGSL${lens.NORMAL_WGSL}${p.blade_text(depth)}")
             p.out.pipeline(FOLIAGE + FORM, render.Pipeline { shader: FOLIAGE_FORM, layouts: [p.form_layout(), SURFACE_LAYOUT], slots: slots.clone(), targets: p.form_targets(), depth: .Some(.Greater), cull: 0 })
         }
         for pass in [SHADE, LAMP_SHADE] {
             let cast = if pass == SHADE { FOLIAGE_SUN } else { FOLIAGE_LAMP }
             let project = if pass == SHADE { sun.CAST_WGSL.clone() } else { LAMP_CAST_WGSL.clone() }
-            p.out.shader(cast, "$FRAME_WGSL$WIND_WGSL$project${foliage_shadow()}")
+            p.out.shader(cast, "$frame$WIND_WGSL$project${p.blade_text(foliage_shadow())}")
             p.out.pipeline(FOLIAGE + pass, render.Pipeline { shader: cast, layouts: [FRAME_LAYOUT, if pass == SHADE { p.light.cast_layout() } else { FRAME_LAYOUT }, SURFACE_LAYOUT], slots: slots.clone(), depth: .Some(.Less), depth_bias: 2, cull: 0 })
         }
     }

@@ -241,6 +241,12 @@ pub fn Picture.mend(mut p: Picture, last: Camera) -> str {
     p.clouds = mended(mut why, "clouds", p.clouds, 0.0)
     p.nebula = mended(mut why, "nebula", p.nebula, 0.0)
     p.exposure = mended(mut why, "exposure", p.exposure, 1.0)
+    if p.day_meter is .Some(m) {
+        if !whole(m.stops) || m.stops < 0.0 || m.stops > 2.5 || (m.room is .Some(r) && !whole(r.nearest(r.middle).far)) {
+            complain(mut why, "Give day_meter 0 to 2.5 stops and a room with finite size and position.")
+            p.day_meter = .None
+        }
+    }
     p.bloom = mended(mut why, "bloom", p.bloom, 1.0)
     p.time = mended(mut why, "time", p.time, 0.0)
     p.haze = mended(mut why, "haze", p.haze, 0.0)
