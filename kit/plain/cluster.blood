@@ -228,7 +228,7 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32, closest: bool = true) {
     if p.clusters.count == 0 { return }
     let base = p.clusters.base
     if pass == FORM && p.clusters.motion { p.out.use_group(0, base + CULL_TRAVEL) }
-    if pass == THING { p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP }) }
+    if pass == THING { p.out.use_group(3, if p.old_corners() { SEEN_GROUP } else { OPEN_GROUP }) }
     let last = 0u32
     for i in 0..p.clusters.bins.len() {
         let bin = p.clusters.bins[i]
