@@ -258,3 +258,14 @@ test "contact shade alone needs no boxes, reflection field or second draw of the
     assert (shade.any { c => c.code == 13 && c.words[0] == BOUNCE_PASS + 2 })
     assert p.wrong.is_empty()
 }
+
+test "opposed edges can touch on steep surfaces and cutouts without spreading across depth breaks" {
+    assert BOUNCE_WGSL.contains("sides.z - length(sides.xy)")
+    assert BOUNCE_WGSL.contains("let strength = mix(0.21 + 0.25 * smoothstep(0.52, 0.92, n.y), 0.23, leaf)")
+    assert BOUNCE_WGSL.contains("strength * smoothstep(0.015, 0.36, closed)")
+    assert BOUNCE_ON_WGSL.contains("let thin = 0.45 * surface.y")
+    assert BOUNCE_ON_WGSL.contains("max(thin, saturate(1.4 * dot(normal, n))) * saturate(1.0 - away * away)")
+    let work = light_work(3, false)
+    assert work.ways == 8 && work.steps == 4
+    assert BOUNCE_WGSL.contains("steps - select(0u, i & 1u, ways == 8u && steps == 4u)")
+}

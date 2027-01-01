@@ -501,3 +501,16 @@ test "legs that can't be say why, and whoever has them stands all the same" {
         assert a.at == vec3(1.0, 0.0, 0.0)
     }
 }
+priv fn said(all: [(str, f32)], name: str) -> f32 { for (n, x) in all { if n == name { return x } } ; -1.0 }
+test "why somebody is low is told by what asks for it" {
+    assert actor("man.glb", 1.8, Vec3 {}).why_low().is_empty()
+    let p = pair()
+    assert said(p.a.why_low(), "the push") < 0.005
+    for _ in 0..6u32 { p.step(AHEAD, AHEAD, false) }
+    let why = p.a.why_low()
+    assert said(why, "the push") > 0.01
+    assert said(why, "a hill").abs() < 0.001
+    let all = said(why, "its gait") + said(why, "a hill") + said(why, "the push")
+    assert said(why, "asked") <= all + 0.0001
+    assert said(why, "low now") > 0.0
+}

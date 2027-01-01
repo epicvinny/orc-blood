@@ -60,7 +60,7 @@ priv enum Rule { Joint(Way), Fast, Jumps, Into, Pressed, Falls, Beside, Short, E
 priv struct Found { rule: Rule, of: u64, other: u64, much: f32, least: f32, most: f32, at: model.Vec3 }
 priv fn Found.over(f: Found) -> f32 { if f.most > 0.0 && f.much > 0.0 { f.much / f.most } else if f.least < 0.0 && f.much < 0.0 { f.much / f.least } else { 1.0 } }
 
-priv fn thing_of(m: model.Model) -> (Vec<model.Vec3>, Vec<u32>) {
+fn thing_of(m: model.Model) -> (Vec<model.Vec3>, Vec<u32>) {
     let (places, corners, order): (Vec<model.Affine>, Vec<model.Vec3>, Vec<u32>) = ([], [], [])
     m.places(m.rest_pose(), mut places)
     for i in 0..m.nodes.len() {
@@ -194,7 +194,7 @@ priv fn Judge.middle(j: Judge, now: [Now]) -> model.Vec3 {
     sum.over(std.f32.max(all, 0.000001))
 }
 /// How far the weight is beside what stands on the ground, below 0 within it, and how many feet stand. Around a few dots on the ground the furthest of many ways is the way out.
-priv fn Judge.beside(j: Judge, now: [Now]) -> (f32, u64) {
+fn Judge.beside(j: Judge, now: [Now]) -> (f32, u64) {
     let (prints, feet): (Vec<model.Vec3>, u64) = ([], 0)
     for i in 0..now.len() {
         let before = prints.len()
@@ -353,7 +353,7 @@ pub fn Body.contacts(b: Body, pins: [Contact], metres: f32, mut out: Judged) fai
 }
 
 /// The vector of a turn, in the parent's axes. Equal turns in opposite directions have the same speed but make a sharp stop.
-priv fn change_of(a: Axes, b: Axes) -> model.Vec3 {
+fn change_of(a: Axes, b: Axes) -> model.Vec3 {
     let axis = a.x.cross(b.x).plus(a.y.cross(b.y)).plus(a.z.cross(b.z))
     if axis.length() < 0.000001 { model.Vec3 {} } else { axis.normalized().times(apart(a, b)) }
 }
@@ -538,6 +538,22 @@ priv fn Judge.told(j: Judge, b: Body, loads: [Load], clip: str, f: Found, second
         .Lifted => ("feet", "${if f.much > 1.5 { "no foot is" } else { "only one foot is" }} on the ground where it hits", "Let the foot of the step come down with the blow or just before it.")
     }
     Fault { clip: clip.clone(), rule, joint, second, from, to, much: f.much, most: if f.much < 0.0 { f.least } else { f.most }, over: f.over(), what, fix }
+}
+
+/// A play supplies its loads in world space, including the journey from one hand to another.
+/// Keep the same joint limits and fitted skin as a clip.
+fn Judge.check_pose(j: Judge, b: Body, places: [model.Affine], now: [Now], step: u64, scale: f32, mut out: Review) {
+    for f in j.look(b, places, now, []) {
+        let joint = b.model.nodes[j.who.pieces[f.of].node].name
+        if f.rule is .Joint(way) {
+            let p = j.who.pieces[f.of]
+            let rule = match way { .Aside => "side bend", .Bend => "bend", .Twist => "twist", .Lift => "lift" }
+            out.limit(step, joint, rule, f.much, f.least, f.most, "degrees", "${called_joint(p)} ${wrong_way(p.limb, way, f.much > f.most)}")
+        } else if f.rule == .Pressed {
+            let other = called_piece(j.who.pieces[f.other])
+            out.limit(step, joint, "into $other", f.much * scale, 0.0, f.most * scale, "m", "goes into $other")
+        }
+    }
 }
 
 // --- a picture of it ---

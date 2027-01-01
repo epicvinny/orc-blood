@@ -136,9 +136,14 @@ test "blade edges leave the wind and ordinary cutouts alone in the same stride" 
     let depth = p.blade_text(p.form_text(foliage_form(), false, true))
     assert depth.contains("previous = blade_at(site + shift") && depth.contains("still = blade_at(site, x, y, z, shine, before.")
     assert depth.contains("last_corner(shine, instance") && depth.contains("previous + old_wind")
+    assert !depth.contains("frame.size.w * select(")
     for text in [depth, p.blade_text(map_light(true)), p.blade_text(foliage_shadow())] {
         assert text.contains("let ribbon = blade_at(site, x, y, z, shine, frame.")
     }
+    p.start_image(3)
+    let moving = p.blade_text(p.form_text(foliage_form(), false, true))
+    assert moving.contains("frame.size.w * select(1.0, frame.beams.w")
+    assert moving.contains("before.size.w * select(1.0, before.beams.w")
     m.blade_edge(0, kit.UP)
     assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("x and z")
 }

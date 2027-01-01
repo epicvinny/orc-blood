@@ -85,7 +85,8 @@ export class Stats {
     }
   }
   /** Updates live memory, optional lights, and cached loaded-model ranking (only when `loadedFiles` or `level` changes). */
-  updateMemory({ gpu = null, wasmBytes, waitingBytes, loadedFiles = null, lights, level } = {}) {
+  updateMemory({ gpu = null, wasmBytes, waitingBytes, loadedFiles = null, lights, scale, level } = {}) {
+    if (scale !== undefined) this.scale = scale;
     if (level !== undefined) this.level = level;
     if (gpu) {
       this.memory.textureBytes = gpu.textureBytes ?? 0;
@@ -130,6 +131,7 @@ export class Stats {
       instances: this.instances,
       triangles: this.triangles,
       lights: this.lights ? { ...this.lights } : null,
+      ...(this.scale && { scale: this.scale }),
       memory: {
         textureBytes: this.memory.textureBytes,
         screenBytes: this.memory.screenBytes,
@@ -154,7 +156,7 @@ function shortModelPath(p, max = 28) {
 export function formatStatsText(s, level = 1) {
   const lv = LEVEL_NAMES[level] ?? 'medium', m = s.memory;
   const lines = [
-    `${s.fps.toFixed(1)} FPS  frame ${s.between.toFixed(1)} ms  queue ${s.work.toFixed(1)} ms (${lv})`,
+    `${s.fps.toFixed(1)} FPS  frame ${s.between.toFixed(1)} ms  queue ${s.work.toFixed(1)} ms (${lv}${s.scale ? ' ' + s.scale + '%' : ''})`,
     `cpu: step ${s.stepMs.toFixed(2)} ms  draw ${s.drawMs.toFixed(2)} ms`,
     `draw: ${s.passes} passes  ${s.draws} draws  ${s.triangles} tris`,
   ];

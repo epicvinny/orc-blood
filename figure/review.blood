@@ -1,0 +1,223 @@
+/// A track of final poses from a play. In the viewer only, never run when painting a game.
+namespace figure
+
+@derive(std.Json)
+pub struct Finding {
+    pub step: u64, pub joint: str, pub rule: str, pub much: f32, pub least: f32, pub most: f32
+    pub unit: str, pub what: str, pub over: f32, pub count: u64 = 1
+}
+@derive(std.Json)
+pub struct Difference { pub joint: str, pub step: u64, pub degrees: f32 }
+@derive(std.Json)
+pub struct Review {
+    pub person: bool = false, pub faults: Vec<Finding> = [], pub missing: Vec<str> = []
+    pub changes: Vec<Difference> = [], pub steps: u64 = 0, pub compared: u64 = 0
+    pub standing: f32 = 0.0, pub lowest: f32 = 1.0, pub low_step: u64 = 0
+    pub hip_gap: f32 = 0.0, pub hip_step: u64 = 0, pub peak_rate: f32 = 0.0
+    pub speed: f32 = 0.0, pub speed_step: u64 = 0, pub jerk: f32 = 0.0, pub jerk_step: u64 = 0
+    pub strides: Vec<StrideReading> = []
+    pub knee: f32 = 1.0e9, pub knee_step: u64 = 0
+}
+
+/// Keep the worst example in each direction, with the number of steps on that side of the limit.
+fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo: f32, hi: f32, unit: str, what: str) {
+    if value >= lo && value <= hi { return }
+    let bound = if value < lo { lo } else { hi }
+    let least: f32 = if unit == "m" { 0.02 } else if unit == "degrees" { 10.0 } else { 0.1 }
+    let over = 1.0 + (value - bound).abs() / bound.abs().max(least)
+    for old in mut r.faults {
+        if old.rule != rule || old.joint != joint || (old.much < old.least) != (value < lo) { continue }
+        old.count += 1
+        if over > old.over {
+            old.over = over
+            old.step = step
+            old.much = value
+            old.least = lo
+            old.most = hi
+            old.what = what.clone()
+        }
+        return
+    }
+    r.faults.push(Finding { step, joint: joint.clone(), rule: rule.clone(), much: value, least: lo, most: hi, unit: unit.clone(), what: what.clone(), over })
+}
+
+/// One picture. The matrices are in model space, so motion of the whole actor can be counted separately.
+pub struct Sample {
+    pub step: u64, pub root: model.Vec3, pub world: model.Affine, pub size: f32, pub yaw: f32
+    pub cue: u64, pub second: f32, pub length: f32, pub still: bool
+    pub feet: Vec<Support>, pub plant: f32, pub air: f32
+    pub final_pose: Vec<model.Affine>, pub recording: Vec<model.Affine>, pub loads: Vec<CarryPose>
+}
+@derive(Copy)
+pub struct Support { pub at: model.Vec3, pub up: model.Vec3, pub beat: f32 }
+pub struct CarryPose { pub which: u64, pub on: u64, pub at: model.Affine }
+pub struct CarriedShape { pub file: str, dots: Vec<model.Vec3> }
+pub fn carried_shape(name: str, m: model.Model) -> CarriedShape {
+    let (corners, order) = thing_of(m)
+    let points: Vec<Dot> = []
+    let ids: Vec<u64> = Vec.filled(corners.len(), 0)
+    strew(corners, ids, 0, order, 0.025, mut points)
+    CarriedShape { file: name.clone(), dots: thinned([p.p for p in points], 320) }
+}
+
+fn Sample.height(s: Sample, at: model.Vec3, side: f32) -> f32 {
+    if s.feet.len() == 2 && s.plant > 0.5 {
+        let f = s.feet[if side > 0.0 { 0u64 } else { 1u64 }]
+        return at.minus(f.at).dot(f.up)
+    }
+    at.y - s.root.y
+}
+
+fn Sample.ground(s: Sample, at: model.Vec3) -> f32 {
+    if s.feet.len() != 2 || s.plant <= 0.5 { return at.y - s.root.y }
+    let a = at.minus(s.feet[0].at)
+    let b = at.minus(s.feet[1].at)
+    s.height(at, if a.x * a.x + a.z * a.z < b.x * b.x + b.z * b.z { 1.0 } else { -1.0 })
+}
+
+priv fn Judge.loads_in(j: Judge, b: Body, now: [Now], s: Sample, shapes: [CarriedShape], mut r: Review) {
+    let .Some(inverse) = turned_back(s.world) else { return }
+    for index in 0..s.loads.len() {
+        let held = s.loads[index]
+        let shape = shapes[held.which]
+        let name = b.model.nodes[held.on].name
+        let attached = j.who.of[held.on]
+        let low = 1.0e9f32
+        let depths: Vec<f32> = Vec.filled(now.len(), 0.0)
+        for v in shape.dots {
+            let world = held.at.point(v)
+            low = low.min(s.ground(world))
+            let point = along(inverse, world.minus(spot_of(s.world)))
+            for k in 0..now.len() {
+                if k == attached && j.who.pieces[k].limb == .Hand { continue }
+                let .Some(body) = j.bulks[k] else { continue }
+                // A grip and the cuff next to it are in contact on purpose.
+                if attached < now.len() && j.who.pieces[k].side == j.who.pieces[attached].side && point.minus(now[attached].at).length() < 0.09 * j.tall { continue }
+                let local = now[k].axes.seen(point.minus(now[k].at))
+                let d = body.depth(local)
+                if d > depths[k] { depths[k] = d }
+            }
+        }
+        if s.air < 0.2 { r.limit(s.step, name, "${shape.file} below ground", low, -0.015, 1.0e9, "m", "carries ${shape.file} below the ground") }
+        for k in 0..now.len() {
+            if depths[k] <= 0.01 * j.tall { continue }
+            let other = called_piece(j.who.pieces[k])
+            r.limit(s.step, name, "${shape.file} into $other", depths[k] * s.size, 0.0, 0.01 * j.tall * s.size, "m", "carries ${shape.file} into $other")
+        }
+        if attached >= now.len() || j.who.pieces[attached].side == 0.0 { continue }
+        // Compare opposite grips only. A blade inside its own sheath is intentional.
+        for k in 0..index {
+            let other = s.loads[k]
+            let joint = j.who.of[other.on]
+            if joint >= now.len() || j.who.pieces[joint].side * j.who.pieces[attached].side >= 0.0 { continue }
+            let item = shapes[other.which]
+            let dots: Vec<model.Vec3> = [other.at.point(d) for d in item.dots]
+            let least = 1.0e9f32
+            for i in 0..shape.dots.len() {
+                if i % 4 != 0 { continue }
+                let a = held.at.point(shape.dots[i])
+                for v in dots { let d = a.minus(v) ; least = least.min(d.dot(d)) }
+            }
+            r.limit(s.step, name, "${shape.file} against ${item.file}", least.sqrt(), 0.01 * j.tall * s.size, 1.0e9, "m", "brings ${shape.file} into contact with ${item.file}")
+        }
+    }
+}
+
+fn axes_in(m: model.Affine) -> Axes {
+    let a = upright(m, model.Vec3 {})
+    Axes { x: model.Vec3 { x: a.m[0], y: a.m[4], z: a.m[8] }, y: model.Vec3 { x: a.m[1], y: a.m[5], z: a.m[9] }, z: model.Vec3 { x: a.m[2], y: a.m[6], z: a.m[10] } }
+}
+
+priv fn relative(b: Body, places: [model.Affine], n: u64) -> Axes {
+    let a = axes_in(places[n])
+    if b.model.nodes[n].parent is .Some(p) { a.within(axes_in(places[p])) } else { a }
+}
+
+@derive(Copy)
+priv struct TurnHistory { last: Axes, speed: model.Vec3 = model.Vec3 {}, rise: model.Vec3 = model.Vec3 {} }
+
+priv fn Judge.turns(j: Judge, b: Body, s: Sample, mut history: Vec<TurnHistory>, mut r: Review) -> f32 {
+    let moving = 0.0f32
+    for n in 0..b.model.nodes.len() {
+        let node = b.model.nodes[n]
+        let a = relative(b, s.final_pose, n)
+        let name = node.name
+        if s.length > 0.0 {
+            let difference = apart(a, relative(b, s.recording, n))
+            if difference > r.changes[n].degrees { r.changes[n].degrees = difference ; r.changes[n].step = s.step }
+            if difference > 50.0 { r.limit(s.step, name, "off clip", difference, 0.0, 50.0, "degrees", "turns away from the recording") }
+        }
+        // Count an actor's change of direction once, on the hips, even if the file has a root above them.
+        let i = j.who.of[n]
+        let hips = n == j.who.pieces[0].node
+        let current = if hips { axes_in(s.world.times(s.final_pose[n])) } else { a }
+        if r.steps == 0 { history.push(TurnHistory { last: current }) ; continue }
+        let old = history[n]
+        let turn = change_of(old.last, current)
+        let speed = apart(old.last, current) * 60.0
+        let rise = turn.minus(old.speed)
+        let jerk = rise.minus(old.rise).length() * 216000.0
+        history[n] = TurnHistory { last: current, speed: turn, rise }
+        if i >= j.who.pieces.len() { continue }
+        moving = moving.max(speed)
+        let limit = quickest(j.who.pieces[i].limb)
+        if speed > r.speed { r.speed = speed ; r.speed_step = s.step }
+        r.limit(s.step, name, "speed", speed, 0.0, limit, "degrees/s", "turns too fast")
+        if r.steps >= 3 {
+            if jerk > r.jerk { r.jerk = jerk ; r.jerk_step = s.step }
+            // Three equal intervals. A full-speed stop in a single step is one unit.
+            r.limit(s.step, name, "jerk", jerk, 0.0, limit * 3600.0, "degrees/s³", "changes angular acceleration too sharply")
+        }
+    }
+    moving
+}
+
+priv fn Judge.compare(j: Judge, s: Sample, before: Sample, mut r: Review) {
+    if s.length <= 0.0 { return }
+    r.compared += 1
+    let n = j.who.pieces[0].node
+    let gap = (s.final_pose[n].m[7] - s.recording[n].m[7]) * s.size
+    if gap.abs() > r.hip_gap.abs() { r.hip_gap = gap ; r.hip_step = s.step }
+    r.limit(s.step, "hips", "off clip height", gap, -0.10, 0.10, "m", "height differs from the recording")
+    if r.steps == 0 || before.cue != s.cue || s.still { return }
+    let dt = s.second - before.second
+    if dt < -0.5 * s.length { dt += s.length }
+    let rate = dt * 60.0
+    if rate.abs() > 4.0 {
+        r.limit(s.step, "hips", "clip jump", dt, -0.06667, 0.06667, "s", "skip to another moment of the same recording")
+    } else if rate.abs() > 0.001 {
+        if rate.abs() > r.peak_rate.abs() { r.peak_rate = rate }
+        r.limit(s.step, "hips", "clip rate", rate, 0.75, 1.25, "times", "play the recording at a different rate")
+    }
+}
+
+/// Each sample is one sixtieth after the last. A disappearance or a cut to another place starts a new track.
+pub fn Body.review(b: Body, samples: [Sample], shapes: [CarriedShape]) -> Review fails { Trouble } {
+    let r = Review {}
+    if samples.is_empty() { return r }
+    let .Some(j) = b.judge([], 0.0) else { return r }
+    r.person = true
+    r.standing = (j.who.pieces[0].at.y - j.low) * samples[0].size
+    if r.standing <= 0.0 { fail Trouble { what: "The hips are below the feet at rest.", fix: "Stand the figure upright in the file." } }
+    for node in b.model.nodes { r.changes.push(Difference { joint: node.name.clone(), step: samples[0].step, degrees: 0.0 }) }
+    let history: Vec<TurnHistory> = []
+    let gait = GaitHistory {}
+    let extra = j.extra_joints(b, mut r)
+    for k in 0..samples.len() {
+        let s = samples[k]
+        let before = samples[if k == 0 { 0u64 } else { k - 1 }]
+        if s.final_pose.len() != b.model.nodes.len() || s.recording.len() != b.model.nodes.len() || !(s.size > 0.0) || k > 0 && s.step != before.step + 1 {
+            fail Trouble { what: "A step or a joint is missing in the list of poses.", fix: "Use the same figure and one pose at each step." }
+        }
+        for load in s.loads { if load.which >= shapes.len() || load.on >= b.model.nodes.len() { fail Trouble { what: "The load has no joint or shape.", fix: "Check what the actor holds." } } }
+        let now = j.who.stands_in(b, s.final_pose)
+        j.check_pose(b, s.final_pose, now, s.step, s.size, mut r)
+        j.loads_in(b, now, s, shapes, mut r)
+        j.compare(s, before, mut r)
+        let moving = j.turns(b, s, mut history, mut r)
+        j.check_extra(b, s, extra, mut r)
+        j.gait(b, s, before, now, moving, mut gait, mut r)
+        r.steps += 1
+    }
+    r
+}

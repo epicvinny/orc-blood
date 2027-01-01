@@ -820,7 +820,9 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let _ = put(mut frame, p.laid_floats(picture.pictured))
     let beams = has_beams(picture)
     p.fit_beams(beams)
-    let _ = put(mut frame, beam_floats(picture, if p.level == 1 && p.ease.detail == 0.0 { 0 } else { p.level }))
+    let air = beam_floats(picture, if p.level == 1 && p.ease.detail == 0.0 { 0 } else { p.level })
+    if p.image.on { air[3] = inner.0.to_f32() / width.to_f32().max(1.0) }
+    let _ = put(mut frame, air)
     let focus = opening(picture)
     let _ = put(mut frame, focus)
     let wind = wind_floats(picture)

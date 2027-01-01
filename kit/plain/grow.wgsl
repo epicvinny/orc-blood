@@ -15,12 +15,20 @@ struct Spot {
 }
 
 @fragment fn fs(p: Spot) -> @location(0) vec4f {
-  let one = 1.0 / vec2f(textureDimensions(picture));
-  var sum = vec3f(0.0);
-  for (var y = -1; y < 2; y++) {
-    for (var x = -1; x < 2; x++) {
-      sum += textureSampleLevel(picture, smooth_, p.uv + one * vec2f(f32(x), f32(y)), 0.0).rgb * f32((2 - abs(x)) * (2 - abs(y)));
-    }
-  }
-  return vec4f(sum / 16.0, 1.0);
+  // At a fraction f between two centres the 1:2:1 filter covers four
+  // texels in each direction with weights (1-f, 2-f, 1+f, f) / 4.
+  // Have the sampler combine each pair. This holds at odd sizes too.
+  let size = vec2f(textureDimensions(picture));
+  let q = p.uv * size - 0.5;
+  let f = fract(q);
+  let centre = floor(q) + 0.5;
+  let right = 1.0 + 2.0 * f;
+  let lo = (centre - (1.0 - f) / (4.0 - right)) / size;
+  let hi = (centre + 1.0 + f / right) / size;
+  let a = textureSampleLevel(picture, smooth_, lo, 0.0).rgb;
+  let b = textureSampleLevel(picture, smooth_, vec2f(hi.x, lo.y), 0.0).rgb;
+  let c = textureSampleLevel(picture, smooth_, vec2f(lo.x, hi.y), 0.0).rgb;
+  let d = textureSampleLevel(picture, smooth_, hi, 0.0).rgb;
+  let w = right * 0.25;
+  return vec4f(mix(mix(a, b, w.x), mix(c, d, w.x), w.y), 1.0);
 }

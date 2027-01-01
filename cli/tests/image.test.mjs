@@ -2,11 +2,43 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { historyStep } from '../lib/see.mjs';
 import { LEVELS } from '../web/play.js';
-import { passTimes, streamInfo, sumTimestamps } from '../web/host.js';
+import { Host, passTimes, streamInfo, sumTimestamps } from '../web/host.js';
+import { Stats, formatStatsText } from '../web/stats.js';
 import { game } from './kit.mjs';
 
 test('the fourth quality leaves the earlier numbers unchanged', () => {
   assert.deepEqual(LEVELS, { low: 0, medium: 1, high: 2, cinema: 3 });
+});
+
+test('cinema can read three pictures in flight, including time between passes', async (t) => {
+  const releases = [], readings = [];
+  const stream = new Uint8Array(Uint32Array.of(12, 3, 0, 1, 0, 19, 0, 12, 3, 0, 1, 0, 19, 0).buffer);
+  const host = {
+    device: { features: new Set(['timestamp-query']) },
+    run: () => ({ passes: 2 }),
+    ensureTimer: (_, slot) => slot.timer ??= { readBuffer: {
+      mapAsync: () => new Promise((done) => releases.push(done)),
+      getMappedRange: () => BigUint64Array.of(100n, 1000100n, 5000100n, 8000100n).buffer,
+      unmap() {},
+    } },
+  };
+  const old = globalThis.GPUMapMode;
+  globalThis.GPUMapMode = { READ: 1 };
+  t.after(() => { if (old) globalThis.GPUMapMode = old; else delete globalThis.GPUMapMode; });
+  for (let i = 0; i < 4; i++) Host.prototype.sample.call(host, stream, (v) => readings.push(v), assert.fail, true);
+  assert.equal(releases.length, 3);
+  releases.forEach((release) => release());
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(readings, [8, 8, 8]);
+  assert.ok(host.samples.every((slot) => !slot.reading));
+});
+
+test('the panel shows the current share without changing the quality row', () => {
+  const stats = new Stats({ level: 3 });
+  assert.equal(stats.snapshot().scale, undefined);
+  stats.updateMemory({ scale: 71 });
+  assert.equal(stats.snapshot().scale, 71);
+  assert.match(formatStatsText(stats.snapshot(), 3), /cinema 71%/i);
 });
 
 test('each group counts every pass once even if its passes are apart', () => {

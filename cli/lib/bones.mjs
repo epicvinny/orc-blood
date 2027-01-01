@@ -18,7 +18,11 @@ import { Stage } from './stage.mjs';
 import { HOME, PARTS, wrong } from './tools.mjs';
 import { Instance } from '../web/game.js';
 
-export const help = `orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.glb on JOINT at X,Y,Z .."] [--allow-speed "CLIP on JOINT up to DEGREES because WHY"] [--plant "..."] [--grip "..."] [--tall 1.8] [--out STRIP.png] [--json]
+export const help = `orc bones --play NAME [--json]
+  Checks final poses after blending and foot placement, at every step, including actors outside the picture. See orc see NAME --around --at STEP --bones.
+  A full orc check does this too for each kept play. In plays/bones.json a game can give a reason for one measured exception at a time.
+
+orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.glb on JOINT at X,Y,Z .."] [--allow-speed "CLIP on JOINT up to DEGREES because WHY"] [--plant "..."] [--grip "..."] [--tall 1.8] [--out STRIP.png] [--json]
   orc bones FILE.glb --play PLAY --posture MEASURES.json [--json]
   In a play it checks the first moving figure after posing, including the feet. Give one skin, first in every picture, on level ground.
   The measures give its place in numbers (.x .y .z), the names of its hips and neck, and the thigh, shin, ankle and ball of each leg, in order.
@@ -109,6 +113,7 @@ export function speeds(said, clips, joints, found) {
 
 export async function bones(argv) {
   const { named, plain } = options(argv, { play: true, posture: true, clip: true, quick: false, holds: 'many', 'allow-speed': 'many', plant: 'many', grip: 'many', tall: true, out: true });
+  if (named.play && !plain.length && !named.posture) return (await import('./bones-play.mjs')).bonesPlay(argv);
   if (plain.length !== 1) throw stopped('it needs one file', 'For example: orc bones assets/knight.glb');
   let game = null;
   try { game = findGame(); } catch { /* it may lie anywhere */ }
