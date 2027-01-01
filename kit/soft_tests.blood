@@ -52,5 +52,7 @@ test "bad hanging settings are named and an ordinary actor has no chains" {
     let b = a.clone().with_soft([Soft { joint: "tail", keep: 1.1 }])
     assert !b.odd().is_empty()
     assert b.joint_names()[0] == "tail"
+    let d = a.clone().with_soft([Soft { joint: "tail" }], [Avoid { from: "root", to: "tip", radius: -0.1 }])
+    assert !d.odd().is_empty() && d.joint_names()[2] == "tip"
     assert !a.with_soft([Soft { joint: "tip" }, Soft { joint: "tip" }]).odd().is_empty()
 }

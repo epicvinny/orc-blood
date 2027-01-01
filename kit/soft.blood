@@ -9,7 +9,12 @@ pub struct Soft {
     pub air: f32 = 1.0
     pub most: f32 = 1.4
     pub keep: f32 = 0.0
+    /// For a wide flap, the way out from under it in the resting file.
+    pub out: Vec3 = Vec3 {}
 }
+
+@derive(Eq)
+pub struct Avoid { pub from: str, pub to: str, pub radius: f32 }
 
 @derive(Eq)
 pub struct Chain {
@@ -28,15 +33,17 @@ struct Pendulum {
 @derive(Eq)
 struct Hanging {
     chains: Vec<Chain> = []
+    avoid: Vec<Avoid> = []
     speed: Vec3 = Vec3 {}
     time: f64 = 0.0
     held: bool = false
 }
 
 /// Each name starts a chain down to the next fork or the end of the branch.
-pub fn Actor.with_soft(move a: Actor, move chains: Vec<Soft>) -> Actor {
+pub fn Actor.with_soft(move a: Actor, move chains: Vec<Soft>, move avoid: Vec<Avoid> = []) -> Actor {
     for c in chains { note(mut a.joints, c.joint) }
-    a.hanging = Hanging { chains: [Chain { soft: c.clone() } for c in chains] }
+    for s in avoid { note(mut a.joints, s.from) ; note(mut a.joints, s.to) }
+    a.hanging = Hanging { chains: [Chain { soft: c.clone() } for c in chains], avoid: move avoid }
     a
 }
 
@@ -49,8 +56,12 @@ pub fn Actor.settle(mut a: Actor) {
 }
 
 fn Hanging.odd(h: Hanging) -> str {
+    for s in h.avoid {
+        if s.from.is_empty() || s.to.is_empty() || !(s.radius.is_finite() && s.radius > 0.0) { return "needs two joint names and a positive finite radius in Avoid" }
+    }
     for i in 0..h.chains.len() {
         let c = h.chains[i].soft
+        if !c.out.is_finite() { return "needs a finite way out in with_soft" }
         if c.joint.is_empty() { return "needs a joint name in with_soft" }
         for j in 0..i { if h.chains[j].soft.joint == c.joint { return "asks twice for the hanging joint \"${c.joint}\"" } }
         if !(c.damping >= 0.0 && c.damping <= 2.0 && c.air >= 0.0 && c.air <= 10.0 && c.keep >= 0.0 && c.keep <= 1.0 && c.most >= 0.0 && c.most <= std.f32.PI) {
@@ -88,6 +99,7 @@ fn Actor.swinging(mut a: Actor, put: bool) {
 }
 
 pub fn Actor.chains(a: Actor) -> [Chain] from { a } { a.hanging.chains.view_of() }
+pub fn Actor.avoids(a: Actor) -> [Avoid] from { a } { a.hanging.avoid.view_of() }
 
 /// A pull in world axes. Gusts run on this actor's steps so a pause holds them too.
 pub fn Actor.pull(a: Actor, c: Chain, long: f32, between: f32, wind: Wind) -> Vec3 {
