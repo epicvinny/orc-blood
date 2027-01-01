@@ -10,6 +10,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Leaves cast short contact shade. With light boxes, `Indirect.corners` also darkens sheltered ground under a roof or crown.
 - Light probes look farther ahead and check for walls on the way to each surface. A picture without boxes needs no probe textures.
 - Local light follows the outdoor sun, the camera's subpixel shift and the chosen light level, including cinema.
 - Nearby solid objects now darken the ground between them with `Indirect.corners`.
