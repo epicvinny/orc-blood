@@ -67,6 +67,27 @@ test "only the first square sees blades, and only the last sees a ridge" {
     t.map = RIDGE
     assert shadow_casters(t, q, draws, [b; 3], [0, 1, 2]) == [true, false, false]
 }
+test "a tall narrow tree misses a sun square but a leaning or swaying branch can reach it" {
+    let eye = r3(kit.vec3(40.0, 12.0, 6.0))
+    let k = sun.Cascade.aim(r3(kit.AHEAD), eye, 9.0, 2048, eye)
+    let b = Block { middle: kit.vec3(51.0, 12.0, -30.0), halves: [kit.RIGHT, kit.UP.times(17.0), kit.AHEAD] }
+    assert may_shade(k, b, kit.vec3(40.0, 12.0, 6.0)) && !in_sun_square(k, b)
+    b.halves[1] = kit.vec3(-2.0, 17.0, 0.0)
+    assert in_sun_square(k, b)
+    b.halves[1] = kit.UP
+    b.halves[0] = kit.RIGHT.times(2.0)
+    assert in_sun_square(k, b)
+    b.middle.y += 11.0
+    assert !in_sun_square(k, b)
+}
+test "the depth of the sun square includes both endpoints and keeps offscreen casters" {
+    let eye = r3(kit.Vec3 {})
+    let k = sun.Cascade.aim(r3(kit.AHEAD), eye, 9.0, 2048, eye)
+    for (z, inside) in [(-422.0f32, false), (-421.0, true), (-84.0, true), (19.0, true), (20.0, false)] {
+        let block = Block { middle: kit.vec3(0.0, 0.0, z), halves: [kit.RIGHT, kit.UP, kit.AHEAD] }
+        assert in_sun_square(k, block) == inside
+    }
+}
 test "outdoor receivers blend overlapping squares without using a pixel as a seed" {
     assert sun.WGSL.contains("fn sun_shadow_by(")
     let text = outdoor_shader(sun.WGSL, SHADOW_WGSL)
