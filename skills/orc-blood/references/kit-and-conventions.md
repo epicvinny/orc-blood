@@ -32,6 +32,8 @@ For long views, implement `fn shadows(level: u32) -> kit.Shadows` in the game. C
 
 Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change brightness alone to keep the six sides cached. High and Cinema add short contact shadows where there is a depth prepass and no monitors.
 
+On High and Cinema a landscape with slow distant movement may set `p.hold_shadows = true`. Advance `p.time` in seconds. Only the outer sun squares can lag by up to two pictures within 16 ms. For fast movement outside the first square keep the default `false`.
+
 ## Determinism and contract rules
 
 1. **Fixed `1/60` s step (`kit.STEP`).** Never read a clock.
@@ -152,3 +154,4 @@ If the current picture alone goes over budget, the largest textures lose detail 
 For a new drawing pass, request only the main camera attachments it reads with `fn frame_targets() -> kit.FrameTargets { kit.FrameTargets { motion: true, history: true } }`. Other flags are `pyramid` and `normal_rough`. Keep a stable order of actors and things for reprojection. See the kit README for limits.
 
 - To opt into temporal scaling and film, implement `fn temporal() -> bool { true }`. Use level 3 (cinema) as well as 0–2, for example `orc see --level cinema`. For games without this method the original three levels and pacing stay. For a live automatic choice, draw can consult `p.measured`. Set `p.display.preset`, `scale` (42–100) or separate controls in draw. See `kit/levels.blood`. Focus in metres is for a title or conversation. Leave blur off unless wanted. Check a moving strip as well as a still.
+- With temporal rendering and `p.display.adapt`, use `p.day_meter = .Some(kit.DayMeter { stops: 0.5 })` for a daylight reading independent of lamps. Give 0 to 2.5 stops above `p.exposure`. Changes ease at 0.2 stops per second. An optional `room: .Some(solid)` brings back automatic exposure over the first metre inside it. Leave out `day_meter` for the usual meter.

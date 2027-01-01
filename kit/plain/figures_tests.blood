@@ -193,6 +193,26 @@ test "what is held keeps its front and its up, whichever front the file has" {
         assert close_to(t.at, hand.plus(kit.vec3(0.0, 0.2, -0.1))) && close_to(t.turn.apply(kit.AHEAD), kit.AHEAD) && close_to(t.turn.apply(kit.UP), kit.UP)
     }
 }
+test "one thing passes between two joints of one pose, around the shoulder" {
+    let s = a_stage(0)
+    let a = post(2.0, kit.Vec3 {})
+    a.step(kit.Vec3 {}, kit.RIGHT)
+    let first = kit.Thing { shape: .Box, at: kit.vec3(0.2, 0.25, 0.1), turn: kit.turn_about(kit.UP, 1.0) }
+    let last = kit.Thing { shape: .Box, at: kit.vec3(0.0, 0.1, 0.2) }
+    let q = kit.Picture.new()
+    q.actor(a)
+    q.held(a, "root", first)
+    q.held(a, "hand", last)
+    for k in [-0.1f32, 0.5, 1.1] {
+        q.held(a, "hand", last, .Some(kit.Handover { joint: "root", at: first.at, turn: first.turn, part: k, via: kit.AHEAD.times(0.4) }))
+    }
+    s.cast.pose(mut q, mut s.p)
+    assert s.p.wrong.is_empty() && s.cast.poses == 1 && q.things.len() == 5
+    let (start, end) = (q.things[0], q.things[1])
+    assert close_to(q.things[2].at, start.at) && close_to(q.things[4].at, end.at)
+    assert close_to(q.things[3].at, start.at.mix(end.at, 0.5).plus(kit.RIGHT.times(0.4)))
+    assert close_to(q.things[3].turn.apply(kit.AHEAD), start.turn.mix(end.turn, 0.5).apply(kit.AHEAD))
+}
 test "a look aims the front that the file has, whichever that is" {
     for front in [kit.vec3(0.0, 0.0, 1.0), kit.vec3(0.0, 0.0, -1.0), kit.vec3(1.0, 0.0, 0.0), kit.vec3(-3.0, 0.5, 2.0)] {
         for (to, turned) in [(kit.vec3(0.0, 2.1, -50.0), kit.AHEAD), (kit.vec3(50.0, 2.1, -50.0), kit.vec3(0.7071, 0.0, -0.7071))] {
@@ -309,6 +329,7 @@ test "a name that the file doesn't have is told with those that are there, also 
     let joint = told({ q => let a = post(1.0, kit.Vec3 {}) ; a.look("nose", kit.UP) ; q.actor(a) })
     assert joint.contains("\"nose\"") && joint.contains("hand")
     assert told({ q => q.held(post(1.0, kit.Vec3 {}), "hnad", kit.Thing { shape: .Box, at: kit.Vec3 {} }) }).contains("\"hnad\"")
+    assert told({ q => q.held(post(1.0, kit.Vec3 {}), "hand", kit.Thing { shape: .Box, at: kit.Vec3 {} }, .Some(kit.Handover { joint: "roto", at: kit.Vec3 {}, turn: kit.Turn {}, part: 0.5 })) }).contains("\"roto\"")
     assert told({ q => q.hangs(post(1.0, kit.Vec3 {}), "hnad", kit.Thing { shape: .Box, at: kit.Vec3 {} }) }).contains("\"hnad\"")
     assert told({ q => q.actor(kit.actor("other.glb", 1.0, kit.Vec3 {})) }).contains("`figures`")
     assert told({ q => q.lamp_on(post(1.0, kit.Vec3 {}), "hnda", kit.Lamp { at: kit.Vec3 {}, color: kit.rgb(0xFFFFFF) }) }).contains("\"hnda\"")

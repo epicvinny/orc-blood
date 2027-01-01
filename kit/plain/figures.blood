@@ -190,7 +190,10 @@ fn Cast.names(c: Cast, picture: kit.Picture, mut p: Painter) {
         if group.kind >= c.marches.len() { p.says("Name crowd number ${group.kind} in crowds(), counting from zero.") ; return }
     }
     for a in picture.actors { c.knows(a, [], mut p) }
-    for h in picture.held { c.knows(h.by, [h.joint.clone()], mut p) }
+    for h in picture.held {
+        if h.from is .Some(f) { c.knows(h.by, [h.joint.clone(), f.joint.clone()], mut p) }
+        else { c.knows(h.by, [h.joint.clone()], mut p) }
+    }
     for b in picture.borne { c.knows(b.by, [b.joint.clone()], mut p) }
     for s in picture.sweeps { c.knows(s.by, [s.joint.clone()], mut p) }
     for s in picture.sprites_on { c.knows(s.by, [s.joint.clone()], mut p) }
@@ -234,7 +237,7 @@ fn Cast.pose(mut c: Cast, mut picture: kit.Picture, mut p: Painter) {
     for r in 0..c.roles.len() { if !c.roles[r].guest.is_empty() { c.roles[r].guest[0].casting = 0 ; c.roles[r].guest[0].boxes.clear() ; c.roles[r].guest[0].actors.clear() ; c.roles[r].guest[0].shared.clear() } }
     if !c.marches.is_empty() || !picture.crowds.is_empty() { c.march(mut picture, mut p) }
     // What somebody in the picture holds gets its place while the figure stands as that one: to pose it again for each thing would cost as much as everybody else of its file.
-    let hands: Vec<Option<(kit.Vec3, kit.Turn)>> = Vec.filled(picture.held.len(), .None)
+    let hands: Vec<Option<kit.Thing>> = Vec.filled(picture.held.len(), .None)
     // those that throw a shadow first, so that they are one draw as well
     for casts in [true, false] {
         for i in 0..picture.actors.len() {
@@ -242,18 +245,17 @@ fn Cast.pose(mut c: Cast, mut picture: kit.Picture, mut p: Painter) {
             let .Some(r) = c.put(picture.actors[i], i, picture.between, mut p) else { continue }
             for k in 0..hands.len() {
                 let h = picture.held[k]
-                if hands[k].is_none() && h.by.place() == picture.actors[i].place() && h.by == picture.actors[i] { hands[k] = c.reached(r, h.by, h.joint, h.hangs, picture.between) }
+                if hands[k].is_none() && h.by.place() == picture.actors[i].place() && h.by == picture.actors[i] { hands[k] = c.carried(r, h, picture.between) }
             }
         }
     }
     for k in 0..hands.len() {
         let h = picture.held[k]
-        if hands[k].is_none() { hands[k] = c.hand(h.by, h.joint, h.hangs, picture.between) }
-        let .Some((place, turn)) = hands[k] else { continue }
-        let t = h.thing
-        t.at = place.plus(turn.apply(h.thing.at))
-        t.turn = h.thing.turn.then(turn)
-        picture.things.push(t)
+        if hands[k].is_none() {
+            let .Some(r) = c.stand_up(h.by, picture.between) else { continue }
+            hands[k] = c.carried(r, h, picture.between)
+        }
+        if hands[k] is .Some(t) { picture.things.push(t) }
     }
     for b in picture.borne {
         let .Some((place, turn)) = c.hand(b.by, b.joint, b.hangs, picture.between) else { continue }
@@ -285,6 +287,21 @@ priv fn Cast.end(mut c: Cast, e: kit.End, between: f32) -> Option<kit.Vec3> {
     let .Some(by) = e.by else { return .Some(e.at) }
     let .Some((place, turn)) = c.hand(by, e.joint, e.hangs, between) else { return .None }
     .Some(place.plus(turn.apply(e.at)))
+}
+/// Both joints come from the same pose, including what the feet and hands have just done.
+priv fn Cast.carried(c: Cast, r: u64, h: kit.Held, between: f32) -> Option<kit.Thing> {
+    let .Some((place, turn)) = c.reached(r, h.by, h.joint, h.hangs, between) else { return .None }
+    let t = h.thing
+    t.at = place.plus(turn.apply(h.thing.at))
+    t.turn = h.thing.turn.then(turn)
+    if h.from is .Some(f) {
+        let .Some((start, facing)) = c.reached(r, h.by, f.joint, false, between) else { return .None }
+        let k = f.part.clamp(0.0, 1.0)
+        let bow = kit.turn_about(kit.UP, h.by.seen(between).yaw).apply(f.via)
+        t.at = start.plus(facing.apply(f.at)).mix(t.at, k).plus(bow.times(4.0 * k * (1.0 - k)))
+        t.turn = f.turn.then(facing).mix(t.turn, k)
+    }
+    .Some(t)
 }
 /// Where a joint is, and how what is there is turned. None while the figure's file isn't there.
 fn Cast.hand(mut c: Cast, by: kit.Actor, name: str, hangs: bool, between: f32) -> Option<(kit.Vec3, kit.Turn)> {

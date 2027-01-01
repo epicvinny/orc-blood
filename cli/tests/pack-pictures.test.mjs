@@ -130,3 +130,20 @@ test('native modes, gradient PSNR, JPEG, normal variance and malformed bytes', {
   }
   await run(Buffer.from('bad'), 0, 0, false);
 });
+
+test('gzip changes only the stored bytes of a small level file', { skip: systemClang() < 16 && 'needs clang 16' }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'packed-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const input = path.join(root, 'flat.png');
+  fs.writeFileSync(input, png(256, 256, () => 120));
+  const pack = async (folder, flags) => {
+    const out = path.join(root, folder);
+    const result = await packPictures([input, '--family', 'bc', '--out', out, ...flags]);
+    assert.equal(result.verdict, 'pass');
+    return { png: fs.readFileSync(path.join(out, 'flat.png')), data: fs.readFileSync(path.join(out, 'surfaces', result.packed[0].name + '.bc.0.bin')) };
+  };
+  const raw = await pack('raw', []), small = await pack('small', ['--gzip']);
+  assert.deepEqual(small.png, raw.png);
+  assert.ok(small.data.length < raw.data.length);
+  assert.deepEqual(zlib.gunzipSync(small.data), raw.data);
+});
