@@ -5,7 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { throwAway } from '../lib/cache.mjs';
+import { casters } from '../lib/rays-page.mjs';
 import { kitGame } from './kit-game.mjs';
+
+test('a shadow caster needs a known material and appears only once across cascades', () => {
+  const draw = { slots: [[1000, 0], [7, 0]], key: 1001, first: 0, n: 1 };
+  const things = new Uint32Array(4 * 20);
+  // The first and third have identical transforms. The fourth is the second again.
+  things[20 + 3] = things[60 + 3] = 1;
+  const one = casters([draw], things, [[1001, 0, 2], [1001, 2, 2], [1101, 1, 1]]);
+  assert.equal(one.length, 1);
+  assert.equal(one[0].n, 1);
+  assert.deepEqual(one[0].extra, things.slice(20, 40));
+  assert.deepEqual(casters([draw], things, [[1001, 2, 1]]), []);
+  assert.throws(() => casters([draw], things, [[1001, 4, 1]]), /shadow instance/);
+});
 
 test('a still traces the same paths twice and leaves game numbers alone', () => {
   const at = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-photo-'));

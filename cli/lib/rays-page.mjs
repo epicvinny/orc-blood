@@ -1,22 +1,24 @@
 // Only loaded on a development page with ?truth. Nothing here changes the game or its stream.
 // A photograph starts from the settled kit pass. Reuse its actual vertex shader, including
 // skinning and wind, and take the first hit before lighting, with all the original material inputs.
-const FRAME = 2, DEPTH = 50, LIGHT = 51, AROUND = 96;
-const T = GPUTextureUsage, B = GPUBufferUsage;
+const FRAME = 2, THINGS = 7, DEPTH = 50, LIGHT = 51, AROUND = 96;
+const { GPUTextureUsage: T, GPUBufferUsage: B } = globalThis;
 const fail = (why) => { throw Error('Cannot trace this picture. ' + why); };
-const LIMIT = 'Only submitted opaque meshes and cutouts participate. Secondary hits use a smaller colour map, flat normals and vertex material. The sky and later passes stay with the kit.';
+const LIMIT = 'Only submitted opaque meshes and cutouts and their matching shadow instances participate. Secondary hits use a smaller colour map, flat normals and vertex material. The sky and later passes stay with the kit.';
 
 export function photographer(host, samples) {
   if (!Number.isInteger(samples) || samples < 1 || samples > 4096) fail('Use ?truth=64 for 64 samples.');
   host.enablePrices();
   host.beside = false;
   const indices = new Map(), groups = new Map();
-  let frozen, caption, paused = false, busy = false;
+  let frozen, caption, overlays, paused = false, busy = false;
   return {
     get paused() { return paused || busy; },
     // Index buffers can arrive much earlier than the first photo. The other buffers stay on the card.
     record(stream) {
       const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length / 4);
+      const shadow = [];
+      let casting = false, instances, index, things;
       for (let i = 0; i < w.length;) {
         const op = w[i], a = i + 2, id = w[a];
         i = a + w[i + 1];
@@ -24,7 +26,15 @@ export function photographer(host, samples) {
         if (op === 2) { indices.delete(id); groups.delete(id); }
         if (op === 3 && indices.has(id)) indices.get(id).set(w.subarray(a + 3, i), w[a + 1] / 4);
         if (op === 10) groups.set(id, w[a + 3]);
-        if (op === 12 && w[a + 2] === LIGHT && w[a + 5]) frozen = w.slice(i - (w[a - 1] + 2));
+        if (op === 3 && id === THINGS && w[a + 1] === 0) things = w.slice(a + 3, i);
+        if (op === 12) {
+          casting = id === 0 && w[a + 2] === 1;
+          instances = index = undefined;
+          if (id === 1 && w[a + 2] === LIGHT && w[a + 5]) frozen = { pass: w.slice(a - 2), shadow, things };
+        }
+        if (casting && op === 15 && id === 1) instances = w[a + 1];
+        if (casting && op === 16) index = id;
+        if (casting && op === 18 && instances === THINGS) shadow.push([index, w[a + 4], w[a + 1]]);
       }
     },
     async picture(show = false) {
@@ -43,13 +53,18 @@ export function photographer(host, samples) {
       }
     },
     toggle(words, wrong) {
-      const resume = () => { paused = false; document.title = caption; words.style.visibility = ''; };
+      const resume = () => {
+        paused = false;
+        document.title = caption;
+        for (const [item, visibility] of overlays) item.style.visibility = visibility;
+      };
       if (paused) { resume(); return; }
       if (busy || !frozen) return;
       caption = document.title;
       paused = busy = true;
       document.title = 'Preparing the picture';
-      words.style.visibility = 'hidden';
+      overlays = [words, ...document.querySelectorAll('#controls, #sound, #thumbs, #again')].map((item) => [item, item.style.visibility]);
+      for (const [item] of overlays) item.style.visibility = 'hidden';
       this.picture(true).catch((e) => { resume(); wrong(e); }).finally(() => { busy = false; });
     },
   };
@@ -57,16 +72,16 @@ export function photographer(host, samples) {
 
 // Read only the opaque pass. The tail (water, glass, sprites, glow, tone and edges) runs again
 // on the traced light, so an exposure change affects the ordinary and the reference picture alike.
-function collect(host, w, indices, groups) {
+function collect(host, { pass: w, shadow, things }, indices, groups) {
   const draws = [], textures = [], bound = [], slots = [];
-  let pipeline, index, indexBuffer, offset, vertices = 0, triangles = 0;
+  let pipeline, index, key, indexBuffer, offset, vertices = 0, triangles = 0;
   for (let i = 0; i < w.length;) {
     const op = w[i], a = i + 2, id = w[a];
     i = a + w[i + 1];
     if (op === 13) pipeline = id;
     if (op === 14) bound[id] = w[a + 1];
     if (op === 15) slots[id] = [w[a + 1], w[a + 2]];
-    if (op === 16) { index = indices.get(id); indexBuffer = host.get(id, 'buffer').buffer; offset = w[a + 1] / 4; }
+    if (op === 16) { key = id; index = indices.get(id); indexBuffer = host.get(id, 'buffer').buffer; offset = w[a + 1] / 4; }
     if (op === 18 && id && w[a + 1]) {
       const { spec, shader } = host.get(pipeline, 'pipeline'), { code } = host.get(shader, 'shader');
       if (!code.includes('fn light_at(p: Point)')) fail('An indexed draw has its own material shader. Use the kit shaders.');
@@ -80,19 +95,58 @@ function collect(host, w, indices, groups) {
       if (!textures.includes(texture)) textures.push(texture);
       const sheet = textures.indexOf(texture);
       const layer = code.includes('fn on_ground(');
-      const mask = code.includes('paint.a < 0.5') || code.includes('p.mask') || code.includes('leaf_look(');
-      draws.push({ pipeline, spec, code, indexBuffer, indexOffset: start * 4, groups: bound.slice(0, 4), slots: slots.slice(0, spec[11]),
-        list, n, base, first, count, from: vertices, tag: (layer ? 0 : sheet + 1) | (mask ? 65536 : 0) });
+      const mask = code.includes('paint.a < 0.5') || code.includes('paint.a * p.mask.z');
+      const leaf = code.includes('out.face = 2u;');
+      draws.push({ pipeline, spec, code, key, indexBuffer, indexOffset: start * 4, groups: bound.slice(0, 4), slots: slots.slice(0, spec[11]),
+        list, n, base, first, count, from: vertices, tag: (layer ? 0 : sheet + 1) | (mask ? 65536 : 0) | (leaf ? 131072 : 0) });
       vertices += count * n;
       triangles += id / 3 * n;
     }
     if (op === 19) {
       if (!triangles) fail('There are no solid triangles in this view.');
       const bytes = (a, b) => new Uint8Array(w.buffer, a * 4, (b - a) * 4);
-      return { draws, triangles, vertices, textures, sun: groups.get(draws[0].groups[1]), main: bytes(0, i), tail: bytes(i, w.length) };
+      // The painter compacts each cascade separately. A tree behind the camera can still
+      // stand between a surface and the sun. Reuse the light material of its visible siblings.
+      const visible = triangles;
+      for (const draw of casters(draws, things, shadow)) {
+        draws.push({ ...draw, from: vertices });
+        triangles += draw.list.length / 3 * draw.n;
+        vertices += draw.count * draw.n;
+      }
+      return { draws, triangles, extra: triangles - visible, vertices, textures, sun: groups.get(draws[0].groups[1]), main: bytes(0, i), tail: bytes(i, w.length) };
     }
   }
   fail('The kit light pass is incomplete.');
+}
+
+export function casters(draws, things, shadow) {
+  if (!things || !shadow.length) return [];
+  const meshes = new Map();
+  // Each instance is five vec4s. Compare the actual bytes because firstInstance can differ
+  // between any two passes. A mesh without an observed material has no safe substitute.
+  const instance = (i) => things.subarray(i * 20, i * 20 + 20);
+  for (const draw of draws) {
+    if (draw.slots[1]?.[0] !== THINGS) continue;
+    if (!meshes.has(draw.key)) meshes.set(draw.key, { draw, seen: new Set(), more: [] });
+    const { seen } = meshes.get(draw.key);
+    for (let j = 0; j < draw.n; j++) seen.add(instance(draw.first + j).join(','));
+  }
+  for (const [key, first, count] of shadow) {
+    if (!meshes.has(key)) continue;
+    const { seen, more } = meshes.get(key);
+    for (let i = first; i < first + count; i++) {
+      const words = instance(i), tag = words.join(',');
+      if (words.length !== 20) fail('A shadow instance is missing.');
+      if (seen.has(tag)) continue;
+      seen.add(tag);
+      more.push(...words);
+    }
+  }
+  const extra = [];
+  for (const { draw, more } of meshes.values()) {
+    if (more.length) extra.push({ ...draw, first: 0, n: more.length / 20, extra: new Uint32Array(more) });
+  }
+  return extra;
 }
 
 // A point for every distinct corner in each instance. Keep positions at full precision.
@@ -106,12 +160,14 @@ function points(code, spec, high) {
   const start = code.indexOf('@vertex fn vs('), end = code.indexOf('return out;', start);
   if (start < 0 || end < 0) fail('The kit vertex format has changed.');
   const input = code.slice(start, end).includes('@builtin(vertex_index)') ? '' : '@builtin(vertex_index) vertex: u32,';
+  // Keep a cutout's own alpha test, also for a ray that started somewhere else.
+  const cut = code.includes('paint.a * p.mask.z') ? 'out.mask.w / max(out.mask.z, 1e-8)' : '0.5';
   const vs = code.slice(start, end).replace('@vertex fn vs(', `@vertex fn vs(@location(${slot}) photo_base: vec2u, ${input}`);
   return code.slice(0, start) + vs + `
     let index = vertex + photo_base.x;
     let xy = vec2f(f32(index % 4096u), f32(index / 4096u)) + 0.5;
     out.at = vec4f(xy * vec2f(2.0 / 4096.0, -2.0 / ${high}.0) + vec2f(-1.0, 1.0), 0.0, 1.0);
-    out.kind.w = photo_base.y;
+    out.kind.w = photo_base.y | (u32(round(clamp(${cut}, 0.0, 1.5) * 8192.0)) << 18u);
     ` + code.slice(end) + `
     struct CornerOut { @location(0) place: vec4f, @location(1) look: vec4u }
     @fragment fn corner_out(p: Point) -> CornerOut {
@@ -123,14 +179,16 @@ function points(code, spec, high) {
 
 function material(code) {
   const start = code.indexOf('@fragment fn fs('), end = code.indexOf('return light;', start);
+  const leaf = code.includes('kind == LEAF') ? 'kind == LEAF' : code.includes('out.face = 2u;') ? 'true' : 'false';
   const shine = 'let shine_of_its_own = p.glow * shine.rgb;';
   if (start < 0 || end < 0 || !code.includes(shine)) fail('The kit surface format has changed.');
   return code.slice(0, start) + `
-    struct FirstHit { @location(0) paint: vec4f, @location(1) slope: vec4f, @location(2) emit: vec4f }
+    struct FirstHit { @location(0) paint: vec4f, @location(1) slope: vec4f, @location(2) emit: vec4f, @location(3) plane: vec4f }
     var<private> visible: FirstHit;
     ` + code.slice(start, end).replace('-> @location(0) vec4f', '-> FirstHit') +
     code.slice(end).replace('return light;', 'return visible;').replace(shine, shine + `
-    visible = FirstHit(vec4f(s.albedo, s.roughness), vec4f(s.normal, s.metallic), vec4f(shine_of_its_own, 1.0));`);
+    visible = FirstHit(vec4f(s.albedo, s.roughness), vec4f(s.normal, s.metallic), vec4f(shine_of_its_own, 1.0),
+      vec4f(normalize(cross(across, down)), select(0.0, 1.0, ${leaf})));`);
 }
 
 async function checked(d, code) {
@@ -157,7 +215,7 @@ async function capture(host, scene, make, width, height) {
   if (rows > d.limits.maxTextureDimension2D) fail('Too many corners. Use a smaller scene.');
   const place = make.texture('rgba32float', 4096, rows, 1, T.COPY_SRC);
   const corners = make.texture('rgba32uint', 4096, rows);
-  const hits = Array.from({ length: 3 }, () => make.texture('rgba16float', width, height).createView());
+  const hits = Array.from({ length: 4 }, () => make.texture('rgba16float', width, height).createView());
   const at = [], shapes = new Map(), surfaces = new Map();
   for (const draw of scene.draws) {
     draw.offset = at.length * 4;
@@ -180,10 +238,12 @@ async function capture(host, scene, make, width, height) {
   for (const point of [true, false]) {
     const pass = point ? begin(encoder, [place.createView(), corners.createView()]) : begin(encoder, hits, host.layer(DEPTH, 0));
     for (const draw of scene.draws) {
+      if (!point && draw.extra) continue;
       pass.setPipeline((point ? shapes : surfaces).get(draw.pipeline));
       draw.groups.forEach((id, k) => pass.setBindGroup(k, host.get(id, 'group').group));
       draw.slots.forEach(([id, offset], k) => pass.setVertexBuffer(k, host.get(id, 'buffer').buffer, offset));
       if (point) {
+        if (draw.extra) pass.setVertexBuffer(1, make.upload(draw.extra, B.VERTEX));
         pass.setVertexBuffer(draw.slots.length, bases, draw.offset);
         pass.draw(draw.count, draw.n, 0, draw.first);
       } else {
@@ -319,7 +379,10 @@ async function trace(host, scene, resources, count, live) {
   // Hit ids in the mobile mesh address corners. The path needs the face as well, to interpolate
   // those corners and look through the holes of every candidate, including in shadows.
   const walk = shaders.walk.replaceAll('@group(0)', '@group(2)').replace('hit = RayHit(t, tri.id, uv, true);', 'if (covers(tri, uv)) { hit = RayHit(t, j, uv, true); }');
-  const module = await checked(d, walk + '\n' + shaders.shade);
+  // The sun and lamps only need visibility. A covered candidate settles that query.
+  const shadow = walk.slice(walk.indexOf('fn ray_hit(')).replace('fn ray_hit(', 'fn obstructed(')
+    .replace('hit = RayHit(t, j, uv, true);', 'return RayHit(t, j, uv, true);');
+  const module = await checked(d, walk + '\n' + shadow + '\n' + shaders.shade);
   const pipeline = await d.createRenderPipelineAsync({ layout: 'auto', vertex: { module, entryPoint: 'screen' },
     fragment: { module, entryPoint: 'gather', targets: [{ format: light.format }] } });
   const means = make.buffer(width * height * 16, B.STORAGE);
@@ -339,5 +402,5 @@ async function trace(host, scene, resources, count, live) {
     await host.done();
     if (live && live(samples)) await new Promise((done) => requestAnimationFrame(done));
   }
-  return { samples, triangles: scene.triangles, corners: scene.vertices, width, height, limit: LIMIT };
+  return { samples, triangles: scene.triangles, shadowTriangles: scene.extra, corners: scene.vertices, width, height, limit: LIMIT };
 }
