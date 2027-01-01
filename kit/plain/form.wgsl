@@ -2,6 +2,8 @@
 // node kit/plain/make-shader.mjs
 
 struct Point {
+  // surface varying
+  // travel varying
   // opening varying
   // mask varying
   // 0 for ordinary winding, 1 for a mirrored limb, 2 to keep the figure's own normal on either side
@@ -12,6 +14,8 @@ struct Point {
 }
 
 @vertex fn vs(
+  // surface input
+  // travel input
   // mask input
   @location(0) corner: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(4) shine: vec4f,
   @location(5) x: vec4f, @location(6) y: vec4f, @location(7) z: vec4f, @location(9) surface: vec4f) -> Point {
@@ -30,6 +34,8 @@ struct Point {
   // it is shorter the larger the thing is, and so has to be what a fluttering leaf adds, or the light on a large plant would flicker
   let n = a * (normal.x / dot(a, a)) + b * (normal.y / dot(b, b)) + d * (normal.z / dot(d, d));
   out.normal = n + vec3f(0.45, 0.0, 0.3) * (wind.w * length(n));
+  // surface corner
+  // travel corner
   // opening corner
   // mask corner
   return out;

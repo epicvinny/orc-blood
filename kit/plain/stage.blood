@@ -29,19 +29,32 @@ priv fn Stage.scan_first<G: kit.Game>(mut s: Stage<G>) {
     s.painter.wants_pictured(first.pictured)
     if G.monitors() && !first.screens.is_empty() { s.painter.prepare_screens() }
     if G.decals() && !first.decals.is_empty() && !s.painter.decal_room { s.painter.prepare_decals() }
+    if G.waters() && first.water.is_some() { s.painter.prepare_water() }
     if first.pictured { for t in first.things { if look_of(t) == t.stuff.code() { s.painter.needs(t.stuff) } } }
 }
 
 fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let l = std.num.min(level, 2)
-    let run = kit.run<G>(seed, l)
-    let painter = Painter.new(l)
+    let run = kit.run<G>(seed, if G.temporal() { std.num.min(level, 3) } else { l })
+    let painter = Painter.new(l, G.shadows(level))
+    if G.shadows(level) != .Usual && G.shadows(level) != .Off { painter.outdoor_light() }
+    painter.require_frame(G.frame_targets())
+    if G.temporal() { painter.start_image(level) }
+    // A monitor writes depth in the light pass. Only read the main depth when it is final.
+    if !G.monitors() && (G.shadows(level) == .Cinema || G.shadows(level) == .High) && painter.has_form() {
+        painter.contact = SHADOW_CONTACT_WGSL.clone()
+    }
     // shaders take seconds on a first visit: only those of the light that the game opens with
     painter.own_light.first = run.preview(1.0).painted_light
     if G.harms() { painter.has_harms() }
     if G.filters() { painter.has_filters() }
-    painter.prepare(G.meshes(l))
     let about = G.about()
+    if G.mapped_meshes() {
+        let shapes = G.meshes(l)
+        painter.map_shapes(shapes, about.models().len())
+        painter.prepare(shapes)
+        painter.map_pipelines()
+    } else { painter.prepare(G.meshes(l)) }
     painter.reflections_are(about.reflections())
     painter.skies_are(about.skies())
     let cast: Vec<Cast> = []
@@ -69,8 +82,9 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
 }
 fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f32) {
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
-    let p = s.run.picture(between)
-    let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds()) }
+    let measured: Option<u32> = if G.temporal() && s.painter.image.budget.count >= 30 { .Some(s.painter.image.budget.level) } else { .None }
+    let p = s.run.picture(between, measured)
+    let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps) }
     s.order.shows(places)
     // It would have a hole. What came goes to the card all the same, and the page keeps the picture before.
     if !s.order.lacks.is_empty() { return }
@@ -83,6 +97,7 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     for n in again { s.order.asked.push(n) }
     let gone = s.painter.store.trim()
     for n in gone { s.painter.shrink(n) }
+    if G.temporal() { s.painter.choose_image(p.display) }
     let resize = s.painter.fit_pictures()
     for n in resize { s.order.asked.push(n) }
     if height > 0 { p.camera = p.camera.placed(s.aspect) }
@@ -98,10 +113,14 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     }
 }
 /// File numbers used by a picture, including figures that only lend a joint to something else.
-fn places_in(p: kit.Picture, models: u64, figures: [str], crowds: [(str, str)]) -> Vec<u64> {
+fn places_in(p: kit.Picture, models: u64, figures: [str], crowds: [(str, str)], maps: [Option<kit.MeshMap>] = []) -> Vec<u64> {
     let places: Vec<u64> = []
     for t in p.things { if t.shape is .Model(m) && m.to_u64() < models { places.push(m.to_u64()) } }
     for h in p.held { if h.thing.shape is .Model(m) && m.to_u64() < models { places.push(m.to_u64()) } }
+    if !maps.is_empty() {
+        for t in p.things { mapped_file(t.shape, maps, models, mut places) }
+        for h in p.held { mapped_file(h.thing.shape, maps, models, mut places) }
+    }
     if figures.is_empty() { return places }
     let used: Vec<str> = []
     for a in p.crowds { if a.kind < crowds.len() { used.push(crowds[a.kind].0.clone()) } }
@@ -121,7 +140,7 @@ pub fn spare<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let w = std.json.Writer.new()
     w.begin_array()
     let figures = kit.Game.figures<G>()
-    let places = places_in(s.run.preview(1.0), s.files.len(), figures, kit.Game.crowds<G>())
+    let places = places_in(s.run.preview(1.0), s.files.len(), figures, kit.Game.crowds<G>(), s.painter.maps)
     let used = [s.file_name(n) for n in places]
     for n in 0..s.files.len() + figures.len() {
         let f = s.file_name(n)
@@ -247,7 +266,7 @@ fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8]) {
     }
 }
 
-pub fn about<G: kit.Game>(mut out: [u8]) -> u32 { give(mut out, std.bytes.of_str(G.about().json_with_scenes(G.scenes()))) }
+pub fn about<G: kit.Game>(mut out: [u8]) -> u32 { give(mut out, std.bytes.of_str(G.about().json_with_scenes(G.scenes(), G.temporal()))) }
 pub fn new_game<G: kit.Game + std.Storable>(seed: u64, level: u32) -> u64 { std.hot.box_new(open<G>(seed, level)) }
 /// Sets up a named scene right after `new_game`, before the first step. Invalid UTF-8 is passed over.
 pub fn scene<G: kit.Game + std.Storable>(h: u64, name: [u8]) {

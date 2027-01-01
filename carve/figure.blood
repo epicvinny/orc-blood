@@ -243,8 +243,9 @@ priv fn joints_of(r: Row) -> u64 { if r.does == .Back || r.does == .Leg || r.doe
 
 /// How a gait goes: which part of a round a foot stands, how high it is lifted against `tall`, how the body answers, and how far the arms swing and bend.
 /// `like`: whose legs they are, `reach`: how much further than its legs alone it can step, and `rump`: how much of what the chest goes down the hips go down, too. `steps`: how long they are. `push`: how far the heel is up when the foot leaves. `behind`: how much further behind the body than ahead of it a foot stands.
+/// `kick`: how much further the heel goes up behind in the air, for who runs on two legs. `grows`: how fast the steps get longer with the speed.
 @derive(Copy)
-priv struct Way { braced: bool = false, like: Like = .Plain, reach: f32 = 1.0, rump: f32 = 1.0, gait: Gait, duty: f32, lift: f32, sway: f32, bob: f32, arch: f32, lean: f32 = 0.0, swing: f32 = 0.0, crook: f32 = 0.0, tiptoe: f32 = 0.0, steps: f32 = 3.2, push: f32 = 0.55, behind: f32 = 0.0 }
+priv struct Way { braced: bool = false, like: Like = .Plain, reach: f32 = 1.0, rump: f32 = 1.0, gait: Gait, duty: f32, lift: f32, sway: f32, bob: f32, arch: f32, lean: f32 = 0.0, swing: f32 = 0.0, crook: f32 = 0.0, tiptoe: f32 = 0.0, steps: f32 = 3.2, push: f32 = 0.55, behind: f32 = 0.0, kick: f32 = 0.0, grows: f32 = 0.3 }
 priv fn way_of(g: Gait, pairs: u64) -> Way {
     match g {
         // walking, the body goes over the leg that stands, as over a stilt: highest in the middle
@@ -252,12 +253,20 @@ priv fn way_of(g: Gait, pairs: u64) -> Way {
             else if pairs == 2 { Way { gait: g, duty: 0.62, lift: 0.14, sway: 0.042, bob: 0.034, arch: 0.050 } }
             else { Way { gait: g, duty: if pairs == 3 { 0.72 } else { 0.75 }, lift: 0.16, sway: 0.012, bob: 0.014, arch: 0.008, steps: 2.4 } }
         // running, the legs give and throw it up again: lowest in the middle
-        .Trot => if pairs == 1 { Way { gait: g, duty: 0.34, lift: 0.20, sway: 0.012, bob: -0.028, arch: 0.0, lean: 0.13, swing: 0.62, crook: 1.35, tiptoe: 0.10, steps: 2.3, push: 1.10, behind: 0.06 } }
+        .Trot => if pairs == 1 { Way { gait: g, duty: 0.30, lift: 0.30, sway: 0.015, bob: -0.043, arch: 0.0, lean: 0.13, swing: 0.62, crook: 1.35, tiptoe: 0.10, steps: 2.37, push: 1.05, behind: 0.06, kick: 0.70, grows: 0.395 } }
             else if pairs == 2 { Way { gait: g, duty: 0.44, lift: 0.22, sway: 0.020, bob: -0.050, arch: 0.085 } }
             else { Way { gait: g, duty: 0.54, lift: 0.20, sway: 0.010, bob: -0.018, arch: 0.012, steps: 2.4 } }
         // galloping, hind pair then front pair with a leap between and the back bowing and stretching
         .Gallop => Way { gait: g, duty: 0.28, lift: 0.28, sway: 0.012, bob: -0.075, arch: 0.095, steps: 4.2 }
     }
+}
+/// The same for somebody who runs on two legs at this pace, his speed against the length of his legs: 0.84 is 2.5 m/s for a person of 1.75 m, 1.51 is 4.5 m/s.
+/// Measured on 28 runners at 2.5, 3.5 and 4.5 m/s: steps of 1.86, 2.46 and 2.96 m, knees that bend by 94, 109 and 119 degrees, thighs that go further up and back
+/// (R. Fukuchi, C. Fukuchi and M. Duarte, A public dataset of running biomechanics, PeerJ 5:e3298, 2017). The faster, the shorter a foot stands and the higher its
+/// heel goes.
+priv fn runs(w: Way, pace: f32) -> Way {
+    let p = held(pace, 0.5, 2.2) - 0.84
+    Way { duty: held(0.355 - 0.17 * p, 0.21, 0.42), lift: 0.145 + 0.23 * p, kick: 0.49 + 0.20 * p, ..w }
 }
 /// How the trunk of who goes on two legs answers its steps, each as (how far to either side in radians, at which share of a round; the left foot comes down at 0).
 /// `hips`, `chest` and `head`: turned, the left side ahead. `roll`: the left hip up; the chest goes against it. `tilt`: the hips bowed ahead, twice in a round.
@@ -270,7 +279,7 @@ priv fn trunk_of(g: Gait, pace: f32, braced: bool) -> Trunk {
     // running, the shoulders turn much further than the hips and at nearly the same time
     if g == .Walk { let k = pace / 0.374 ; return Trunk { hips: (0.074 * held(k, 0.4, 1.4), 0.125), chest: (0.073 * held(k, 0.4, 1.0), 0.395), head: (0.035 * held(k, 0.4, 1.0), 0.36), roll: (0.056 * held(k, 0.4, 1.2), 0.13), tilt: (0.022, 0.0) } }
     let k = held(pace / 1.22, 0.4, 1.15)
-    Trunk { hips: (0.082 * k, 0.508), chest: (if braced { 0.11 } else { 0.275 } * k, 0.46), head: (if braced { 0.028 } else { 0.070 } * k, 0.44), roll: (0.090 * k, 0.09), tilt: (0.035, 0.38) }
+    Trunk { hips: (0.082 * k, 0.508), chest: (if braced { 0.11 } else { 0.275 } * k, 0.46), head: (if braced { 0.028 } else { 0.070 } * k, 0.44), roll: (0.088 * k, 0.09), tilt: (0.035, 0.38) }
 }
 /// How the free arms of who goes on two legs swing, for the left one; the right one does the same half a round later. In radians, each as (middle, to either side).
 /// `swing`: the upper arm ahead of hanging down, furthest at `at`. `bend`: the elbow, most at `folds`. `inward`: how far the forearm is turned across the body.
@@ -322,11 +331,20 @@ priv fn step(w: Way, line: [V3], down: f32, t: f32, stride: f32, tall: f32) -> S
     }
     let u = (a - w.duty) / (1.0 - w.duty)
     let up = (u * TAU * 0.5).sin()
+    // who runs throws the heel up behind, highest a third of the way, and brings the foot ahead low
+    let high_up = if w.kick > 0.0 { thrown(u, w.kick) } else { 0.0 }
     let lifted = if up <= 0.0 { 0.0 } else { std.f32.pow(up, 1.2) }
-    let off = at3(0.0, w.lift * tall * lifted * (1.17 - 0.34 * u), mid + stride * (ramp(0.0, 1.0, u) - a))
+    let off = at3(0.0, w.lift * tall * if w.kick > 0.0 { high_up + 0.12 * (TAU * 0.5 * std.f32.pow(u, 1.8)).sin() } else { lifted * (1.17 - 0.34 * u) }, mid + stride * (ramp(0.0, 1.0, u) - a))
     if !rolls { return Step { off, more: 0.40 * held(off.z / (0.58 * tall), -1.0, 1.0) - 0.40 * (1.0 - ramp(0.0, 0.5, u)) - 0.80 * lifted * (1.25 - 0.8 * u), toes: 0.85 * ramp(0.0, 0.3, u) * (1.0 - ramp(0.3, 0.95, u)), lifted } }
-    let (lean, land) = (mix(-w.push, w.tiptoe, ramp(0.0, 0.85, u)) - 0.25 * lifted * (1.0 - u), ramp(0.4, 1.0, u))
+    let (lean, land) = (mix(-w.push, w.tiptoe, ramp(0.0, 0.85, u)) - if w.kick > 0.0 { w.kick * high_up } else { 0.25 * lifted * (1.0 - u) }, ramp(0.4, 1.0, u))
     Step { off: off.add(tipped(sole, w.tiptoe * land)).add(rolled(line[2].y, w.tiptoe * land)), more: lean, toes: -lean * ramp(0.0, 0.35, u), lifted }
+}
+
+/// How far a runner's heel is on its way up behind and down again, 0 to 1. The higher it goes the sooner it is there, or it would pass through his seat.
+priv fn thrown(u: f32, kick: f32) -> f32 {
+    let (a, b) = (1.5f32, 2.6 + 1.6 * held(kick - 0.72, 0.0, 1.5))
+    let top = a / (a + b)
+    std.f32.pow(u / top, a) * std.f32.pow(high(1.0 - u, 0.0) / (1.0 - top), b)
 }
 
 /// Which joints of a leg are held, and when: the ball, and the heel as well where the foot rolls over it, both from when the sole is down.
@@ -570,8 +588,19 @@ priv fn over_feet(w: Way, h: f32, round: f32, sink: f32) -> V3 {
     at3(w.sway * h * round.cos(), w.bob * h * bounce - sink, 0.0)
 }
 
+/// With the feet as high as `.High` asks for.
+priv fn raised(w: Way, name: str, with: [Do]) -> Way fails { Error } {
+    let out = w
+    for d in with { if d is .High(much) {
+        if !(much >= 0.3 && much <= 4.0) { fail beyond("$name lifts its feet .High($much): 0.3 to 4, and 1 is as by themselves") }
+        out.lift *= much
+        out.kick *= much
+    } }
+    out
+}
+
 priv const EACH: f32 = 30.0
-priv fn stride_of(w: Way, h: f32, far: f32, speed: f32) -> f32 { low(w.steps * h * std.f32.pow(speed * speed / (9.81 * h), 0.3), w.reach * 2.0 * far / w.duty) }
+priv fn stride_of(w: Way, h: f32, far: f32, speed: f32) -> f32 { low(w.steps * h * std.f32.pow(speed * speed / (9.81 * h), w.grows), w.reach * 2.0 * far / w.duty) }
 /// The speed at which a round takes so many moments. The steps get longer with the speed, so it is sought, and comes nearer every time.
 priv fn limit(w: Way, h: f32, far: f32, speed: f32, moments: f32) -> f32 { let v = speed ; for _ in 0..60u64 { v = stride_of(w, h, far, v) * EACH / moments } ; v }
 /// One movement of a figure as its file has it, 30 moments a second, as the engine reads them.
@@ -585,6 +614,8 @@ pub fn tracked(r: Rig, name: str, gait: Gait, speed: f32, with: Vec<Do> = []) ->
     if r.like == .Cat { goes_like_a_cat(r, name, gait)? }
     let (w, h) = (Way { braced: both_hold(r, with.view_of()), ..way_of(gait, r.pairs) }, r.tall)
     if r.like == .Cat { w = cats_way(w) }
+    if gait == .Trot && r.pairs == 1 { w = runs(w, speed / std.f32.sqrt(9.81 * h)) }
+    w = raised(w, name, with.view_of())?
     if !(speed > 0.0 && speed < 1000.0) { fail beyond("$name goes $speed metres a second: that has to be above 0") }
     // how far the legs come at all while a foot stands
     let far: f32 = 1.0e30

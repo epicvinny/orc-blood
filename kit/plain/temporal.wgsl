@@ -1,0 +1,91 @@
+// Jittered reconstruction. Variance clipping in YCoCg follows Salvi (2016) and
+// Karis (2014). Compress hot lights before computing bounds so they cannot
+// open the whole gamut for a dark twig beside them.
+struct Resolve {
+  shift: vec4f, // current and previous jitter in UV
+  screen: vec4f, // output pixel, history weight, sharpness
+}
+@group(1) @binding(0) var<uniform> settings: Resolve;
+@group(1) @binding(1) var scene: texture_2d<f32>;
+@group(1) @binding(2) var motion: texture_2d<f32>;
+@group(1) @binding(3) var depth: texture_depth_2d;
+@group(1) @binding(4) var history: texture_2d<f32>;
+@group(1) @binding(5) var linear_edge: sampler;
+@group(1) @binding(6) var<uniform> old_frame: Frame;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn compressed(c: vec3f) -> vec3f {
+  let y = dot(c, vec3f(0.25, 0.5, 0.25));
+  return vec3f(y, 0.5 * (c.r - c.b), c.g - y) / (1.0 + y);
+}
+fn expanded(v: vec3f) -> vec3f {
+  return max(vec3f(v.x - v.z + v.y, v.x + v.z, v.x - v.z - v.y) / max(0.0001, 1.0 - v.x), vec3f(0.0));
+}
+
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let uv = at.xy * settings.screen.xy;
+  let here = uv + settings.shift.xy;
+  let loc = here * frame.size.xy;
+  let limit = vec2i(frame.size.xy) - 1;
+  let mid = clamp(vec2i(floor(loc)), vec2i(0), limit);
+  let cell = loc - vec2f(mid) - 0.5;
+  var mean = vec3f(0.0);
+  var square = vec3f(0.0);
+  var low = vec3f(1.0);
+  var high = vec3f(-1.0);
+  var sum = vec4f(0.0);
+  var near_at = mid;
+  let z = textureLoad(depth, mid, 0);
+  var nearest = z;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let p = clamp(mid + vec2i(x, y), vec2i(0), limit);
+      let sample = compressed(max(textureLoad(scene, p, 0).rgb, vec3f(0.0)));
+      let d = vec2f(f32(x), f32(y)) - cell;
+      let w = saturate(1.0 - dot(d, d) * 0.65);
+      sum += vec4f(sample, 1.0) * (w * w);
+      mean += sample;
+      square += sample * sample;
+      high = max(high, sample);
+      low = min(low, sample);
+      // Give a subpixel silhouette its own motion, only within the reconstruction footprint.
+      let other = textureLoad(depth, p, 0);
+      if (other > nearest && w > 0.36) { nearest = other; near_at = p; }
+    }
+  }
+  mean /= 9.0;
+  let sigma = sqrt(max(square / 9.0 - mean * mean, vec3f(0.0)));
+  let fresh = sum.rgb / sum.a;
+  var past = textureLoad(motion, near_at, 0);
+  if (nearest == 0.0) {
+    let q = uv * 2.0 - 1.0;
+    let ray = frame.ahead.xyz + q.x * frame.right.xyz - q.y * frame.up.xyz;
+    let old = old_frame.matrix * vec4f(ray, 0.0);
+    past = vec4f(old.xy * vec2f(0.5, -0.5) / max(old.w, 0.0001) - (here - 0.5), 0.0, f32(old.w > 0.0));
+  }
+  let to = here + past.xy - settings.shift.zw;
+  var weight = settings.screen.z * past.w;
+  if (any(to <= vec2f(0.0)) || any(to >= vec2f(1.0))) { weight = 0.0; }
+  if (weight <= 0.0) { return vec4f(expanded(fresh), z); }
+  let old = textureSampleLevel(history, linear_edge, to, 0.0);
+  let old_z = textureLoad(history, vec2i(to * vec2f(textureDimensions(history))), 0).a;
+  // A newly exposed background must not inherit the foreground colour.
+  let missing = abs(old_z - past.z) / max(past.z, 0.000001);
+  weight *= 1.0 - smoothstep(0.015, 0.08, missing);
+  let moving = smoothstep(0.25, 12.0, length((to - uv) / settings.screen.xy));
+  let radius = sigma * mix(1.6, 1.0, moving) + 0.001;
+  let a = max(low, mean - radius);
+  let b = min(high, mean + radius);
+  let centre = (a + b) * 0.5;
+  let offset = compressed(old.rgb) - centre;
+  let distance = abs(offset) / max((b - a) * 0.5, vec3f(0.0001));
+  let clipped = centre + offset / max(1.0, max(distance.x, max(distance.y, distance.z)));
+  weight *= 1.0 - 0.7 * smoothstep(0.025, 0.18, abs(fresh.x - clipped.x)) * moving;
+  // A sample near the centre of its pixel is a better witness than one between four corners.
+  weight *= 1.0 - 0.14 * saturate(1.0 - 4.0 * dot(cell, cell));
+  let result = clamp(mix(fresh, clipped, weight), low, high);
+  return vec4f(expanded(result), z);
+}

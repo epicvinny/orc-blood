@@ -9,9 +9,9 @@ pub struct Load { pub name: str, pub on: str, pub at: model.Vec3, pub turn: mode
 @derive(std.Json)
 pub struct Fault { pub clip: str, pub rule: str, pub joint: str, pub second: f32, pub from: f32, pub to: f32, pub much: f32, pub most: f32, pub over: f32, pub what: str, pub fix: str }
 /// How a blow goes: when its point is fastest, and where that is then. `ahead`, `high`: in the units of the file. `beside`: degrees from straight ahead, to its left above 0. `off`: how far
-/// the edge looks away from where it goes. `stretched`: how far arm and weapon reach, 1 is all of it.
+/// the edge looks away from where it goes, and in a `thrust` how far the point does. `stretched`: how far arm and weapon reach, 1 is all of it.
 @derive(std.Json)
-pub struct Blow { pub clip: str, pub load: str, pub second: f32, pub speed: f32, pub ahead: f32, pub beside: f32, pub high: f32, pub off: f32, pub stretched: f32, pub hips: f32, pub chest: f32, pub lean: f32 }
+pub struct Blow { pub clip: str, pub load: str, pub second: f32, pub speed: f32, pub ahead: f32, pub beside: f32, pub high: f32, pub off: f32, pub thrust: bool, pub stretched: f32, pub hips: f32, pub chest: f32, pub lean: f32 }
 @derive(std.Json)
 pub struct Judged { pub person: bool, pub tall: f32, pub faults: Vec<Fault>, pub blows: Vec<Blow>, pub loose: Vec<str>, pub looked: Vec<str>, pub cut_short: Vec<str> }
 
@@ -28,6 +28,8 @@ priv const STANDS: f32 = 0.12
 priv const BESIDE: f32 = 50.0
 priv const EDGE: f32 = 30.0
 priv const REACHES: f32 = 0.60
+/// Of its way, the share that the point goes along the blade: from here on it is a thrust, and no edge has to lead.
+priv const THRUSTS: f32 = 0.80
 /// Hips and chest have to turn by so many degrees in a blow, or only the arm strikes; and none of them may come so many seconds after what it drives.
 priv const DRIVES: f32 = 12.0
 priv const AFTER: f32 = 0.040
@@ -340,8 +342,8 @@ priv fn Judge.stands_well(j: Judge, m: Moments, mut worst: Vec<(Found, f32, f32,
 priv fn Judge.blow(j: Judge, m: Moments, w: u64, clip: str, load: str, mut worst: Vec<(Found, f32, f32, f32)>) -> Option<Blow> {
     let (n, chest) = (m.times.len(), j.who.chest)
     if n < 6 { return .None }
-    // A body that turns on the spot strikes nobody: so it is a blow by how fast the point goes against the chest. But when it hits is told by all of its speed, for what hips and
-    // chest give to a blow is a part of it. Only where the whole body goes is left out.
+    // A body that turns on the spot strikes nobody, and neither does a hand that stays where it is while the chest turns away: so it is a blow when the point goes fast both
+    // against the chest and over the ground. When it hits is told by the second, for what hips and chest give to a blow is a part of it. Where the whole body goes is left out.
     let (speed, swung): (Vec<f32>, f32) = ([0.0], 0.0)
     for k in 1..n - 1 {
         let (a, b) = (m.tips[k - 1][w].0, m.tips[k + 1][w].0)
@@ -353,7 +355,7 @@ priv fn Judge.blow(j: Judge, m: Moments, w: u64, clip: str, load: str, mut worst
     speed.push(0.0)
     let hit = 1u64
     for k in 1..n - 1 { if speed[k] > speed[hit] { hit = k } }
-    if swung < STRIKES * j.tall { return .None }
+    if std.f32.min(swung, speed[hit]) < STRIKES * j.tall { return .None }
     let now = m.all[hit]
     let (t, (tip, grip, edge), own) = (m.times[hit], m.tips[hit][w], j.who.stands)
     let went = m.tips[hit + 1][w].0.minus(m.tips[hit - 1][w].0).over(std.f32.max(m.times[hit + 1] - m.times[hit - 1], 0.001))
@@ -361,7 +363,9 @@ priv fn Judge.blow(j: Judge, m: Moments, w: u64, clip: str, load: str, mut worst
     let beside = degrees(out.x, out.z)
     let blade = tip.minus(grip).normalized()
     let cut = went.minus(blade.times(went.dot(blade)))
-    let off = if cut.length() < 0.000001 { 90.0 } else { degrees(edge.cross(cut.normalized()).length(), edge.dot(cut.normalized())) }
+    let along = went.dot(blade) / std.f32.max(went.length(), 0.000001)
+    let thrust = along > THRUSTS
+    let off = if thrust { degrees((1.0 - std.f32.min(along * along, 1.0)).sqrt(), along) } else if cut.length() < 0.000001 { 90.0 } else { degrees(edge.cross(cut.normalized()).length(), edge.dot(cut.normalized())) }
     // from the shoulder of the arm that holds it, against arm and weapon in one line; what hangs on the body itself is held by the hand that is nearest
     let (.Some(left), .Some(right)) = (j.who.piece(.Arm, 1.0), j.who.piece(.Arm, -1.0)) else { return .None }
     let by = if j.borne[w].piece == NOWHERE { 0.0 } else { j.who.pieces[j.borne[w].piece].side }
@@ -384,7 +388,7 @@ priv fn Judge.blow(j: Judge, m: Moments, w: u64, clip: str, load: str, mut worst
     let found: Vec<Found> = []
     if beside.abs() > BESIDE { found.push(Found { rule: .Beside, of: top + 2, other: j.borne[w].load, much: beside, least: -BESIDE, most: BESIDE, at: tip }) }
     if stretched < REACHES { found.push(Found { rule: .Short, of: top + 2, other: j.borne[w].load, much: REACHES / std.f32.max(stretched, 0.01), least: 0.0, most: 1.0, at: tip }) }
-    if off > EDGE { found.push(Found { rule: .Edge, of: top + 2, other: j.borne[w].load, much: off, least: 0.0, most: EDGE, at: tip }) }
+    if off > EDGE && !thrust { found.push(Found { rule: .Edge, of: top + 2, other: j.borne[w].load, much: off, least: 0.0, most: EDGE, at: tip }) }
     // where it goes: to the middle of the body that it ought to protect
     let to = model.Vec3 { x: now[chest].at.x - tip.x, z: now[chest].at.z - tip.z }
     let homes = went.dot(to.normalized()) / std.f32.max(went.length(), 0.000001)
@@ -397,7 +401,7 @@ priv fn Judge.blow(j: Judge, m: Moments, w: u64, clip: str, load: str, mut worst
     if feet < 2 { found.push(Found { rule: .Lifted, of: 0, other: NOWHERE, much: (2 - feet).to_f32(), least: 0.0, most: 1.0, at: now[0].at }) }
     else if lean > FALLS * j.tall { found.push(Found { rule: .Falls, of: 0, other: NOWHERE, much: lean, least: 0.0, most: FALLS * j.tall, at: j.middle(now) }) }
     for f in found { keep(mut worst, f, t) }
-    .Some(Blow { clip: clip.clone(), load: load.clone(), second: t, speed: speed[hit], ahead: out.z, beside, high: tip.y - j.low, off, stretched, hips: peaks[0], chest: peaks[1], lean })
+    .Some(Blow { clip: clip.clone(), load: load.clone(), second: t, speed: speed[hit], ahead: out.z, beside, high: tip.y - j.low, off, thrust, stretched, hips: peaks[0], chest: peaks[1], lean })
 }
 
 // --- all of it ---
@@ -468,9 +472,9 @@ priv fn Judge.told(j: Judge, b: Body, loads: [Load], clip: str, f: Found, second
 
 /// What it looks at, at one moment of a clip, in the axes of somebody who stands before it: x its left, y up from the ground, z ahead, from the middle of its hips at rest.
 /// `bones`: two ends each. `body`, `held`: three corners each, of the pieces as they are reckoned with and of what is carried. `marks`: where something is over its limit.
-pub struct Shown { pub bones: Vec<model.Vec3>, pub body: Vec<model.Vec3>, pub held: Vec<model.Vec3>, pub marks: Vec<model.Vec3> }
-pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]) -> Vec<Shown> {
-    let out: Vec<Shown> = []
+pub struct Posed { pub bones: Vec<model.Vec3>, pub body: Vec<model.Vec3>, pub held: Vec<model.Vec3>, pub marks: Vec<model.Vec3> }
+pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]) -> Vec<Posed> {
+    let out: Vec<Posed> = []
     let (.Some(j), .Some(c)) = (b.judge(loads, metres), b.model.find_clip(clip)) else { return out }
     let worn: Vec<bool> = [l.clips.is_empty() || l.clips.contains(clip) for l in loads]
     let (mix, pose, places): (model.Mixer, model.Pose, Vec<model.Affine>) = (model.Mixer.new(), b.model.rest_pose(), [])
@@ -479,7 +483,7 @@ pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]
     for t in seconds {
         b.pose_at(c, std.f32.clamp(t, 0.0, b.model.clips[c].length.to_f32()).to_f64(), mut mix, mut pose, mut places)
         let now = j.who.stands_in(b, places)
-        let one = Shown { bones: [], body: [], held: [], marks: [] }
+        let one = Posed { bones: [], body: [], held: [], marks: [] }
         for i in 0..now.len() {
             let p = j.who.pieces[i]
             // a limb hangs on the chest or the hips, and every piece of the trunk on the one below it

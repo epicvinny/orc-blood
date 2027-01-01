@@ -172,7 +172,7 @@ export function weighModels(gameDir, askedFiles) {
 
 /** Top `limit` heaviest models at `level`, sorted by total decoded bytes descending. */
 export function heaviestModels(report, level = 'medium', limit = 5) {
-  const lv = Object.hasOwn(LEVEL_SIDES, level) ? level : 'medium';
+  const lv = level === 'cinema' ? 'high' : Object.hasOwn(LEVEL_SIDES, level) ? level : 'medium';
   return [...(report?.models ?? [])]
     .sort((a, b) => b.totalBytes[lv] - a.totalBytes[lv] || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     .slice(0, limit)

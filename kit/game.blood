@@ -5,11 +5,17 @@
 /// chance comes from `kit.dice`.
 namespace kit
 
+/// Usual keeps the small-world sun. The other settings are for long views outdoors.
+@derive(Copy, Eq)
+pub enum Shadows { Usual, Off, Low, Medium, High, Cinema }
+
 pub trait Game {
     /// Its name, its actions with their keys, and what the mouse does.
     fn about() -> About
     /// Own shapes, asked for once. `[]` if box, ball, cylinder and plane do.
     fn meshes(level: u32) -> Vec<Mesh>
+    /// Detail of the shadows on opening the game. Off leaves lamps and the sun lit.
+    fn shadows(level: u32) -> Shadows { .Usual }
     /// The files of its figures, .glb with a skeleton, below `assets/`: `["fox.glb"]`. A function of its own and not a part of `about`, because the
     /// compiler then leaves all that draws figures out of a game that has none.
     fn figures() -> Vec<str> { [] }
@@ -17,15 +23,23 @@ pub trait Game {
     fn crowds() -> Vec<(str, str)> { [] }
     /// Whether its things may look burnt, wet or frozen (`kit.Harm`). As with `figures`, a game that doesn't say so has nothing of it to load.
     fn harms() -> bool { false }
+    /// Whether own shapes use pictures from models (Mesh.mapping).
+    fn mapped_meshes() -> bool { false }
     /// Whether shapes of its own change while it runs (`Picture.update_mesh`). As with `figures`, a game that doesn't say so has nothing of it to load. ...
     fn meshes_change() -> bool { false }
     /// ... The same for marks on whatever is there (`Picture.decal`), ...
     fn decals() -> bool { false }
     /// ... for other cameras on monitors (`Picture.screen`), ...
     fn monitors() -> bool { false }
+    /// ... for water that the wind moves (`Picture.water`), ...
+    fn waters() -> bool { false }
     /// ... and for colours and drops over the whole picture (`Picture.filter`).
     fn filters() -> bool { false }
-    /// A new game. `level` is only for the picture: 0 low, 1 medium, 2 high.
+    /// Main camera targets for additional passes. Each can be requested independently.
+    fn frame_targets() -> FrameTargets { FrameTargets {} }
+    /// Full-size temporal reconstruction and film. Also opts into level 3, cinema.
+    fn temporal() -> bool { false }
+    /// A new game. `level` is only for the picture: 0 low, 1 medium, 2 high, 3 cinema with temporal.
     fn start(seed: u64, level: u32) -> Self
     /// 1/60 s of the game. `s` takes what is to be heard: `s.play(.Pass, kit.How {})`. It is empty when a step begins.
     fn step(mut g: Self, i: Input, mut s: Sound)
@@ -238,7 +252,7 @@ pub fn About.action(move a: About, name: str, keys: [str]) -> About {
 /// For the host (cli/CONTRACT.md, "Actions").
 pub fn About.json(a: About) -> str { a.json_with_scenes([]) }
 /// The same with named scenes; omitted when the list is empty so games without scenes stay unchanged.
-pub fn About.json_with_scenes(a: About, scenes: [str]) -> str {
+pub fn About.json_with_scenes(a: About, scenes: [str], temporal: bool = false) -> str {
     let w = std.json.Writer.new()
     w.begin_object()
     w.key("name") ; w.str(a.name)
@@ -255,6 +269,7 @@ pub fn About.json_with_scenes(a: About, scenes: [str]) -> str {
         w.end_object()
     }
     w.end_array()
+    if temporal { w.key("temporal") ; w.bool(true) }
     if a.even { w.key("even") ; w.bool(true) }
     if a.touch { w.key("touch") ; w.bool(true) }
     if a.modifiers { w.key("modifiers") ; w.bool(true) }
@@ -479,8 +494,9 @@ pub fn Run.calm<G: Game>(mut r: Run<G>, on: bool) {
     r.seen = 0
 }
 /// The picture as the game gave it, for tools that must leave the camera and problems alone.
-pub fn Run.preview<G: Game>(r: Run<G>, between: f32) -> Picture {
+pub fn Run.preview<G: Game>(r: Run<G>, between: f32, measured: Option<u32> = .None) -> Picture {
     let p = Picture.new()
+    p.measured = measured
     p.words.own_letters = r.own_letters
     p.calm = r.calm
     p.between = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
@@ -491,8 +507,8 @@ pub fn Run.preview<G: Game>(r: Run<G>, between: f32) -> Picture {
 /// What a game hears that uses a part and doesn't say so: the part isn't in it then (`Game.decals` and its like).
 priv fn unsaid(what: str, word: str) -> str { "The picture $what, and the game doesn't say that it uses that. Write `fn $word() -> bool { true }` into its `impl kit.Game`." }
 /// Nothing in it is infinite or no number at all: what was is left out, and `problem` tells of it.
-pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
-    let p = r.preview(between)
+pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32, measured: Option<u32> = .None) -> Picture {
+    let p = r.preview(between, measured)
     r.note(p.mend(r.camera))
     // asked like this the compiler leaves all of it out where there are none
     if !G.figures().is_empty() { r.note(p.mend_figures()) } else if p.crowds.len() + p.actors.len() + p.held.len() + p.borne.len() + p.sprites_on.len() + p.sweeps.len() + p.lines.len() > 0 {
@@ -509,6 +525,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
     if G.decals() { r.note(p.mend_decals()) } else if !p.decals.is_empty() { r.note(unsaid("has a mark", "decals")) ; p.decals.clear() }
     if G.monitors() { r.note(p.mend_screens()) } else if !p.screens.is_empty() { r.note(unsaid("has a monitor", "monitors")) ; p.screens.clear() }
     if !G.harms() && (p.things.any { t => t.harm.shows() }) { r.note(unsaid("has a thing with `harm`", "harms")) ; for t in mut p.things { t.harm = Harm {} } }
+    if G.waters() { r.note(p.mend_water()) } else if p.water.is_some() { r.note(unsaid("has `water`", "waters")) ; p.water = .None }
     if G.filters() { r.note(p.mend_filter()) } else if p.filter.is_some() { r.note(unsaid("has a filter", "filters")) ; p.filter = .None }
     r.camera = p.camera
     r.seen = r.steps + 1

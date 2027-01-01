@@ -3,7 +3,7 @@
 namespace figure
 
 struct Leg { hip: u64, knee: Option<u64>, ankle: u64, joints: Vec<u64>, sole: Vec<(u64, f32, model.Vec3)> }
-pub struct Feet { priv legs: Vec<Leg> = [], priv low: f32 = 0.0, priv tall: f32 = 0.0, priv mark: u64 = 0 }
+pub struct Feet { priv legs: Vec<Leg> = [], priv soles: Vec<Vec<(u64, f32, model.Vec3)>> = [], priv low: f32 = 0.0, priv tall: f32 = 0.0, priv mark: u64 = 0 }
 
 /// Once for a body, the first time somebody walks. Use the same soles as the card.
 pub fn Body.feet(b: Body) -> Feet {
@@ -34,6 +34,7 @@ pub fn Body.feet(b: Body) -> Feet {
         if !(rest[hip].m[7] - low > tall * 0.1) { continue }
         feet.legs.push(Leg { hip, ankle: j, knee: middle_of(b, rest, hip, j), joints: [i for i in 0..branch.len() if branch[i]], sole: soles[k].clone() })
     }
+    feet.soles = move soles
     feet
 }
 

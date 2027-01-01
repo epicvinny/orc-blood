@@ -8,6 +8,10 @@
 ///     m.quad(a, b, c, d)
 namespace kit
 
+/// Pictures of the first material of a model in about. Layers takes the width of a tile in metres.
+@derive(Copy)
+pub enum MeshMap { Foliage(u32), Layers(u32, f32) }
+
 /// For the graphics card as it is: 24 bytes a corner, place then normal.
 pub struct Mesh {
     pub corners: Vec<[f32; 6]>
@@ -16,6 +20,9 @@ pub struct Mesh {
     pub paints: Vec<Vec3> = []
     /// How the wind takes each corner of a thing with `sway`: bend, loose, cluster, flutter (wind.blood). Empty: not at all.
     pub winds: Vec<[f32; 4]> = []
+    /// With Game.mapped_meshes. Keep the same mapping when replacing the shape.
+    pub mapping: Option<MeshMap> = .None
+    pub coordinates: Vec<Vec3> = []
     /// What it is, for the tools: "bridge". Empty: they say "shape" and its number.
     pub name: str = ""
 }
@@ -37,6 +44,12 @@ pub fn Mesh.painted(mut m: Mesh, at: Vec3, normal: Vec3, light: Vec3) -> u32 {
     m.corners.push([at.x, at.y, at.z, normal.x, normal.y, normal.z])
     m.paints.push(light)
     (m.corners.len() - 1).to_u32()
+}
+/// As painted, with a place in a picture (u, v, 0), or shares of the first three tiles. The fourth gets the rest.
+pub fn Mesh.mapped(mut m: Mesh, at: Vec3, normal: Vec3, light: Vec3, where_in: Vec3) -> u32 {
+    let i = m.painted(at, normal, light)
+    m.coordinates.push(where_in)
+    i
 }
 /// How the wind takes the corner with this number. `bend`, 0 to 1: how far it goes along when all of the plant leans, 0 at the ground.
 /// `loose`, 0 to 1: how much it swings with its `cluster`, a number below 64 for each twig or blade. `flutter`, 0 to 1: tips of leaves.

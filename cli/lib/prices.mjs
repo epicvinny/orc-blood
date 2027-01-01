@@ -156,7 +156,7 @@ async function pairedABBA(stage, variant, { rounds, reps, quiet, pause }) {
 }
 
 /** Measures GPU cost breakdown of one frozen steady picture via WebGPU timestamp queries. */
-export async function measurePrices(stage, { play, playName = null, asked = [], seed, level, scene = null, size, quiet = async () => null, pause = wait, rounds = ROUNDS, reps = null, allowSoftware = false }) {
+export async function measurePrices(stage, { play, playName = null, asked = [], seed, level, scene = null, size, quiet = async () => null, pause = wait, whole = false, rounds = whole ? 3 : ROUNDS, reps = whole ? 2 : null, allowSoftware = false }) {
   const failed = async () => ({ verdict: 'fail', problems: await stage.problems(), lines: [] });
   if (!stage.stands) return failed();
   const card = await stage.do('card');
@@ -192,7 +192,7 @@ export async function measurePrices(stage, { play, playName = null, asked = [], 
   }
 
   if (!await stage.do('priceWarm', {})) return failed();
-  const probe = await stage.do('priceRun', { reps: 1, timed: true });
+  const probe = await stage.do('priceRun', { reps: whole ? 9 : 1, timed: true });
   if (!probe) return failed();
   const probeMs = sampleMedian(probe);
   if (probeMs === null) {
@@ -208,6 +208,37 @@ export async function measurePrices(stage, { play, playName = null, asked = [], 
   }
   const wholeMs = median(control.wholes);
   const noiseMs = Math.max(FLOOR_MS, ...control.deltas.map(Math.abs));
+  if (whole) {
+    await stage.do('priceClear');
+    const run = await stage.do('pace', play ? 4 : 1, 0, true);
+    if (!run) return failed();
+    const samples = probe.samples.filter((s) => s.valid && s.groups);
+    const groupMs = Object.fromEntries(Object.keys(samples[0]?.groups ?? {}).map((key) => [key, round2(median(samples.map((s) => s.groups[key])))]));
+    const gpu = samples.map((s) => s.ms);
+    const peakMs = gpu.length ? round2(Math.max(...gpu)) : null;
+    const timed = run.trace?.filter(Boolean);
+    const slowest = timed?.reduce((worst, frame) => !worst || frame.ms > worst.ms ? frame : worst, null);
+    const walk = slowest && {
+      samples: timed.length, invalid: run.trace.length - timed.length,
+      meanMs: round2(timed.reduce((t, frame) => t + frame.ms, 0) / timed.length),
+      peakMs: round2(slowest.ms), peakAt: moment + 1 + run.trace.indexOf(slowest),
+      peakGroups: slowest.groups, gamePeakMs: round2(Math.max(...run.gameTimes)),
+    };
+    const gameMs = run.gameTimes.length ? round2(median(run.gameTimes)) : null;
+    const unchecked = ['individual shaders and items, sustained speed and other computers'];
+    if (!control.told) unchecked.push('whether other programs used the card during the sample');
+    if (gameMs === null) unchecked.push('step and draw together because the play ended');
+    const problems = await stage.problems();
+    const rate = round1(run.pictures / run.seconds);
+    const lines = [
+      `${card.name}, ${size}, level ${level}, at ${moment / STEPS}s${control.counts ? '' : ' (card busy, does not count)'}`,
+      `Frozen picture: ${round2(wholeMs)} ms on the card, noise ${round2(noiseMs)} ms.`,
+      `Short sample: ${rate} pictures a second, step and draw together ${gameMs === null ? 'unavailable' : gameMs + ' ms'} (${run.gameTimes.length} steps).`,
+    ];
+    if (walk) lines.push(`Timed play, one frame in flight: ${walk.samples} GPU times, mean ${walk.meanMs} ms, slowest ${walk.peakMs} ms at step ${walk.peakAt}, ${walk.invalid} unavailable.`);
+    return { verdict: problems.length ? 'fail' : control.counts ? 'pass' : 'void', card: card.name, level, scene, size, seed: String(seed), play: playName, step: moment,
+      wholeMs: round2(wholeMs), noiseMs: round2(noiseMs), gameMs, ...(walk && { walk }), groupMs, peakMs, gpuSamples: gpu.length, features: card.features, steps: run.gameTimes.length, rate, problems, unchecked, lines };
+  }
   let allCounted = control.counts, told = control.told;
   const problems = [];
 
