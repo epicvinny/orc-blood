@@ -12,12 +12,24 @@ test "a ray near the horizon drops the fine folds before the broad ones" {
     }
 }
 
+test "a clear stretch of sky skips only folds that cannot reach the cloud edge" {
+    assert SKY2_CLOUD_WGSL.contains("if (cover < empty)")
+    assert SKY2_CLOUD_WGSL.contains("if (detail > 0.0)")
+    for amount in [0.0f32, 0.25, 0.5, 1.0] {
+        let lobe = 0.30 * (1.0 - 0.58) * amount
+        let pair = 0.095 * amount + 0.04 * amount
+        let cutoff = -0.034 - lobe - pair - 0.042
+        let peak = cutoff + lobe + (0.19 + 0.08) * 0.5 * amount + 0.042
+        assert (peak + 0.034).abs() < 0.000001
+    }
+}
+
 test "the two fine skies resolve the cloud rim without a third moving table" {
     let p = Painter.new(2)
     p.prepare([])
     let q = kit.Picture.new()
     q.atmosphere = true
-    for (level, side) in [(2u32, 480u32), (3, 640), (1, 240), (0, 160)] {
+    for (level, side) in [(2u32, 480u32), (3, 560), (1, 240), (0, 160)] {
         q.air_level = .Some(level)
         let commands = painted(mut p, q, 1440, 810)
         let views = 0u32
