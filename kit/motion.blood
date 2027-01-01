@@ -1,0 +1,166 @@
+/// Motion matching, after S. Clavet, Motion Matching and The Road to Next-Gen Animation, 2016.
+/// Only the walker decides where to go. This chooses which moment of a recording looks like getting there.
+namespace kit
+
+/// One sample every thirtieth of a second. All four places are in the same space, in metres.
+@derive(Copy)
+pub struct MotionFrame { pub root: Vec3, pub yaw: f32, pub left: Vec3, pub right: Vec3, pub hips: Vec3 }
+
+/// A place and a front relative to the root now. Only the level parts count.
+@derive(Copy, Eq)
+pub struct MotionPoint { pub at: Vec3 = Vec3 {}, pub front: Vec3 = AHEAD }
+
+/// Where the feet are and how fast the feet and hips go, in the axes of the root now.
+/// A planted foot has zero speed even while the body moves over it.
+@derive(Copy, Eq)
+pub struct MotionPose {
+    pub left: Vec3 = Vec3 {}, pub right: Vec3 = Vec3 {}
+    pub left_speed: Vec3 = Vec3 {}, pub right_speed: Vec3 = Vec3 {}, pub hips_speed: Vec3 = Vec3 {}
+}
+/// In order, 0.2 seconds ago, then 0.2, 0.4 and 0.6 seconds from now.
+@derive(Copy, Eq)
+pub struct MotionQuery { pub path: [MotionPoint; 4], pub pose: MotionPose = MotionPose {} }
+
+/// Prices per squared standard deviation. Keeping the very next moment saves one change.
+@derive(Copy, Eq)
+pub struct MotionWeights {
+    pub travel: f32 = 1.0, pub facing: f32 = 1.0, pub past: f32 = 0.5
+    pub feet: f32 = 0.4, pub speed: f32 = 0.25, pub hips: f32 = 0.5
+    pub change: f32 = 1.0
+}
+
+@derive(Copy)
+priv struct Moment { query: MotionQuery, clip: u64, frame: u64, group: u32, last: u64 }
+
+/// Share one of these between the actors. The clip numbers are the game's own.
+pub struct MotionSet {
+    priv rows: Vec<Moment> = []
+    priv sums: [Vec3; 13] = [Vec3 {}; 13]
+    priv squares: [Vec3; 13] = [Vec3 {}; 13]
+    scales: [Vec3; 13] = [Vec3 {}; 13]
+}
+
+priv fn MotionFrame.point(f: MotionFrame, other: MotionFrame) -> MotionPoint {
+    MotionPoint { at: other.root.minus(f.root).level().turned(-f.yaw), front: way_of(other.yaw - f.yaw, 0.0) }
+}
+
+fn motion_query(frames: [MotionFrame], i: u64) -> MotionQuery {
+    let (f, end) = (frames[i], frames.len() - 1)
+    let (a, b) = (std.num.max(i, 1) - 1, std.num.min(i + 1, end))
+    let rate = 30.0 / (b - a).to_f32()
+    let pose = MotionPose {
+        left: f.left.minus(f.root).turned(-f.yaw), right: f.right.minus(f.root).turned(-f.yaw)
+        left_speed: frames[b].left.minus(frames[a].left).turned(-f.yaw).times(rate)
+        right_speed: frames[b].right.minus(frames[a].right).turned(-f.yaw).times(rate)
+        hips_speed: frames[b].hips.minus(frames[a].hips).turned(-f.yaw).times(rate)
+    }
+    MotionQuery { pose, path: [f.point(frames[std.num.max(i, 6) - 6]), f.point(frames[std.num.min(i + 6, end)]), f.point(frames[std.num.min(i + 12, end)]), f.point(frames[std.num.min(i + 18, end)])] }
+}
+
+priv fn MotionQuery.parts(q: MotionQuery) -> [Vec3; 13] {
+    [q.path[3].at, q.path[3].front, q.path[2].at, q.path[2].front, q.path[1].at, q.path[1].front, q.path[0].at, q.path[0].front,
+     q.pose.left, q.pose.right, q.pose.left_speed, q.pose.right_speed, q.pose.hips_speed]
+}
+
+priv fn motion_scale(sum: f32, square: f32, count: f32) -> f32 {
+    let mean = sum / count
+    // A still joint, or one which trembles by a millimetre, must not settle a match by itself.
+    1.0 / (square / count - mean * mean).max(0.0025)
+}
+
+/// Include the ends for looking ahead and back. They never borrow a sample from another recording.
+/// Returns false without changing the set if there are fewer than two samples or a bad number.
+pub fn MotionSet.add(mut s: MotionSet, clip: u64, group: u32, frames: [MotionFrame]) -> bool {
+    if frames.len() < 2 { return false }
+    for f in frames {
+        if !(f.root.is_finite() && f.yaw.is_finite() && f.left.is_finite() && f.right.is_finite() && f.hips.is_finite()) { return false }
+    }
+    let last = s.rows.len() + frames.len() - 1
+    for i in 0..frames.len() {
+        let query = motion_query(frames, i)
+        let xs = query.parts()
+        for j in 0..13u64 {
+            s.sums[j] = s.sums[j].plus(xs[j])
+            s.squares[j] = s.squares[j].plus(xs[j].stretched(xs[j]))
+        }
+        s.rows.push(Moment { query, clip, frame: i, group, last })
+    }
+    let count = s.rows.len().to_f32()
+    for j in 0..13u64 {
+        let (m, v) = (s.sums[j], s.squares[j])
+        s.scales[j] = vec3(motion_scale(m.x, v.x, count), motion_scale(m.y, v.y, count), motion_scale(m.z, v.z, count))
+    }
+    true
+}
+
+pub fn MotionSet.len(s: MotionSet) -> u64 { s.rows.len() }
+
+/// One per figure. Positions count half frames, so six steps are three whole frames.
+@derive(Copy, Eq)
+pub struct MotionPlayer {
+    priv row: u64 = 0, priv half: bool = false, priv left: u32 = 0, priv playing: bool = false
+}
+
+/// A jump begins at a whole sample. Otherwise the recording has gone on by a sixtieth.
+@derive(Copy, Eq)
+pub struct MotionPick { pub clip: u64, pub frame: u64, pub half: bool, pub jump: bool, pub searched: bool }
+
+priv fn motion_cost(a: Vec3, b: Vec3, scale: Vec3) -> f32 {
+    let d = a.minus(b)
+    d.stretched(d).dot(scale)
+}
+
+priv fn path_cost(a: MotionPoint, b: MotionPoint, at: Vec3, front: Vec3) -> f32 {
+    let (x, z, u, v) = (a.at.x - b.at.x, a.at.z - b.at.z, a.front.x - b.front.x, a.front.z - b.front.z)
+    x * x * at.x + z * z * at.z + u * u * front.x + v * v * front.z
+}
+
+priv fn motion_price(a: MotionQuery, b: MotionQuery, k: [Vec3; 13], best: f32) -> f32 {
+    // Begin with the furthest point. Most paths are wrong already.
+    let cost = path_cost(a.path[3], b.path[3], k[0], k[1])
+    if cost >= best { return cost }
+    cost += path_cost(a.path[2], b.path[2], k[2], k[3]) + path_cost(a.path[1], b.path[1], k[4], k[5])
+    if cost >= best { return cost }
+    cost += path_cost(a.path[0], b.path[0], k[6], k[7])
+    cost += motion_cost(a.pose.left, b.pose.left, k[8]) + motion_cost(a.pose.right, b.pose.right, k[9])
+    if cost >= best { return cost }
+    cost + motion_cost(a.pose.left_speed, b.pose.left_speed, k[10]) + motion_cost(a.pose.right_speed, b.pose.right_speed, k[11]) + motion_cost(a.pose.hips_speed, b.pose.hips_speed, k[12])
+}
+
+fn MotionSet.nearest(s: MotionSet, q: MotionQuery, group: u32, stay: u64, w: MotionWeights) -> u64 {
+    let k = s.scales
+    let weights = [w.travel, w.facing, w.travel, w.facing, w.travel, w.facing, w.travel * w.past, w.facing * w.past, w.feet, w.feet, w.speed, w.speed, w.hips]
+    for i in 0..13u64 { k[i] = k[i].times(weights[i].max(0.0)) }
+    let (pick, best) = (s.len(), std.f32.MAX)
+    if stay < s.len() && s.rows[stay].group == group {
+        pick = stay
+        best = motion_price(q, s.rows[stay].query, k, best) - w.change.max(0.0)
+    }
+    // A tie keeps the next frame, then the first in file order.
+    for i in 0..s.len() {
+        if best <= 0.0 { break }
+        if i == s.rows[i].last || s.rows[i].group != group { continue }
+        let cost = motion_price(q, s.rows[i].query, k, best)
+        if cost < best { best = cost ; pick = i }
+    }
+    pick
+}
+
+/// Step once after the walker. Search at once on a new wish, otherwise once every six steps.
+/// None means this group is absent. Start again with an empty player after a jump to another place.
+pub fn MotionPlayer.step(mut p: MotionPlayer, s: MotionSet, q: MotionQuery, group: u32, changed: bool, weights: MotionWeights = MotionWeights {}) -> Option<MotionPick> {
+    let next = s.len()
+    if p.playing && p.row < s.len() && p.row < s.rows[p.row].last && s.rows[p.row].group == group {
+        next = if p.half { p.row + 1 } else { p.row }
+    }
+    let searched = changed || p.left == 0 || next == s.len()
+    let pick = if searched { s.nearest(q, group, next, weights) } else { next }
+    if pick == s.len() { p.playing = false ; return .None }
+    let jump = pick != next
+    p.half = !jump && !p.half
+    p.row = pick
+    p.left = if searched { 5 } else { p.left - 1 }
+    p.playing = true
+    let m = s.rows[pick]
+    .Some(MotionPick { clip: m.clip, frame: m.frame, half: p.half, jump, searched })
+}

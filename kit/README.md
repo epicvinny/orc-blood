@@ -996,6 +996,14 @@ for f in g.man.footfalls() { s.play(.Step, 0.4 * f.hard, 1.0) }
 - **How he goes** is in the numbers of `Gait`. `down` is the part of a round for which a foot stands: some 0.6 in a walk, 0.25 to 0.35 in a run, below a half both are in the air at times. `rounds` are his rounds a second at that speed, where the clip's own don't suit. `apart` is how far his two feet go beside each other, `behind` how much further behind him than ahead they stand. `lean` and `low` are how far he leans ahead and how much deeper he is in his knees than the clip has him. `bob` is how much further his hips go up and down with each step, and `turn` how soon he is round at that speed, where that isn't as `Legs` says. `follow` and `turn` in `Legs` say how soon body and front follow the walker, `lean` and `give` there how much he answers a push.
 - Each of them costs some 0.03 ms of processor time a picture, so it is for those who are near: the hero and a few others. For a crowd see below.
 
+### Choosing a moment by motion
+
+Give `kit.MotionSet {}` one `.add(clip_number, group, frames)` per recording. Check the result. It needs at least two finite `kit.MotionFrame`s, one per thirtieth of a second, root, left foot, right foot and hips in the same space in metres, yaw in radians. Record the travel even when the clip plays in place. Keep the set once in the game, a `kit.MotionPlayer {}` per actor.
+
+After each step of the walker call `player.step(set, query, group, changed, weights)`. Give one group at a time, for example one for going freely and another for going with a shield. Set `changed` when the wish changes. It searches then and every tenth of a second. A missing group gives `None`. Otherwise `pick.clip` and `pick.frame` name the recording and sample, `pick.half` adds half a sample and `pick.jump` asks for a new transition. Start a fresh player after a teleport.
+
+In `kit.MotionQuery`, all axes are those of the root now. Give the places and unit fronts on level ground 0.2 seconds ago and 0.2, 0.4 and 0.6 seconds ahead. Give both feet and their speeds, and the speed of the hips, in metres and metres a second. A planted foot has zero speed. `kit.MotionWeights {}` prices travel, facing, feet, speed of the feet and hips by their spread. The past has half weight and a change costs one extra by default. A tie keeps going, then favours the first sample in file order. Only the game decides where and when.
+
 ### Thousands of walkers
 
 Keep the hero as an actor. For people repeating one walk or idle clip, declare the file as a figure and name the loop. Each pair gets a number starting at zero.
