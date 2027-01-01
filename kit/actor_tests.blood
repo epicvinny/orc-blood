@@ -411,6 +411,17 @@ test "placement and the first step after a jump leave no prints along the gap" {
     }
 }
 
+test "a timed grip follows its share both ways between steps" {
+    let a = actor("fox.glb", 1.0, HOME)
+    a.step(HOME, AHEAD)
+    for k in [0.75f32, 1.0, 0.5, 0.0] {
+        a.reach_on("arm", "hand", "haft", HOME, .Some(k), .Some(RIGHT))
+        a.step(HOME, AHEAD)
+        assert a.seen(1.0).reaches[0].much == k
+        assert a.seen(1.0).reaches[0].local_pole && a.seen(1.0).reaches[0].pole == .Some(RIGHT)
+        if k == 0.5 { assert a.seen(0.5).reaches[0].much == 0.75 }
+    }
+}
 test "a fresh hand starts there, follows a moving handle and fades away" {
     let a = actor("fox.glb", 1.0, HOME)
     a.bend("arm", UP)

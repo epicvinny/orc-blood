@@ -19,6 +19,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- A fifth argument to `Actor.reach_on`, `.Some(k)`, times the grip to a handover. Use `Handover.turned` to finish turning a tool once the hand has it.
+
 - The play judge has a regression test for the directions in which fingers close on either hand and a toe bends.
 
 - Pose inspection also follows the people in a crowd who have a live skeleton. It leaves the baked meshes and flat cards alone.

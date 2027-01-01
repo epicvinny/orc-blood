@@ -299,7 +299,8 @@ fn Cast.carried(c: Cast, r: u64, h: kit.Held, between: f32) -> Option<kit.Thing>
         let k = f.part.clamp(0.0, 1.0)
         let bow = kit.turn_about(kit.UP, h.by.seen(between).yaw).apply(f.via)
         t.at = start.plus(facing.apply(f.at)).mix(t.at, k).plus(bow.times(4.0 * k * (1.0 - k)))
-        t.turn = f.turn.then(facing).mix(t.turn, k)
+        let angle = if f.turned is .Some(a) && a.is_finite() { a.clamp(0.0, 1.0) } else { k }
+        t.turn = f.turn.then(facing).mix(t.turn, angle)
     }
     .Some(t)
 }
@@ -346,6 +347,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
             root: r.root.clone(), tip: r.tip.clone(), on: r.on.clone(), much: r.much
             to: m3(if r.on.is_some() { axes.apply(r.to) } else { r.to })
             pole: if r.pole is .Some(d) { .Some(m3(axes.apply(d))) } else { .None }
+            local_pole: r.local_pole
         } for r in s.reaches]
         cues: cues_of(s.clips)
         cuts: [figure.Cut { from: d.from.clone(), at: d.at, before: d.before, to: d.to.clone(), start: d.start, after: d.after, ago: d.ago, seconds: d.seconds, interrupted: d.interrupted } for d in s.cuts]

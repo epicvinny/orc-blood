@@ -95,6 +95,21 @@ test "a hand led over the head and down again never tips its elbow over" {
     assert most < 0.105
 }
 
+test "a half reach keeps an elbow folded across a half turn" {
+    let b = of(heron(STRAIGHT))?
+    let f = Figure.new(b)
+    let last = model.Vec3 {}
+    for k in 0..=10u64 {
+        f.act(b, Act { cues: [] })
+        let axis = v3(1.0, 0.0, 0.0)
+        let q = about(axis, 3.09 + k.to_f32() * 0.01)
+        f.fold(b, 1, 2, LimbTurn { upper: about(axis, 2.95), lower: q, mid: model.Vec3 {}, tip: model.Vec3 {} }, 0.5)
+        let hand = spot(f.place(j(3)))
+        if k > 0 { assert hand.minus(last).length() < 0.015 }
+        last = hand
+    }
+}
+
 test "a reach follows the mixed pose, respects world size and leaves a hand holding itself alone" {
     let b = of(heron(crooked()))?
     let f = Figure.new(b)

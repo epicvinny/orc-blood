@@ -91,7 +91,7 @@ fn elbow_way(way: model.Vec3, side: f32) -> model.Vec3 {
 }
 
 /// A tip at a place in the world, or at an offset in metres on another joint (in the file's axes at rest).
-pub struct Reach { pub root: str, pub tip: str, pub to: model.Vec3, pub on: Option<str> = .None, pub pole: Option<model.Vec3> = .None, pub much: f32 = 1.0 }
+pub struct Reach { pub root: str, pub tip: str, pub to: model.Vec3, pub on: Option<str> = .None, pub pole: Option<model.Vec3> = .None, pub local_pole: bool = false, pub much: f32 = 1.0 }
 
 /// Pick the joint nearest halfway along the chain, passing over twist joints.
 fn middle_of(b: Body, places: [model.Affine], root: u64, tip: u64) -> Option<u64> {
@@ -117,8 +117,20 @@ fn about_place(q: model.Quat, from: model.Vec3, to: model.Vec3) -> model.Affine 
 }
 fn Figure.fold(mut f: Figure, b: Body, root: u64, joint: u64, change: LimbTurn, much: f32) {
     let (at, mid) = (spot_of(f.places[root]), spot_of(f.places[joint]))
-    let upper = about_place(model.Quat {}.slerp(change.upper, much), at, at)
-    let lower = about_place(model.Quat {}.slerp(change.lower, much), mid, upper.point(mid))
+    let turn = change.upper
+    if much < 1.0 {
+        // Lift the elbow and turn about the upper arm separately. This keeps
+        // the elbow on a short arc, even when the forearm turns further.
+        let arm = mid.minus(at)
+        let lift = swing(arm, change.upper.turned(arm), model.Vec3 { z: 1.0 })
+        let roll = lift.inverse().times(change.upper)
+        turn = model.Quat {}.slerp(lift, much).times(model.Quat {}.slerp(roll, much))
+    }
+    let upper = about_place(turn, at, at)
+    // A forearm follows its upper arm. Two independent shortest turns can
+    // take opposite paths and open the elbow backwards half way through.
+    let fold = if much >= 1.0 { change.lower } else { turn.times(model.Quat {}.slerp(change.upper.inverse().times(change.lower), much)) }
+    let lower = about_place(fold, mid, upper.point(mid))
     let (all, end) = (b.model.branch(root), b.model.branch(joint))
     for j in root..all.len() {
         if all[j] { let by = if end[j] { lower } else { upper } ; f.places[j] = by.times(f.places[j]) }
@@ -133,17 +145,21 @@ fn Figure.reaching(mut f: Figure, b: Body, reaches: [Reach]) {
         let (.Some(root), .Some(tip)) = (b.model.find_node(r.root), b.model.find_node(r.tip)) else { continue }
         let .Some(joint) = middle_of(b, f.places, root, tip) else { continue }
         let world = r.to
+        let pole = r.pole
         if r.on is .Some(name) {
             let .Some(k) = b.model.find_node(name) else { continue }
             if b.model.branch(root)[k] { continue }
             let held = f.holds(b, b.joint(name))
             world = spot_of(held).plus(along(held, r.to).over(f.sized()))
+            if r.local_pole && r.pole is .Some(d) {
+                pole = .Some(f.turned().inverse().turned(along(held, d)))
+            }
         }
         let to = f.turned().inverse().turned(world.minus(f.stood())).over(f.sized())
         let at = spot_of(f.places[root])
         let side: f32 = if front.inverse().turned(at).x < 0.0 { -1.0 } else { 1.0 }
         let natural = front.turned(elbow_way(front.inverse().turned(to.minus(at)), side))
-        let .Some(x) = bend(at, spot_of(f.places[joint]), spot_of(f.places[tip]), to, r.pole, natural) else { continue }
+        let .Some(x) = bend(at, spot_of(f.places[joint]), spot_of(f.places[tip]), to, pole, natural) else { continue }
         f.fold(b, root, joint, x, part(r.much))
     } }
 }
