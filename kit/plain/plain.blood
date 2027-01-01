@@ -116,6 +116,8 @@ struct Painter {
     /// Instances drawn of each mesh in the last picture, for `draw_stats`.
     last_counts: Vec<u32> = []
     own: u32 = 0
+    /// By mesh number, only for a game that asks for pictures on its own shapes.
+    maps: Vec<Option<kit.MeshMap>> = []
     /// What the game calls its own shapes, for the tools.
     own_names: Vec<str> = []
     /// A picture may be skipped while files load. Only the painter knows which versions it sent.
@@ -301,6 +303,8 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     let sides = if level == 0 { 16u32 } else if level == 1 { 32 } else { 48 }
     for m in [kit.box_mesh(), kit.ball_mesh(sides), kit.cylinder_mesh(sides), kit.plane_mesh()] { let _ = p.shape(m) }
     for i in 0..own.len() {
+        if own[i].mapping.is_some() && p.maps.is_empty() { p.says("Shape $i has a mapping. Say fn mapped_meshes() -> bool { true } in the game's impl.") }
+        if own[i].mapping.is_none() && !own[i].coordinates.is_empty() { p.says("Shape $i has picture coordinates. Give the mesh a mapping.") }
         let broken = false
         for c in own[i].paints { if !c.is_finite() { broken = true } }
         if broken { p.says("Shape ${i} of `meshes` has a corner whose colour is infinite or none at all (NaN).") }
@@ -313,7 +317,7 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
 }
 /// A shape without a surface of its own.
 priv fn Painter.shape(mut p: Painter, m: kit.Mesh) -> u32 {
-    let b = pack_shape(m)
+    let b = if m.mapping.is_some() { p.pack_mapped(m, p.counts.len()) } else { pack_shape(m) }
     p.mesh(b.view_of(), m.indices)
 }
 
@@ -394,7 +398,8 @@ fn Painter.apply_mesh_updates(mut p: Painter, updates: [kit.MeshUpdate]) {
         let (index, version) = (updates[i].index, updates[i].version)
         if !seen.insert(index) { continue }
         if version != 0 && p.mesh_versions[index.to_u64()] == version { continue }
-        let b = pack_shape(updates[i].mesh)
+        let slot = BUILT_IN.to_u64() + index.to_u64()
+        let b = if updates[i].mesh.mapping.is_some() || (slot < p.maps.len() && p.maps[slot].is_some()) { p.pack_mapped(updates[i].mesh, slot) } else { pack_shape(updates[i].mesh) }
         p.upload_mesh(BUILT_IN + index, b.view_of(), updates[i].mesh.indices)
         p.mesh_versions[index.to_u64()] = version
         p.mesh_sent[index.to_u64()] += 1
@@ -564,7 +569,9 @@ fn Painter.model(mut p: Painter, n: u64, m: model.Model) {
         if !p.harm_room.names.is_empty() { p.stuffs[mesh.to_u64()] = p.harm_room.names[match piece.material { .Some(i) => i + 1, .None => 0 }] }
         let .Some(material) = piece.material else { continue }
         p.sets_of[mesh.to_u64()] = .Some(p.set_for(m, material, n, mut tickets))
+        if material == 0 && !p.maps.is_empty() { p.lend_pictures(n, mesh.to_u64(), m) }
     }
+    if !p.maps.is_empty() { p.check_maps(n) }
 }
 /// The set for a material with pictures, which become jobs. `asker`: whose they are. `tickets` has three places for each picture of the model.
 fn Painter.set_for(mut p: Painter, m: model.Model, material: u64, asker: u64, mut tickets: Vec<Option<u64>>) -> u64 {
@@ -622,6 +629,15 @@ fn Painter.picture(mut p: Painter, result: [u8]) -> bool {
     if waiting.is_empty() { return true }
     if t >= p.saved.len() { return false }
     let .Some(s) = std.mem.replace(mut p.saved[t], .None) else { return false }
+    if !p.maps.is_empty() && s.use_as == .Color && p.foliage_color(p.asked[t], waiting) {
+        let covered = result.to_vec()
+        keep_coverage(mut covered, head)
+        return p.put_picture(head, covered, waiting, move s)
+    }
+    p.put_picture(head, result, waiting, move s)
+}
+priv fn Painter.put_picture(mut p: Painter, head: texture.Info, result: [u8], move waiting: Vec<(u64, u64)>, move s: Saved) -> bool {
+    let t = head.ticket.to_u64()
     let again = s.large != 0
     let bytes: u64 = 0
     for l in head.levels {
@@ -1012,6 +1028,9 @@ fn light_things<G: kit.Game>(mut p: Painter, draws: [Draw], pass: u32, frame: u3
 /// Keep consecutive draws on the same pipeline when they can share it.
 fn Painter.draw_thing(mut p: Painter, d: Draw, pass: u32, last: u32) -> u32 {
     let m = d.mesh.to_u64()
+    if m < p.maps.len() && p.maps[m] is .Some(map) {
+        if map is .Foliage(_) || pass == THING || pass == THING_ALONE { return p.draw_mapped(d, map, pass, last) }
+    }
     let shadow = pass == SHADE || pass == LAMP_SHADE
     let both = !shadow && p.both[m]
     let base = if p.leafy[m] { LEAVES } else if p.cuts[m].is_some() { if both { CUT_BOTH } else { CUT } } else if both { BOTH } else { PIPELINES }

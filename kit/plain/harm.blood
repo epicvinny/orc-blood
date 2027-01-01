@@ -225,7 +225,7 @@ fn harm_bytes(mut b: std.bytes.Bytes, t: kit.Thing, stuff: u32) -> bool {
     ])
 }
 /// Glass, cutouts and leaves with a year have shaders of their own.
-fn Painter.takes_harm(p: Painter, mesh: u64) -> bool { !p.glassy[mesh] && p.cuts[mesh].is_none() && !p.leafy[mesh] }
+fn Painter.takes_harm(p: Painter, mesh: u64) -> bool { !p.glassy[mesh] && p.cuts[mesh].is_none() && !p.leafy[mesh] && (mesh >= p.maps.len() || p.maps[mesh].is_none()) }
 /// `draw_things` where some are harmed.
 fn Painter.light_harmed(mut p: Painter, draws: [Draw], pass: u32, frame: u32, harm: u32) {
     let last = 0u32

@@ -17,6 +17,8 @@ pub trait Game {
     fn crowds() -> Vec<(str, str)> { [] }
     /// Whether its things may look burnt, wet or frozen (`kit.Harm`). As with `figures`, a game that doesn't say so has nothing of it to load.
     fn harms() -> bool { false }
+    /// Whether own shapes use pictures from models (Mesh.mapping).
+    fn mapped_meshes() -> bool { false }
     /// Whether shapes of its own change while it runs (`Picture.update_mesh`). As with `figures`, a game that doesn't say so has nothing of it to load. ...
     fn meshes_change() -> bool { false }
     /// ... The same for marks on whatever is there (`Picture.decal`), ...

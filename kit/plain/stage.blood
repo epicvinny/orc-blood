@@ -40,8 +40,13 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     painter.own_light.first = run.preview(1.0).painted_light
     if G.harms() { painter.has_harms() }
     if G.filters() { painter.has_filters() }
-    painter.prepare(G.meshes(l))
     let about = G.about()
+    if G.mapped_meshes() {
+        let shapes = G.meshes(l)
+        painter.map_shapes(shapes, about.models().len())
+        painter.prepare(shapes)
+        painter.map_pipelines()
+    } else { painter.prepare(G.meshes(l)) }
     painter.reflections_are(about.reflections())
     painter.skies_are(about.skies())
     let cast: Vec<Cast> = []
@@ -70,7 +75,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
 fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f32) {
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
     let p = s.run.picture(between)
-    let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds()) }
+    let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps) }
     s.order.shows(places)
     // It would have a hole. What came goes to the card all the same, and the page keeps the picture before.
     if !s.order.lacks.is_empty() { return }
@@ -98,10 +103,14 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     }
 }
 /// File numbers used by a picture, including figures that only lend a joint to something else.
-fn places_in(p: kit.Picture, models: u64, figures: [str], crowds: [(str, str)]) -> Vec<u64> {
+fn places_in(p: kit.Picture, models: u64, figures: [str], crowds: [(str, str)], maps: [Option<kit.MeshMap>] = []) -> Vec<u64> {
     let places: Vec<u64> = []
     for t in p.things { if t.shape is .Model(m) && m.to_u64() < models { places.push(m.to_u64()) } }
     for h in p.held { if h.thing.shape is .Model(m) && m.to_u64() < models { places.push(m.to_u64()) } }
+    if !maps.is_empty() {
+        for t in p.things { mapped_file(t.shape, maps, models, mut places) }
+        for h in p.held { mapped_file(h.thing.shape, maps, models, mut places) }
+    }
     if figures.is_empty() { return places }
     let used: Vec<str> = []
     for a in p.crowds { if a.kind < crowds.len() { used.push(crowds[a.kind].0.clone()) } }
@@ -121,7 +130,7 @@ pub fn spare<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let w = std.json.Writer.new()
     w.begin_array()
     let figures = kit.Game.figures<G>()
-    let places = places_in(s.run.preview(1.0), s.files.len(), figures, kit.Game.crowds<G>())
+    let places = places_in(s.run.preview(1.0), s.files.len(), figures, kit.Game.crowds<G>(), s.painter.maps)
     let used = [s.file_name(n) for n in places]
     for n in 0..s.files.len() + figures.len() {
         let f = s.file_name(n)

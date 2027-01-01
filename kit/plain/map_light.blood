@@ -1,0 +1,88 @@
+/// The ordinary light and passes, with a different way to read the pictures. Only games with mapped meshes
+/// carry these shaders. The depth and the light must use exactly the same wind and holes.
+namespace plain
+
+priv const TILE_SHADER: u32 = 956
+priv const FOLIAGE_SHADER: u32 = 957
+priv const FOLIAGE_FORM: u32 = 958
+priv const FOLIAGE_SUN: u32 = 959
+priv const FOLIAGE_LAMP: u32 = 961
+priv const TILES: u32 = 960
+priv const FOLIAGE: u32 = 970
+
+priv const COLOR_READ: str = "let paint = textureSample(color_picture, pictures, p.uv);"
+priv const NORMAL_READ: str = "let bump = textureSample(normal_picture, pictures, p.uv).xyz * 2.0 - 1.0;"
+priv const SURFACE_READ: str = "let more = textureSample(surface_picture, pictures, p.uv);"
+priv const GLOW_READ: str = "let shine = textureSample(glow_picture, pictures, p.uv);"
+
+fn map_light(leaves: bool) -> str {
+    let body = painted_shader().replace(GLOW_READ, "let shine = vec4f(1.0);")
+        .replace(SURFACE_READ, "let more = vec4f(data.b, data.a, 0.0, 1.0);")
+    if leaves {
+        // The normal follows the whole spray, including on its underside. A leaf scatters the light
+        // through its own pigment. Keep the reflection broad even where a blade is nearly edge on.
+        return body.replace("// mask corner", "out.face = 2u;")
+            .replace(NORMAL_READ, "let data = textureSample(surface_picture, pictures, p.uv); let bump = vec3f((data.rg * 2.0 - 1.0) * 0.55, 1.0);")
+            .replace("// mask test", "if (textureDimensions(color_picture).x < 2u || paint.a < 0.5) { return vec4f(0.0, 0.0, 0.0, -1.0); }")
+            .replace("kind == LEAF", "true")
+            .replace("vec3f(1.5, 1.25, 0.35)", "vec3f(0.88, 1.0, 0.90)")
+            .replace("let shine_of_its_own", "s.normal = normalize(s.normal + view * max(0.32 - dot(s.normal, view), 0.0)); s.roughness = max(0.77, s.roughness); let shine_of_its_own")
+    }
+    body = body.replace("// mask varying", "@location(13) layer: vec2f, @location(14) tint: vec3f,")
+        .replace("// mask corner", "out.layer = shine.yz; out.tint = color.rgb;")
+        .replace(COLOR_READ, "let coat = on_ground(p, within_right, within_down); let paint = coat.color; let data = coat.detail;")
+        .replace(NORMAL_READ, "let bump = vec3f(0.0, 0.0, 1.0);")
+        .replace("s.albedo = p.color * paint.rgb;", "s.albedo = mix(p.color, paint.rgb * p.tint, paint.a);")
+        .replace("s.normal = n;", "s.normal = normalize(n + 0.75 * (p.side_x * (2.0 * data.r - 1.0) - p.side_z * (2.0 * data.g - 1.0)));")
+    "$body$LAYERS_WGSL"
+}
+
+fn foliage_form() -> str {
+    // Take the slope before the optional opening discards any pixels.
+    let body = open_form().replace("// mask varying", "@location(2) uv: vec2f,")
+        .replace("// mask corner", "out.uv = uv; out.face = 2u;")
+        .replace("var p = incoming;", "var p = incoming; let alpha = textureSample(color_picture, pictures, p.uv).a;")
+        .replace("// mask test", "if (textureDimensions(color_picture).x < 2u || alpha < 0.5) { discard; }")
+    "@group(1) @binding(0) var color_picture: texture_2d<f32>; @group(1) @binding(4) var pictures: sampler;$body"
+}
+fn foliage_shadow() -> str {
+    CUT_SHADOW_WGSL.replace(", @location(15) cut: vec2f", "").replace("vec4f(uv, cut)", "vec4f(uv, 1.0, 0.5)")
+        .replace(" < p.mask.w)", " < p.mask.w || textureDimensions(color_picture).x < 2u)")
+}
+
+fn Painter.map_pipelines(mut p: Painter) {
+    if p.maps.is_empty() { return }
+    let slots: Vec<render.VertexSlot> = [corner_slot(), thing_slot()]
+    let before = p.seen.is_some()
+    for leaves in [false, true] {
+        if leaves && !(p.maps.any { m => m is .Some(.Foliage(_)) }) { continue }
+        if !leaves && !(p.maps.any { m => m is .Some(.Layers(_, _)) }) { continue }
+        let shader = if leaves { FOLIAGE_SHADER } else { TILE_SHADER }
+        let base = if leaves { FOLIAGE } else { TILES }
+        p.shader(shader, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL${map_light(leaves)}")
+        for pass in [THING, THING_ALONE] {
+            let equal = before && pass == THING
+            p.pipeline(base + pass, render.Pipeline { shader, layouts: [FRAME_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(if equal { .Equal } else { .Greater }), depth_write: !equal, cull: if leaves { 0 } else { 1 } })
+        }
+        if !leaves || p.own_light.again { continue }
+        if before {
+            p.out.shader(FOLIAGE_FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${foliage_form()}")
+            p.out.pipeline(FOLIAGE + FORM, render.Pipeline { shader: FOLIAGE_FORM, layouts: [FRAME_LAYOUT, SURFACE_LAYOUT], slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(.Greater), cull: 0 })
+        }
+        for pass in [SHADE, LAMP_SHADE] {
+            let cast = if pass == SHADE { FOLIAGE_SUN } else { FOLIAGE_LAMP }
+            let project = if pass == SHADE { sun.CAST_WGSL.clone() } else { LAMP_CAST_WGSL.clone() }
+            p.out.shader(cast, "$FRAME_WGSL$WIND_WGSL$project${foliage_shadow()}")
+            p.out.pipeline(FOLIAGE + pass, render.Pipeline { shader: cast, layouts: [FRAME_LAYOUT, if pass == SHADE { p.light.cast_layout() } else { FRAME_LAYOUT }, SURFACE_LAYOUT], slots: slots.clone(), depth: .Some(.Less), depth_bias: 2, cull: 0 })
+        }
+    }
+}
+
+fn Painter.draw_mapped(mut p: Painter, d: Draw, map: kit.MeshMap, pass: u32, last: u32) -> u32 {
+    let pipeline = p.lit_by((if map is .Foliage(_) { FOLIAGE } else { TILES }) + pass)
+    if pipeline != last { p.out.use_pipeline(pipeline) }
+    let set = p.sets_of[d.mesh.to_u64()]
+    p.out.use_group(if pass == FORM { 1 } else { 2 }, if set is .Some(i) { p.sets[i].group } else { NO_PICTURES })
+    p.mesh_draw(d.mesh, d.count, d.first)
+    pipeline
+}

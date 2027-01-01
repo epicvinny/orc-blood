@@ -1,0 +1,119 @@
+/// Own shapes borrow two pictures of a model. They share its group, including when it shrinks and comes back.
+namespace plain
+
+priv fn file_of_map(map: kit.MeshMap) -> u64 {
+    match map { .Foliage(i) => i.to_u64(), .Layers(i, _) => i.to_u64() }
+}
+fn mapped_file(shape: kit.Shape, maps: [Option<kit.MeshMap>], models: u64, mut places: Vec<u64>) {
+    let .Own(i) = shape else { return }
+    let slot = BUILT_IN.to_u64() + i.to_u64()
+    if slot < maps.len() && maps[slot] is .Some(map) {
+        let file = file_of_map(map)
+        if file < models { places.push(file) }
+    }
+}
+fn Painter.map_shapes(mut p: Painter, own: [kit.Mesh], files: u64) {
+    if !(own.any { m => m.mapping.is_some() }) { return }
+    p.maps = Vec.filled(BUILT_IN.to_u64(), Option<kit.MeshMap>.None)
+    for i in 0..own.len() {
+        p.maps.push(own[i].mapping)
+        let .Some(map) = own[i].mapping else { continue }
+        if file_of_map(map) >= files { p.says("Shape $i takes pictures from model ${file_of_map(map)}, but about names only $files. Add the file with .model.") }
+    }
+}
+fn Painter.lend_pictures(mut p: Painter, file: u64, mesh: u64, m: model.Model) {
+    for i in 0..p.maps.len() {
+        let .Some(map) = p.maps[i] else { continue }
+        if file_of_map(map) != file { continue }
+        let pics = pictures_of(m, 0)
+        if pics[0].is_none() || pics[2].is_none() {
+            p.says("Model $file lends pictures to shape ${i - BUILT_IN.to_u64()}. Give its first material both a base colour and a metallic-roughness picture.")
+            return
+        }
+        for n in [0u64, 2] {
+            if pics[n] is .Some(j) && m.images[j].width < 2 {
+                p.says("The pictures for shape ${i - BUILT_IN.to_u64()} in model $file need at least two pixels across.")
+                return
+            }
+        }
+        p.sets_of[i] = p.sets_of[mesh]
+    }
+}
+fn Painter.check_maps(mut p: Painter, file: u64) {
+    for i in 0..p.maps.len() {
+        if p.maps[i] is .Some(map) && file_of_map(map) == file && p.sets_of[i].is_none() {
+            p.says("Model $file lends pictures to shape ${i - BUILT_IN.to_u64()}. Put its first material on a mesh and give it both pictures.")
+        }
+    }
+}
+fn Painter.foliage_color(p: Painter, file: u64, slots: [(u64, u64)]) -> bool {
+    for i in 0..p.maps.len() {
+        if p.maps[i] is .Some(.Foliage(n)) && n.to_u64() == file && p.sets_of[i] is .Some(set) {
+            for (k, place) in slots { if set == k && place == 0 { return true } }
+        }
+    }
+    false
+}
+
+/// The same 64 bytes as other shapes. Wind goes where a model with pictures keeps it. The two other numbers
+/// of its glow hold the third share and the scale. A thing can still glow in its own colour.
+fn Painter.pack_mapped(mut p: Painter, m: kit.Mesh, slot: u64) -> std.bytes.Bytes {
+    let i = slot - BUILT_IN.to_u64()
+    let b = std.bytes.Bytes.with_capacity(m.corners.len() * CORNER_BYTES.to_u64())
+    if slot >= p.maps.len() { p.says("Shape $i has no mapping in meshes. Declare one before updating it.") ; return b }
+    let same = match (p.maps[slot], m.mapping) {
+        (.Some(.Foliage(a)), .Some(.Foliage(c))) => a == c
+        (.Some(.Layers(a, w)), .Some(.Layers(c, h))) => a == c && w == h
+        _ => false
+    }
+    if !same { p.says("Shape $i changed its mapping. Keep the one in meshes when calling update_mesh.") ; return b }
+    let width = if m.mapping is .Some(.Layers(_, w)) { w } else { 0.0 }
+    if m.mapping is .Some(.Layers(_, _)) && (!width.is_finite() || width < 0.001) { p.says("A tile of shape $i needs a finite width of at least 0.001 m.") ; return b }
+    if m.coordinates.len() != m.corners.len() || m.paints.len() != m.corners.len() {
+        p.says("Shape $i needs a place in its pictures at every corner. Use Mesh.mapped throughout.")
+        return b
+    }
+    for k in 0..m.corners.len() {
+        let (at, color) = (m.coordinates[k], m.paints[k])
+        if !at.is_finite() || !color.is_finite() || at.x < 0.0 || at.y < 0.0 || at.z < 0.0 || at.x + at.y + at.z > (if width > 0.0 { 1.0001f32 } else { 2.0 }) || at.x > 1.0 || at.y > 1.0 || (width == 0.0 && at.z != 0.0) {
+            p.says("Shape $i, corner $k needs finite colour and (u, v, 0) in 0 to 1, or three non-negative shares adding to at most 1.")
+            return std.bytes.Bytes.new()
+        }
+        let mark = if k < m.winds.len() { wind_mark(m.winds[k]) } else { 0.0 }
+        for v in m.corners[k] { b.push_u32_le(v.to_bits()) }
+        for v in [at.x, at.y, color.x.clamp(0.0, 16.0), color.y.clamp(0.0, 16.0), color.z.clamp(0.0, 16.0), -1.0, mark, at.z, width, 0.0] { b.push_u32_le(v.to_bits()) }
+    }
+    b
+}
+
+/// The cut is at 128 in every pass. Find the nearest share a smaller picture can keep without splitting
+/// equal values. Limit the gain so a few very thin stalks cannot turn into a solid square in the last sizes.
+fn keep_coverage(mut pixels: [u8], head: texture.Info) {
+    let size = head.width.to_u64() * head.height.to_u64()
+    let first = head.levels[0].offset
+    let covered = 0u64
+    for i in 0..size { if pixels[first + i * 4 + 3] >= 128 { covered += 1 } }
+    if covered == 0 || covered == size { return }
+    for k in 1..head.levels.len() {
+        let l = head.levels[k]
+        let n = l.width.to_u64() * l.height.to_u64()
+        if n < 16 { break }
+        let bins: [u64; 256] = [0; 256]
+        let start = l.offset + 3
+        for i in 0..n { bins[pixels[start + i * 4].to_u64()] += 1 }
+        let target = (covered * n + size / 2) / size
+        let (total, cut, best) = (0u64, 128u64, n + 1)
+        for j in 0..192u64 {
+            let a = 255 - j
+            total += bins[a]
+            if a > 192 { continue }
+            let diff = if total > target { total - target } else { target - total }
+            if diff < best || (diff == best && (a.to_f32() - 128.0).abs() < (cut.to_f32() - 128.0).abs()) { best = diff ; cut = a }
+        }
+        if cut == 128 { continue }
+        for i in 0..n {
+            let at = start + i * 4
+            pixels[at] = std.num.min(255u64, pixels[at].to_u64() * 128 / cut).to_u8()
+        }
+    }
+}
