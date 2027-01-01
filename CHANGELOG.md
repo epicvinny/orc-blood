@@ -8,6 +8,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `kit.MotionWalk` follows the walker and its planned feet through a recording, including across the seam of a stride.
 - A `kit.MotionPlayer` can find the next pose in a shared set of recordings by the path, feet and hips.
 - `Actor.cut_to` carries the offset and speed of each joint into a new clip, even if no picture was drawn at the cut.
 

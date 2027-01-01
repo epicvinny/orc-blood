@@ -125,6 +125,7 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 - After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` takes one clip at second `at`, keeping each joint's momentum at a change. Set `jump` if skipping within a clip, use `halt` alone when frozen.
 
+- With planned feet, use `kit.MotionWalk.choose(actor, set, walker, wish, group)` after `treads`. Call `actor.cut_to(name, pick.at(), pick.jump, pick.rate, 0.16, pick.twist)` with its result.
 - For motion matching, share a `kit.MotionSet` of 30 Hz recordings (`.add(clip, group, frames)`), one `kit.MotionPlayer` per actor. Its `.step(set, query, group, changed)` chooses by the path at −0.2, 0.2, 0.4 and 0.6 seconds and both feet and hips. Use a fresh player after a teleport.
 
 - **Built-in SSAO and dynamic resolution:** half-resolution screen-space ambient occlusion (SSAO, `packages/lens/occlusion.blood`) runs automatically on `medium` and `high` (off on `low` and on the two lowest adaptive steps of `medium`), darkening corners, folds, and ground contact in ambient and diffuse lamp light, and to a lesser extent direct sunlight. On live `medium` pages without `?level=`, adaptive pacing (`kit/pace.blood`) scales internal 3D rendering height dynamically across 8 steps capped at up to `432p` to `1760p` (starting on step 3, up to `680p`; HUD `p.words` stays sharp at screen resolution; `orc see`, `orc check`, `orc speed`, and `?level=...` always use a fixed level).

@@ -278,7 +278,7 @@ fn Legs.odd(l: Legs) -> str {
 
 /// A body that goes after something that is `now` there and goes on so fast. Never past it and back again for one that goes evenly, and then a little behind, unless it
 /// `keeps` all of its speed. Where that one was shoved aside, the body comes after it all the same.
-priv fn trails(at: Vec3, speed: Vec3, now: Vec3, goes: Vec3, pull: f32, keeps: f32) -> (Vec3, Vec3) {
+fn trails(at: Vec3, speed: Vec3, now: Vec3, goes: Vec3, pull: f32, keeps: f32) -> (Vec3, Vec3) {
     let was = now.minus(goes.times(STEP))
     let behind = goes.times(-2.0 * (1.0 - keeps) / pull)
     let (off, more) = (at.minus(was).minus(behind), speed.minus(goes))
@@ -287,7 +287,7 @@ priv fn trails(at: Vec3, speed: Vec3, now: Vec3, goes: Vec3, pull: f32, keeps: f
     (now.plus(behind).plus(off.plus(k.times(STEP)).times(e)), goes.plus(more.minus(k.times(pull * STEP)).times(e)))
 }
 /// The same for a turn: `to` goes on turning by `turns` radians a second.
-priv fn swings(yaw: f32, spin: f32, to: f32, turns: f32, pull: f32) -> (f32, f32) {
+fn swings(yaw: f32, spin: f32, to: f32, turns: f32, pull: f32) -> (f32, f32) {
     let off = turn_between(to, yaw)
     // nearly round: it goes on the way that it turns already
     if off.abs() > 2.4 && off * spin > 0.0 && spin.abs() > 0.8 { off -= (if off > 0.0 { std.f32.TAU } else { -std.f32.TAU }) }

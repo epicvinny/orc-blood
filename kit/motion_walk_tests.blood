@@ -1,0 +1,35 @@
+namespace kit
+
+test "a recording keeps travelling across its seam even when it is shorter than the look ahead" {
+    let (s, m) = (MotionSet {}, MotionPlayer {})
+    let frames = straight(AHEAD.times(2.0))
+    assert s.add(4, 0, frames[0..5], true)
+    let q = motion_query(frames, 11)
+    for i in 0..60u64 {
+        let .Some(p) = m.step(s, q, 0, false) else { assert false ; return }
+        assert p.jump == (i == 0)
+        assert p.frame < 4 && p.at() >= 0.0 && p.at() < 4.0 / 30.0
+        assert (p.rate - 1.0).abs() < 0.0001
+    }
+    for j in 0..4u64 { q.path[j].at = q.path[j].at.turned(1.5).times(4.0) }
+    let .Some(p) = m.step(s, q, 0, true) else { assert false ; return }
+    assert p.rate == 1.15 && (p.twist - std.f32.PI / 6.0).abs() < 0.00001
+    q.path[2].at = AHEAD.times(0.05)
+    assert m.step(s, q, 0, true) is .Some(slow) && slow.rate == 0.85
+}
+test "the planner supplies a path without changing the walker or either foot" {
+    let (s, m) = (MotionSet {}, MotionWalk {})
+    assert s.add(1, 0, straight(AHEAD.times(4.0)), true)
+    assert s.add(2, 0, straight(Vec3 {}), true)
+    let p = pair()
+    let .Some(first) = m.choose(p.a, s, p.w, Vec3 {}, 0) else { assert false ; return }
+    assert first.clip == 2
+    for i in 0..45u64 {
+        p.step(AHEAD, AHEAD, false)
+        let (before, feet) = (p.w.at, p.legs())
+        let .Some(pick) = m.choose(p.a, s, p.w, AHEAD, 0) else { assert false ; return }
+        assert pick.searched == (i % 6 == 0)
+        if i > 36 { assert pick.clip == 1 }
+        assert before == p.w.at && feet.left.at == p.legs().left.at && feet.right.at == p.legs().right.at
+    }
+}
