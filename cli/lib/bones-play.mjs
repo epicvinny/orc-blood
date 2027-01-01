@@ -40,7 +40,7 @@ export function findings(name, result, table) {
   const faults = [], allowed = [], unchecked = [], lines = [];
   const { tracks, count, crowds, cuts } = result;
   let checked = 0;
-  if (crowds) unchecked.push(`${crowds} crowd groups with no individual poses`);
+  if (crowds) unchecked.push(`baked meshes and cards in ${crowds} crowd groups across the steps. Individual actors in those groups are included`);
   for (const t of tracks) {
     const who = `actor ${t.actor} ${plainly(t.file)}, steps ${t.first} to ${t.last}`;
     if (!t.person) { unchecked.push(`${who} has no recognised human skeleton`); continue; }

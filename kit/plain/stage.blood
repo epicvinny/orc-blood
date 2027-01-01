@@ -106,7 +106,8 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
     let measured = s.measured()
     let p = s.run.picture(between, measured)
-    if !G.figures().is_empty() && s.studio is .Some(who) {
+    if s.studio is .Some(who) && !G.figures().is_empty() {
+        if !p.crowds.is_empty() { s.cast[0].march(mut p, mut s.painter, true) }
         if who >= p.actors.len() { s.painter.says("There is no actor number $who at this step.") ; return }
         p = studio_picture(p, who)
     }
