@@ -25,6 +25,31 @@ test('the game and its page need two different ports', async () => {
 const wire = () => { Toy.all = []; const w = new Wire({ web: 'ws://127.0.0.1:9/' }, { WebSocket: Toy }); lines.push(w); return { w, line: Toy.all[0], g: game() }; };
 test.after(() => { for (const w of lines) w.close(); });
 
+test('two pictures may be on the way, but a third waits and orders do not', async () => {
+  const { w, line, g } = wire();
+  line.opens();
+  let first, second;
+  assert.equal(w.picture(100), 0);
+  w.painted(new Promise((done) => { first = done; }));
+  assert.equal(w.picture(110), 10);
+  w.painted(new Promise((_, fail) => { second = fail; }));
+  assert.equal(w.picture(120), null);
+  line.brings(7);
+  w.before(g);
+  g.out = new Uint8Array([8]);
+  w.after(g);
+  assert.deepEqual(g.got, ['open', [7]]);
+  assert.deepEqual(line.sent, [[8]]);
+  first();
+  await Promise.resolve();
+  assert.equal(w.picture(130), 20, 'time since the last picture actually drawn');
+  w.painted(new Promise(() => {}));
+  assert.equal(w.picture(140), null);
+  second(Error('device lost'));
+  await Promise.resolve();
+  assert.equal(w.picture(150), 20);
+});
+
 test('the game hears of the line before the messages, and all of them in their order', () => {
   const { w, line, g } = wire();
   w.before(g);

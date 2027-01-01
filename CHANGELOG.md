@@ -50,6 +50,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- A page playing with others keeps at most two pictures on their way to the graphics card. A busy card no longer gets a long queue of old pictures while the players fight. Orders still go out every step.
 - A walker who stood on a stone was carried to another solid when a game made its list of solids anew with other things before the stone, as a large map does that only keeps what is near. Call `walker.relists(old, new)` after each new list: it finds the stone again. A game whose list keeps its order needs nothing.
 - Wet ground now darkens along the waterline even when the bank faces a bright sky.
 

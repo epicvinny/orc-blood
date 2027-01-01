@@ -24,6 +24,21 @@ export class Wire {
     Object.assign(this, { server, make, state: 'waits', told: 'waits', waiting: [], send: null, over: false, pause: FIRST, kind: null, sent: 0, got: 0, left: 0, tries: 0 });
     this.open();
   }
+  // A quick page can send many pictures to a busy card. By the time it shows a blow the server may already have answered it.
+  drawing = 0;
+  shown = null;
+  /** Time since the previous picture, or null to leave this one out. The game and the line go on either way. */
+  picture(now) {
+    if (this.drawing >= 2) return null;
+    const between = this.shown === null ? 0 : now - this.shown;
+    this.shown = now;
+    return between;
+  }
+  painted(finished) {
+    this.drawing += 1;
+    const done = () => { this.drawing -= 1; };
+    finished.then(done, done);
+  }
   /** Just before a step: what came since the last one. */
   before(game) {
     if (this.state !== this.told) { this.told = this.state; game.wire(this.state); }
