@@ -126,6 +126,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Packed cutouts keep the same short filter in the picture, depth and shadows. The chosen size and the filtering of solid surfaces stay the same.
+
 - Fine ground grain keeps the broad slopes and the height at the edge of each material.
 
 - Nearby ground grain takes one extra pair of samples per contributing material. A game using only shared tiles skips the coating and parallax calculations.

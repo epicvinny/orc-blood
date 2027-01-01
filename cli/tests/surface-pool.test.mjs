@@ -82,6 +82,35 @@ test('the four levels stop at different sizes and need no second download for a 
   }
 });
 
+test('a cutout keeps all its levels and uses the same short filter in every pass', async () => {
+  const { pool, host, words, live, original, problems } = scene();
+  const cut = { group: {} };
+  host.objects.set(8, cut);
+  const hint = Uint32Array.from([...words, 1]);
+  hint[0] = 8;
+  hint[5] |= 1 << 24;
+  pool.ask(hint);
+  pool.tick();
+  await pool.settle();
+  assert.equal(pool.groups.get(8).side, 4096);
+  assert.equal(cut.group.entries[4].resource.maxAnisotropy, 2);
+  assert.equal(cut.group.entries.find((e) => e.binding === 8).resource.maxAnisotropy, 16);
+  assert.equal(original.group.entries[4].resource.maxAnisotropy, 16);
+  assert.deepEqual(problems, []);
+  pool.clear();
+  assert.equal(live.size, 0);
+});
+
+test('the cutout flag belongs to the colour slot and has no other bits', () => {
+  for (const [word, bit] of [[12, 24], [5, 25]]) {
+    const { pool, words, problems } = scene();
+    pool.clear();
+    words[word] |= 1 << bit;
+    pool.ask(words);
+    assert.match(problems[0].text, /bad packed picture description/);
+  }
+});
+
 test('a corrupt level, a late answer or no room keeps the previous group', async () => {
   for (const options of [{ fail: true }, { space: 1250000000 }, {}]) {
     const { pool, original, live, problems, reads } = scene(options);

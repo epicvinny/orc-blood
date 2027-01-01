@@ -29,8 +29,9 @@ function picture(host, words, place) {
   const [id, tag, size] = words;
   const original = host.get(id, 'texture');
   if (!tag || original.texture.width < 2) return { original };
-  const width = size & 65535, height = size >>> 16, use = tag >>> 16, family = (tag >>> 8) & 255;
-  if ((tag & 255) !== 1 || family < 1 || family > 3 || width < 1 || height < 1 || width > 4096 || height > 4096 || use !== (place === 3 ? 0 : place)) throw Error('bad packed picture description');
+  const width = size & 65535, height = size >>> 16, use = (tag >>> 16) & 255, family = (tag >>> 8) & 255;
+  const flags = tag >>> 24;
+  if ((tag & 255) !== 1 || family < 1 || family > 3 || width < 1 || height < 1 || width > 4096 || height > 4096 || use !== (place === 3 ? 0 : place) || flags > (place === 0 ? 1 : 0)) throw Error('bad packed picture description');
   const features = host.device.features;
   const type = (family & 1) && features.has('texture-compression-bc') ? 'bc' : (family & 2) && features.has('texture-compression-etc2') ? 'etc' : null;
   if (!type) throw Error('the card has no format for this picture');
@@ -38,7 +39,7 @@ function picture(host, words, place) {
   const tail = levels.findIndex((s) => sideOf(s) <= 256);
   if (sideOf(levels[0]) <= 128) return { original };
   if (levels.slice(0, tail + 1).some((s) => s.width % 4 || s.height % 4)) throw Error('use sides with whole blocks through the first 256 pixels');
-  return { original, levels, tail, format: FORMATS[type][use], file: `surfaces/${key}.${type}` };
+  return { original, levels, tail, masked: flags === 1, format: FORMATS[type][use], file: `surfaces/${key}.${type}` };
 }
 
 // Aim just ahead of the eye. Don't change back and forth on either side of a boundary.
@@ -127,12 +128,14 @@ export class SurfacePool {
     this.redraw = false;
     this.peak = 0;
   }
-  sampler(fade) {
-    const key = 16 * this.level + fade;
+  sampler(fade, masked = false) {
+    // A cutout samples its edge again for depth and for every shadow. Keep those passes in step.
+    const level = masked ? 0 : this.level;
+    const key = 16 * level + fade;
     if (!this.samplers.has(key)) this.samplers.set(key, this.host.device.createSampler({
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-      maxAnisotropy: ANISO[this.level], lodMinClamp: fade / 8,
+      maxAnisotropy: ANISO[level], lodMinClamp: fade / 8,
     }));
     return this.samplers.get(key);
   }
@@ -141,7 +144,7 @@ export class SurfacePool {
     g.bound = source;
     if ((!source && g.side === 128) || (g.source && !source)) { g.group.group = g.base; return; }
     const entries = g.maps.map((m, binding) => ({ binding, resource: m.live?.view ?? m.original.view }));
-    entries.push({ binding: 4, resource: this.sampler(g.fade) });
+    entries.push({ binding: 4, resource: this.sampler(g.fade, g.maps[0].masked) });
     if (g.uniform) entries.push({ binding: 5, resource: { buffer: g.uniform } });
     if (g.shared) {
       const maps = source?.maps ?? g.maps;
