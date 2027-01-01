@@ -1,13 +1,13 @@
 // Reconstruct a world sample from the eight probes that surround it. A probe inside a solid has no say.
 // A nearby floor should not cut off a probe along the wall. Test each axis towards the receiver.
-fn from_field(place: vec3f, n: vec3f) -> vec3f {
+fn from_field(place: vec3f, n: vec3f) -> vec4f {
   let q = (place - grid_start()) / local.work.z + n * 0.22;
   // Fade against the moving centre, one cell inside the snapped border. A step across a cell boundary
   // then moves no sample and changes no weight for points that remain in range.
   let edge = vec3f(6.5, 2.5, 6.5) - abs(place / local.work.z + n * 0.22 - field_offset());
   let share = smoothstep(0.0, 1.5, min(edge.x, min(edge.y, edge.z)));
-  if (share <= 0.0 || local.work.w == 0.0) { return vec3f(0.0); }
-  var sum = vec3f(0.0);
+  if (share <= 0.0 || local.work.w == 0.0) { return vec4f(0.0); }
+  var sum = vec4f(0.0);
   var weight = 0.0;
   for (var i = 0; i < 8; i++) {
     let offset = vec3i(i & 1, (i >> 1) & 1, i >> 2);
@@ -17,9 +17,10 @@ fn from_field(place: vec3f, n: vec3f) -> vec3f {
     if (probe.a < 0.0) { continue; }
     let d = vec3f(cell) - q;
     let w = 1.0 - abs(d);
+    let reach = textureLoad(reach_field, tap, 0);
     var visible = 1.0;
     if (probe.a < local.work.z) {
-      let both = vec3u(round(textureLoad(reach_field, tap, 0).rgb * 255.0));
+      let both = vec3u(round(reach.rgb * 255.0));
       let steps = select(both >> vec3u(4u), both & vec3u(15u), offset == vec3i(1));
       let beyond = abs(d) - vec3f(steps) / 15.0;
       // Allow for rounding, then lose the sample before it can light the other side.
@@ -27,7 +28,7 @@ fn from_field(place: vec3f, n: vec3f) -> vec3f {
     }
     let facing = saturate(0.5 + dot(n, d));
     let amount = w.x * w.y * w.z * visible * (0.02 + facing);
-    sum += probe.rgb * amount;
+    sum += vec4f(probe.rgb, reach.a) * amount;
     weight += amount;
   }
   return sum * (share / max(weight, 0.06));
@@ -44,7 +45,7 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   var covered = 0.0;
   var sides = vec3f(0.0);
   let view = normalize(place);
-  let thickness = mix(0.32, 0.055, leaf);
+  let thickness = mix(0.32, 0.11, leaf);
   for (var i = 0u; i < ways; i++) {
     let a = (f32(i) + 0.19) * (6.2831853 / f32(ways));
     let axis = vec2f(cos(a), sin(a));
@@ -66,7 +67,7 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       let end = dot(n, back) * inverseSqrt(max(1e-6, dot(back, back)));
       // At grazing angles a foot touches its floor even where the back edge projects
       // above the front. Keep a short contact band on the solid side of such a silhouette.
-      let band = (1.0 - leaf) * 0.46 * (1.0 - smoothstep(0.002, 0.08, r2));
+      let band = mix(0.46, 0.21, leaf) * (1.0 - smoothstep(0.002, 0.08, r2));
       let low = u32(16.0 * saturate(min(front - band, end) - 0.055));
       let high = u32(ceil(16.0 * saturate(front - 0.055)));
       let bands = ((1u << high) - 1u) & ~((1u << low) - 1u);
@@ -77,7 +78,7 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       covered += weight;
       let other = textureLoad(form, p, 0);
       let raised = smoothstep(0.025, 0.12, dot(delta, n));
-      contact = max(contact, raised * (1.0 - other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
+      contact = max(contact, raised * (1.0 - 0.58 * other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
       if (local.amount.x > 0.0) {
         let facing = saturate(-dot(towards, unpack_normal(other.zw)));
         let colour = textureSampleLevel(lit, soft_, (vec2f(p) + 0.5) * frame.size.zw, 0.0).rgb;
@@ -105,18 +106,19 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let base = max(textureLoad(lit, pixel, 0).rgb, vec3f(0.0));
   var close = vec4f(0.0);
   if (local.amount.x + local.amount.y > 0.0) { close = gather(pixel, place, n, far, surface.y); }
-  var world = vec3f(0.0);
-  if (local.amount.x > 0.0 || (local.amount.z > 0.0 && surface.x > 0.0 && surface.x < 0.72 && surface.y < 0.5)) { world = from_field(place, n); }
+  var world = vec4f(0.0);
+  if (local.amount.x + local.amount.y > 0.0 || (local.amount.z > 0.0 && surface.x > 0.0 && surface.x < 0.72 && surface.y < 0.5)) { world = from_field(place, n); }
   // In deep shade a dark pixel tells us more about missing light than about the paint.
   let value = dot(base, vec3f(0.25, 0.65, 0.1));
   let dark = saturate(1.0 - 12.5 * value);
-  let tint = clamp(base / (0.20 - 0.15 * dark * dark + 1.7 * value), vec3f(0.015), vec3f(0.7));
+  let tint = clamp(base / (0.20 - 0.10 * dark * dark + 1.7 * value), vec3f(0.015), vec3f(0.7));
   let amount = local.amount.x;
-  var indirect = (close.rgb * 0.66 + world * (1.0 - close.a)) * tint * amount;
+  var indirect = (close.rgb * 0.66 + world.rgb * (1.0 - close.a)) * tint * amount;
   // extra lamps
-  // Distance to a wall limits the reach of returned light. It cannot occlude light already in the picture.
-  let blocked = min(0.73, close.a * local.amount.y * mix(1.55, 0.80, surface.y));
+  // The roof masks sky, not the fire below it. Leave more of a bright surface in the light.
+  let roof = world.a * (0.24 + 0.38 * dark) * (0.65 + 0.35 * saturate(n.y));
+  let blocked = min(0.76, (close.a * mix(1.66, 1.36, surface.y) + roof) * local.amount.y);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
-  let mirror = mirror_light(place, n, surface, far, world);
+  let mirror = mirror_light(place, n, surface, far, world.rgb);
   return vec4f(indirect + mirror.rgb, blocked + mirror.a * (1.0 - blocked)) * fade;
 }

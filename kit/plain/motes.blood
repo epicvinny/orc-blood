@@ -1,0 +1,130 @@
+/// One small upload for all the sources. A draw starts at vertex six
+/// times the row number. Its instances are the motes of just that source.
+namespace plain
+
+priv const MOTE_LAYOUT: u32 = 97000
+priv const SOURCES: u32 = 97001
+priv const WITH_LIGHT: u32 = 97002
+priv const WITHOUT_LIGHT: u32 = 97003
+priv const MOTE_GLOW: u32 = 97004
+priv const MOTE_SOFT: u32 = 97005
+priv const MOTE_ON: u32 = 97006
+priv const MOTE_COLOR: u32 = 97007
+priv const MOTE_WEIGHT: u32 = 97008
+priv const MOTE_GROUP: u32 = 97009
+priv const SOURCE_BYTES: u64 = 112
+
+@derive(Copy)
+struct MoteRoom {
+    ready: bool = false
+    soft: bool = false
+    glow: bool = false
+    fitted: bool = false
+}
+
+fn Painter.free_motes(mut p: Painter) {
+    if !p.mote_room.fitted { return }
+    for id in [WITH_LIGHT, MOTE_GROUP, MOTE_COLOR, MOTE_WEIGHT] { p.out.free(id) }
+    p.mote_room.fitted = false
+}
+priv fn Painter.mote_group(mut p: Painter, group: u32, image: u32) {
+    p.out.group(group, MOTE_LAYOUT, [(.Storage, SOURCES), (.Texture, image), (.Sampler, SMOOTH)])
+}
+priv fn Painter.mote_pipeline(mut p: Painter, id: u32, text: str, move targets: Vec<render.Format>) {
+    p.out.shader(id + 10, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$FOG_SHADOW_WGSL$MOTES_WGSL$text")
+    p.out.pipeline(id, render.Pipeline { shader: id + 10, layouts: [FRAME_LAYOUT, p.light.layout(), DEPTH_LAYOUT, MOTE_LAYOUT], targets, cull: 0, blend: 2 })
+}
+priv fn Painter.fit_motes(mut p: Painter, soft: bool, glow: bool) {
+    if !p.mote_room.ready {
+        p.out.layout(MOTE_LAYOUT, [.Storage, .Texture, .Sampler])
+        p.out.buffer(SOURCES, 256 * SOURCE_BYTES, render.STORAGE)
+        p.mote_room.ready = true
+    }
+    if glow && !p.mote_room.glow {
+        // Never read the attachment being written, even on a branch the shader leaves out.
+        p.mote_group(WITHOUT_LIGHT, WHITE)
+        p.mote_pipeline(MOTE_GLOW, MOTES_GLOW_WGSL, [.Rgba16Float])
+        p.mote_room.glow = true
+    }
+    if !soft { return }
+    if !p.mote_room.soft {
+        p.mote_pipeline(MOTE_SOFT, MOTES_SOFT_WGSL, [.Rgba16Float, .R16Float])
+        p.out.shader(MOTE_ON + 10, MOTES_ON_WGSL)
+        p.out.pipeline(MOTE_ON, render.Pipeline { shader: MOTE_ON + 10, layouts: [FINISH_LAYOUT], targets: [.Rgba16Float], cull: 0, blend: 1 })
+        p.mote_room.soft = true
+    }
+    if !p.mote_room.fitted {
+        let (w, h) = ((p.inner.0 + 1) / 2, (p.inner.1 + 1) / 2)
+        let uses = render.TARGET | render.SAMPLED
+        p.out.texture(MOTE_COLOR, w, h, 1, 1, .Rgba16Float, uses)
+        p.out.texture(MOTE_WEIGHT, w, h, 1, 1, .R16Float, uses)
+        p.out.group(MOTE_GROUP, FINISH_LAYOUT, [(.Texture, MOTE_COLOR), (.Texture, MOTE_WEIGHT), (.Sampler, SMOOTH)])
+        p.mote_group(WITH_LIGHT, LIGHT)
+        p.mote_room.fitted = true
+    }
+}
+fn mote_bytes(mut b: std.bytes.Bytes, e: kit.Emitter, eye: kit.Vec3) -> bool {
+    // A free camera may replace the game's eye after draw. Move only
+    // the box with it. Wrapped paths still have world coordinates.
+    let at = if e.from_eye { e.at } else { e.at.minus(eye) }
+    let color = e.color.light().times(e.bright.clamp(0.0, 100.0))
+    let age = e.age ?? -1.0
+    let flags = (if e.collide { 1.0f32 } else { 0.0 }) + (if e.wrap { 2.0f32 } else { 0.0 })
+    let kind: f32 = match e.kind {
+        .Pollen => 0.0, .Rain => 1.0, .Snow => 2.0, .Leaf => 3.0, .Dust => 4.0,
+        .Smoke => 5.0, .Spark => 6.0, .Flame => 7.0, .Heat => 8.0
+    }
+    let v = e.speed
+    put(mut b, [
+        at.x, at.y, at.z, kind,
+        e.box.x, e.box.y, e.box.z, e.life,
+        v.x, v.y, v.z, e.spread,
+        e.falls, e.wind, e.curl, e.trail,
+        color.x, color.y, color.z, e.fade.clamp(0.0, 1.0),
+        e.size, e.grow, age, flags,
+        (e.seed & 65535).to_f32(), (e.seed >> 16).to_f32(), e.count.to_f32(), 0.0,
+    ])
+}
+
+priv fn Painter.scatter(mut p: Painter, draws: [(u32, u32)], glow: bool) {
+    p.out.use_pipeline(if glow { MOTE_GLOW } else { MOTE_SOFT })
+    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(1, p.light.group())
+    p.out.use_group(2, DEPTH_GROUP)
+    p.out.use_group(3, if glow { WITHOUT_LIGHT } else { WITH_LIGHT })
+    for (first, count) in draws { p.out.draw(6, count, first, 0) }
+}
+
+fn Painter.paint_motes(mut p: Painter, picture: kit.Picture) {
+    let bytes = std.bytes.Bytes.with_capacity(SOURCE_BYTES * picture.emitters.len())
+    let soft: Vec<(u32, u32)> = []
+    let glow: Vec<(u32, u32)> = []
+    for e in picture.emitters {
+        if e.count == 0 || e.fade <= 0.0 || (picture.calm && e.kind == .Heat) { continue }
+        if e.age is .Some(t) && (t < 0.0 || t >= e.life) { continue }
+        let first = (soft.len() + glow.len()).to_u32() * 6
+        if !mote_bytes(mut bytes, e, picture.camera.at) {
+            p.says("An emitter is too far from the camera. Give it a finite place nearby.")
+            return
+        }
+        if e.kind == .Spark || e.kind == .Pollen || e.kind == .Flame { glow.push((first, e.count)) }
+        else { soft.push((first, e.count)) }
+    }
+    if soft.is_empty() && glow.is_empty() { return }
+    p.fit_motes(!soft.is_empty(), !glow.is_empty())
+    p.out.write_buffer(SOURCES, 0, bytes.view_of())
+    if !soft.is_empty() {
+        let clear: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 0.0])
+        p.out.pass(1, [render.ColorTarget { texture: MOTE_COLOR, clear }, render.ColorTarget { texture: MOTE_WEIGHT, clear }], .None)
+        p.scatter(soft, false)
+        p.out.end_pass()
+    }
+    p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
+    if !soft.is_empty() {
+        p.out.use_pipeline(MOTE_ON)
+        p.out.use_group(0, MOTE_GROUP)
+        p.out.draw(3, 1, 0, 0)
+    }
+    if !glow.is_empty() { p.scatter(glow, true) }
+    p.out.end_pass()
+}

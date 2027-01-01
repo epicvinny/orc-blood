@@ -22,9 +22,31 @@ test "indirect light replaces corner shade, and the field costs a pass only for 
         q.indirect = .Some(kit.Indirect { blocks: [test_ground()] })
         assert of(painted(mut p, q, 644, 360), 12).len() == without + 3
         q.indirect = .Some(kit.Indirect { bounce: 0.0, mirrors: 0.0, blocks: [test_ground()] })
-        assert of(painted(mut p, q, 644, 360), 12).len() == without + 2
+        assert of(painted(mut p, q, 644, 360), 12).len() == without + 3
         q.indirect = .None
         assert of(painted(mut p, q, 644, 360), 12).len() == ordinary
+        assert p.wrong.is_empty()
+    }
+}
+
+test "planted copies and compact solids use only the corner picture drawn this time" {
+    let p = Painter.new(2)
+    p.needs_bounce()
+    p.prepare([kit.box_mesh()])
+    p.inner = (641, 360)
+    p.plant([kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.AHEAD } }])
+    p.clusters.models.push(DenseMesh { mesh: BUILT_IN, base: 4500, groups: 1, active: true })
+    for on in [false, true, false] {
+        let q = a_picture()
+        if on { q.indirect = .Some(kit.Indirect { blocks: [test_ground()] }) }
+        p.set_bounce(q)
+        p.clusters.clear()
+        p.out.clear()
+        p.draw_clusters(THING)
+        let shade = [c.words[1] for c in read(p.out.bytes()) if c.code == 14 && c.words[0] == 3]
+        let want = if on { OPEN_GROUP } else { SEEN_GROUP }
+        assert shade == [want, want]
+        assert p.clusters.extra.len() == 2
         assert p.wrong.is_empty()
     }
 }
@@ -61,6 +83,8 @@ test "directional visibility starts with the first box and shares the probe pass
     assert frame_has(first, FIELD) && frame_has(first, FIELD_REACH)
     assert !frame_has(first, BOUNCE_HALF)
     assert of(first, 12).len() == of(screen, 12).len() + 1
+    // The host uses timer 5 for compute. All three light passes must stay separate from it.
+    assert [c.words[1] for c in first if c.code == 12 && c.words[1] == 7].len() == 3
     let again = painted(mut p, q, 1280, 720)
     assert !frame_has(again, FIELD) && !frame_has(again, FIELD_REACH)
     assert frame_has(again, BOUNCE_HALF)
@@ -103,7 +127,7 @@ test "indirect light shares only the surface and depth, and preserves other requ
         assert frame_has(first, FRAME_DEPTH) && frame_has(first, NORMAL_ROUGH)
         assert frame_has(first, HISTORY) == more && frame_has(first, MOTION) == more && frame_has(first, PYRAMID) == more
         assert p.seen.is_none()
-        assert (first.any { c => c.code == 12 && c.words[1] == 5 && c.words[2] == BOUNCE_HALF })
+        assert (first.any { c => c.code == 12 && c.words[1] == BOUNCE_TIMER && c.words[2] == BOUNCE_HALF })
         let next = painted(mut p, q, 35, 19)
         assert !frame_has(next, NORMAL_ROUGH) && !frame_has(next, BOUNCE_HALF)
         assert p.wrong.is_empty()
@@ -163,6 +187,24 @@ test "a wall can return light with both contact shade and reflections off" {
     assert data.len() == 1
     assert std.f32.from_bits(data[0][3]) == 1.0
     assert data[0][4] == 0 && data[0][5] == 0
+    assert p.wrong.is_empty()
+}
+
+test "corner shade can take cover from above without returned light or reflections" {
+    let p = Painter.new(2)
+    p.needs_bounce()
+    p.prepare([])
+    let q = a_picture()
+    let roof = test_ground()
+    roof.at = kit.UP.times(4.0)
+    roof.cover = 0.65
+    q.indirect = .Some(kit.Indirect { bounce: 0.0, mirrors: 0.0, blocks: [roof] })
+    let shade = painted(mut p, q, 641, 361)
+    assert frame_has(shade, FIELD_REACH)
+    assert (shade.any { c => c.code == 13 && c.words[0] == BOUNCE_PASS })
+    let data = [c.words.clone() for c in shade if c.code == 3 && c.words[0] == FIELD_DATA]
+    assert data.len() == 1 && data[0][3] == 0 && data[0][5] == 0
+    assert std.f32.from_bits(data[0][14]) == roof.cover
     assert p.wrong.is_empty()
 }
 

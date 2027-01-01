@@ -11,6 +11,9 @@ impl kit.Game for Everything {
     fn monitors() -> bool { true }
     fn filters() -> bool { true }
     fn indirect() -> bool { true }
+    fn atmosphere() -> bool { true }
+    fn fog() -> bool { true }
+    fn emitters() -> bool { true }
     fn waters() -> bool { true }
     fn start(seed: u64, level: u32) -> Self { Everything {} }
     fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {}
