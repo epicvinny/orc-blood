@@ -58,10 +58,10 @@ test "compute commands keep their places before requests for planted pictures" {
     p.attach_sheet(0)
     let mesh = p.sets_of.len().to_u32()
     p.sets_of.push(.Some(0))
-    p.clusters.bins.push(Bin { mesh, first: 0, args: 0, shadow: true, near: false })
+    p.clusters.bins.push(Bin { base: 0, mesh, first: 0, args: 0, shadow: true, near: false })
     p.planted_sheets()
     assert p.sheets[0].high == 0.0
-    p.clusters.bins.push(Bin { mesh, first: 0, args: 0, shadow: false, near: false })
+    p.clusters.bins.push(Bin { base: 0, mesh, first: 0, args: 0, shadow: false, near: false })
     p.planted_sheets()
     assert p.sheets[0].high == 1.0
     p.extra(33, [4, 1, 1, 1])
@@ -74,4 +74,6 @@ test "compute commands keep their places before requests for planted pictures" {
     let full: [u8; 172] = [0; 172]
     assert p.commands(mut full, true) == 172
     assert full[0] == 33 && full[24] == 2 && full[36] == 42 && full[44] == 81
+    p.clusters.clear()
+    assert p.commands(mut full, true) == 148 && full[0] == 2 && full[12] == 42
 }

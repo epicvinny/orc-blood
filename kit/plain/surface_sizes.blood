@@ -92,7 +92,7 @@ fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
 fn Painter.commands(p: Painter, mut out: [u8], planted: bool) -> u32 {
     let old = p.out.bytes()
     if !planted && p.requests.is_empty() { return give(mut out, old) }
-    let end = old.len() + (if planted { p.clusters.added } else { 0u64 })
+    let end = old.len() + (if planted { p.clusters.added.len() } else { 0u64 })
     let n = end + p.requests.len()
     if n <= out.len() {
         if planted {

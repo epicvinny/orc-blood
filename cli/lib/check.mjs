@@ -127,17 +127,31 @@ async function some(list, wide, work) {
   return out;
 }
 
+// The page has settled all file requests by now. An otherwise full picture
+// can still have lost a whole planting during an earlier draw.
+function checkDraw(found, seen) {
+  if (seen?.problem && !found.some((p) => p.what.includes(seen.problem))) {
+    found.push({ kind: 'game', what: `the game says: ${seen.problem}`, fix: 'That sentence comes from the game (orc_problem). Mend what it names.' });
+  }
+  const plants = seen?.drawn?.planted;
+  if (plants?.total && (plants.ready !== plants.total || !seen.drawn.indirect)) {
+    const what = plants.ready !== plants.total ? `only ${plants.ready} of ${plants.total} planted copies are ready` : 'the picture has planted copies but no indirect draws';
+    if (!found.some((p) => p.what === what)) found.push({ kind: 'game', what, fix: 'Check the files and shapes used in planted and draw their groups in the main view.' });
+  }
+}
+
 /** Two pictures, at the beginning and after a second, plus every named scene and any opt-in replay `see` checkpoints, in one browser. */
 async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShots = false, compareShots = null, threshold = 0, openStage = Stage.open } = {}) {
   const stage = await openStage(game, bytes, { width: 640, height: 360 });
   try {
-    const opened = stage.stands, empty = [], askedFiles = new Set();
+    const opened = stage.stands, empty = [], reported = [], askedFiles = new Set();
     let drawn = null, spare = [], baseBare = null, baseNumbers = null;
     for (const n of [0, STEPS]) {
       if (!stage.stands || !await stage.do('go', n)) break;      // also 0 steps: files come before the first picture
       const seen = await stage.do('draw');
       if (!seen) break;
       drawn = seen.drawn;
+      checkDraw(reported, seen);
       if (!n) spare = seen.spare ?? [];
       for (const f of seen.files ?? []) askedFiles.add(f);
       const bare = await stage.bare();
@@ -146,6 +160,7 @@ async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShot
       if (e) empty.push({ where: n ? 'the picture after 1s' : 'the first picture', ...e });
     }
     const baseProblems = await stage.problems();
+    baseProblems.push(...reported);
     // A broken shader leaves an empty picture too: then the shader is what to mend.
     const problems = baseProblems.length ? baseProblems : empty;
     const sceneProblems = [], sceneHints = [];
@@ -159,9 +174,7 @@ async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShot
         if (ok) ok = !!await stage.do('go', STEPS);
         const seen = ok ? await stage.do('draw') : null;
         const found = await stage.problems();
-        if (seen?.problem && !found.some((p) => p.what.includes(seen.problem))) {
-          found.push({ kind: 'game', what: `the game says: ${seen.problem}`, fix: 'That sentence comes from the game (orc_problem). Mend what it names.' });
-        }
+        checkDraw(found, seen);
         let bare = null;
         if (seen && !found.length) {
           bare = await stage.bare();
@@ -243,9 +256,7 @@ async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShot
         }
         const seen = ok ? await stage.do('draw') : null;
         const found = await stage.problems();
-        if (seen?.problem && !found.some((p) => p.what.includes(seen.problem))) {
-          found.push({ kind: 'game', what: `the game says: ${seen.problem}`, fix: 'That sentence comes from the game (orc_problem). Mend what it names.' });
-        }
+        checkDraw(found, seen);
         if (seen && !found.length) {
           const e = emptiness(seen, await stage.colours(await stage.bare()));
           if (e) found.push(e);

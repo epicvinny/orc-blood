@@ -4,8 +4,22 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { launch } from '../lib/browser.mjs';
 import { Host, streamInfo } from '../web/host.js';
+import { game, says } from './kit.mjs';
 
 const words = (...parts) => new Uint8Array(new Uint32Array(parts.flat()).buffer);
+
+test('check rejects a settled picture missing its planted copies even when other things draw', async () => {
+  for (const [ready, why] of [[1, /only 1 of 2 planted/], [2, /no indirect draws/], [3, /orc_draw_stats\.planted/]]) {
+    const stats = JSON.stringify(JSON.stringify({ planted: { total: 2, ready } }));
+    const g = game(({ swap }) => swap('game/web.blood', '@export("orc_words")', `@export("orc_draw_stats")
+pub fn c_draw_stats(_h: u64, mut out: [u8]) -> u32 { copy_out(mut out, std.bytes.of_str(${stats})) }
+@export("orc_words")`));
+    try {
+      const { code, json } = await g.orc('check', '--json');
+      assert.ok(code === 1 && says(json, null, why), JSON.stringify(json));
+    } finally { g.end(); }
+  }
+});
 
 test('compute counts as a timed pass and a steady dispatch can replay', () => {
   const info = streamInfo(words([32, 3, 70, 40, 1], [33, 4, 70, 1, 1, 1]));
@@ -54,15 +68,20 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       const bits = new Uint32Array(data.buffer);
       for (let i = 0; i < n; i++) {
         const off = i * 36;
-        const x = i >= 5 ? 300 : 0, z = [-1, -6, -12, -8, -6][i] ?? -1;
-        data.set([x, 0, z, i === 3 ? 0.001 : 0.1, 400, 600, i === 5 ? 500 : 0, i === 4 ? 1 : 0], off + 20);
+        // Two distant crowns, one in front of the eye and one behind.
+        // Both must cast with branches, even though only one gets a card.
+        const crown = i === 2 || i === 6;
+        const x = i >= 5 && !crown ? 300 : 0, z = [-1, -6, -12, -8, -6, -1, 12][i] ?? -1;
+        data.set([x, 0, z, i === 3 ? 0.001 : 0.1, 400, 600, crown || i === 5 ? 500 : 0, i === 4 ? 1 : 0], off + 20);
         data[off + 3] = x;
         data[off + 11] = z;
         bits.set([0, 2, 4, 0], off + 28);
-        data.set([0.04, 0.1], off + 32);
+        data.set([0.04, 0.1, crown ? 2 : 0], off + 32);
+        if (crown) data[off] = data[off + 5] = data[off + 10] = 1;
       }
       buffer(2, data.byteLength, s, data);
-      buffer(3, 24, s, new Uint32Array([0, 1, 2, 3, 4, 5]));
+      // The argument rows can be in a different order from the mesh slots.
+      buffer(3, 48, s, new Uint32Array([0, 2, 1, 3, 2, 1, 3, 0, 5, 4, 6, 5]));
       buffer(4, 480, s | GPUBufferUsage.VERTEX);
       const args = buffer(5, 120, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
       const sides = new Float32Array(24);
@@ -125,7 +144,7 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
     }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cull.wgsl'),
       read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cluster_mesh.wgsl')]);
     assert.deepEqual(result.errors, []);
-    assert.deepEqual(result.counts, [1, 1, 1, 0, 1, 0]);
+    assert.deepEqual(result.counts, [2, 1, 1, 1, 1, 0]);
     assert.deepEqual(result.near.sort(), [0, 1, 1, 2, 2, 3]);
     assert.deepEqual(result.far, [0, 1, 3]);
     assert.deepEqual(result.behind, []);

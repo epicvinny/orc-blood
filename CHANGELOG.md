@@ -88,11 +88,20 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
+
 - Planted shapes can stream packed pictures. Their requests follow all compute and draw commands.
 
 - `orc speed --prices` can time a shared tile in metres and the layers over it separately.
 - Packed pictures follow live changes to the texture setting in a temporal game, including the filter when the size stays the same.
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
+- A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
+- A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.
+- Planted shapes clear only the draws they can use. Even with many other meshes, each picture sends one small list of counts and reuses space for the drawing commands.
+- A floating hull displaces water along its own tilted sides, even when it capsizes. A box floats just as deep upside down.
+
+- The water comes up to the sides of a pointed hull and a long wake still shows water between its threads of foam.
+
 - Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
 
 - A waterfall keeps its foam and motion when seen from below. Its depth in the picture follows its slope.
