@@ -255,6 +255,11 @@ pub fn Waves.go(mut w: Waves, water: Water, time: f32) {
     }
     let seconds = if time.is_finite() { time.to_f64() } else { 0.0 }
     w.seconds = seconds.to_f32()
+    // An old wake must go even if nothing else ever falls in.
+    if !w.stirred.is_empty() {
+        let now = w.seconds
+        w.stirred.retain { s => now - s.when < STIR_LASTS && s.when <= now }
+    }
     for i in 0..w.running.len() {
         let one = w.set[w.which[i]]
         let t = one.start - one.rate * seconds

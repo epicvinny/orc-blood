@@ -45,6 +45,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- A running step throws a fan of drops that fall under gravity. Old wakes leave the picture after four seconds even in still water.
+
 - Fine waves keep their shape when walking with temporal reconstruction, including at a shallow viewing angle.
 
 - Water follows the selected detail for waves, reflections and shadows. The sea and rivers now receive the same outdoor shadows as the ground.
