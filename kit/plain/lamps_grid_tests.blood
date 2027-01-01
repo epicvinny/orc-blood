@@ -1,0 +1,45 @@
+namespace plain
+
+priv fn lamp_street(many: u32) -> kit.Picture {
+    let q = kit.Picture.new()
+    q.camera = kit.camera(kit.vec3(0.5, 1.0, 9.0), kit.Vec3 {}, 50.0)
+    q.indirect = .Some(kit.Indirect { many_lamps: true })
+    for i in 0..many {
+        let at = kit.vec3((i % 20).to_f32() - 10.0, 2.0, -(i / 20).to_f32())
+        q.lamps.push(kit.Lamp { at, reach: 4.0, color: kit.rgb(0xFF8020), bright: 0.7, casts: i < 2 })
+    }
+    q
+}
+
+test "four hundred lamps take one grid pass, unchanged cells take none and priority lamps keep their slots" {
+    let p = Painter.new(2)
+    p.prepare([])
+    let q = lamp_street(400)
+    p.want_inspect = true
+    let made = painted(mut p, q, 640, 360)
+    assert p.lamp_count.kept == 400 && p.lamp_count.priority_kept == 2
+    assert p.bounce.grid.on && p.bounce.grid.made
+    assert p.lamp_maps.slots[0].taken && p.lamp_maps.slots[1].taken
+    assert (made.any { c => c.code == 13 && c.words[0] == GRID_PASS })
+    assert (made.any { c => c.code == 13 && c.words[0] == NEAR_PASS })
+    let still = painted(mut p, q, 640, 360)
+    assert !(still.any { c => c.code == 13 && c.words[0] == GRID_PASS })
+    q.lamps[399].bright = 0.8
+    let changed = painted(mut p, q, 640, 360)
+    assert (changed.any { c => c.code == 13 && c.words[0] == GRID_PASS })
+    q.indirect = .None
+    let old = painted(mut p, q, 640, 360)
+    assert !p.bounce.grid.on && p.lamp_count.kept == 16
+    assert !(old.any { c => c.code == 13 && c.words[0] == NEAR_PASS })
+    assert p.wrong.is_empty()
+}
+
+test "the light grid stays off until overflow, and caps selection at 512" {
+    let p = Painter.new(1)
+    p.prepare([])
+    let _ = painted(mut p, lamp_street(12), 640, 360)
+    assert !p.bounce.grid.made
+    let _ = painted(mut p, lamp_street(520), 640, 360)
+    assert p.bounce.grid.on && p.lamp_count.kept == 512 && p.lamp_count.total == 520
+    assert p.wrong.is_empty()
+}
