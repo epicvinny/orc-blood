@@ -34,7 +34,8 @@ export function exceptions(game) {
 
 const number = (n) => Number(n.toFixed(4));
 const range = (f) => f.most >= 1e8 ? `at least ${number(f.least)}` : f.least <= -1e8 ? `at most ${number(f.most)}` : `${number(f.least)} to ${number(f.most)}`;
-const line = (f) => `step ${f.step} (${f.second.toFixed(3)} s), actor ${f.actor} ${plainly(f.file)}${f.clip ? ' in ' + plainly(f.clip) : ''}, ${plainly(f.joint)} ${plainly(f.what)}. ${number(f.much)} ${f.unit}, allowed ${range(f)} ${f.unit} (${f.count} times)`;
+export const byScreen = (a, b) => b.score - a.score || b.over - a.over || a.step - b.step;
+export const line = (f) => `score ${number(f.score)}, step ${f.step} (${f.second.toFixed(3)} s), actor ${f.actor} ${plainly(f.file)}${f.clip ? ' in ' + plainly(f.clip) : ''}, ${plainly(f.joint)} ${plainly(f.what)}. ${number(f.much)} ${f.unit}, allowed ${range(f)} ${f.unit} (${f.count} times)`;
 
 export function findings(name, result, table) {
   const play = name.replace(/^plays\//, '').replace(/\.play$/, '');
@@ -46,19 +47,20 @@ export function findings(name, result, table) {
     const who = `actor ${t.actor} ${plainly(t.file)}, steps ${t.first} to ${t.last}`;
     if (!t.person) { unchecked.push(`${who} has no recognised human skeleton`); continue; }
     checked += t.steps;
+    if (t.noCamera) unchecked.push(`${who} uses equal camera weights. Run orc upgrade for screen size.`);
     if (t.missing.length) unchecked.push(`${who} has no complete set of joints for ${t.missing.join(', ')}`);
     if (t.unshaped) unchecked.push(`${who} carries ${t.unshaped} objects without a mesh across the steps`);
     if (t.compared < t.steps) unchecked.push(`${who} has no recording at ${t.steps - t.compared} steps`);
     lines.push(`${who}, compared ${t.compared} poses, ${t.strides.length} strides. Lowest hips ${number(t.lowest)} of standing at step ${t.low_step}, lowest knee ${number(t.knee)} m at step ${t.knee_step}.`);
     for (const found of t.faults) {
       const side = found.much < found.least ? 'low' : 'high';
-      const f = { play, actor: t.actor, file: t.file, ...found, side, second: found.step / 60 };
+      const f = { play, actor: t.actor, file: t.file, ...found, score: found.score ?? (found.over - 1) * found.count / 60, side, second: found.step / 60 };
       const ok = table.get(key(f));
       if (ok && (side === 'low' ? f.much >= ok.limit : f.much <= ok.limit)) allowed.push({ ...f, limit: ok.limit, reason: ok.reason });
       else faults.push(f);
     }
   }
-  faults.sort((a, b) => b.over - a.over || a.step - b.step);
+  faults.sort(byScreen);
   const summary = `${checked} of ${count} actor poses checked, ${faults.length} faults, ${allowed.length} accepted`;
   const problems = faults.map((f) => ({ where: name, what: line(f), fix: `Look with orc see ${play} --around --actor ${f.actor} --at ${f.step} --studio --bones. Check ${plainly(f.rule)}.` }));
   for (const x of cuts) lines.push(`A new shot at step ${x.step} for actor ${x.actor}. Speed starts over.`);
