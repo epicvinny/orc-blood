@@ -1,13 +1,14 @@
 /// The game has no skeleton. It keeps only what the painter needs to place a hand or foot.
 namespace kit
 
+@derive(Eq)
 struct Grip {
     root: str, tip: str = "", on: Option<str> = .None, pole: Option<Vec3> = .None
     was: Vec3 = Vec3 {}, now: Vec3 = Vec3 {}, to: Vec3 = Vec3 {}
     was_much: f32 = 0.0, much: f32 = 0.0, goes: bool = false
 }
 pub struct SeenReach { pub root: str, pub tip: str, pub on: Option<str>, pub pole: Option<Vec3>, pub to: Vec3, pub much: f32 }
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Slope { pub place: Vec3, pub up: Vec3 }
 
 priv fn Actor.grip(mut a: Actor, root: str) -> u64 {

@@ -3,30 +3,29 @@
 namespace plain
 
 fn Painter.extra(mut p: Painter, code: u32, words: [u32]) {
-    let b = std.bytes.Bytes.new()
-    b.push_u32_le(code)
-    b.push_u32_le(words.len().to_u32())
-    for w in words { b.push_u32_le(w) }
-    p.clusters.added += b.len()
-    p.clusters.extra.push((p.out.bytes().len(), move b))
+    // Reuse a single block across pictures, even for hundreds of draws.
+    p.clusters.added.push_u32_le(code)
+    p.clusters.added.push_u32_le(words.len().to_u32())
+    for w in words { p.clusters.added.push_u32_le(w) }
+    p.clusters.extra.push((p.out.bytes().len(), p.clusters.added.len()))
 }
 
 fn Clusters.clear(mut c: Clusters) {
     c.extra.clear()
-    c.added = 0
+    c.added.clear()
 }
 
 fn Clusters.send(c: Clusters, mut out: [u8], src: [u8]) -> u32 {
-    let size = src.len() + c.added
+    let data = c.added.view_of()
+    let size = src.len() + data.len()
     if out.len() < size { return size.to_u32() }
-    let (read_at, written) = (0u64, 0u64)
-    for (at, b) in c.extra {
-        let end = written + at - read_at
-        let _ = std.slice.copy_bytes(mut out[written..end], src[read_at..at])
-        written = end + b.len()
-        let _ = std.slice.copy_bytes(mut out[end..written], b.view_of())
+    let (read_at, used) = (0u64, 0u64)
+    for (at, end) in c.extra {
+        let _ = std.slice.copy_bytes(mut out[read_at + used..at + used], src[read_at..at])
+        let _ = std.slice.copy_bytes(mut out[at + used..at + end], data[used..end])
         read_at = at
+        used = end
     }
-    let _ = std.slice.copy_bytes(mut out[written..size], src[read_at..src.len()])
+    let _ = std.slice.copy_bytes(mut out[read_at + used..size], src[read_at..src.len()])
     size.to_u32()
 }
