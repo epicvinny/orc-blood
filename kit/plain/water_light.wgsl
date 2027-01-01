@@ -139,7 +139,7 @@ struct Point {
   lost: f32,
   // how white it is, and the threads of foam there
   much: f32,
-  // For the sea, where to sample the threads and how fine. For the river, their share in w.
+  // For the sea, where to sample the threads and how fine. For a river, fresh water in z and the threads in w.
   web: vec4f,
   // how much of a low sun comes through it
   crest: f32,
@@ -147,7 +147,7 @@ struct Point {
   bed: f32,
   wild: f32,
 }
-fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
+fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let far = max(length(p.place), 0.0001);
   let look = p.place / far;
   let view = -look;
@@ -168,11 +168,12 @@ fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
   // there is less water than over its ground: a stone stands there, a post or a boat, and the water breaks at it
   let much = max(p.much, smoothstep(0.34, 0.03, deep) * smoothstep(0.15, 0.55, p.bed) * p.wild);
 
-  let sunny = sun_on(p.place, pixel);
   let risen = max(sun.to_sun.y, 0.0);
   // what a white sheet on the water would give back
   let day = sunny / PI * risen + ambient_from(vec3f(0.0, 1.0, 0.0));
 
+  // At a river mouth the last cut takes the colour of the sea.
+  let stones = mix(water.stones.rgb, water.gravel.rgb, select(0.0, p.web.z, p.web.w >= 0.0));
   // The ground, bent by the waves before it
   let bend = vec2f(dot(vec3f(n.x, 0.0, n.z), frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), -dot(vec3f(n.x, 0.0, n.z), frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz));
   var under = uv - bend * min(through, 3.0) * 0.16 / max(here, 0.5);
@@ -183,7 +184,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
   let kept = exp(-water.absorbs.rgb * (path + path * max(view.y, 0.15) * 0.9));
   var ground = vec3f(0.0);
   if (max(kept.r, max(kept.g, kept.b)) > 0.003) {
-    ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * water.stones.rgb;
+    ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * stones;
     // only the sun's part of its light goes together in a net
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
     ground *= mix(1.0, net_of_light((p.place + look * path).xz + sun.eye.xz, path * max(-look.y, 0.0), (far + path) * length(frame.up.xyz) * 2.0 * frame.size.w), sun_part);
@@ -216,7 +217,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
   let glint = sunny * min(a2 / (PI * spread * spread) * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
-  var color = mix(inside, sky, mirror) * mix(vec3f(1.0), water.stones.rgb, bank) + glint;
+  var color = mix(inside, sky, mirror) * mix(vec3f(1.0), stones, bank) + glint;
 
   // foam: thick it is white all over, and where it gets old only threads of it are left
   if (much > 0.01) {
