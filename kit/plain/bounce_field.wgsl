@@ -20,7 +20,8 @@ fn along(start: vec3f, axis: vec3f) -> vec4f {
       distance = near;
     }
   }
-  if (hit.a == 0.0) { return vec4f(0.0, 0.0, 0.0, distance); }
+  let reach = mix(12.0, distance, hit.a);
+  if (hit.a == 0.0 || local.amount.x + local.amount.z == 0.0) { return vec4f(0.0, 0.0, 0.0, reach); }
   let place = start + axis * distance;
   let n = -axis;
   var light = ambient_from(n);
@@ -39,7 +40,7 @@ fn along(start: vec3f, axis: vec3f) -> vec4f {
     light += frame.lamps[2u * j + 1u].rgb * (faces * left * left / (3.141593 * (r2 + 0.5)));
   }
   let give = min(light, vec3f(1.8)) * hit.rgb * hit.a * (1.0 - smoothstep(4.0, 12.0, distance));
-  return vec4f(give, mix(12.0, distance, hit.a));
+  return vec4f(give, reach);
 }
 
 struct Probe {
@@ -52,6 +53,7 @@ struct Probe {
   let start = grid_start() + cell * local.work.z;
   var light = vec3f(0.0);
   var closest = 12.0;
+  var roof = 0.0;
   var reach = vec3u(0u);
   for (var i = 0u; i < 6u; i++) {
     var axis = vec3f(0.0);
@@ -62,7 +64,9 @@ struct Probe {
     let steps = u32(round(15.0 * saturate(ray.w / local.work.z)));
     reach[i >> 1u] |= steps << (4u * (i & 1u));
     closest = min(closest, ray.w);
+    // Only the upward ray closes the sky. Standing on a floor must not put us in shade.
+    if (i == 3u) { roof = 1.0 - ray.w / 12.0; }
     light += ray.rgb;
   }
-  return Probe(vec4f(light / 6.0, closest), vec4f(vec3f(reach) / 255.0, 0.0));
+  return Probe(vec4f(light / 6.0, closest), vec4f(vec3f(reach) / 255.0, roof));
 }

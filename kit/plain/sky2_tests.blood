@@ -1,0 +1,120 @@
+namespace plain
+
+test "the overcast sheet wraps together with its shadow at the end of a round" {
+    let q = kit.Picture.new()
+    q.atmosphere = true
+    q.clouds = 1.0
+    q.wind = kit.Wind { way: kit.RIGHT }
+    q.cloud_shade = .Some(kit.CloudShade { much: 1.0, large: 128.0, fast: 8.0 })
+    q.sun = kit.UP
+    q.camera.at = kit.vec3(12.0, 1.0, 37.0)
+    let start = drift_of(q)
+    q.time = 4096.0
+    assert drift_of(q) == start
+    q.time += 1.0
+    assert drift_of(q)[0] == start[0] - 0.0625
+}
+
+test "air follows the display across a resize unless the picture chooses it" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.prepare([])
+    let q = a_picture()
+    q.atmosphere = true
+    q.fog = .Some(kit.Fog { dust: 0.002 })
+    q.emit(kit.Emitter { kind: .Smoke, at: kit.UP })
+    p.choose_image(q.display)
+    p.paint(q, 640, 360)
+    assert p.sky_detail == 3 && p.fog_grid.z == 32 && p.mote_room.fitted
+    q.display.preset = .Some(0)
+    p.choose_image(q.display)
+    p.paint(q, 320, 180)
+    assert p.sky_detail == 0 && p.fog_grid.z == 12 && p.mote_room.fitted
+    q.air_level = .Some(1)
+    p.paint(q, 320, 180)
+    assert p.sky_detail == 1 && p.fog_grid.z == 16 && p.wrong.is_empty()
+}
+
+test "the cloud height stays out of the water settings" {
+    let p = Painter.new(2)
+    p.prepare([])
+    let q = kit.Picture.new()
+    let original = wind_floats(q)
+    q.atmosphere = true
+    q.cloud_height = 785.0
+    p.paint(q, 640, 360)
+    assert p.sky_active && wind_floats(q) == original
+    assert p.painted_floats(q, .None)[3] == q.cloud_height
+    q.atmosphere = false
+    p.paint(q, 640, 360)
+    assert p.painted_floats(q, .None)[3] == 0.0
+    assert p.wrong.is_empty()
+}
+
+test "the sky and mapped surfaces never give two objects the same number" {
+    let own = [mapped_triangle(.Foliage(0)), mapped_triangle(.Layers(0, 2.5))]
+    let p = Painter.new(1)
+    p.map_shapes(own, 1)
+    p.prepare(own)
+    p.map_pipelines()
+    p.fill_air(1)
+    let made = Set.new<u32>()
+    for c in read(p.out.bytes()) {
+        if one_of(c.code, [1u32, 4, 7, 8, 9, 10, 11, 20]) { assert made.insert(c.words[0]) }
+        if c.code == OP_FREE { assert made.remove(c.words[0]) }
+    }
+    assert p.wrong.is_empty()
+}
+
+test "the sky shares its tables across eyes and resizes, only when asked" {
+    let p = Painter.new(1)
+    p.prepare([])
+    let q = kit.Picture.new()
+    let first = of(painted(mut p, q, 640, 360), 12).len()
+    assert !p.sky_tables
+    q.atmosphere = true
+    assert of(painted(mut p, q, 640, 360), 12).len() == first + 5
+    assert p.sky_tables && p.sky_active
+    assert of(painted(mut p, q, 641, 361), 12).len() == first + 2
+    for level in [2u32, 3, 0, 1] {
+        q.air_level = .Some(level)
+        let changes = painted(mut p, q, 641, 361)
+        assert p.sky_detail == level && of(changes, OP_PASS).len() == first + 2
+        assert of(changes, OP_FREE).len() == 8
+    }
+    q.atmosphere = false
+    assert of(painted(mut p, q, 641, 361), 12).len() == first
+    assert !p.sky_active && p.wrong.is_empty()
+}
+
+test "the cloud over a lit point drifts with it, also under a low sun" {
+    let a = kit.Picture.new()
+    a.atmosphere = true
+    a.sun = kit.vec3(0.5, 0.5, 0.0)
+    a.wind = kit.Wind { way: kit.RIGHT }
+    a.cloud_height = 500.0
+    a.cloud_shade = .Some(kit.CloudShade { large: 100.0, fast: 5.0 })
+    a.camera.at = kit.Vec3 {}
+    let start = drift_of(a)
+    assert (start[0] - 5.0).abs() < 0.00001
+    a.time = 10.0
+    a.camera.at = kit.vec3(50.0, 0.0, 0.0)
+    assert drift_of(a) == start
+    a.sun = kit.RIGHT
+    assert drift_of(a)[0].is_finite()
+    a.cloud_shade = .None
+    assert drift_of(a)[3] == 0.0
+    a.cloud_height = std.f32.NAN
+    let p = Painter.new(0)
+    p.prepare([])
+    p.paint(a, 64, 64)
+    assert !p.wrong.is_empty()
+}
+
+test "each sky level spends more looks on the view and the clouds" {
+    for k in 1..4u32 {
+        let (a, b, c) = sky_work(k - 1)
+        let (x, y, z) = sky_work(k)
+        assert x > a && y > b && z > c
+    }
+}

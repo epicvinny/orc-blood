@@ -1,0 +1,14 @@
+namespace kit
+
+test "reject a bad emitter before it reaches the card" {
+    let p = Picture.new()
+    let e = Emitter { kind: .Rain, at: UP, count: 100000 }
+    p.emit(e)
+    assert p.mend_emitters().is_empty()
+    p.emit(Emitter { wrap: true, ..e })
+    assert !p.mend_emitters().is_empty() && p.emitters.is_empty()
+    for bad in [Emitter { age: .Some(std.f32.NAN), ..e }, Emitter { count: 1000001, ..e }, Emitter { life: 0.0, ..e }] {
+        p.emit(bad)
+        assert !p.mend_emitters().is_empty() && p.emitters.is_empty()
+    }
+}
