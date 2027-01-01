@@ -131,6 +131,17 @@ test "a joint that is too fast is named, and so is one that turns over at once" 
     assert jump.jerks.len() == 1 && jump.jerks[0].joint == "leg.L.upper"
     assert jump.jerks[0].degrees_per_second_cubed > 2600000.0 && jump.jerks[0].degrees_per_second_cubed < 2750000.0
 }
+test "a fast turn in the last fraction of a thirtieth is timed to the end" {
+    for end in [5.0f32 / 60.0, 0.09] {
+        let clip = moved("Look", 0.1, [(2, [(0.0, round(0.0)), (2.0 / 30.0, round(0.0)), (0.1, round(30.0))])])
+        clip.times[3] = end
+        clip.length = end.to_f64()
+        let out = of(doll(OURS, [clip]))?.judged([], 0.0, "", [])
+        assert wrongs(out) == ["fast head"] && out.jerks.is_empty()
+        assert (out.faults[0].much - 30.0 / (end - 2.0 / 30.0)).abs() < 1.0
+        assert (out.faults[0].second - (end + 2.0 / 30.0) * 0.5).abs() < 0.0001
+    }
+}
 test "each wrist stays on the moving grip, and only a foot named as planted must keep its print" {
     let b = of(doll(OURS, [moved("Swing", 0.5, [(3, [(0.0, bow(0.0)), (0.5, bow(-60.0))]), (9, [(0.0, bow(0.0)), (0.5, bow(-25.0))])])]))?
     let out = b.judged([], 0.0, "", [])
