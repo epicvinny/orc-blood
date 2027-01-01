@@ -46,7 +46,9 @@ fn Painter.travel_output(p: Painter, text: str, delta: str) -> str {
 /// The indices of the culled run need not be the original sorted indices.
 /// Track by position in the game's list, never by position on the card.
 fn Painter.last_places(mut p: Painter, picture: kit.Picture, frame: [u8], whose: [u64], packed: [u8]) -> std.bytes.Bytes {
-    let valid = p.shared.valid && !p.shared.before.is_empty()
+    // After a change of scale the small attachments are new, but the screen
+    // history still needs the old camera and poses. Their coordinates are in UV.
+    let valid = (p.shared.valid || p.image.samples > 1) && !p.shared.before.is_empty()
     if valid { p.out.write_buffer(OLD_FRAME, 0, p.shared.before) } else { p.out.write_buffer(OLD_FRAME, 0, frame) }
     p.shared.before = [x for x in frame]
     let places = std.bytes.Bytes.with_capacity(whose.len() * 64)

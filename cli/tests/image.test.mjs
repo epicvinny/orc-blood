@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { historyStep } from '../lib/see.mjs';
 import { LEVELS } from '../web/play.js';
 import { passTimes, streamInfo, sumTimestamps } from '../web/host.js';
+import { game } from './kit.mjs';
 
 test('the fourth quality leaves the earlier numbers unchanged', () => {
   assert.deepEqual(LEVELS, { low: 0, medium: 1, high: 2, cinema: 3 });
@@ -29,4 +30,27 @@ test('a shot uses the previous sixteen steps, without drawing a nearby shot twic
   assert.deepEqual(before(0, 2), [0, 1]);
   assert.deepEqual(before(0, 180), Array.from({ length: 16 }, (_, i) => 164 + i));
   assert.deepEqual(before(180, 183, 180), [181, 182]);
+});
+
+test('temporal pictures draw the preceding steps through the right camera, even when a play ends early', async (t) => {
+  // Count the draws in the picture itself, without changing any game number.
+  const g = game(({ swap }) => {
+    swap('game/game.blood', '"mouse": "none"', '"mouse": "none", "temporal": true');
+    swap('game/game.blood', 'made: bool = false', 'made: bool = false\n    samples: u32 = 0');
+    swap('game/game.blood', 'g.put(17, [6, 1, 0, 0])', 'g.samples += 1\n    g.put(17, [6, g.samples, 0, 0])');
+  });
+  t.after(g.end);
+  const see = async (...args) => {
+    const { code, json } = await g.orc('see', 'win', '--size', '160x90', '--json', ...args);
+    assert.equal(code, 0, JSON.stringify(json.problems));
+    return json;
+  };
+  const pair = await see('--at', '20', '--at', '23');
+  assert.deepEqual(pair.looks.map((l) => [l.step, l.drawn.instances]), [[20, 17], [23, 20]]);
+  const strip = await see('--at', '20', '--for', '6', '--strip', '3');
+  assert.deepEqual([strip.pictures, strip.step, strip.drawn.instances], [3, 26, 23]);
+  const end = await see('--from', 'eyes', '--from', '1,2,8', '--to', '0,0,0');
+  assert.deepEqual(end.looks.map((l) => [l.step, l.drawn.instances, l.camera.eye[0]]), [[50, 17, 0], [50, 17, 1]]);
+  assert.equal(end.expected.length, 5);
+  assert.ok(end.expected.every((e) => e.ok));
 });
