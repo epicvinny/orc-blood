@@ -246,7 +246,7 @@ fn Cast.draw_crowds(c: Cast, pass: u32, shadow: bool, mut p: Painter) {
         let g = c.roles[a.role].guest[0]
         p.out.use_pipeline(p.lit_by(WALK_PASSES + pass))
         p.out.use_group(0, a.base + (if pass == 4 { 6 } else { 5 }))
-        if pass == 0 { p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP }) }
+        if pass == 0 { p.out.use_group(3, if p.old_corners() { SEEN_GROUP } else { OPEN_GROUP }) }
         if pass == 0 || pass == 4 { p.out.use_group(2, a.surface) }
         p.out.vertices(0, g.corners, 0)
         p.out.vertices(1, a.base + 7, 0)
