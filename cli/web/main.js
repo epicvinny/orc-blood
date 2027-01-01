@@ -1056,6 +1056,8 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         let drawn = host.run(game.draw(width, height, 1));
         for (let i = 0; i < 8 && await settle(); i++) drawn = host.run(game.draw(width, height, 1));
         if (await host.surfaces?.settle()) drawn = host.run(game.draw(width, height, 1));
+        // Do not lay out text, inspect or copy pixels for an intervening picture.
+        if (opts?.history) { await host.done(); return { step: game.steps }; }
         words.show(game.words(), width, height);
         await document.fonts.ready;      // a font comes only once a word uses it
         await words.ready();

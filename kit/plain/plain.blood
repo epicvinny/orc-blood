@@ -1026,7 +1026,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.draw(3, 1, 0, 0)
         p.out.end_pass()
     }
-    if G.waters() && picture.water is .Some(w) { p.paint_water(picture, w, aspect) }
+    if G.waters() && picture.water is .Some(w) { paint_water<G>(mut p, picture, w, aspect) }
     if sign_quads > 0 { p.paint_signs(sign_quads) }
     if beams { p.paint_beams() }
     if !shown_panes.is_empty() {

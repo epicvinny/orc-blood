@@ -1,0 +1,64 @@
+namespace kit
+
+/// The most that the water stands higher or lower along a line away from (2, 3).
+priv fn highest(w: Waves, low: f32, high: f32) -> f32 {
+    let most = 0.0f32
+    for i in 0..100u32 { most = most.max(w.at(vec3(2.0 + low + (high - low) * i.to_f32() / 100.0, 0.0, 3.0)).level.abs()) }
+    most
+}
+priv fn pond() -> Waves { let w = Waves {} ; w.go(Water { wind: Vec3 {} }, 10.0) ; w }
+
+test "a ring runs outwards, gets lower, and is gone after a while" {
+    let w = pond()
+    w.stir(vec3(2.0, 0.0, 3.0), 0.4, 0.06, 0.0)
+    assert highest(w, 0.0, 0.5) > 0.02
+    assert highest(w, 2.0, 4.0) < 0.001
+    let still = Water { wind: Vec3 {} }
+    w.go(still, 11.5)
+    let (near, out) = (highest(w, 0.0, 0.3), highest(w, 0.5, 2.5))
+    assert out > near
+    assert out < 0.02 && out > 0.001
+    w.go(still, 14.5)
+    assert highest(w, 0.0, 9.0) == 0.0
+}
+test "the slope of a ring is that of its heights" {
+    let w = pond()
+    w.stir(vec3(0.0, 0.0, 0.0), 0.5, 0.05, 0.0)
+    w.go(Water { wind: Vec3 {} }, 10.7)
+    for i in 1..30u32 {
+        let x = i.to_f32() * 0.06
+        let steep = (w.at(vec3(x + 0.004, 0.0, 0.2)).level - w.at(vec3(x - 0.004, 0.0, 0.2)).level) / 0.008
+        let n = w.at(vec3(x, 0.0, 0.2)).normal
+        assert (n.x / n.y + steep).abs() < 0.01
+    }
+}
+test "there are never more rings than there is room for, and the oldest goes first" {
+    let w = pond()
+    for i in 0..200u32 { w.stir(vec3(i.to_f32(), 0.0, 0.0), 0.3, 0.02, 0.0) }
+    let all = w.stirs()
+    assert all.len() == MOST_STIRS
+    assert all[0].at.x == 136.0
+}
+test "whoever wades leaves rings, and whoever steps in from above strikes the water" {
+    let (w, k) = (pond(), Wake {})
+    // a foot that comes down with two metres a second
+    let struck = 0.0f32
+    for i in 0..20u32 { struck = struck.max(k.wade(mut w, vec3(0.0, 0.3 - i.to_f32() * 2.0 * STEP, 0.0), 0.15)) }
+    assert struck > 1.5 && struck < 2.5
+    let after = w.stirs().len()
+    assert after == 1
+    for i in 0..60u32 { assert k.wade(mut w, vec3(i.to_f32() * 1.5 * STEP, -0.3, 0.0), 0.15) == 0.0 }
+    assert w.stirs().len() > after + 4
+    // who stands still leaves none
+    let (still, resting) = (pond(), Wake {})
+    for _ in 0..120u32 { let _ = resting.wade(mut still, vec3(0.0, -0.3, 0.0), 0.15) }
+    assert still.stirs().is_empty()
+}
+test "the deeper one stands the slower one walks, and a river takes one along" {
+    assert (WaterSpot { kind: .Dry, depth: -1.0 }).pace() == 1.0
+    let (ankle, knee, chest) = (WaterSpot { depth: 0.1 }.pace(), WaterSpot { depth: 0.5 }.pace(), WaterSpot { depth: 1.2 }.pace())
+    assert ankle > 0.9 && knee < ankle && chest < 0.4
+    let river = WaterSpot { depth: 1.3, flow: vec3(2.0, 0.4, 0.0), kind: .River }
+    assert (river.carries().x - 1.0).abs() < 0.001
+    assert river.carries().y == 0.0
+}

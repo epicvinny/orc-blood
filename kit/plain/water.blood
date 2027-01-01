@@ -17,6 +17,10 @@ priv const WATER_GROUP: u32 = WATER + 8
 priv const WATER_ROWS: u32 = WATER + 9
 priv const WATER_TERMS_GROUP: u32 = WATER + 14
 priv const WATER_SHARP: u32 = WATER + 15
+/// The ground under it.
+priv const WATER_BED: u32 = WATER + 16
+/// What running water looks like.
+priv const WATER_STREAM: u32 = WATER + 17
 /// How steep the waves are round the camera, the short waves, what has broken, and what foam looks like.
 priv const WATER_MAPS: u32 = WATER + 10
 priv const WATER_SKINS: u32 = WATER + 11
@@ -26,6 +30,12 @@ priv const WATER_SHADERS: u32 = WATER + 20
 priv const WATER_PIPELINES: u32 = WATER + 30
 /// The sheet itself. The tools know it by this number (cli/lib/seen.mjs).
 priv const WATER_SHEET: u32 = 80035
+/// Where the water was in the last picture: of the sheet and of the rivers. The shader of each is the next number.
+const SHEET_TRAVEL: u32 = WATER + 50
+const RIVER_TRAVEL: u32 = WATER + 52
+/// Rings and wakes, and the squares that are drawn into them.
+priv const WATER_STIRS: u32 = WATER + 18
+priv const WATER_RINGS: u32 = WATER + 19
 /// One for each size and layer of the maps, then of the skins, and a group for each size.
 priv const WATER_VIEWS: u32 = WATER + 100
 priv const WATER_LESS_GROUPS: u32 = WATER + 200
@@ -45,6 +55,8 @@ struct WaterWork {
     side: u32
     white_side: u32
     skin_side: u32
+    /// Cells of the maps of what stirs it.
+    stir_side: u32
     /// Half sizes of the maps, for what is far away.
     sizes: u32
     /// How many samples the card takes along the look where it is flat.
@@ -57,9 +69,9 @@ struct WaterWork {
 }
 priv fn water_work(level: u32) -> WaterWork {
     match level {
-        0 => WaterWork { side: 256, white_side: 128, skin_side: 128, sizes: 4, sharp: 2, pixels: 8.0, looks: 1, shadow_looks: 2 }
-        1 => WaterWork { side: 384, white_side: 192, skin_side: 256, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
-        _ => WaterWork { side: 512, white_side: 256, skin_side: 256, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
+        0 => WaterWork { side: 256, white_side: 128, skin_side: 128, stir_side: 256, sizes: 4, sharp: 2, pixels: 8.0, looks: 1, shadow_looks: 2 }
+        1 => WaterWork { side: 384, white_side: 192, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
+        _ => WaterWork { side: 512, white_side: 256, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
     }
 }
 /// Metres across each map of slopes at 512 cells. Waves of eight cells and more are whole in it.
@@ -76,6 +88,7 @@ struct Ripple { x: f32, z: f32, rate: f64, start: f64, steep: f32 }
 struct WaterRoom {
     waves: kit.Waves
     made: bool = false
+    rivers: Vec<RiverMesh> = []
     /// The water that `ripples`, `lost` and `breaks` were worked out for.
     last: Option<kit.Water> = .None
     ripples: Vec<Ripple> = []
@@ -89,12 +102,14 @@ struct WaterRoom {
     /// The size of the light that the group was made for.
     wide: u32 = 0
     high: u32 = 0
+    /// The moment of the last picture.
+    then: f32 = 0.0
 }
 
 fn no_water() -> WaterRoom { WaterRoom { waves: kit.Waves {} } }
 
 /// Everything that stays. Only for a game that has water in a picture.
-fn Painter.prepare_water(mut p: Painter) {
+fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     if p.water.made { return }
     p.water.made = true
     let work = water_work(p.level)
@@ -126,27 +141,46 @@ fn Painter.prepare_water(mut p: Painter) {
     p.out.pipeline(WATER_PIPELINES + 1, render.Pipeline { shader: WATER_SHADERS + 1, layouts: [FRAME_LAYOUT], targets: [.R8, .R8, .R8], cull: 0 })
     p.out.pipeline(WATER_PIPELINES + 2, render.Pipeline { shader: WATER_SHADERS + 2, layouts: [FRAME_LAYOUT], targets: four.clone(), cull: 0 })
     p.out.pipeline(WATER_PIPELINES + 3, render.Pipeline { shader: WATER_SHADERS + 3, layouts: [WATER_LESS_LAYOUT], targets: four.clone(), cull: 0 })
-    // what foam looks like is made once, on the card
+    // what foam and running water look like is made once, on the card
     p.out.texture(WATER_LACE, 512, 512, 1, 8, .Rgba8, use)
+    p.out.texture(WATER_STREAM, 512, 512, 1, 8, .Rgba8, use)
     p.out.shader(WATER_SHADERS + 4, WATER_LACE_WGSL)
-    p.out.pipeline(WATER_PIPELINES + 4, render.Pipeline { shader: WATER_SHADERS + 4, layouts: [], targets: [.Rgba8], cull: 0 })
+    p.out.pipeline(WATER_PIPELINES + 4, render.Pipeline { shader: WATER_SHADERS + 4, layouts: [], targets: [.Rgba8, .Rgba8], cull: 0 })
     for size in 0..8u32 {
-        p.out.pass(2, [render.ColorTarget { texture: WATER_LACE, mip: size, clear: .Some([0.0, 0.0, 0.0, 1.0]) }], .None)
+        p.out.pass(2, [render.ColorTarget { texture, mip: size, clear: .Some([0.0, 0.0, 0.0, 1.0]) } for texture in [WATER_LACE, WATER_STREAM]], .None)
         p.out.use_pipeline(WATER_PIPELINES + 4)
         p.out.draw(3, 1, 0, 0)
         p.out.end_pass()
     }
     p.out.sampler(WATER_SHARP, true, true, .None, work.sharp)
-    p.out.layout(WATER_LAYOUT, [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler])
-    p.out.shader(WATER_SHADERS + 5, "const LOOKS = ${work.looks};\nconst SHADOW_LOOKS = ${work.shadow_looks};\n$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_WGSL")
+    p.out.texture(WATER_STIRS, work.stir_side, work.stir_side, 2, 1, .Rgba16Float, use)
+    p.out.buffer(WATER_RINGS, MOST_RINGS * 64, render.VERTEX)
+    p.out.shader(WATER_SHADERS + 8, WATER_STIR_WGSL)
+    p.out.pipeline(WATER_PIPELINES + 8, render.Pipeline { shader: WATER_SHADERS + 8, layouts: [], slots: [render.VertexSlot { stride: 32, per_instance: true, attrs: [(0, 0, .F32x4), (1, 16, .F32x4)] }], targets: [.Rgba16Float], cull: 0, blend: 2 })
+    // the ground, in numbers of half the length
+    let (_, _, _, cols, rows, _) = basin.grid()
+    let bed = std.bytes.Bytes.with_capacity((cols * rows * 8).to_u64() + 8)
+    for point in basin.points() { for x in point { bed.push_u16_le(half_float(x)) } }
+    // where nobody told of a ground it is deep everywhere, and no shore near
+    if cols == 0 { for x in [-500.0f32, 24.0, 0.0, 0.0] { bed.push_u16_le(half_float(x)) } }
+    let (wide, high) = (std.num.max(cols, 1), std.num.max(rows, 1))
+    p.out.texture(WATER_BED, wide, high, 1, 1, .Rgba16Float, render.SAMPLED)
+    p.out.write_texture(WATER_BED, 0, 0, wide, high, wide * 8, bed.view_of())
+    p.water.waves.basin = basin
+    p.out.layout(WATER_LAYOUT, [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler, .Texture, .Texture, .TextureArray, .Uniform])
+    p.out.shader(WATER_SHADERS + 5, "const LOOKS = ${work.looks};\nconst SHADOW_LOOKS = ${work.shadow_looks};\n$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
     p.out.pipeline(WATER_SHEET, render.Pipeline { shader: WATER_SHADERS + 5, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+    if p.shared.want.motion { p.water_travels(SHEET_TRAVEL, WATER_WGSL, "Sheet", []) }
+    p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_WET_WGSL")
+    p.out.pipeline(WATER_PIPELINES + 6, render.Pipeline { shader: WATER_SHADERS + 6, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     // Two rows of corners, a cell beside a cell. Whole rows one after the other, the farthest first: a near crest then always hides what is behind it.
     let corners = std.bytes.Bytes.with_capacity((ACROSS * 24).to_u64())
     for n in 0..ACROSS { for i in [n * 2, n * 2 + 2, n * 2 + 1, n * 2 + 2, n * 2 + 3, n * 2 + 1] { corners.push_u32_le(i) } }
     p.out.buffer(WATER_ROWS, corners.len(), render.INDEX)
     p.out.write_buffer(WATER_ROWS, 0, corners.view_of())
+    p.prepare_rivers(level)
 }
-priv const WATER_BYTES: u64 = 15856
+priv const WATER_BYTES: u64 = 15952
 priv const TERMS_BYTES: u64 = 18944
 
 /// What the picture's mark for its group was made with may be gone: the depth and the small copy of the light are as large as the light.
@@ -155,7 +189,7 @@ priv fn Painter.fit_water(mut p: Painter) {
     if p.water.wide > 0 { p.out.free(WATER_GROUP) }
     p.water.wide = p.inner.0
     p.water.high = p.inner.1
-    p.out.group(WATER_GROUP, WATER_LAYOUT, [(.Uniform, WATER_NUMBERS), (.DepthTexture, DEPTH), (.Texture, GLOW), (.TextureArray, WATER_MAPS), (.TextureArray, WATER_SKINS), (.Texture, WATER_LACE), (.Texture, AROUND), (.Sampler, SMOOTH), (.Sampler, WATER_SHARP)])
+    p.out.group(WATER_GROUP, WATER_LAYOUT, [(.Uniform, WATER_NUMBERS), (.DepthTexture, DEPTH), (.Texture, GLOW), (.TextureArray, WATER_MAPS), (.TextureArray, WATER_SKINS), (.Texture, WATER_LACE), (.Texture, AROUND), (.Sampler, SMOOTH), (.Sampler, WATER_SHARP), (.Texture, WATER_BED), (.Texture, WATER_STREAM), (.TextureArray, WATER_STIRS), (.Uniform, if p.shared.want.motion { OLD_FRAME } else { FRAME })])
 }
 
 priv fn softly(low: f32, high: f32, x: f32) -> f32 { let k = ((x - low) / (high - low)).clamp(0.0, 1.0) ; k * k * (3.0 - 2.0 * k) }
@@ -292,22 +326,24 @@ priv fn counted(reach: [f32], least: f32) -> f32 {
 }
 
 /// The picture's water. After all that is solid is drawn, and the marks on it.
-fn Painter.paint_water(mut p: Painter, picture: kit.Picture, w: kit.Water, aspect: f32) {
+fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, aspect: f32) {
     let c = picture.camera
     let high = c.at.y - w.level
-    // from below there is nothing to see yet
-    if high <= 0.0 { return }
-    p.prepare_water()
+    if !p.water.made { p.prepare_water(G.basin(), w.level) }
     let time = picture.time
     p.water.waves.go(w, time)
     p.water.learn(w, water_work(p.level).white_side)
     let tall = p.water.waves.tall()
-    let .Some((first, round, near)) = water_view(c, aspect, high, 0.3 + tall) else { return }
+    // from below there is nothing of the sea to see yet
+    let view: Option<(f32, f32, f32)> = if high > 0.0 { water_view(c, aspect, high, 0.3 + tall) } else { .None }
+    let rivers = p.rivers_seen(c, aspect)
+    if view.is_none() && rivers.is_empty() { return }
+    let (first, round, near) = view ?? (0.0f32, 1.0f32, 100.0f32)
     p.fit_water()
     let work = water_work(p.level)
     let pixel = 2.0 * (c.lens * 0.5).tan() / p.inner.1.to_f32()
     let uneven = (tall * 0.06).clamp(0.05, 0.16)
-    let rows = water_rows(near, high, uneven, work.pixels * pixel)
+    let rows = water_rows(near, high.max(0.1), uneven, work.pixels * pixel)
     // columns twice as far apart as rows, for a wave is drawn out to the sides where one looks along the water
     let columns = std.num.clamp((round / (work.pixels * 2.0 * pixel * 0.7)).ceil().to_u32(), 16, ACROSS)
 
@@ -333,13 +369,26 @@ fn Painter.paint_water(mut p: Painter, picture: kit.Picture, w: kit.Water, aspec
     for (wide, _, _) in SKINS { let _ = put(mut b, [1.0 / wide, 0.0, std.f32.rem_euclid(c.at.x / wide, 1.0), std.f32.rem_euclid(c.at.z / wide, 1.0)]) }
     let wind = w.wind.level()
     let (paint, deep) = (w.foam_color.light(), w.color.light())
+    let (corner_x, corner_z, cell, cols, deep_rows, told) = p.water.waves.basin.grid()
+    let (wide, long) = (cell * std.num.max(cols, 1).to_f32(), cell * std.num.max(deep_rows, 1).to_f32())
+    let surf = p.water.waves.surf()
     let _ = put(mut b, [
-        p.water.white, w.gusts.clamp(0.0, 1.0), 0.0, 0.0,
+        p.water.white, w.gusts.clamp(0.0, 1.0), if cols > 0 { w.level - told } else { 0.0 }, if tall > 0.0 { 1.2 / tall } else { 1000.0 },
+        (c.at.x - corner_x + cell * 0.5) / wide, (c.at.z - corner_z + cell * 0.5) / long, 1.0 / wide, 1.0 / long,
+    ])
+    let rings = rings_of(picture, time, work.stir_side)
+    let came = c.at.minus(p.shared.eye.at)
+    for map in rings.maps { let _ = put(mut b, map) }
+    let _ = put(mut b, [
+        surf.high, surf.up, surf.rate, surf.beat,
         wind.x, wind.z, wind.length(), 0.0,
         w.absorbs.x.clamp(0.0, 50.0), w.absorbs.y.clamp(0.0, 50.0), w.absorbs.z.clamp(0.0, 50.0), 0.12,
         deep.x, deep.y, deep.z, w.glow.clamp(0.0, 10.0),
         paint.x, paint.y, paint.z, w.mirrors.clamp(0.0, 1.0),
+        w.net.clamp(0.0, 1.0), w.rain.clamp(0.0, 1.0), if p.shared.want.motion && p.shared.valid { 1.0 } else { 0.0 }, w.land.clamp(0.0, 1.0),
+        came.x, came.y, came.z, (time - p.water.then).clamp(0.0, 0.1),
     ])
+    p.water.then = time
     let _ = put(mut b, p.water.lost.view_of())
     for i in 0..ROWS_ROOM.to_u64() {
         let (d, cell) = if i < rows.len() { rows[rows.len() - 1 - i] } else { rows[0] }
@@ -348,7 +397,7 @@ fn Painter.paint_water(mut p: Painter, picture: kit.Picture, w: kit.Water, aspec
     let terms = std.bytes.Bytes.with_capacity(TERMS_BYTES)
     for map in maps { let _ = put(mut terms, map) }
     for (from, to) in p.water.breaks { let _ = put(mut terms, [from, to, 0.0, 0.0]) }
-    let _ = put(mut terms, [(-FOAM_GAP / w.foam_lasts.clamp(0.2, 20.0)).exp(), FOAM_GAP * 3.0, 0.0, 0.0])
+    let _ = put(mut terms, [(-FOAM_GAP / w.foam_lasts.clamp(0.2, 20.0)).exp(), FOAM_GAP * 3.0, first + round * 0.5, round * 0.5])
     for one in list {
         let t = one.turn.to_f64() + one.x.to_f64() * c.at.x.to_f64() + one.z.to_f64() * c.at.z.to_f64()
         let (turn, long) = ((t - t.floor()).to_f32(), 1.0 / (one.x * one.x + one.z * one.z).sqrt())
@@ -370,31 +419,122 @@ fn Painter.paint_water(mut p: Painter, picture: kit.Picture, w: kit.Water, aspec
     }
     p.out.write_buffer(WATER_RIPPLES, 0, b.view_of())
 
+    if view.is_some() { p.paint_water_maps(round) }
+    p.paint_rings(rings)
+    // A small copy of the picture. The glow has room for one, and is made only later.
+    p.over(SHRINK, GLOW, 0, LIGHT_GROUP, .Some([0.0, 0.0, 0.0, 1.0]))
+    for n in 1..p.glows { p.over(SHRINK, GLOW, n, GLOW_GROUPS + n - 1, .Some([0.0, 0.0, 0.0, 1.0])) }
+
+    p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH, read_only: true }))
+    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(1, p.light.group())
+    p.out.use_group(2, WATER_GROUP)
+    if view.is_some() {
+        p.out.indices(WATER_ROWS, 0)
+        // first the ground that it has made wet
+        if cols > 0 {
+            p.out.use_pipeline(WATER_PIPELINES + 6)
+            p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
+        }
+        p.out.use_pipeline(WATER_SHEET)
+        p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
+    }
+    p.paint_rivers(rivers, RIVER_PIPELINE)
+    p.out.end_pass()
+    if !p.shared.want.motion { return }
+    // and where all of it was in the last picture
+    p.out.pass(1, [render.ColorTarget { texture: MOTION }], .Some(render.DepthTarget { texture: DEPTH, read_only: true }))
+    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(1, p.light.group())
+    p.out.use_group(2, WATER_GROUP)
+    if view.is_some() {
+        p.out.indices(WATER_ROWS, 0)
+        p.out.use_pipeline(SHEET_TRAVEL)
+        p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
+    }
+    p.paint_rivers(rivers, RIVER_TRAVEL)
+    p.out.end_pass()
+}
+/// The same corners once more, for where their water was in the last picture: `text` with a `fs` that says that, `shape` what it gets from its corners.
+fn Painter.water_travels(mut p: Painter, pipeline: u32, text: str, shape: str, move slots: Vec<render.VertexSlot>) {
+    let (sheet, says) = (text.replace("fn fs(", "fn lit("), WATER_TRAVEL_WGSL.replace("SHAPE", shape))
+    p.out.shader(pipeline + 1, "const LOOKS = 1;\nconst SHADOW_LOOKS = 1;\n$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$sheet$says")
+    p.out.pipeline(pipeline, render.Pipeline { shader: pipeline + 1, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots, targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0 })
+}
+/// Metres across the two maps of what stirs the water.
+priv const STIR_MAPS: [f32; 2] = [16.0, 72.0]
+/// Rings and boats in each.
+priv const MOST_RINGS: u64 = kit.MOST_STIRS + 16
+/// The rings of this picture: where the maps lie, 0 in the third number of one that is empty, and the squares for each.
+struct Rings { maps: Vec<[f32; 4]>, counts: [u32; 2], bytes: std.bytes.Bytes }
+priv fn rings_of(q: kit.Picture, time: f32, side: u32) -> Rings {
+    let out = Rings { maps: [], counts: [0, 0], bytes: std.bytes.Bytes.new() }
+    let eye = q.camera.at
+    for n in 0..2u64 {
+        let wide = STIR_MAPS[n]
+        // most of it before the camera, and in steps of whole cells, or the rings would tremble
+        let cell = wide / side.to_f32()
+        let ahead = q.camera.ahead.level().times(wide * 0.36)
+        let (x, z) = (((eye.x + ahead.x) / cell).round() * cell, ((eye.z + ahead.z) / cell).round() * cell)
+        for s in q.stirs {
+            let age = time - s.when
+            if age < 0.0 || age >= kit.STIR_LASTS || out.counts[n].to_u64() >= kit.MOST_STIRS { continue }
+            let (at_x, at_z) = (s.at.x + s.drift.x * age, s.at.z + s.drift.z * age)
+            // the widest ring of them reaches so far
+            if (at_x - x).abs() > wide * 0.5 + 14.0 || (at_z - z).abs() > wide * 0.5 + 14.0 { continue }
+            if put(mut out.bytes, [(at_x - x) * 2.0 / wide, (at_z - z) * 2.0 / wide, 2.0 / wide, 0.0, s.wide, s.high, age, s.foam]) { out.counts[n] += 1 }
+        }
+        for h in q.hollows {
+            if (h.at.x - x).abs() > wide * 0.5 + h.long || (h.at.z - z).abs() > wide * 0.5 + h.long || out.counts[n].to_u64() >= MOST_RINGS { continue }
+            // seen from above it is shorter when it pitches and narrower when it rolls
+            let (along, across) = (h.turn.apply(kit.vec3(0.0, 0.0, h.long * 0.5)), h.turn.apply(kit.vec3(h.wide * 0.5, 0.0, 0.0)))
+            if put(mut out.bytes, [(h.at.x - x) * 2.0 / wide, (h.at.z - z) * 2.0 / wide, 2.0 / wide, 1.0, along.x, along.z, across.x, across.z]) { out.counts[n] += 1 }
+        }
+        out.maps.push([x - eye.x, z - eye.z, if out.counts[n] > 0 { 1.0 / wide } else { 0.0 }, 0.0])
+    }
+    out
+}
+priv fn Painter.paint_rings(mut p: Painter, r: Rings) {
+    if r.counts[0] + r.counts[1] == 0 { return }
+    p.out.write_buffer(WATER_RINGS, 0, r.bytes.view_of())
+    for n in 0..2u32 {
+        let many = r.counts[n.to_u64()]
+        if many == 0 { continue }
+        p.out.pass(2, [render.ColorTarget { texture: WATER_STIRS, layer: n, clear: .Some([0.0, 0.0, 0.0, 0.0]) }], .None)
+        p.out.use_pipeline(WATER_PIPELINES + 8)
+        p.out.vertices(0, WATER_RINGS, 0)
+        p.out.draw(6, many, 0, if n == 0 { 0 } else { r.counts[0] })
+        p.out.end_pass()
+    }
+}
+
+/// The foam, the slopes and the short waves of this moment, and their smaller sizes. `round`: the angle that the camera sees of the water.
+priv fn Painter.paint_water_maps(mut p: Painter, round: f32) {
+    let work = water_work(p.level)
     let black: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 0.0])
     p.out.pass(2, [render.ColorTarget { texture: WATER_WHITE, layer: n, clear: black } for n in 0..3u32], .None)
     p.out.use_pipeline(WATER_PIPELINES + 1)
     p.out.use_group(0, WATER_TERMS_GROUP)
-    p.out.draw(3, 1, 0, 0)
+    p.out.draw(if round < 4.8 { 24 } else { 3 }, 1, 0, 0)
     p.out.end_pass()
     for (which, texture, group) in [(0u32, WATER_MAPS, WATER_MAPS_GROUP), (1u32, WATER_SKINS, WATER_RIPPLES_GROUP)] {
         for size in 0..work.sizes {
             p.out.pass(2, [render.ColorTarget { texture, layer: n, mip: size, clear: black } for n in 0..4u32], .None)
             p.out.use_pipeline(if size > 0 { WATER_PIPELINES + 3 } else if which == 0 { WATER_PIPELINES } else { WATER_PIPELINES + 2 })
             p.out.use_group(0, if size > 0 { WATER_LESS_GROUPS + which * 10 + size - 1 } else { group })
-            p.out.draw(3, 1, 0, 0)
+            p.out.draw(if size == 0 && which == 0 && round < 4.8 { 24 } else { 3 }, 1, 0, 0)
             p.out.end_pass()
         }
     }
-    // A small copy of the picture. The glow has room for one, and is made only later.
-    p.over(SHRINK, GLOW, 0, LIGHT_GROUP, .Some([0.0, 0.0, 0.0, 1.0]))
-    for n in 1..p.glows { p.over(SHRINK, GLOW, n, GLOW_GROUPS + n - 1, .Some([0.0, 0.0, 0.0, 1.0])) }
+}
 
-    p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH, read_only: true }))
-    p.out.use_pipeline(WATER_SHEET)
-    p.out.use_group(0, FRAME_GROUP)
-    p.out.use_group(1, p.light.group())
-    p.out.use_group(2, WATER_GROUP)
-    p.out.indices(WATER_ROWS, 0)
-    p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
-    p.out.end_pass()
+/// A number in half its length, as the card takes it: a sign, five bits of size and ten of the rest.
+priv fn half_float(x: f32) -> u16 {
+    let bits = x.to_bits()
+    let sign = (bits >> 16) & 0x8000
+    let size = ((bits >> 23) & 0xFF).to_i32() - 112
+    // too small is nothing, too large is the largest
+    if size <= 0 { return sign.to_u16() }
+    if size >= 31 { return (sign | 0x7BFF).to_u16() }
+    (sign | std.num.min((size.to_u32() << 10) + (((bits & 0x7FFFFF) + 0x1000) >> 13), 0x7BFF)).to_u16()
 }

@@ -1,0 +1,83 @@
+// Rivers: ribbons that lie over their beds (kit/river.blood). Behind water_light.wgsl. After a change: node kit/plain/make-shader.mjs
+
+struct Ribbon {
+  @builtin(position) at: vec4f,
+  @location(0) place: vec3f,
+  // downstream along x and z; metres from the first cut, and to the right of the middle
+  @location(1) down: vec4f,
+  // metres a second along and aside, how white, how uneven
+  @location(2) runs: vec4f,
+  // how its height at rest grows along x and z; how much of it is the sea; metres to its bed
+  @location(3) lies: vec4f,
+  // where it was in the last picture
+  @location(4) old: vec4f,
+}
+
+// How it goes up and down by itself. The same as in kit/river.blood.
+fn heave(far: f32, side: f32) -> f32 {
+  let t = water.rest.w;
+  return sin(far * 1.9 + 1.3 * sin(side * 0.9) + 0.5 * sin(t * 1.1)) * 0.45 + sin(far * 3.7 - side * 1.7 + t * 2.3) * 0.3 + sin(far * 0.83 + side * 2.3 - t * 1.7) * 0.25;
+}
+
+@vertex fn vs(@location(0) at: vec4f, @location(1) down: vec4f, @location(2) runs: vec4f, @location(3) lies: vec4f) -> Ribbon {
+  var place = at.xyz - sun.eye.xyz;
+  place.y += heave(at.w, down.z) * runs.z;
+  if (lies.z > 0.0) {
+    // where it meets the sea it takes more and more of its waves, so that there is no step between them
+    let under = textureSampleLevel(bed, soft_, water.bed.xy + place.xz * water.bed.zw, 0.0);
+    let part = 1.0 - exp(-max(water.foam.z - under.x, 0.0) * water.foam.w);
+    let sea = lifted(place.xz, u32(water.rest.z), 0.3).by * part;
+    place = mix(place, vec3f(place.x + sea.x, water.rest.x + sea.y + surf_at(under.y, at.xz).x, place.z + sea.z), lies.z);
+  }
+  place.y += stirred(place.xz).z;
+  let goes = vec2f(down.x * down.w - down.y * runs.x, down.y * down.w + down.x * runs.x);
+  let old = then_at(place - vec3f(goes.x, dot(goes, lies.xy), goes.y) * water.past.w);
+  return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old);
+}
+
+@fragment fn fs(r: Ribbon) -> @location(0) vec4f {
+  let far = max(length(r.place), 0.0001);
+  let view = -r.place / far;
+  let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
+  let along = pixel / max(view.y, 0.05);
+  let speed = r.runs.x;
+  // The water carries its pattern with it. Because it runs faster in one place than in the other, the pattern would be drawn out for ever: so there are
+  // two of it, each begins anew when the other is at its height (Vlachos, "Water Flow in Portal 2", 2010)
+  let round_ = 1.3 + 1.2 / (1.0 + speed);
+  let here = water.rest.w / round_ + 0.35 * sin(r.down.z * 0.21 + r.down.w * 0.47);
+  let a = fract(here); let b = fract(here + 0.5);
+  let second = abs(2.0 * a - 1.0);
+  let spot = r.down.zw;
+  let gone = vec2f(speed, r.runs.y) * round_;
+  let first_at = spot - gone * (a - 0.5) + floor(here) * vec2f(3.7, 1.3);
+  let second_at = spot - gone * (b - 0.5) + floor(here + 0.5) * vec2f(2.9, 4.1) + 7.0;
+  // fast water is drawn out along its way
+  let long = 1.0 + min(speed * 0.35, 1.6);
+  let size = vec2f(1.0 / (2.6 * long), 1.0 / 2.6);
+  let dx = dpdx(spot); let dy = dpdy(spot);
+  let m = mix(textureSampleGrad(stream, repeated, first_at * size, dx * size, dy * size), textureSampleGrad(stream, repeated, second_at * size, dx * size, dy * size), second);
+  let fine = mix(textureSampleGrad(stream, repeated, first_at.yx * 1.3, dx.yx * 1.3, dy.yx * 1.3), textureSampleGrad(stream, repeated, second_at.yx * 1.3, dx.yx * 1.3, dy.yx * 1.3), second);
+  // a pool is smooth, and the faster it runs the more it is torn
+  let wild = 0.10 + 0.55 * smoothstep(0.15, 2.6, speed) + 0.5 * r.runs.z;
+  let lean = ((m.xy * 2.0 - 1.0) * 1.1 + (fine.yx * 2.0 - 1.0) * 0.5) * wild;
+  let way = r.down.xy;
+  var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
+  // the waves that it makes by itself
+  let h = heave(spot.x, spot.y);
+  slope += (way * (heave(spot.x + 0.1, spot.y) - h) + vec2f(-way.y, way.x) * (heave(spot.x, spot.y + 0.1) - h)) * 10.0 * r.runs.w;
+  let ring = stirred(r.place.xz);
+  slope += ring.xy;
+  // what a pixel can't show any more
+  let lost = (0.02 + 0.16 * wild * wild) * (0.25 + 0.75 * smoothstep(0.02, 0.5, along));
+  let toward = -normalize(r.place.xz + vec2f(0.0001, 0.0));
+  slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, view.y);
+
+  // white where it breaks, in threads that the water carries along
+  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z)), ring.w);
+  let web = mix(mix(m.w, textureSampleLevel(lace, repeated, mix(first_at, second_at, round(second)) / vec2f(3.1 * long, 3.1), 0.0).r, 0.5), 0.5, smoothstep(0.1, 0.9, along));
+  let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
+  var light = water_light(Point(r.place, n, lost, white, web, 0.25 * m.z, r.lies.w, smoothstep(0.35, 1.8, speed)), r.at.xy);
+  // and the sea lies under its end
+  light.a *= (1.0 - smoothstep(0.55, 1.0, r.lies.z)) * step(-1.0, ring.w);
+  return light;
+}
