@@ -156,7 +156,7 @@ For those who change the engine: whoever changes something that a game notices w
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 
 - Mapped ground and leaves that face up keep more of the sky when a nearby branch hides the sun. The branch still blocks the direct light.
-- Packed cutouts use trilinear filtering without extra anisotropic samples in the picture, depth and shadows. The chosen size and the filtering of solid surfaces stay the same.
+- Packed cutouts take one anisotropic sample on the lower levels and two on the highest, the same in the picture, depth and shadows. Leaves seen at a slant keep their gaps. The filtering of solid surfaces stays the same.
 
 - Fine ground grain keeps the broad slopes and the height at the edge of each material.
 
