@@ -95,6 +95,17 @@ let seen = eyes.sees(at, yaw, kit.Prey { at: hero.at, seen_scale: scale }, level
 `Prey.seen_scale` multiplies both sight distances. It defaults to 1, stops at 2 and hides the target for zero, negative or non-finite values.
 
 ## A game
+
+For a game with many large meshes the page can take the first uploads in
+parts, using less temporary memory. Keep the ordinary `orc_commands` export
+and add this one in the game package (with the name of your game type).
+
+```blood
+@export("orc_batch")
+pub fn orc_batch(h: u64, index: u32, mut out: [u8]) -> u32 {
+    plain.batch<Play>(h, index, mut out)
+}
+```
 A struct called `Play` that implements `kit.Game`: `about`, `meshes`, `start`, `step`, `draw`, `state`, `numbers`, `auto`. A whole one, with a lift, a turning wheel and a player of its own that wins: [`example/game/game.blood`](example/game/game.blood). `web.blood` beside it holds the host exports ([cli/CONTRACT.md](../cli/CONTRACT.md)) used by the built-in browser runner, `orc`, or any other host; copy it as it is.
 
 - **Move the solids first, then the walker, then the camera.** Keep the order of the list from step to step: the walker remembers by number what it stands on, and goes along with it. If you make the list anew, as with only what is near on a large map, tell the walker right after it: `hero.relists(old, new)`.

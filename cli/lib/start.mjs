@@ -66,7 +66,7 @@ function listen() {
       if (first() !== undefined && name !== 'orc_file') return call();
       const at = now(), answer = call();
       if (name !== 'orc_want' || !answer) {
-        const bytes = name === 'orc_file' || name === 'orc_job_done' ? args.at(-1) : name === 'orc_commands' || name === 'orc_job' ? answer : 0;
+        const bytes = name === 'orc_file' || name === 'orc_job_done' ? args.at(-1) : name === 'orc_commands' || name === 'orc_batch' || name === 'orc_job' ? answer : 0;
         row(name, at, bytes, file).wasm = this.memoryBytes();
       }
       return answer;

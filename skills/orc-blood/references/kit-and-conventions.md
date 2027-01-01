@@ -129,6 +129,8 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 ## Models, figures, and sound pitfalls
 
+- Large mesh uploads can use the optional `orc_batch(h: u64, index: u32, mut out: [u8]) -> u32` export calling `plain.batch<Play>(h, index, mut out)`. Keep `orc_commands` too. The page reads the same bytes in smaller parts and clears them together.
+
 The ten cameras of `orc see PLAY --around` leave out the writing. Add `--words` to see words, bars and signs in the scene.
 
 Run `orc bones --play NAME --json` to find the step and the joint. A full `orc check` repeats this on kept plays. Inspect the worst step with its neighbours. Only for a deliberate move, copy `play`, `actor`, `file`, `joint`, `rule` and `side` from the finding into a row of the array in `plays/bones.json`, with a numeric `limit` in the same units and a specific `reason`.
