@@ -1,6 +1,6 @@
 namespace kit
 
-priv fn straight(velocity: Vec3, yaw: f32 = 0.0) -> Vec<MotionFrame> {
+fn straight(velocity: Vec3, yaw: f32 = 0.0) -> Vec<MotionFrame> {
     let out: Vec<MotionFrame> = []
     for i in 0..46u64 {
         let root = velocity.times(i.to_f32() / 30.0)
@@ -33,10 +33,10 @@ test "a changed wish searches at once and a tie goes on, even between frames" {
         let .Some(r) = p.step(s, motion_query(wait, 5), 0, false) else { assert false ; return }
         assert r.searched == (i == 0 || i == 6)
         assert r.jump == (i == 0)
-        assert r.clip == 2 && r.frame == i / 2 && r.half == (i % 2 == 1)
+        assert r.clip == 2 && r.frame == i / 2 && r.part == (i % 2).to_f32() * 0.5
     }
     let .Some(r) = p.step(s, motion_query(run, 15), 0, true) else { assert false ; return }
-    assert r.jump && r.clip == 1 && !r.half
+    assert r.jump && r.clip == 1 && r.part == 0.0
     assert r.frame >= 6 && r.frame <= 27
     assert p.step(s, motion_query(wait, 1), 1, false) is .Some(g) && g.clip == 3
     assert p.step(s, motion_query(wait, 1), 2, false).is_none()
@@ -53,6 +53,25 @@ test "the weights can ask for the same foot first instead of the same way" {
     assert s.nearest(q, 0, s.len(), MotionWeights {}) < first.len()
     assert s.nearest(q, 0, s.len(), MotionWeights { travel: 0.0, speed: 0.0, hips: 0.0 }) >= first.len()
     assert s.scales[8].y > 24.9 && s.scales[8].y < 25.1
+}
+test "a stretch never hides an exact match at a turn or near the end" {
+    let s = MotionSet {}
+    let frames = straight(AHEAD)
+    for i in 0..frames.len() {
+        let u = i.to_f32() * 0.18
+        frames[i].root.x = u.cos()
+        frames[i].yaw = u.sin()
+    }
+    assert s.add(0, 1, frames)
+    assert s.add(1, 0, straight(RIGHT))
+    assert s.add(2, 0, frames)
+    assert s.add(3, 0, frames)
+    for i in 0..45u64 {
+        let q = motion_query(frames, i)
+        assert s.nearest(q, 0, s.len(), MotionWeights {}) == 92 + i
+        assert s.nearest(q, 1, s.len(), MotionWeights {}) == i
+        assert s.nearest(q, 0, 138 + i, MotionWeights {}) == 138 + i
+    }
 }
 test "a missing or bad recording leaves the others alone" {
     let s = MotionSet {}

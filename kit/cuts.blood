@@ -13,6 +13,7 @@ struct Playing {
     clip: str, at: f64, was: f64, rate: f64, cuts: Vec<ClipCut> = []
     ready: bool = true
     held: bool = false
+    twist: f32 = 0.0, was_twist: f32 = 0.0
 }
 
 fn Playing.seen(p: Playing, k: f32) -> (Vec<SeenClip>, Vec<ClipCut>) {
@@ -32,7 +33,7 @@ fn Playing.keep(mut p: Playing, clip: str, at: f64, jump: bool, rate: f64, secon
             to: clip.clone(), start, after: start + rate / 60.0, ago: 0.0, seconds })
         p.was = start
         p.clip = clip.clone()
-    } else { p.was = p.at }
+    } else { p.was = if at < p.at { (at - rate / 60.0).max(0.0) } else { p.at } }
     p.at = at
     p.rate = rate
     p.held = false

@@ -278,6 +278,7 @@ pub fn Actor.halt(mut a: Actor) {
         if !p.held { for c in mut p.cuts { c.ago += STEP } }
         p.was = p.at
         p.held = true
+        p.was_twist = p.twist
         a.playing = .Some(move p)
     }
     a.body.wish = .None
@@ -491,7 +492,7 @@ pub fn Actor.morph_names(a: Actor) -> Vec<str> {
 
 /// After step or treads, give the one body clip and its second. Set jump on a cut inside the same clip.
 /// A new clip always makes a cut. Leave this out for a step to return to the usual body clips.
-pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.0, seconds: f32 = 0.16) {
+pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.0, seconds: f32 = 0.16, twist: f32 = 0.0) {
     note(mut a.clips, clip)
     let speed = paced(rate).to_f64()
     let time = if at.is_finite() { at.max(0.0) } else { 0.0 }
@@ -499,12 +500,22 @@ pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.
     let p = std.mem.replace(mut a.playing, .None)
     if p is .Some(now) {
         now.keep(clip, time, jump, speed, long)
+        now.was_twist = now.twist
+        let target = if twist.is_finite() { twist.clamp(-std.f32.PI / 6.0, std.f32.PI / 6.0) } else { 0.0 }
+        now.twist += (target - now.twist) * 0.24
         a.playing = .Some(move now)
     } else { a.playing = .Some(Playing { clip: clip.clone(), at: time, was: time, rate: speed }) }
 }
 pub fn Actor.seen(a: Actor, between: f32) -> Seen {
     let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
     let (clips, cuts) = if a.playing is .Some(p) && p.ready { p.seen(k) } else { (a.body.seen(k, 1.0, a.strider), Vec.new<ClipCut>()) }
+    let legs: Option<SeenLegs> = if a.strider is .Some(s) {
+        let l = s.seen(k, a.tall, a.going(k), a.acting(k), a.treading(k))
+        if a.playing is .Some(p) && p.ready {
+            l.twist = mid(p.was_twist, p.twist, k)
+        }
+        .Some(l)
+    } else { .None }
     Seen {
         file: a.file.clone(), tall: a.tall, at: a.was_at.mix(a.at, k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips, cuts, fade: a.fade
         limbs: [SeenLimb { joint: l.joint.clone(), clips: l.voices.seen(k, 0.0, .None), shows: mid(l.was_shows, l.shows, k) } for l in a.limbs]
@@ -513,7 +524,7 @@ pub fn Actor.seen(a: Actor, between: f32) -> Seen {
         floors: a.floors.clone()
         slopes: a.slopes.clone()
         morphs: [SeenMorph { name: m.name.clone(), weight: mid(m.was, m.now, k) } for m in a.morphs]
-        legs: if a.strider is .Some(s) { .Some(s.seen(k, a.tall, a.going(k), a.acting(k), a.treading(k))) } else { .None }
+        legs
     }
 }
 priv fn mid(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
