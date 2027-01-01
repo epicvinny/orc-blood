@@ -110,7 +110,8 @@ fn coated_text(text: str, level: u32, shared: bool) -> str {
                 .replace("(offset + 0.0625 + fract(shifted) * 0.875) * 0.5", "offset + fract(shifted) * (1216.0 / 4096.0)")
                 .replace("rate * 0.4375", "rate * (1216.0 / 4096.0)")
         } else {
-            whole = whole.replace("  let finish = dress(", "  // part: measured tiles =>\n  lay_tile(&s, p, within_right, within_down, pixel);\n  // end: measured tiles\n  let finish = dress(")
+            // The timer switches either part off by itself. Its markers must not nest.
+            whole = whole.replace("// part: material layers => let finish", "// part: measured tiles =>\n  lay_tile(&s, p, within_right, within_down, pixel);\n  // end: measured tiles\n  // part: material layers => let finish")
             whole = "$whole\n$SURFACE_METRIC_WGSL"
         }
     }

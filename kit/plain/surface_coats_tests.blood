@@ -49,6 +49,7 @@ test "one atlas supplies the four ground weights and tiles in metres on the wall
     assert p.coats.readers.contains(wall) && !p.coats.readers.contains(ground)
     let hut = coated_text(painted_shader(), 2, true)
     assert hut.contains("fn lay_tile(") && hut.contains("lay_tile(&s, p, within_right")
+    assert hut.contains("// end: measured tiles\n  // part: material layers => let finish")
     assert !coated_text(painted_shader(), 2, false).contains("fn lay_tile(")
     let tiles = coated_text(map_light(false), 2, true)
     assert tiles.contains("i % 3u") && tiles.contains("offset + fract(shifted)") && !tiles.contains("fn lay_tile(")
