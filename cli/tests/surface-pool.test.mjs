@@ -93,7 +93,8 @@ test('a cutout keeps all its levels and uses the same short filter in every pass
   pool.tick();
   await pool.settle();
   assert.equal(pool.groups.get(8).side, 4096);
-  assert.equal(cut.group.entries[4].resource.maxAnisotropy, 2);
+  assert.equal(cut.group.entries[4].resource.maxAnisotropy, 1);
+  assert.equal(cut.group.entries[4].resource.mipmapFilter, 'linear');
   assert.equal(cut.group.entries.find((e) => e.binding === 8).resource.maxAnisotropy, 16);
   assert.equal(original.group.entries[4].resource.maxAnisotropy, 16);
   assert.deepEqual(problems, []);

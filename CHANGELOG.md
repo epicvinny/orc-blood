@@ -129,7 +129,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
-- Packed cutouts keep the same short filter in the picture, depth and shadows. The chosen size and the filtering of solid surfaces stay the same.
+- Packed cutouts use trilinear filtering without extra anisotropic samples in the picture, depth and shadows. The chosen size and the filtering of solid surfaces stay the same.
 
 - Fine ground grain keeps the broad slopes and the height at the edge of each material.
 

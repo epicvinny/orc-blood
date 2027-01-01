@@ -130,12 +130,12 @@ export class SurfacePool {
   }
   sampler(fade, masked = false) {
     // A cutout samples its edge again for depth and for every shadow. Keep those passes in step.
-    const level = masked ? 0 : this.level;
-    const key = 16 * level + fade;
+    const taps = masked ? 1 : ANISO[this.level];
+    const key = 16 * taps + fade;
     if (!this.samplers.has(key)) this.samplers.set(key, this.host.device.createSampler({
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-      maxAnisotropy: ANISO[level], lodMinClamp: fade / 8,
+      maxAnisotropy: taps, lodMinClamp: fade / 8,
     }));
     return this.samplers.get(key);
   }
