@@ -1,0 +1,6 @@
+Package {
+    name: "server"
+    entry: "server.main"
+    caps: [.Net, .Clock, .Random, .Stdio, .Env]
+    deps: [Dep { name: "serve", caps: [.Net, .Clock, .Random, .Stdio, .Env] }, Dep { name: "net" }, Dep { name: "game", allow_ffi: true }]
+}
