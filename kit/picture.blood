@@ -339,6 +339,11 @@ pub struct Picture {
     pub reflect: Option<Reflect> = .None
     /// How much of the sky clouds cover, 0 to 1. Where there are stars there are none.
     pub clouds: f32 = 0.35
+    /// Use scattering tables on the ground, with a cloud layer centred at this altitude in metres.
+    pub atmosphere: bool = false
+    pub cloud_height: f32 = 900.0
+    /// Detail for the air alone, 0 to 3. Leave out to follow the game.
+    pub air_level: Option<u32> = .None
     /// Coloured fog between the stars, 0 to 1.
     pub nebula: f32 = 0.0
     pub nebula_color: Color = Color { r: 120, g: 70, b: 190 }

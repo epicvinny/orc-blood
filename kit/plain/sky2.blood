@@ -1,0 +1,91 @@
+/// Tables of sunlight, light scattered again, the view through clear air and
+/// the moving layer of clouds. Only the last two depend on the picture.
+namespace plain
+
+priv const CLEAR_SUN: u32 = 97100
+priv const MANY: u32 = 97101
+priv const CLEAR_SKY: u32 = 97102
+priv const FOLDS: u32 = 97103
+priv const CLOUD_SKY: u32 = 97104
+priv const SUN_READ: u32 = 97105
+priv const MANY_READ: u32 = 97106
+priv const CLEAR_READ: u32 = 97107
+priv const FOLDS_READ: u32 = 97108
+priv const SKY_READ: u32 = 97109
+priv const SKY_REPEAT: u32 = 97110
+priv const AIR_TEXT: u32 = 97111
+priv const AIR_DRAW: u32 = 97118
+priv const AIR_SKY: u32 = 97123
+priv const AIR_AROUND: u32 = 97124
+
+/// One table for a whole turn. The sun, moon and stars are drawn at full size.
+fn sky_work(level: u32) -> (u32, u32, u32) {
+    if level == 0 { (160, 10, 4) } else if level == 1 { (240, 14, 6) } else if level == 2 { (320, 20, 8) } else { (448, 28, 12) }
+}
+
+priv fn Painter.sky_table(mut p: Painter, number: u32, move text: str, move layouts: Vec<u32>, w: u32, h: u32) {
+    let shader = AIR_TEXT + number - CLEAR_SUN
+    p.out.texture(number, w, h, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
+    p.out.shader(shader, text)
+    p.out.pipeline(AIR_DRAW + number - CLEAR_SUN, render.Pipeline { shader, layouts, targets: [.Rgba16Float], cull: 0 })
+}
+priv fn Painter.fill_sky(mut p: Painter, number: u32, groups: [u32]) {
+    p.out.pass(1, [render.ColorTarget { texture: number, clear: .Some([0.0, 0.0, 0.0, 0.0]) }], .None)
+    p.out.use_pipeline(AIR_DRAW + number - CLEAR_SUN)
+    for i in 0..groups.len() { p.out.use_group(i.to_u32(), groups[i]) }
+    p.out.draw(3, 1, 0, 0)
+    p.out.end_pass()
+}
+
+fn Painter.fill_air(mut p: Painter, level: u32) {
+    if !p.sky_tables {
+        p.sky_table(CLEAR_SUN, "$SKY2_TABLE_WGSL$SKY2_SUN_WGSL", [], 128, 48)
+        p.sky_table(MANY, "$SKY2_TABLE_WGSL$SKY2_MANY_WGSL", [ONE_LAYOUT], 32, 24)
+        p.sky_table(FOLDS, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$SKY2_TABLE_WGSL$SKY2_NOISE_WGSL", [], 256, 256)
+        p.out.sampler(SKY_REPEAT, true, true, .None, 1)
+        for (group, table) in [(SUN_READ, CLEAR_SUN), (FOLDS_READ, FOLDS)] {
+            p.out.group(group, ONE_LAYOUT, [(.Texture, table), (.Sampler, if table == FOLDS { SKY_REPEAT } else { SMOOTH })])
+        }
+        p.out.group(MANY_READ, FINISH_LAYOUT, [(.Texture, CLEAR_SUN), (.Texture, MANY), (.Sampler, SMOOTH)])
+        let base = "$FRAME_WGSL${sun.WGSL}$HEAVENS_WGSL"
+        p.out.shader(AIR_TEXT + 5, "$base${SKY2_WGSL.replace("SKY_GROUP", "2")}${SKY_WGSL.replace("heavens(", "atmosphere(")}")
+        p.out.shader(AIR_TEXT + 6, "$base${SKY2_WGSL.replace("SKY_GROUP", "3")}${AROUND_WGSL.replace("heavens(", "atmosphere(")}")
+        p.out.pipeline(AIR_SKY, render.Pipeline { shader: AIR_TEXT + 5, layouts: [FRAME_LAYOUT, p.light.layout(), ONE_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Equal), depth_write: false, cull: 0 })
+        p.out.pipeline(AIR_AROUND, render.Pipeline { shader: AIR_TEXT + 6, layouts: [FRAME_LAYOUT, p.light.layout(), REFLECT_LAYOUT, ONE_LAYOUT], targets: [.Rgba16Float], cull: 0 })
+        p.fill_sky(CLEAR_SUN, [])
+        p.fill_sky(MANY, [SUN_READ])
+        p.fill_sky(FOLDS, [])
+    }
+    // A change in detail only replaces the view tables and their two
+    // pipelines. The atmosphere and the lattice keep their samples.
+    let detail = std.num.min(level, 3)
+    if !p.sky_tables || p.sky_detail != detail {
+        if p.sky_tables {
+            for id in [SKY_READ, CLEAR_READ, AIR_DRAW + 4, AIR_DRAW + 2, AIR_TEXT + 4, AIR_TEXT + 2, CLOUD_SKY, CLEAR_SKY] {
+                p.out.free(id)
+            }
+        }
+        let (wide, steps, clouds) = sky_work(detail)
+        p.sky_table(CLEAR_SKY, "$FRAME_WGSL$SKY2_TABLE_WGSL${SKY2_VIEW_WGSL.replace("SKY_STEPS", "$steps")}", [FRAME_LAYOUT, FINISH_LAYOUT], 128, 64)
+        p.sky_table(CLOUD_SKY, "$FRAME_WGSL$SKY2_TABLE_WGSL${SKY2_CLOUD_WGSL.replace("CLOUD_STEPS", "$clouds")}", [FRAME_LAYOUT, ONE_LAYOUT, ONE_LAYOUT], wide, wide)
+        for (group, table) in [(CLEAR_READ, CLEAR_SKY), (SKY_READ, CLOUD_SKY)] {
+            p.out.group(group, ONE_LAYOUT, [(.Texture, table), (.Sampler, SMOOTH)])
+        }
+        p.sky_detail = detail
+        p.sky_tables = true
+    }
+    p.fill_sky(CLEAR_SKY, [FRAME_GROUP, MANY_READ])
+    p.fill_sky(CLOUD_SKY, [FRAME_GROUP, CLEAR_READ, FOLDS_READ])
+}
+
+/// Shadows arrive along the light ray from the centre of the deck.
+/// A game may leave out their darkness and still see the clouds.
+fn sky_drift(p: kit.Picture) -> [f32; 5] {
+    let cloud = p.cloud_shade ?? kit.CloudShade { much: p.clouds, large: 360.0, fast: 8.0 * p.wind.strong, dark: 0.0 }
+    let eye = p.camera.at.minus(kit.UP.times(p.cloud_height))
+    let dark = cloud.dark.clamp(0.0, 1.0)
+    cloud.dark = 1.0
+    let .Some(d) = cloud.drift(p.wind.way, eye, p.sun.unit_or(kit.UP), p.time) else { return [0.0, 0.0, 0.0, 0.0, 1.0] }
+    let shade = if p.clouds > 0.0 && p.sun_color != (kit.Color {}) { dark } else { 0.0f32 }
+    [d[0], d[1], d[2], shade, d[4]]
+}

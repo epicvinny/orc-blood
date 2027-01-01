@@ -29,6 +29,8 @@ pub trait Game {
     fn filters() -> bool { false }
     /// Main camera targets for additional passes. Each can be requested independently.
     fn frame_targets() -> FrameTargets { FrameTargets {} }
+    /// Scattering tables and clouds that cast their own shadows.
+    fn atmosphere() -> bool { false }
     /// A new game. `level` is only for the picture: 0 low, 1 medium, 2 high.
     fn start(seed: u64, level: u32) -> Self
     /// 1/60 s of the game. `s` takes what is to be heard: `s.play(.Pass, kit.How {})`. It is empty when a step begins.
@@ -514,6 +516,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32) -> Picture {
     if G.monitors() { r.note(p.mend_screens()) } else if !p.screens.is_empty() { r.note(unsaid("has a monitor", "monitors")) ; p.screens.clear() }
     if !G.harms() && (p.things.any { t => t.harm.shows() }) { r.note(unsaid("has a thing with `harm`", "harms")) ; for t in mut p.things { t.harm = Harm {} } }
     if G.filters() { r.note(p.mend_filter()) } else if p.filter.is_some() { r.note(unsaid("has a filter", "filters")) ; p.filter = .None }
+    if p.atmosphere && !G.atmosphere() { r.note(unsaid("uses the atmosphere", "atmosphere")) ; p.atmosphere = false }
     r.camera = p.camera
     r.seen = r.steps + 1
     if r.free is .Some(c) { p.camera = c }

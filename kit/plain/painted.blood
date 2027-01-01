@@ -114,6 +114,7 @@ fn Painter.painted_floats(p: Painter, picture: kit.Picture, group: Option<u32>) 
 }
 /// The sky, where nothing else is, in a pass that has begun.
 fn Painter.paint_sky(mut p: Painter, group: Option<u32>) {
-    if group is .Some(g) { p.out.use_pipeline(PAINTED_SKY) ; p.out.use_group(2, g) } else { p.out.use_pipeline(PIPELINES + SKY) }
+    if p.sky_active { p.out.use_pipeline(AIR_SKY) ; p.out.use_group(2, SKY_READ) }
+    else if group is .Some(g) { p.out.use_pipeline(PAINTED_SKY) ; p.out.use_group(2, g) } else { p.out.use_pipeline(PIPELINES + SKY) }
     p.out.draw(3, 1, 0, 0)
 }

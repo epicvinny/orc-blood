@@ -991,7 +991,7 @@ struct Frame {
   see: vec4f,
   // which way the wind blows (x, z), how strong, and how much of that comes in gusts; where the camera is in the world (wind.wgsl)
   wind: vec4f,
-  eye: vec4f,
+  eye: vec4f, // w: height of the cloud layer for sky2
   // shadows of clouds: how far their pattern has moved, how many clouds go on a metre, how dark they are, 0 for none (air.wgsl)
   drift: vec4f,
   // the game's own sky: how much of it, how turned, how bright, how much of its height a radian takes; then sixteen colours of its air, once
@@ -2348,6 +2348,229 @@ struct Sky {
 }
 
 @fragment fn fs(p: Sky) -> @location(0) vec4f { return vec4f(heavens(normalize(p.way), true), 1.0); }
+"#
+
+pub const SKY2_WGSL: str = r#"// One lookup for the sky, also in a mirror. The alpha left by the
+// cloud layer dims both the disc and the stars.
+@group(SKY_GROUP) @binding(0) var sky_view: texture_2d<f32>;
+@group(SKY_GROUP) @binding(1) var sky_soft: sampler;
+fn atmosphere(way: vec3f, fine: bool) -> vec3f {
+  let q = vec2f(way.x + way.z, way.x - way.z) / max(dot(abs(way), vec3f(1.0)), 0.0001);
+  let cloud = textureSampleLevel(sky_view, sky_soft, q * 0.5 + 0.5, 0.0);
+  let up = smoothstep(-0.015, 0.02, way.y);
+  var sky = mix(frame.horizon.rgb, cloud.rgb, up);
+  if (up <= 0.0) { return sky; }
+  let r = length(way - frame.sun.xyz);
+  let moon = smoothstep(0.0, 0.07, frame.sun_color.b - frame.sun_color.r);
+  let radius = mix(0.005, 0.011, moon);
+  let edge = max(length(frame.up.xyz) * frame.size.w, 0.0003);
+  let disc = 1.0 - smoothstep(radius - edge, radius + edge, r);
+  let light = mix(22.0, 5.0, moon) * disc + 0.18 * exp(-r * 19.0);
+  let clear = cloud.a * up;
+  sky += frame.sun_color.rgb * (light * clear);
+  if (fine && frame.more.x > 0.0) {
+    let stars = stars_on(way, 410.0, 0.09, 0.36, 0) + stars_on(way, 170.0, 0.06, 1.3, 1) + stars_on(way, 48.0, 0.025, 4.0, 2);
+    sky += stars * (frame.more.x * clear * (1.0 - disc) * smoothstep(0.0, 0.18, way.y));
+  }
+  return sky;
+}
+"#
+
+pub const SKY2_CLOUD_WGSL: str = r#"// Store the upper hemisphere in a square. Its edge is the horizon.
+// The clear sky table has a different mapping that favours low elevations.
+@group(1) @binding(0) var clear_sky: texture_2d<f32>;
+@group(1) @binding(1) var sky_filter: sampler;
+@group(2) @binding(0) var folds: texture_2d<f32>;
+@group(2) @binding(1) var repeat_air: sampler;
+
+fn cell_air(q: vec2f) -> vec2f {
+  let f = fract(q);
+  let uv = (floor(q) + f * f * (3.0 - 2.0 * f) + 0.5) / 256.0;
+  return textureSampleLevel(folds, repeat_air, uv, 0.0).rg;
+}
+fn deck(q: vec2f) -> f32 {
+  return 0.64 * cell_air(q).x + 0.36 * cell_air(q * 3.0 + 17.0).x;
+}
+fn fold(q: vec2f, h: f32) -> f32 {
+  let pair = cell_air(q + vec2f(37.0, 17.0) * floor(h));
+  return mix(pair.x, pair.y, smoothstep(0.0, 1.0, fract(h)));
+}
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let d = s.uv * 2.0 - 1.0;
+  let way = normalize(vec3f(0.5 * (d.x + d.y), 1.0 - max(abs(d.x), abs(d.y)), 0.5 * (d.x - d.y)));
+  let c = dot(way, frame.sun.xyz);
+  let air = textureSampleLevel(clear_sky, sky_filter, vec2f(c * 0.5 + 0.5, sqrt(way.y)), 0.0);
+  // Henyey and Greenstein with g = 0.76.
+  let phase = 0.1056 / pow(max(1.5776 - 1.52 * c, 0.0576), 1.5);
+  let sky = air.rgb + frame.sun_color.rgb * (air.a * phase);
+  let amount = frame.tone.z;
+  let base = frame.eye.w - frame.eye.y;
+  if (amount <= 0.0 || way.y < 0.015 || base <= 0.0) { return vec4f(sky, 1.0); }
+
+  let slope = frame.sun.xz / max(frame.sun.y, 0.12);
+  let ray = way.xz / max(way.y, 0.04);
+  let centre = frame.drift.xy + (ray - slope) * base * frame.drift.z;
+  // Integrate extinction, not a count of occupied cells. A cloud keeps
+  // its opacity across detail levels. Fixed centres avoid temporal noise.
+  let span = 0.46;
+  let path = span / (max(way.y, 0.15) * f32(CLOUD_STEPS));
+  let top = frame.horizon.rgb * 0.62 + frame.sky.rgb * 0.38;
+  let warm = frame.sun_color.rgb * (0.65 + 0.45 * max(c, 0.0) * max(c, 0.0));
+  var through_air = 1.0;
+  var radiance = vec3f(0.0);
+  for (var j = 0; j < CLOUD_STEPS; j++) {
+    let h = (f32(j) + 0.5) / f32(CLOUD_STEPS);
+    let q = centre + ray * (span * (h - 0.5));
+    let side = 2.0 * h - 1.0;
+    let cover = deck(q) - frame.horizon.w - 0.18 * side * side;
+    if (cover < -0.16) { continue; }
+    let billow = fold(q * 7.0, h * 2.0) - 0.5;
+    let shape = cover + 0.19 * billow + 0.08 * (fold(q * 17.0, h * 5.0) - 0.5);
+    let density = smoothstep(-0.08, 0.13, shape);
+    if (density <= 0.0) { continue; }
+    let ahead = deck(q + slope * (0.22 * (1.0 - h)));
+    let shade = exp(-5.0 * max(ahead - frame.horizon.w + 0.09, 0.0) * (1.0 - h));
+    let light = top * (0.52 + 0.40 * h) + warm * shade * (0.48 + 0.50 * h + 0.18 * billow);
+    let taken = through_air * (1.0 - exp(-density * path * 9.0));
+    radiance += taken * light;
+    through_air -= taken;
+    if (through_air < 0.015) { break; }
+  }
+  // In overcast weather light also crosses a high sheet of thin cloud.
+  // Its optical path grows at grazing angles. Keep the same attenuation
+  // for what is seen through it, including the disc of the sun.
+  let sheet = 0.98 * smoothstep(0.58, 1.0, amount);
+  let band = 1.0 - exp(-sheet / max(way.y, 0.36));
+  let grey = dot(top, vec3f(0.2126, 0.7152, 0.0722));
+  let diffuse = mix(top, vec3f(grey), 0.46) * 0.78 + frame.sun_color.rgb * 0.053;
+  let sky_and_cloud = mix(radiance + through_air * sky, diffuse, band);
+  let visible = smoothstep(0.015, 0.19, way.y) * smoothstep(0.0, 0.24, amount) * smoothstep(0.0, 80.0, base);
+  return vec4f(mix(sky, sky_and_cloud, visible), mix(1.0, through_air * (1.0 - band), visible));
+}
+"#
+
+pub const SKY2_MANY_WGSL: str = r#"// Isotropic return after the first bounce. In a thin sky the next order
+// returns nearly the same fraction again. Sum that geometric series once.
+@group(0) @binding(0) var through: texture_2d<f32>;
+@group(0) @binding(1) var soft_air: sampler;
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let r = EARTH + 100.0 * s.uv.y * s.uv.y;
+  let light = s.uv.x * s.uv.x;
+  var source = vec3f(0.0);
+  var back = vec3f(0.0);
+  for (var k = 0; k < 16; k++) {
+    let mu = (f32(k) + 0.5) * 0.125 - 1.0;
+    let turn = sqrt((1.0 - light * light) * (1.0 - mu * mu)) * cos(2.39996 * f32(k)) + mu * light;
+    let hit = r * r * (mu * mu - 1.0) + EARTH * EARTH;
+    let ground = mu < 0.0 && hit >= 0.0;
+    let end = select(to_space(r, mu), -r * mu - sqrt(max(hit, 0.0)), ground);
+    let step = end / 12.0;
+    var left = vec3f(1.0);
+    for (var i = 0; i < 12; i++) {
+      let t = (f32(i) + 0.5) * step;
+      let h = above(r, mu, t);
+      let up = (light * r + turn * t) / (EARTH + h);
+      let sunward = textureSampleLevel(through, soft_air, sqrt(max(vec2f(up, h * 0.01), vec2f(0.0))), 0.0).rgb;
+      let d = air_density(h);
+      let extinction = loss(d);
+      let next = left * exp(-extinction * step);
+      let lit = (left - next) * (MOLECULE * d.x + DUST * d.y) / max(extinction, vec3f(1e-9));
+      source += lit * sunward * smoothstep(-0.04, 0.0, up);
+      back += lit;
+      left = next;
+    }
+    if (ground) { source += left * 0.16 * light; }
+  }
+  return vec4f(source / max(vec3f(16.0) - back, vec3f(1.0)), 1.0);
+}
+"#
+
+pub const SKY2_NOISE_WGSL: str = r#"// The same wrapping lattice as the shadow. Two adjacent height slices
+// share a texel, so the finer folds need only one filtered read.
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let c = vec2u(s.at.xy);
+  return vec4f(drift_chance(c.x, c.y), drift_chance(c.x + 37u, c.y + 17u), 0.0, 1.0);
+}
+"#
+
+pub const SKY2_SUN_WGSL: str = r#"// Light left after a slant path to space. Use more cells near the ground and the horizon.
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let r = EARTH + 100.0 * s.uv.y * s.uv.y;
+  let mu = s.uv.x * s.uv.x;
+  let end = to_space(r, mu);
+  var sum = vec3f(0.0);
+  for (var i = 0; i < 32; i++) {
+    let u = (f32(i) + 0.5) / 32.0;
+    sum += air_density(above(r, mu, end * u * u)) * (2.0 * u * end / 32.0);
+  }
+  return vec4f(exp(-loss(sum)), 1.0);
+}
+"#
+
+pub const SKY2_TABLE_WGSL: str = r#"// S. Hillaire, A Scalable and Production Ready Sky and Atmosphere Rendering Technique (2020).
+// Kilometres. A spherical atmosphere seen from the ground, with a thin layer of dust.
+const EARTH = 6360.0;
+const MOLECULE = vec3f(0.005802, 0.013558, 0.0331);
+const DUST = 0.003996;
+fn air_density(h: f32) -> vec3f {
+  return vec3f(exp(-h / 8.0), exp(-h / 1.2), max(1.0 - abs(h - 25.0) / 15.0, 0.0));
+}
+fn loss(d: vec3f) -> vec3f {
+  return MOLECULE * d.x + 0.00444 * d.y + vec3f(0.00065, 0.00188, 0.000085) * d.z;
+}
+fn to_space(r: f32, mu: f32) -> f32 {
+  let x = r * mu;
+  return sqrt(x * x + (EARTH + 100.0 - r) * (EARTH + 100.0 + r)) - x;
+}
+fn above(r: f32, mu: f32, t: f32) -> f32 {
+  return max(sqrt(r * r + t * (t + 2.0 * r * mu)) - EARTH, 0.0);
+}
+struct AirCell { @builtin(position) at: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> AirCell {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return AirCell(vec4f(2.0 * p - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+"#
+
+pub const SKY2_VIEW_WGSL: str = r#"// View elevation and cosine of the scattering angle. Leave the narrow
+// forward peak and the disc to the last pass, where neither can blur.
+@group(1) @binding(0) var through: texture_2d<f32>;
+@group(1) @binding(1) var returned: texture_2d<f32>;
+@group(1) @binding(2) var soft_air: sampler;
+@fragment fn fs(s: AirCell) -> @location(0) vec4f {
+  let light = frame.sun.y;
+  let mu = s.uv.y * s.uv.y;
+  let c = 2.0 * s.uv.x - 1.0;
+  let r = EARTH + clamp(frame.eye.y * 0.001, 0.0, 50.0);
+  let end = to_space(r, mu);
+  let phase = 0.1875 * (1.0 + c * c);
+  var left = vec3f(1.0);
+  var scattered = vec3f(0.0);
+  var mist = 0.0;
+  for (var i = 0; i < SKY_STEPS; i++) {
+    let u = (f32(i) + 0.5) / f32(SKY_STEPS);
+    let t = u * u * end;
+    let h = above(r, mu, t);
+    let d = air_density(h);
+    let up = (light * r + c * t) / (EARTH + h);
+    let uv = sqrt(max(vec2f(up, h * 0.01), vec2f(0.0)));
+    let direct = textureSampleLevel(through, soft_air, uv, 0.0).rgb * smoothstep(-0.025, 0.0, up);
+    let bounce = textureSampleLevel(returned, soft_air, uv, 0.0).rgb;
+    let extinction = loss(d);
+    let next = left * exp(-extinction * (2.0 * u * end / f32(SKY_STEPS)));
+    let weight = (left - next) / max(extinction, vec3f(1e-9));
+    scattered += weight * (MOLECULE * d.x * phase * direct + (MOLECULE * d.x + DUST * d.y) * bounce * 0.25);
+    mist += weight.y * DUST * d.y * direct.y;
+    left = next;
+  }
+  // Match the light used by the ground. At twilight it goes to zero
+  // before the moon takes over. Diffuse skylight survives the handover.
+  let base = mix(frame.horizon.rgb, frame.sky.rgb, 1.0 - exp(-3.5 * mu));
+  let veil = smoothstep(0.0, 0.24, mu);
+  let light_air = scattered * frame.sun_color.rgb * 3.4;
+  let high = mix(base, light_air, 0.56 * smoothstep(0.0, 0.35, frame.sun_color.g));
+  return vec4f(mix(frame.horizon.rgb, high, veil), mist * veil);
+}
 "#
 
 pub const SPRITE_WGSL: str = r#"// Sparks, dust and smoke: small pictures that face the camera. Behind frame.wgsl and the sun's functions. What
