@@ -1,0 +1,10 @@
+/// Attachments of the main camera, for passes which read the picture. Depth is always there.
+namespace kit
+
+@derive(Copy, Eq)
+pub struct FrameTargets {
+    pub pyramid: bool = false
+    pub normal_rough: bool = false
+    pub motion: bool = false
+    pub history: bool = false
+}

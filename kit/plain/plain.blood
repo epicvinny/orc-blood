@@ -105,6 +105,7 @@ priv const MOST_SPRITES: u64 = 20000
 priv const BUILT_IN: u32 = 4
 
 struct Painter {
+    shared: SharedFrame = SharedFrame {}
     out: render.Commands
     /// 0 low, 1 medium, 2 high, for as long as it lives.
     level: u32
@@ -233,7 +234,7 @@ fn Painter.light_pipelines(mut p: Painter) {
     p.shader(PAINTED_SHADER, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL${painted_shader()}")
     let (corner, thing) = (corner_slot(), thing_slot())
     // where a pass before it has made the depth, only what is really seen is lit
-    let before = p.seen.is_some()
+    let before = p.has_form()
     p.cut_pipelines(corner, thing)
     p.side_pipelines(THING, render.Pipeline { shader: SHADERS + THING, layouts: [FRAME_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: [corner.clone(), thing.clone()], targets: [.Rgba16Float], depth: .Some(if before { .GreaterEqual } else { .Greater }), depth_write: !before })
     p.pipeline(PAINTED, render.Pipeline { shader: PAINTED_SHADER, layouts: [FRAME_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: [corner.clone(), thing.clone()], targets: [.Rgba16Float], depth: .Some(if before { .GreaterEqual } else { .Greater }), depth_write: !before })
@@ -245,6 +246,8 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     let level = p.level
     p.out.layout(FRAME_LAYOUT, [.Uniform])
     p.out.layout(ONE_LAYOUT, [.Texture, .Sampler])
+    p.out.layout(DEPTH_LAYOUT, [.DepthTexture])
+    p.frame_pipelines()
     p.out.layout(FINISH_LAYOUT, [.Texture, .Texture, .Sampler])
     p.out.sampler(SMOOTH, true, false, .None, 1)
     p.out.buffer(FRAME, FRAME_BYTES, render.UNIFORM)
@@ -266,15 +269,15 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
         p.out.group(AROUND_GROUPS + n, ONE_LAYOUT, [(.Texture, AROUND_VIEWS + n), (.Sampler, SMOOTH)])
     }
     p.surface_group(NO_PICTURES, [WHITE, STRAIGHT, WHITE, WHITE])
-    for (n, wgsl) in [(SKY, "$FRAME_WGSL${sun.WGSL}$HEAVENS_WGSL$SKY_WGSL"), (SEA, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$HEAVENS_WGSL$SEA_WGSL"), (MIRROR, "$FRAME_WGSL${sun.WGSL}$HEAVENS_WGSL$AROUND_WGSL"), (FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}$FORM_WGSL"), (SHADE, "$FRAME_WGSL$WIND_WGSL${sun.CAST_WGSL}$SHADE_WGSL"), (LAMP_SHADE, "$FRAME_WGSL$WIND_WGSL$LAMP_CAST_WGSL$SHADE_WGSL"), (SPARK, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$SPRITE_WGSL"), (BEAMS, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$BEAMS_WGSL"), (BEAMS_SOFT, BEAMS_SOFT_WGSL), (BEAMS_ON, "$FRAME_WGSL$BEAMS_ON_WGSL"), (BRIGHT, BRIGHT_WGSL), (SHRINK, SHRINK_WGSL), (GROW, GROW_WGSL), (FINISH, "$FRAME_WGSL$TONE_WGSL${if p.finish.is_empty() { FINISH_WGSL.clone() } else { p.finish.clone() }}"), (EDGES, ("$FRAME_WGSL$EDGES_WGSL").replace("const LOOKS = 12;", if level == 0 { "const LOOKS = 5;" } else { "const LOOKS = 12;" }))] {
+    for (n, wgsl) in [(SKY, "$FRAME_WGSL${sun.WGSL}$HEAVENS_WGSL$SKY_WGSL"), (SEA, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$HEAVENS_WGSL$SEA_WGSL"), (MIRROR, "$FRAME_WGSL${sun.WGSL}$HEAVENS_WGSL$AROUND_WGSL"), (FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${p.form_text(FORM_WGSL)}"), (SHADE, "$FRAME_WGSL$WIND_WGSL${sun.CAST_WGSL}$SHADE_WGSL"), (LAMP_SHADE, "$FRAME_WGSL$WIND_WGSL$LAMP_CAST_WGSL$SHADE_WGSL"), (SPARK, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$SPRITE_WGSL"), (BEAMS, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$BEAMS_WGSL"), (BEAMS_SOFT, BEAMS_SOFT_WGSL), (BEAMS_ON, "$FRAME_WGSL$BEAMS_ON_WGSL"), (BRIGHT, BRIGHT_WGSL), (SHRINK, SHRINK_WGSL), (GROW, GROW_WGSL), (FINISH, "$FRAME_WGSL$TONE_WGSL${if p.finish.is_empty() { FINISH_WGSL.clone() } else { p.finish.clone() }}"), (EDGES, ("$FRAME_WGSL$EDGES_WGSL").replace("const LOOKS = 12;", if level == 0 { "const LOOKS = 5;" } else { "const LOOKS = 12;" }))] {
         p.out.shader(SHADERS + n, wgsl)
     }
     p.light_pipelines()
     let (corner, thing) = (corner_slot(), thing_slot())
-    let before = p.seen.is_some()
+    let before = p.has_form()
     if before {
-        let form = render.Pipeline { shader: SHADERS + FORM, layouts: [FRAME_LAYOUT], slots: [corner.clone(), thing.clone()], targets: [.Rgba16Float], depth: .Some(.Greater) }
-        p.out.shader(OPEN_SHADER, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${open_form()}")
+        let form = render.Pipeline { shader: SHADERS + FORM, layouts: [p.form_layout()], slots: [corner.clone(), thing.clone()], targets: p.form_targets(), depth: .Some(.Greater) }
+        p.out.shader(OPEN_SHADER, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${p.form_text(open_form())}")
         p.out.pipeline(PIPELINES + FORM, form)
         form.shader = OPEN_SHADER
         p.out.pipeline(OPEN_FORM, form)
@@ -287,7 +290,6 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     p.out.pipeline(PIPELINES + SHADE, render.Pipeline { shader: SHADERS + SHADE, layouts: [FRAME_LAYOUT, p.light.cast_layout()], slots: [corner.clone(), thing.clone()], depth: .Some(.Less), depth_bias: 2, cull: 0, has_fragment: false })
     p.out.pipeline(PIPELINES + LAMP_SHADE, render.Pipeline { shader: SHADERS + LAMP_SHADE, layouts: [FRAME_LAYOUT, FRAME_LAYOUT], slots: [corner, thing], depth: .Some(.Less), depth_bias: 2, cull: 0, has_fragment: false })
     p.out.pipeline(PIPELINES + MIRROR, render.Pipeline { shader: SHADERS + MIRROR, layouts: [FRAME_LAYOUT, p.light.layout(), REFLECT_LAYOUT], targets: [.Rgba16Float], cull: 0 })
-    p.out.layout(DEPTH_LAYOUT, [.DepthTexture])
     p.out.pipeline(PIPELINES + SEA, render.Pipeline { shader: SHADERS + SEA, layouts: [FRAME_LAYOUT, p.light.layout(), DEPTH_LAYOUT, SEEN_LAYOUT], targets: [.Rgba16Float], cull: 0, blend: 1 })
     for (n, blend) in [(SMOKE, 1u32), (SPARK, 2u32)] {
         let slot = render.VertexSlot { stride: SPRITE_BYTES, per_instance: true, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
@@ -494,7 +496,8 @@ priv fn Painter.resize(mut p: Painter, wide: u32, high: u32, inner: (u32, u32)) 
         for id in [SEEN_GROUP, OPEN_GROUP, INNER_GROUP, DEPTH_GROUP, FINISH_GROUP, COLORS_GROUP, LIGHT_GROUP] { p.out.free(id) }
         for n in 0..p.glows { p.out.free(GLOW_GROUPS + n) }
         for n in 0..p.glows { p.out.free(GLOW_VIEWS + n) }
-        if p.seen is .Some(o) { let gone = o ; gone.let_go(mut p.out) ; p.seen = .Some(gone) ; p.out.free(NORMALS) }
+        if p.seen is .Some(o) { let gone = o ; gone.let_go(mut p.out) ; p.seen = .Some(gone) }
+        p.release_frame()
         for id in [GLOW, COLORS, LIGHT, DEPTH] { p.out.free(id) }
     }
     p.wide = wide
@@ -516,8 +519,8 @@ priv fn Painter.resize(mut p: Painter, wide: u32, high: u32, inner: (u32, u32)) 
         p.out.view(GLOW_VIEWS + n, GLOW, n, 0)
         p.out.group(GLOW_GROUPS + n, ONE_LAYOUT, [(.Texture, GLOW_VIEWS + n), (.Sampler, SMOOTH)])
     }
+    p.fit_frame(wide, high)
     if p.seen is .Some(o) {
-        p.out.texture(NORMALS, wide, high, 1, 1, .Rgba16Float, use)
         let fitted = o
         fitted.fit(DEPTH, NORMALS, wide, high, mut p.out)
         p.seen = .Some(fitted)
@@ -750,6 +753,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         let _ = frame_bytes_with(mut frame, picture, detail, p.glows, lamps, aspect, inner.0.to_f32(), inner.1.to_f32(), around_floats[0])
     }
 
+    if p.shared.want.motion || p.shared.want.history { p.shared.valid = p.shared.continues(picture.camera) }
     let mirrors = p.has_mirror(picture)
     p.fit_mirror(mirrors)
     let slots = p.lamp_slots(lit_by)
@@ -885,7 +889,11 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         let inspected_actors = others.inspect_actors(picture.actors, picture.between, camera)
         p.inspect_json = p.build_inspect_json(picture, aspect, all_lights, light_order, lit_by.len(), slots, blocks, whose, whose_mesh, seen, inspected_actors)
     }
-    let shown = only_seen(draws, seen, bytes.view_of(), first, mut more)
+    let shown = if p.shared.want.motion {
+        let list = compact_runs(draws, seen, bytes.view_of(), first, mut more, mut whose)
+        p.last_places(picture, frame.view_of(), whose)
+        list
+    } else { only_seen(draws, seen, bytes.view_of(), first, mut more) }
     let shown_panes = glass_in_order(panes, seen, blocks, whose, picture.camera, others.panes(camera, picture.camera, picture.things.len()))
     let floor = if mirrors { View.Camera(mirror_sight(picture, aspect)) } else { View.Lamp }
     let in_floor: Vec<Draw> = if mirrors { only_seen(draws, seen_among(floor, blocks), bytes.view_of(), first, mut more) } else { [] }
@@ -912,13 +920,15 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     p.lamp_passes(others, lit_by, slots, casters, picture.camera.at)
 
     let black: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 1.0])
-    if p.seen is .Some(o) {
-        p.out.pass(1, [render.ColorTarget { texture: NORMALS, clear: black }], .Some(render.DepthTarget { texture: DEPTH, clear: .Some(0.0) }))
-        p.out.use_group(0, FRAME_GROUP)
+    if p.has_form() {
+        p.begin_form()
         if !shown.is_empty() { p.out.vertices(1, THINGS, 0) }
         p.draw_things(shown, FORM)
         others.form(camera, mut p)
         p.out.end_pass()
+        if p.shared.want.pyramid { p.depth_ranges() }
+    }
+    if p.seen is .Some(o) {
         let c = picture.camera
         let edge = (c.lens * 0.5).tan()
         let looks = lens.View { right: r3(c.right().times(edge * width.to_f32() / height.to_f32())), up: r3(c.up.times(edge)), ahead: r3(c.ahead), near: c.near }
@@ -939,7 +949,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if G.monitors() { for v in screens.1 { paint_view<G, O>(mut p, others, v, sky) } }
     if mirrors { paint_mirror<G, O>(mut p, others, picture, frame.view_of(), in_floor, aspect, floor, sky) }
 
-    p.out.pass(1, [render.ColorTarget { texture: LIGHT, clear: black }], .Some(render.DepthTarget { texture: DEPTH, clear: if p.seen.is_some() { .None } else { .Some(0.0) } }))
+    p.out.pass(1, [render.ColorTarget { texture: LIGHT, clear: black }], .Some(render.DepthTarget { texture: DEPTH, clear: if p.has_form() { .None } else { .Some(0.0) } }))
     p.out.use_group(0, FRAME_GROUP)
     p.out.use_group(1, p.light.group())
     if !shown.is_empty() {
@@ -953,6 +963,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     p.paint_sky(sky)
     p.out.end_pass()
 
+    if p.shared.want.pyramid && !p.has_form() { p.depth_ranges() }
     if G.decals() && !picture.decals.is_empty() { p.paint_decals(picture, camera) }
     if picture.sea is .Some(s) && s.level < picture.camera.at.y {
         p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
@@ -995,6 +1006,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.end_pass()
     }
 
+    if p.shared.want.history || p.shared.want.motion { p.keep_frame(picture.camera) }
     // without glow one empty step is enough, so that there is nothing left of the picture before
     let glows = if picture.bloom > 0.0 { p.glows } else { 1 }
     p.over(BRIGHT, GLOW, 0, LIGHT_GROUP, black)

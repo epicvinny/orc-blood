@@ -85,6 +85,10 @@ fn casting_of(draws: [Draw]) -> Vec<Draw> { [Draw { count: d.casting, ..d } for 
 /// Those that stand side by side in `all` are drawn from there. Others are written once more, one after the other, to `more`, which comes
 /// to lie behind the `many` things of `all`. So a mesh is one draw at most, whatever is seen of it.
 fn only_seen(draws: [Draw], seen: [bool], all: [u8], many: u32, mut more: std.bytes.Bytes) -> Vec<Draw> {
+    let none: Vec<u64> = []
+    compact_runs(draws, seen, all, many, mut more, mut none)
+}
+fn compact_runs(draws: [Draw], seen: [bool], all: [u8], many: u32, mut more: std.bytes.Bytes, mut whose: Vec<u64>) -> Vec<Draw> {
     let out: Vec<Draw> = []
     let size = THING_BYTES.to_u64()
     for d in draws {
@@ -98,6 +102,10 @@ fn only_seen(draws: [Draw], seen: [bool], all: [u8], many: u32, mut more: std.by
         if count == 0 { continue }
         if last - first + 1 != count {
             let from = many + (more.len() / size).to_u32()
+            if !whose.is_empty() {
+                while whose.len() < from.to_u64() { whose.push(std.u64.MAX) }
+                for n in first..last + 1 { if seen[n.to_u64()] { let i = whose[n.to_u64()] ; whose.push(i) } }
+            }
             for n in first..last + 1 { if seen[n.to_u64()] { more.push_bytes(all[n.to_u64() * size..(n.to_u64() + 1) * size]) } }
             first = from
         }
