@@ -974,6 +974,20 @@ p.lamp_on(g.man, "hand.L", kit.Lamp { at: kit.vec3(0.0, -0.2, 0.0), color: kit.r
 - To hold a tool in two hands, attach it with `p.held` and use `g.fox.reach_on("upperarm.L", "hand.L", "hand.R", kit.vec3(0.0, 0.0, -0.3))` in the step. The offset is in metres along the same axes as the thing in the right hand. The other hand follows after clips, looks and reaches in the world. The joint it follows must be outside its own arm. The reach stays until `g.fox.stop_reach("upperarm.L")`. Use the joint names from your file.
 - **Faces and blendshapes (morph targets):** `g.fox.shape("Smile", 1.0)` sets a target by its name (`orc model` lists `shapes:`; `0.0` is rest, `1.0` full, clamped to `-4..4`), and `g.fox.clear_shape("Smile")` hands it back to the clips or rest from the next step on. Set for the first time, it starts at full weight from that step on (for a soft fade-in, pass a growing number each step); later changes glide smoothly between steps, and `jump_to` leaves shapes alone. Up to 64 active shapes at once (`Actor.odd()` stops more or non-finite weights), and the graphics card draws the 8 strongest targets on each mesh.
 
+### What hangs from a moving joint
+
+```blood
+let bird = kit.actor("bird.glb", 1.2, perch).with_soft([kit.Soft { joint: "tassel" }])
+```
+
+Name the first joint of each loose chain, down to its last joint or a fork. Use separate branches. A link takes its length from the next joint and the last from the skin below it. A bare end takes the preceding length or 10 cm. The joint turns in place. Things held there go along.
+
+Call `step` or `treads` as usual. Each link hangs under gravity with a lag on starting, turning and stopping. The painter blends the responses of 10 and 35 cm pendulums by length, after hands and feet are placed. `damping` (0 to 2, default 0.65) is a share of critical damping. `air` (0 to 10, default 1) scales drag and the picture's wind. Gusts follow this actor's steps. `most` (0 to pi, default 1.4 radians) bounds the swing from rest on the moving parent. `keep` (0 to 1, default 0) blends the recorded turn back in after that limit.
+
+`halt` freezes the swing with the pose so a held impact stays sharp. A new actor and `jump_to` start at rest. On a camera cut call `bird.settle()` in the step that cuts. Drawing never advances the swing. A change of view with `shown_as` keeps it.
+
+For a wide flap set `out` in the resting file's axes, e.g. `kit.vec3(0.0, 0.0, 1.0)` toward +z. Supply a second list to `with_soft` such as `[kit.Avoid { from: "upper", to: "lower", radius: 0.1 }]`. Each protects a capsule between two posed joints, in metres. Allow for thickness in the radius. A flap spans the capsules across its width, so give only the nearby limbs it covers. A cord with zero `out` ignores them. The tip of each link also tries to stay above the flat ground at the actor's feet. The turn limit still wins. These are joint limits, not tests against individual triangles.
+
 ### Somebody on two legs, with weight
 `play` and `stride` show a clip, and the clip was made for going straight on at one speed. `with_legs` gives an actor feet that find their own steps: a foot that is down stays where it is to the millimetre, and where it comes down next is planned from where he will be then. So starts, stops, bows, turning on the spot, going aside and backwards, stairs and hills need no clip of their own. It takes a figure on two legs with a clip for standing, a walk and a run.
 ```blood

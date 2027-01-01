@@ -1,0 +1,58 @@
+namespace kit
+
+priv fn swinging() -> Actor {
+    let a = actor("bird.glb", 1.0, Vec3 {}).with_soft([Soft { joint: "tail" }])
+    a.step(Vec3 {}, AHEAD)
+    a
+}
+
+priv fn tug(a: Actor, k: f32 = 1.0) -> Vec3 { a.pull(a.chains()[0], 0.25, k, Wind {}) }
+
+test "a hanging branch lags, runs at an angle, overshoots and settles" {
+    let a = swinging()
+    assert tug(a) == UP.times(-1.0)
+    for i in 1..91u64 {
+        a.step(AHEAD.times(i.to_f32() / 15.0), AHEAD)
+        if i == 4 { assert tug(a).z > 0.01 && tug(a).z < 0.4 }
+    }
+    assert tug(a).z > 0.36 && tug(a).z < 0.7
+    let at = a.place()
+    for i in 0..60u64 {
+        a.step(at, AHEAD)
+        if i == 29 { assert tug(a).z < 0.0 }
+    }
+    assert tug(a).level().length() < 0.025
+}
+
+test "drawing twice or skipping a picture leaves the same swing, also on a lighter skin" {
+    let a = swinging()
+    let b = a.clone()
+    for i in 1..20u64 {
+        let place = RIGHT.times(i.to_f32() / 20.0)
+        a.step(place, RIGHT)
+        b.step(place, RIGHT)
+        assert near3(tug(a, 0.5), tug(a, 0.0).mix(tug(a), 0.5))
+    }
+    assert tug(a) == tug(b.shown_as("far.glb"))
+    let wind = Wind { strong: 1.0, gusts: 0.0 }
+    let held = a.pull(a.chains()[0], 0.25, 1.0, wind)
+    assert held.x > tug(a).x
+    a.halt()
+    assert a.pull(a.chains()[0], 0.25, 0.2, wind) == held
+    a.settle()
+    assert tug(a).level() == Vec3 {}
+    b.jump_to(RIGHT.times(200.0))
+    b.step(RIGHT.times(202.0), AHEAD)
+    assert tug(b).level() == Vec3 {}
+}
+
+test "bad hanging settings are named and an ordinary actor has no chains" {
+    let a = actor("bird.glb", 1.0, Vec3 {})
+    assert a.chains().is_empty()
+    let b = a.clone().with_soft([Soft { joint: "tail", keep: 1.1 }])
+    assert !b.odd().is_empty()
+    assert b.joint_names()[0] == "tail"
+    let d = a.clone().with_soft([Soft { joint: "tail" }], [Avoid { from: "root", to: "tip", radius: -0.1 }])
+    assert !d.odd().is_empty() && d.joint_names()[2] == "tip"
+    assert !a.with_soft([Soft { joint: "tip" }, Soft { joint: "tip" }]).odd().is_empty()
+}

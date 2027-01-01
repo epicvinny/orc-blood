@@ -52,6 +52,28 @@ priv const STRAIGHT: [model.Quat; 5] = [model.Quat {}, model.Quat {}, model.Quat
 priv fn crooked() -> [model.Quat; 5] { [about_x(0.3), about_y(0.7).times(about_x(0.2)), about_x(-0.9), about_y(-0.4), about_x(0.6).times(about_y(1.3))] }
 /// A joint by its number: 0 foot, 1 mast, 2 boom, 3 claw, 4 lamp.
 priv fn j(node: u64) -> Joint { Joint { node } }
+
+test "a hanging branch follows gravity in world space and leaves its neighbours alone" {
+    for turns in [STRAIGHT, crooked()] {
+        let b = of(heron(turns))?
+        let f = Figure.new(b)
+        f.size = 2.0
+        f.turn = facing(v3(1.0, 0.0, 0.0))
+        let boom = b.joint("boom")
+        let .Some(link) = f.link(b, boom) else { assert false ; return }
+        assert (link.long - 2.0).abs() < 0.001
+        assert link.next == .Some(b.joint("claw"))
+        let down = v3(0.0, -1.0, 0.0)
+        f.hang(b, link, down, 2.0, 1.0)
+        assert close(spot(f.place(j(3))), v3(2.0, 4.0, 0.0))
+        f.hang(b, link, down, std.f32.PI / 6.0, 0.0)
+        assert close(spot(f.place(j(3))), v3(3.0f32.sqrt(), 3.0, 0.0))
+        f.hang(b, link, down, 2.0, 0.0)
+        assert close(spot(f.place(j(3))), v3(0.0, 2.0, 0.0))
+        assert close(spot(f.place(j(4))), v3(0.0, 5.0, 0.0))
+        assert f.link(b, b.joint("missing")).is_none()
+    }
+}
 priv const DT: f64 = 1.0 / 60.0
 
 test "a figure at rest stands as it was made, and a thing in its claw is upright" {

@@ -47,6 +47,17 @@ fn Set2.hung(mut s: Set2, who: kit.Actor, thing: kit.Thing) -> kit.Thing { let q
 fn close_to(a: kit.Vec3, b: kit.Vec3) -> bool { a.minus(b).length() < 0.0005 }
 fn post(tall: f32, at: kit.Vec3) -> kit.Actor { kit.actor("post.glb", tall, at) }
 
+test "a loose arm hangs below its shoulder and carries its load with it" {
+    let s = a_stage(2)
+    let a = post(2.0, kit.Vec3 {}).with_soft([kit.Soft { joint: "arm", most: 1.7 }])
+    let p = kit.Picture.new()
+    p.actor(a)
+    p.held(a, "hand", kit.Thing { shape: .Box, at: kit.Vec3 {} })
+    s.cast.pose(mut p, mut s.p)
+    assert close_to(p.things[0].at, kit.vec3(0.0, 0.6, 0.0))
+    assert close_to(s.spot(0, "hand", model.Vec3 {}), p.things[0].at)
+}
+
 test "somebody in the picture is posed once, however much he holds, and each holds his own" {
     let (s, q) = (a_stage(1), kit.Picture.new())
     let (a, b) = (post(1.8, kit.Vec3 {}), post(1.8, kit.vec3(3.0, 0.0, 0.0)))
