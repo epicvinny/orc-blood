@@ -6,7 +6,7 @@ For one map, `orc pack rock.png --use normal --out built-rock` writes a PNG prev
 
 - Colour and emission are filtered in linear light, taking alpha into account. Coverage is the closest representable share at the chosen cut, before block compression. A single texel cannot keep a partial silhouette.
 - Use tangent-space normals facing outwards. The encoder normalizes the average direction for each size. On a model with a normal and a roughness picture of the same dimensions, the lost length raises roughness in green in the smaller sizes. With unlike sizes it gives a warning and keeps the roughness as supplied.
-- `--family bc` writes BC7 for colour and data, BC5 for normals and BC4 for masks. `--family etc` writes ETC2 RGBA8, EAC RG11 and EAC R11 respectively. Both are included by default, to let the host pick one. These are simple encoders, using BC7 mode 6 and ETC2 individual mode. Check the result on sharp changes of alpha and on unrelated channels packed into one picture.
+- `--family bc` writes BC7 for colour and data, BC5 for normals and BC4 for masks. `--family etc` writes ETC2 RGBA8, EAC RG11 and EAC R11 respectively. Both are included by default, to let the host pick one. These are simple encoders, using BC7 mode 6 and ETC2 individual and differential modes with either split. Check the result on sharp changes of alpha and on unrelated channels packed into one picture.
 - A full 4096 square has thirteen sizes. RGBA8 needs 89,478,484 bytes, BC7 or BC5 needs 22,369,648, BC4 needs 11,184,824. Blocks often take **more download bytes** than a JPEG. A smaller first file and not asking for distant detail are what save time on the way in.
 
 ## Format, version 1

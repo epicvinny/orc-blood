@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
+
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 - The picture packing tests measure the two axes of a normal separately from colour and masks, in BC5 and EAC RG.
 

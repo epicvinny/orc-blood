@@ -105,43 +105,76 @@ fn Tile.eac(t: Tile, c: u64) -> u64 {
     bits
 }
 
-/// ETC2 individual mode. Two vertical halves, each with its own mean colour and
-/// contrast. The selector planes are in column order, unlike the source pixels.
+/// ETC2 individual and differential modes. Try both ways of splitting a block.
+/// A selector moves red, green and blue together. Count the errors separately so
+/// changes in hue and the distinct channels of a material map influence the split.
 fn Tile.etc(t: Tile) -> u64 {
     let small = [2i32, 5, 9, 13, 18, 24, 33, 47]
     let large = [8i32, 17, 29, 42, 60, 80, 106, 183]
-    let bits = 0u64
-    for half in 0..2u64 {
-        let mean: [i32; 3] = [0; 3]
-        for i in 0..8u64 {
-            let p = t.p[half * 2 + i % 2 + i / 2 * 4]
-            for c in 0..3u64 { mean[c] += p[c] }
+    let (least, result) = (10000000i32, 0u64)
+    for flip in 0..2u64 {
+        let sums: [[i32; 3]; 2] = [[0; 3]; 2]
+        let index: [u64; 16] = [0; 16]
+        for j in 0..16u64 {
+            let i = if flip == 0 { (j / 8) * 2 + j % 2 + (j % 8) / 2 * 4 } else { j }
+            index[j] = i
+            for c in 0..3u64 { sums[j / 8][c] += t.p[i][c] }
         }
-        for c in 0..3u64 {
-            let n = (mean[c] + 68) / 136
-            bits |= n.to_u64() << (60 - c * 8 - half * 4)
-            mean[c] = n * 17
-        }
-        let (best, choice) = (10000000i32, 0u64)
-        for table in 0..8u64 {
-            let codes = table << (37 - 3 * half)
-            let cost = 0i32
-            for i in 0..8u64 {
-                let x = half * 2 + i % 2
-                let p = t.p[x + i / 2 * 4]
-                let v = (p[0] + p[1] + p[2] - mean[0] - mean[1] - mean[2]) / 3
-                let at = x * 4 + i / 2
-                let big = v.abs() * 2 > small[table] + large[table]
-                if v < 0 { codes |= 1u64 << (16 + at) }
-                if big { codes |= 1u64 << at }
-                let error = v.abs() - (if big { large[table] } else { small[table] })
-                cost += error * error
+        for mode in 0..2u64 {
+            let bits = (mode * 2 + flip) << 32
+            let colors: [[i32; 3]; 2] = [[0; 3]; 2]
+            let fits = true
+            for c in 0..3u64 {
+                if mode == 0 {
+                    let a = (sums[0][c] + 68) / 136
+                    let b = (sums[1][c] + 68) / 136
+                    bits |= (a * 16 + b).to_u64() << (56 - c * 8)
+                    colors[0][c] = a * 17
+                    colors[1][c] = b * 17
+                } else {
+                    let a = (sums[0][c] * 31 + 1020) / 2040
+                    let b = (sums[1][c] * 31 + 1020) / 2040
+                    let delta = b - a
+                    if delta < -4 || delta > 3 { fits = false ; break }
+                    bits |= (a * 8 + (delta + 8) % 8).to_u64() << (56 - c * 8)
+                    colors[0][c] = a * 8 + a / 4
+                    colors[1][c] = b * 8 + b / 4
+                }
             }
-            if cost < best { best = cost ; choice = codes }
+            if !fits { continue }
+            let total = 0i32
+            for half in 0..2u64 {
+                let mean = colors[half]
+                let (best, choice) = (10000000i32, 0u64)
+                for table in 0..8u64 {
+                    let codes = table << (37 - 3 * half)
+                    let cost = 0i32
+                    for j in 0..8u64 {
+                        let i = index[half * 8 + j]
+                        let p = t.p[i]
+                        let v = p[0] + p[1] + p[2] - mean[0] - mean[1] - mean[2]
+                        let at = (i % 4) * 4 + i / 4
+                        let big = v.abs() * 2 > (small[table] + large[table]) * 3
+                        if v < 0 { codes |= 1u64 << (16 + at) }
+                        if big { codes |= 1u64 << at }
+                        let step = if big { large[table] } else { small[table] }
+                        let shift = if v < 0 { -step } else { step }
+                        for c in 0..3u64 {
+                            let error = byte_range(mean[c] + shift) - p[c]
+                            cost += error * error
+                        }
+                        if cost >= best { break }
+                    }
+                    if cost < best { best = cost ; choice = codes }
+                }
+                bits |= choice
+                total += best
+                if total >= least { break }
+            }
+            if total < least { least = total ; result = bits }
         }
-        bits |= choice
     }
-    bits
+    result
 }
 
 fn encode(pixels: [u8], width: u64, height: u64, channels: u8, etc: bool, mut out: std.bytes.Bytes) {

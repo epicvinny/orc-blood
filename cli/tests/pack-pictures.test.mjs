@@ -47,8 +47,12 @@ function eac(b, i) {
 }
 function etc(b, i, c) {
   const at = (i % 4) * 4 + Math.floor(i / 4);
-  const t = (b[11] >> (at < 8 ? 5 : 2)) & 7;
-  const base = ((b[8 + c] >> (at < 8 ? 4 : 0)) & 15) * 17;
+  const second = (b[11] & 1 ? i : at) >= 8;
+  const t = (b[11] >> (second ? 2 : 5)) & 7;
+  const paint = b[8 + c], delta = (paint & 7) - (paint & 4 ? 8 : 0);
+  const v = (paint >> 3) + (second ? delta : 0);
+  if (b[11] & 2) assert.ok(v >= 0 && v < 32);
+  const base = b[11] & 2 ? (v << 3) + (v >> 2) : ((paint >> (second ? 0 : 4)) & 15) * 17;
   const offset = (b.readUInt16BE(14) >> at) & 1 ? [8, 17, 29, 42, 60, 80, 106, 183] : [2, 5, 9, 13, 18, 24, 33, 47];
   return clamp(base + ((b.readUInt16BE(12) >> at) & 1 ? -1 : 1) * offset[t]);
 }
@@ -79,6 +83,10 @@ test('native modes, gradient PSNR, JPEG, normal variance and malformed bytes', {
   await run(source, 0);
   psnr(get('bc'), 16, bc7, ramp, 43);
   psnr(get('etc'), 16, etc, ramp, 31);
+  const bands = (_, y) => y & 2 ? 220 : 39;
+  await run(png(32, 32, bands), 0);
+  assert.equal(get('etc')[11] & 1, 1);
+  psnr(get('etc'), 16, etc, bands, 38);
   await run(source, 3);
   psnr(get('bc'), 8, bc4, ramp, 41);
   psnr(get('etc'), 8, eac, ramp, 39);
