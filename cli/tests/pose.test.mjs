@@ -59,6 +59,7 @@ test('heights, knees and feet are measured, and the strange step is found', () =
   assert.ok(m.kneeL[0] < 1 && m.kneeL[3] > 60 && m.kneeR[3] < 1, `${m.kneeL}`);
   assert.ok(near(m.speed, Array(6).fill(3), 0.01));
   assert.ok(m.down.L.every(Boolean));
+  assert.ok(near(m.lean, m.clipLean, 0.01) && m.lean.every((v) => v !== null), 'here the clip alone leans as he does');
   const odd = Object.fromEntries(strange(f, m).map((o) => [o.key, o.frame]));
   assert.deepEqual([odd.hips, odd.knee], [3, 3]);
   assert.ok([3, 4].includes(odd.jump));

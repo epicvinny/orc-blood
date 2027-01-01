@@ -96,7 +96,7 @@ export async function trace(argv) {
     const found = await mended(g, play, (f) => files.read(f), { from, to, hears: tell }), { lines, hints } = mendedInWords(found);
     return { verdict: 'pass', ...found, ...(hints.length && { hints }), lines: [...lines, `in ${((performance.now() - began) / 1000).toFixed(1)} s`] };
   }
-  const r = await ofPlay(game, made.module, play, { from, to, who: named.who ?? null, makes: true, hears: tell }), [{ about, makes }] = r.all, steps = makes.map((t, i) => t && { step: from + i, ...t }).filter(Boolean);
+  const r = await ofPlay(game, made.module, play, { from, to, who: named.who ?? null, makes: true, hears: tell }), [{ about, makes }] = r.all, steps = (makes ?? []).map((t, i) => t && { step: from + i, ...t }).filter(Boolean);
   if (!steps.length) throw stopped('this build of the game doesn\'t say how its figures are made', 'Its engine is older than orc trace: run orc upgrade in the game\'s folder.', 'orc_inspect');
   if (!about.person) throw stopped(`${about.label} is not built like a person, or its joints have other names`, 'orc trace follows hips and feet. orc pose shows any figure.');
   const stands = about.stands, worst = steps.reduce((a, b) => (b.hips < a.hips ? b : a)), lines = [];

@@ -32,6 +32,7 @@ export const CURVES = [
   { key: 'clipHips', name: 'hips in the clip', unit: '%', colour: '#8d99ae', says: 'the same in its strongest clip alone' },
   { key: 'kneeL', name: 'left knee', unit: '°', colour: '#4cc9f0', says: 'bend, 0 stretched' }, { key: 'kneeR', name: 'right knee', unit: '°', colour: '#f72585', says: 'bend, 0 stretched' },
   { key: 'lean', name: 'trunk', unit: '°', colour: '#b5e48c', says: 'from upright, ahead is more' },
+  { key: 'clipLean', name: 'trunk in the clip', unit: '°', colour: '#8d99ae', says: 'the same in its strongest clip alone' },
   { key: 'elbowL', name: 'left elbow', unit: '°', colour: '#3a86ff', says: 'bend' }, { key: 'elbowR', name: 'right elbow', unit: '°', colour: '#ff70a6', says: 'bend' },
   { key: 'speed', name: 'speed', unit: 'm/s', colour: '#ffffff', says: 'over the ground' },
 ];
@@ -68,7 +69,7 @@ export function measured(f) {
       if (i && f.there(i - 1)) { const was = f.joint(i - 1, r[`toe${s}`] ?? r[`heel${s}`]); put(`slide${s}`, i, Math.hypot(toe[0] - was[0], toe[2] - was[2]) * 60); }
     }
     put('low', i, Math.min(at(i, 'kneeL')[1], at(i, 'kneeR')[1]) - ground);
-    if (r.neck !== undefined) { const t = sub(at(i, 'neck'), hips), ahead = wayOf(f.yaw(i)); put('lean', i, Math.atan2(dot(t, ahead), t[1]) * 180 / Math.PI); }
+    if (r.neck !== undefined) for (const [k, raw] of [['lean', false], ['clipLean', true]]) { const t = sub(at(i, 'neck', raw), at(i, 'hips', raw)); put(k, i, Math.atan2(dot(t, wayOf(f.yaw(i))), t[1]) * 180 / Math.PI); }
     const a = Math.max(0, i - 1), b = Math.min(f.frames - 1, i + 1);
     if (f.there(a) && f.there(b) && b > a) { const d = sub(f.feet(b), f.feet(a)); put('speed', i, Math.hypot(d[0], d[2]) * 60 / (b - a)); }
   }

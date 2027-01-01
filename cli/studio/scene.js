@@ -168,7 +168,7 @@ export class Studio {
     const all = this.leads.map((k) => this.curves[k]), m = all[0], left = 100, wide = w - left - 8, at = (i) => x + left + (to > from ? (i - from) / (to - from) : 0.5) * wide, font = 'system-ui, "Segoe UI", sans-serif';
     g.save();
     g.fillStyle = '#12151b'; g.fillRect(x, y, w, h);
-    const lane = { hips: { of: ['hips', 'clipHips'], lo: 55, hi: 105, marks: [60, 70, 80, 90, 100] }, knees: { of: ['kneeL', 'kneeR'], lo: 0, hi: 130, marks: [45, 90] }, elbows: { of: ['elbowL', 'elbowR'], lo: 0, hi: 140, marks: [45, 90] }, lean: { of: ['lean'], lo: -20, hi: 50, marks: [0, 25] }, speed: { of: ['speed'], lo: 0, hi: 7, marks: [2, 4, 6] } };
+    const lane = { hips: { of: ['hips', 'clipHips'], lo: 55, hi: 105, marks: [60, 70, 80, 90, 100] }, knees: { of: ['kneeL', 'kneeR'], lo: 0, hi: 130, marks: [45, 90] }, elbows: { of: ['elbowL', 'elbowR'], lo: 0, hi: 140, marks: [45, 90] }, lean: { of: ['lean', 'clipLean'], lo: -20, hi: 50, marks: [0, 25] }, speed: { of: ['speed'], lo: 0, hi: 7, marks: [2, 4, 6] } };
     let top = y, high = 0;
     keys.forEach((key, k) => {
       top += high;
@@ -208,9 +208,10 @@ export class Studio {
       // the other version is thin and pale behind the first
       for (const [m, c] of all.toReversed().flatMap((m) => name.map((c) => [m, c]))) {
         const other = m !== all[0];
-        if (other && c.key === 'clipHips') continue;
+        const alone = /^clip/.test(c.key);
+        if (other && alone) continue;
         g.globalAlpha = other ? 0.5 : 1;
-        g.strokeStyle = c.colour; g.lineWidth = c.key === 'clipHips' ? 1 : 1.7; g.setLineDash(c.key === 'clipHips' ? [4, 3] : []); g.beginPath();
+        g.strokeStyle = c.colour; g.lineWidth = alone ? 1 : 1.7; g.setLineDash(alone ? [4, 3] : []); g.beginPath();
         let pen = false;
         for (let i = from; i <= to; i++) { const v = m[c.key][i]; if (v === null || v === undefined) { pen = false; continue; } if (pen) g.lineTo(at(i), put(v)); else g.moveTo(at(i), put(v)); pen = true; }
         g.stroke(); g.setLineDash([]); g.lineWidth = 1; g.globalAlpha = 1;
@@ -242,7 +243,7 @@ export class Studio {
   /** One sentence about a step. */
   words(i, set = 0) {
     const f = this.lead(set), m = this.curves[this.leads[set] ?? 0], c = f.clip(i), step = i + this.take.first, n = (v, d = 0) => (v === null || v === undefined ? '–' : v.toFixed(d));
-    return `step ${step} (${(step / 60).toFixed(2)} s)  ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? ` (${Math.round(c.share * 100)}%)` : ''}` : 'no clip'}   hips ${n(m.hips[i])}% of standing (${n(m.hips[i] === null ? null : m.hips[i] / 100 * f.stands, 2)} m), in the clip ${n(m.clipHips[i])}%   knees ${n(m.kneeL[i])}° ${n(m.kneeR[i])}°   lowest knee ${n(m.low[i], 2)} m   trunk ${n(m.lean[i])}°   ${n(m.speed[i], 1)} m/s`;
+    return `step ${step} (${(step / 60).toFixed(2)} s)  ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? ` (${Math.round(c.share * 100)}%)` : ''}` : 'no clip'}   hips ${n(m.hips[i])}% of standing (${n(m.hips[i] === null ? null : m.hips[i] / 100 * f.stands, 2)} m), in the clip ${n(m.clipHips[i])}%   knees ${n(m.kneeL[i])}° ${n(m.kneeR[i])}°   lowest knee ${n(m.low[i], 2)} m   trunk ${n(m.lean[i])}°, in the clip ${n(m.clipLean[i])}°   ${n(m.speed[i], 1)} m/s`;
   }
 }
 export { WALL };

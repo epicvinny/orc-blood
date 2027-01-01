@@ -146,7 +146,7 @@ function makingOf({ all: [{ about, makes }] }) {
 const at_ = (p, odd) => (p.frames.length === 1 ? p.frames[0] : odd.find((o) => o.key === 'hips')?.frame ?? p.frames[0]);
 function wordsOf(f, m, i, first) {
   const c = f.clip(i), n = (v, d = 0) => (v === null || v === undefined ? '-' : v.toFixed(d));
-  return `step ${i + first} (${((i + first) / STEPS).toFixed(2)} s): ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? `, ${Math.round(c.share * 100)}% of it` : ''}; ` : ''}hips ${n(m.hips[i])}% of standing, in the clip alone ${n(m.clipHips[i])}%; knees ${n(m.kneeL[i])} and ${n(m.kneeR[i])} degrees, the lowest ${n(m.low[i], 2)} m up; trunk ${n(m.lean[i])} degrees ahead; ${n(m.speed[i], 1)} m/s; ${m.down.L[i] ? 'left' : ''}${m.down.L[i] && m.down.R[i] ? ' and ' : ''}${m.down.R[i] ? 'right' : ''}${m.down.L[i] || m.down.R[i] ? ' foot down' : 'no foot down'}`;
+  return `step ${i + first} (${((i + first) / STEPS).toFixed(2)} s): ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? `, ${Math.round(c.share * 100)}% of it` : ''}; ` : ''}hips ${n(m.hips[i])}% of standing, in the clip alone ${n(m.clipHips[i])}%; knees ${n(m.kneeL[i])} and ${n(m.kneeR[i])} degrees, the lowest ${n(m.low[i], 2)} m up; trunk ${n(m.lean[i])} degrees ahead, in the clip alone ${n(m.clipLean[i])}; ${n(m.speed[i], 1)} m/s; ${m.down.L[i] ? 'left' : ''}${m.down.L[i] && m.down.R[i] ? ' and ' : ''}${m.down.R[i] ? 'right' : ''}${m.down.L[i] || m.down.R[i] ? ' foot down' : 'no foot down'}`;
 }
 
 async function draw(browser, server, { game, named, p, show, pack, figure, title, lap }) {
