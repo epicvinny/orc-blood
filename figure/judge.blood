@@ -474,9 +474,9 @@ priv fn Judge.told(j: Judge, b: Body, loads: [Load], clip: str, f: Found, second
 
 /// What it looks at, at one moment of a clip, in the axes of somebody who stands before it: x its left, y up from the ground, z ahead, from the middle of its hips at rest.
 /// `bones`: two ends each. `body`, `held`: three corners each, of the pieces as they are reckoned with and of what is carried. `marks`: where something is over its limit.
-pub struct Shown { pub bones: Vec<model.Vec3>, pub body: Vec<model.Vec3>, pub held: Vec<model.Vec3>, pub marks: Vec<model.Vec3> }
-pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]) -> Vec<Shown> {
-    let out: Vec<Shown> = []
+pub struct Posed { pub bones: Vec<model.Vec3>, pub body: Vec<model.Vec3>, pub held: Vec<model.Vec3>, pub marks: Vec<model.Vec3> }
+pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]) -> Vec<Posed> {
+    let out: Vec<Posed> = []
     let (.Some(j), .Some(c)) = (b.judge(loads, metres), b.model.find_clip(clip)) else { return out }
     let worn: Vec<bool> = [l.clips.is_empty() || l.clips.contains(clip) for l in loads]
     let (mix, pose, places): (model.Mixer, model.Pose, Vec<model.Affine>) = (model.Mixer.new(), b.model.rest_pose(), [])
@@ -485,7 +485,7 @@ pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]
     for t in seconds {
         b.pose_at(c, std.f32.clamp(t, 0.0, b.model.clips[c].length.to_f32()).to_f64(), mut mix, mut pose, mut places)
         let now = j.who.stands_in(b, places)
-        let one = Shown { bones: [], body: [], held: [], marks: [] }
+        let one = Posed { bones: [], body: [], held: [], marks: [] }
         for i in 0..now.len() {
             let p = j.who.pieces[i]
             // a limb hangs on the chest or the hips, and every piece of the trunk on the one below it

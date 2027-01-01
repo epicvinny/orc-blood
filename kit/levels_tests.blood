@@ -1,0 +1,12 @@
+namespace kit
+
+test "four screen budgets and independent choices" {
+    assert level(0).scale == 50 && level(0).min_scale == 42
+    assert level(1).scale == 59 && level(1).min_scale == 50
+    assert level(2).scale == 67 && level(2).budget == 6.0
+    assert level(3).scale == 80 && level(3).budget == 8.3
+    let d = Display { preset: .Some(3), shadow: .Some(0), scale: .Some(300) }
+    let row = d.chosen(1)
+    assert row.scale == 100 && row.shadow == 0 && row.textures == 3
+    assert level(3).shadow == 3
+}

@@ -762,3 +762,10 @@ test "numbers in what is told have three digits, and the speed that is named goe
         assert why_all([.Go("Go", gait, named)]).len() == 0
     }
 }
+test "feet go .High in a gait only, and only so far" {
+    assert why_not_with(.High(2.0)) == ""
+    assert std.text.contains(why_not_with(.High(9.0)), "0.3 to 4")
+    assert std.text.contains(why_not([Key { at: 0.5, does: [.High(2.0)] }]), "only a gait does")
+    let said = why_all([.RestWith("Idle", [.High(2.0)])])
+    assert said.len() == 1 && std.text.contains(said[0], "for feet that go")
+}

@@ -26,7 +26,9 @@ fn slope_at(p: vec2f, finest: f32) -> vec2f {
   let bend = (vec2f(cloudy(vec3f(p * 0.13, 1.0)), cloudy(vec3f(p * 0.13, 9.0))) - 0.5) * 0.55;
   // gusts: here the ones run higher and there the others, or all of it would look combed
   let gust = vec3f(cloudy(vec3f(p * 0.33, 21.0)), cloudy(vec3f(p * 0.52, 33.0)), cloudy(vec3f(p * 0.9, 45.0)));
-  for (var i = 0; i < 9; i++) {
+  // No explicit water level keeps the original nine waves.
+  let waves = select(9, 1 + 2 * i32(frame.eye.w), frame.eye.w > 0.0);
+  for (var i = 0; i < waves; i++) {
     let way = vec2f(cos(turn), sin(turn));
     let k = 6.2832 / long;
     // by a part of its own length: more would wind the short ones up into rings
@@ -40,7 +42,7 @@ fn slope_at(p: vec2f, finest: f32) -> vec2f {
   // between them the water is only uneven: without it many small waves weave a cloth
   let drift = vec2f(frame.more.w * 0.55, frame.more.w * 0.32);
   var many = 0.9;
-  for (var i = 0; i < 2; i++) {
+  for (var i = 0; i < select(2, 1, frame.eye.w == 1.0); i++) {
     let seen = smoothstep(finest * 1.2, finest * 4.0, 1.6 / many);
     if (seen > 0.0) {
       let q = p * many + drift * (1.0 + f32(i) * 0.6);

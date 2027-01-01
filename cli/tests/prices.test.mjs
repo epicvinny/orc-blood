@@ -104,6 +104,7 @@ test('ABBA pairing cancels linear drift and noise classification suppresses belo
 
 test('wrong --prices CLI combinations are refused before building', async () => {
   for (const [args, what] of [
+    [['--whole'], /--whole needs --prices/],
     [['--prices', '--least', '60'], /--least doesn't go with --prices/],
     [['--prices', '--at', '1s', '--at', '2s'], /one moment at a time/],
   ]) {
@@ -154,6 +155,20 @@ test('measurePrices refuses unsupported timestamp-query, handles absent stats, m
       return true;
     },
   };
+  const fast = { ...noStats, do: async (k, ...args) => {
+    if (k === 'pace') {
+      assert.deepEqual(args, [1, 0, true]);
+      return { gameTimes: [5, 1.5, 2], pictures: 90, seconds: 1 };
+    }
+    assert.ok(!args[0]?.part);
+    return noStats.do(k, ...args);
+  } };
+  const sample = await measurePrices(fast, { whole: true, seed: 1n, level: 'high', size: '5120x1440', pause: async () => {} });
+  assert.equal(sample.verdict, 'pass');
+  assert.equal(sample.gameMs, 2);
+  assert.equal(sample.rate, 90);
+  assert.ok(Math.abs(sample.wholeMs - 10) < 0.1);
+  callIdx = 0;
   const r = await measurePrices(noStats, { play: null, asked: [], seed: 1n, level: 'medium', size: '320x200', rounds: 3, reps: 1, pause: async () => {} });
   assert.equal(r.verdict, 'pass');
   assert.equal(r.step, 60);

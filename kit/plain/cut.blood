@@ -41,16 +41,16 @@ fn cut_shader(code: str, form: bool) -> str {
 
 fn Painter.cut_pipelines(mut p: Painter, corner: render.VertexSlot, thing: render.VertexSlot) {
     p.shader(CUT_SHADERS + THING, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL${cut_shader(THING_WGSL, false)}")
-    p.shader(CUT_SHADERS + FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${cut_shader(open_form(), true)}")
+    p.shader(CUT_SHADERS + FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${p.form_text(cut_shader(open_form(), true))}")
     p.shader(CUT_SHADERS + SHADE, "$FRAME_WGSL$WIND_WGSL${sun.CAST_WGSL}$CUT_SHADOW_WGSL")
     p.shader(CUT_SHADERS + LAMP_SHADE, "$FRAME_WGSL$WIND_WGSL$LAMP_CAST_WGSL$CUT_SHADOW_WGSL")
     let slots: Vec<render.VertexSlot> = [corner.clone(), thing.clone(), cut_slot()]
-    let before = p.seen.is_some()
+    let before = p.has_form()
     for pass in [THING, THING_ALONE, FORM] {
         if pass == FORM && !before { continue }
-        let layouts: Vec<u32> = if pass == FORM { [FRAME_LAYOUT, SURFACE_LAYOUT] } else { [FRAME_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT] }
+        let layouts: Vec<u32> = if pass == FORM { [p.form_layout(), SURFACE_LAYOUT] } else { [FRAME_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT] }
         let equal = before && pass == THING
-        let spec = render.Pipeline { shader: CUT_SHADERS + if pass == FORM { FORM } else { THING }, layouts, slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(if equal { .GreaterEqual } else { .Greater }), depth_write: !equal }
+        let spec = render.Pipeline { shader: CUT_SHADERS + if pass == FORM { FORM } else { THING }, layouts, slots: slots.clone(), targets: if pass == FORM { p.form_targets() } else { [.Rgba16Float] }, depth: .Some(if equal { .GreaterEqual } else { .Greater }), depth_write: !equal }
         p.pipeline(CUT + pass, spec)
         spec.cull = 0
         p.pipeline(CUT_BOTH + pass, spec)

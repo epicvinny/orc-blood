@@ -1,0 +1,93 @@
+namespace plain
+
+fn mapped_triangle(map: kit.MeshMap) -> kit.Mesh {
+    let m = kit.Mesh.new()
+    m.mapping = .Some(map)
+    let white = kit.vec3(1.0, 1.0, 1.0)
+    for at in [kit.Vec3 {}, kit.RIGHT, kit.UP] {
+        let c = m.mapped(at, kit.UP, white, kit.vec3(at.x, at.y, 0.0))
+        m.blown(c, at.y, 0.4, 12, 0.2)
+    }
+    m.join(0, 1, 2)
+    m
+}
+
+test "a mapped triangle borrows its pictures and casts with the same holes" {
+    let own = [mapped_triangle(.Foliage(0)), mapped_triangle(.Layers(0, 2.5))]
+    let p = Painter.new(1)
+    p.map_shapes(own, 1)
+    p.prepare(own)
+    p.map_pipelines()
+    let m = with_picture()
+    m.images[0].width = 2
+    m.materials[0].base_texture = .Some(model.TextureUse { texture: 0, uv_set: 0 })
+    m.materials[0].metal_rough_texture = .Some(model.TextureUse { texture: 0, uv_set: 0 })
+    p.model(0, m)
+    assert p.wrong.is_empty()
+    assert p.jobs.len() == 2
+    assert p.sets_of[4].is_some() && p.sets_of[4] == p.sets_of[5]
+    assert p.blows[4]
+    let q = kit.Picture.new()
+    q.camera = kit.camera(kit.vec3(0.0, 1.0, 20.0), kit.Vec3 {}, 50.0)
+    q.wet = .Some(kit.Wet { level: 0.0, much: 1.0 })
+    q.lamps.push(kit.Lamp { at: kit.vec3(1.0, 5.0, 2.0), color: kit.rgb(0xFFFFFF), casts: true })
+    for n in [0u32, 1] { q.add(kit.Thing { shape: .Own(n), at: kit.Vec3 {} }) }
+    let files = places_in(q, 1, [], [], p.maps)
+    assert files.len() == 2 && files[0] == 0 && files[1] == 0
+    let uses = [c.words[0] for c in painted(mut p, q, 640, 360) if c.code == 13]
+    for pass in [FORM, THING, THING_ALONE, SHADE, LAMP_SHADE] { assert uses.contains(FOLIAGE + pass) }
+    for pass in [THING, THING_ALONE] { assert uses.contains(TILES + pass) }
+    assert uses.contains(PIPELINES + FORM) && uses.contains(PIPELINES + SHADE)
+}
+
+test "a mapped corner keeps its wind, three shares and tile size in the usual stride" {
+    let m = mapped_triangle(.Layers(1, 2.5))
+    m.coordinates[2] = kit.vec3(0.1, 0.2, 0.3)
+    let p = Painter.new(0)
+    p.map_shapes([m.clone()], 2)
+    let b = p.pack_mapped(m, 4)
+    assert b.len() == 192
+    assert float(b.view_of(), 38) == 0.1 && float(b.view_of(), 39) == 0.2
+    assert float(b.view_of(), 44) < -4096.0
+    assert float(b.view_of(), 45) == 0.3 && float(b.view_of(), 46) == 2.5
+    m.mapping = .Some(.Foliage(1))
+    let _ = p.pack_mapped(m, 4)
+    assert p.wrong.contains("changed its mapping")
+}
+
+test "bad shares, tile widths and missing pictures are reported" {
+    for k in 0..5u32 {
+        let p = Painter.new(0)
+        let m = mapped_triangle(.Layers(0, if k == 0 { 0.0 } else { 1.0 }))
+        if k == 1 { m.coordinates[1].z = 0.5 }
+        if k == 2 { m.coordinates = [] }
+        let own = [m]
+        p.map_shapes(own, if k == 3 { 0 } else { 1 })
+        p.prepare(own)
+        if k == 4 { p.model(0, a_model()) }
+        assert !p.wrong.is_empty()
+    }
+}
+test "plain shapes need no maps" {
+    let p = ready([kit.box_mesh()])
+    let before = p.out.bytes().len()
+    p.map_pipelines()
+    assert p.maps.is_empty() && p.out.bytes().len() == before
+    let bad = ready([mapped_triangle(.Foliage(2))])
+    assert bad.wrong.contains("mapped_meshes")
+}
+
+test "small leaf pictures keep coverage without changing colours or the first size" {
+    let head = texture.Info { ticket: 0, format: texture.RGBA8_SRGB, width: 8, height: 8, error: 0, levels: [
+        texture.Level { width: 8, height: 8, offset: 4 }, texture.Level { width: 4, height: 4, offset: 260 }] }
+    let b: Vec<u8> = Vec.filled(324, 17u8)
+    for i in 0..16u64 { b[7 + 4 * i] = 255 }
+    for i in 0..4u64 { b[263 + 4 * i] = 96 }
+    keep_coverage(mut b, head)
+    let count = 0u64
+    for i in 0..16u64 {
+        assert b[260 + 4 * i] == 17
+        if b[263 + 4 * i] >= 128 { count += 1 }
+    }
+    assert count == 4 && b[7] == 255 && b[259] == 17
+}
