@@ -120,6 +120,7 @@ struct Painter {
     own: u32 = 0
     /// By mesh number, only for a game that asks for pictures on its own shapes.
     maps: Vec<Option<kit.MeshMap>> = []
+    triplanar: bool = false
     blades: bool = false
     /// What the game calls its own shapes, for the tools.
     own_names: Vec<str> = []

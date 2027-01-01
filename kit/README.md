@@ -334,6 +334,7 @@ fn brook() -> kit.River {                                           // cuts from
 - The corner, the metres between two points and how many there are along x and z: 2 m is right for a shore that one walks on. Beyond its edges the ground goes on as it is there, so let the edges lie in deep water or far inland.
 - The same water goes through each cut of a river: it runs fast where it is narrow or shallow, is slow in a pool, and turns white where it falls. Lay the ground under it, `deep` metres below the height of the cut. Where it ends at the level of the sea it takes its waves, without a step.
 - From measured numbers or from a simulation of your own, `kit.river_of(cuts, across, cells)` takes height, depth, current and foam for each point.
+  Bubbles from each wet cell travel with the current into the rows below, fading faster in slow water. A dry row stops the trail. This changes only the picture. Set `river_foam` to zero for clear water and `riffles` to zero to keep just the measured surface and wakes.
 
 **What goes through water:** each foot, swimmer and keel gets a `kit.Wake`.
 
@@ -383,6 +384,7 @@ let here = g.waves.at(g.man.at)
 | `damp`, `edge` | Wet another 0.07 m above the run or the local level of a river. Let the cuts reach the dry ground to show wet banks. Fade the picture over 0.12 m of depth. For no wet strip use `run_up: 0.0, damp: 0.0`. |
 | `color`, `bed_tint`, `absorbs`, `glow` | Deep colour, tint of wet stones, light lost per metre of red, green and blue (0.69 takes half), and low sun through the crests. Use white for a bed already painted wet. |
 | `river_bed` | Optional tint for the ground under a river. Set it to `.Some(kit.rgb(0xB8C5B0))` for clearer water over green stones. It fades to `bed_tint` at the mouth. |
+| `dive` | Off by default. A submerged camera sees light fade through water, a moving window into the air and the bed below. Within two metres above water it also sees reflected sunlight under low overhangs. `net` sets its strength. |
 | `foam`, `foam_color`, `foam_lasts` | Wind foam from 0 to 4 times the usual share, colour of froth and seconds to about a third of the foam, 0.2 to 20. River cells and wakes carry their own foam. |
 | `mirrors`, `land`, `net` | Reflection strength, share of the reflection taken by land in the picture, and strength of the sun's moving pattern on the bed. Each runs from 0 to 1. |
 | `gusts`, `rain` | Patches of wind and rings from rain, each from 0 to 1. Draw falling rain separately. |
@@ -1233,6 +1235,7 @@ Choose `.Splat`, `.Footprint`, `.Tread`, `.Scorch`, `.Crack` or `.Puddle`. Set `
 - For thin ribbons in `Foliage`, call `m.blade_edge(i, offset)` on each corner. Give the signed offset in metres from the midrib in the shape's x and z plane, zero at the point. Mark the first mesh before any updates. The edges spread by up to 14 mm each as the stroke falls below two pixels. Light and slope soften with the share the original blade covers. Use `blown` for the taper's bend, from 0 to 1.
 - `p.pushers.push((foot, 0.48f32))` parts marked blades within 48 cm of a foot. Give up to two world positions and positive radii in metres each picture. As the foot passes, the tips lift back up. The bend mark pins roots in place. The previous picture keeps its own feet for motion.
 - Set `m.first_tile = .Some(kit.rgb(0x808080))` on `Layers` if the first tile averages middle grey and should take the corner paint up close. Give the actual mean colour with all channels above zero. Each channel can gain up to 31.875 times its original light. The other three tiles keep their colours.
+- For a wall or an overhang, set `m.triplanar = true` on a `Layers` mesh at the start. Supply one repeating picture across the whole square without padding. Give its width in metres and the same data channels as above. The slopes blend over the three axes of the shape. Give `mapped` a last argument of `kit.Vec3 {}` for full roughness or `kit.vec3(0.6, 0.0, 0.0)` to lower it by 60 percent. With `first_tile` give the mean colour of the whole picture.
 - `light` is linear, as for `painted`. The thing's own colour tints both kinds. Use `rough: 1.0` for the roughness in the picture. Neither takes harm. Keep the mapping unchanged in `update_mesh`. Wind works as before.
 
 **Planted shapes.** Give the graphics card copies of own meshes once, after start and before any scene. Leave them out of `draw`. Each frame the card finds which ones fit in the picture. Even a tree behind the eye can shade the ground.

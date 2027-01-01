@@ -27,6 +27,8 @@ pub struct Mesh {
     pub edges: Vec<Option<Vec3>> = []
     /// Mean colour of the first tile in Layers, so it can take the corner paint even up close.
     pub first_tile: Option<Color> = .None
+    /// With Layers, wrap one repeating picture over all sides. The first coordinate lowers roughness.
+    pub triplanar: bool = false
     /// What it is, for the tools: "bridge". Empty: they say "shape" and its number.
     pub name: str = ""
 }
