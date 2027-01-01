@@ -29,8 +29,9 @@ function picture(host, words, place) {
   const [id, tag, size] = words;
   const original = host.get(id, 'texture');
   if (!tag || original.texture.width < 2) return { original };
-  const width = size & 65535, height = size >>> 16, use = tag >>> 16, family = (tag >>> 8) & 255;
-  if ((tag & 255) !== 1 || family < 1 || family > 3 || width < 1 || height < 1 || width > 4096 || height > 4096 || use !== (place === 3 ? 0 : place)) throw Error('bad packed picture description');
+  const width = size & 65535, height = size >>> 16, use = (tag >>> 16) & 255, family = (tag >>> 8) & 255;
+  const flags = tag >>> 24;
+  if ((tag & 255) !== 1 || family < 1 || family > 3 || width < 1 || height < 1 || width > 4096 || height > 4096 || use !== (place === 3 ? 0 : place) || flags > (place === 0 ? 1 : 0)) throw Error('bad packed picture description');
   const features = host.device.features;
   const type = (family & 1) && features.has('texture-compression-bc') ? 'bc' : (family & 2) && features.has('texture-compression-etc2') ? 'etc' : null;
   if (!type) throw Error('the card has no format for this picture');
@@ -38,7 +39,7 @@ function picture(host, words, place) {
   const tail = levels.findIndex((s) => sideOf(s) <= 256);
   if (sideOf(levels[0]) <= 128) return { original };
   if (levels.slice(0, tail + 1).some((s) => s.width % 4 || s.height % 4)) throw Error('use sides with whole blocks through the first 256 pixels');
-  return { original, levels, tail, format: FORMATS[type][use], file: `surfaces/${key}.${type}` };
+  return { original, levels, tail, masked: flags === 1, format: FORMATS[type][use], file: `surfaces/${key}.${type}` };
 }
 
 // Aim just ahead of the eye. Don't change back and forth on either side of a boundary.
@@ -48,6 +49,24 @@ export function wanted(pixels, current, cap) {
   let n = 256;
   while (n < cap && pixels > n * (current > n ? 0.46 : 0.75)) n *= 2;
   return n;
+}
+
+// The exact size is known from the dimensions. A full file is always raw, even
+// if its first two bytes happen to look like gzip. Bound the output as we read.
+async function unpack(bytes, expected, signal) {
+  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'), { signal }).getReader();
+  const result = new Uint8Array(expected);
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return result.subarray(0, at);
+    if (at + value.length > expected) {
+      await reader.cancel();
+      throw Error('the compressed picture has too many blocks');
+    }
+    result.set(value, at);
+    at += value.length;
+  }
 }
 
 export class SurfacePool {
@@ -106,14 +125,17 @@ export class SurfacePool {
     for (const g of this.groups.values()) this.drop(g);
     this.samplers.clear();
     this.choice = this.lastLevel = undefined;
+    this.redraw = false;
     this.peak = 0;
   }
-  sampler(fade) {
-    const key = 16 * this.level + fade;
+  sampler(fade, masked = false) {
+    // A cutout samples its edge again for depth and for every shadow. Keep those passes in step.
+    const taps = masked ? 1 : ANISO[this.level];
+    const key = 16 * taps + fade;
     if (!this.samplers.has(key)) this.samplers.set(key, this.host.device.createSampler({
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-      maxAnisotropy: ANISO[this.level], lodMinClamp: fade / 8,
+      maxAnisotropy: taps, lodMinClamp: fade / 8,
     }));
     return this.samplers.get(key);
   }
@@ -122,7 +144,7 @@ export class SurfacePool {
     g.bound = source;
     if ((!source && g.side === 128) || (g.source && !source)) { g.group.group = g.base; return; }
     const entries = g.maps.map((m, binding) => ({ binding, resource: m.live?.view ?? m.original.view }));
-    entries.push({ binding: 4, resource: this.sampler(g.fade) });
+    entries.push({ binding: 4, resource: this.sampler(g.fade, g.maps[0].masked) });
     if (g.uniform) entries.push({ binding: 5, resource: { buffer: g.uniform } });
     if (g.shared) {
       const maps = source?.maps ?? g.maps;
@@ -159,8 +181,10 @@ export class SurfacePool {
       if (!c.name) return;
       const expected = c.top === c.m.tail ? c.level.total : c.level.bytes;
       const r = await this.settings.read(c.name, controller.signal);
-      if (!r || r.byteLength !== expected) throw Error(`${c.name} needs ${expected} bytes`);
-      c.data = new Uint8Array(r);
+      let data = new Uint8Array(r);
+      if (data.length < expected && data[0] === 31 && data[1] === 139) data = await unpack(data, expected, controller.signal);
+      if (data.length !== expected) throw Error(`${c.name} needs ${expected} bytes`);
+      c.data = data;
     };
     const done = Promise.all(changes.map(request)).then(() => {
       if (!g.dead && !controller.signal.aborted) this.upload = { ...plan, at: 0 };
@@ -219,6 +243,7 @@ export class SurfacePool {
     g.side = side;
     g.idle = 0;
     this.rebind(g);
+    if (this.settings.tool) this.redraw = true;
     this.upload = null;
   }
   tick() {
@@ -269,13 +294,17 @@ export class SurfacePool {
     else if (best) this.start({ ...best, total: this.bytes + best.bytes });
   }
   async settle() {
-    let changed = false;
+    // The last draw may have finished an upload after recording its passes.
+    // Draw with the new size even if that upload left no other job in flight.
+    let changed = !!this.redraw;
+    if (changed && !this.pending && !this.upload) this.tick();
     while (this.pending || this.upload) {
       if (this.pending) await this.pending.done;
       this.tick();
       if (!this.pending && !this.upload) this.tick();
       changed = true;
     }
+    this.redraw = false;
     return changed;
   }
 }

@@ -29,6 +29,7 @@ struct Image {
     shift: [f32; 2] = [0.0; 2]
     last: [f32; 2] = [0.0; 2]
     time: f32 = 0.0
+    daylight: Option<f32> = .None
 }
 
 fn Painter.start_image(mut p: Painter, level: u32) {
@@ -91,7 +92,7 @@ fn shifted(matrix: [f32; 16], jitter: [f32; 2]) -> [f32; 16] {
 }
 
 fn Painter.image_pipelines(mut p: Painter) {
-    p.out.buffer(IMAGE_SETUP, 48, render.UNIFORM)
+    p.out.buffer(IMAGE_SETUP, 64, render.UNIFORM)
     p.out.layout(RESOLVE_LAYOUT, [.Uniform, .Texture, .Texture, .DepthTexture, .Texture, .Sampler, .Uniform])
     p.out.shader(RESOLVE_SHADER, "$FRAME_WGSL$TEMPORAL_WGSL")
     p.out.pipeline(RESOLVE_PASS, render.Pipeline { shader: RESOLVE_SHADER, layouts: [FRAME_LAYOUT, RESOLVE_LAYOUT], targets: [.Rgba16Float], cull: 0 })
@@ -139,10 +140,22 @@ fn Painter.image_pass(mut p: Painter, to: u32, pipeline: u32, group: u32) {
     p.out.end_pass()
 }
 
+// Keep this reading separate from the room's history. A bright lamp just inside
+// the door must not follow the eye out again. Use the final eye, including a cut.
+fn Image.meter(mut image: Image, day: Option<kit.DayMeter>, eye: kit.Vec3, dt: f32) -> [f32; 2] {
+    let .Some(m) = day else { image.daylight = .None ; return [0.0, 0.0] }
+    let old = if image.samples <= 1 { m.stops } else { image.daylight ?? m.stops }
+    let step = 0.20 * dt
+    let stops = old + (m.stops - old).clamp(-step, step)
+    image.daylight = .Some(stops)
+    let outside = if m.room is .Some(room) { kit.soft(-1.0, 0.0, room.nearest(eye).far) } else { 1.0f32 }
+    [outside, stops]
+}
+
 fn Painter.resolve_image(mut p: Painter, picture: kit.Picture) {
     let i = p.image.next
     let options = picture.display
-    let data = std.bytes.Bytes.with_capacity(48)
+    let data = std.bytes.Bytes.with_capacity(64)
     // The sign tells the film whether to apply the meter. The magnitude counts bloom levels.
     let glow = std.num.min(p.glows, p.image.choice.bloom).to_f32()
     let dt = (picture.time - p.image.time).clamp(0.0, 0.1)
@@ -150,6 +163,9 @@ fn Painter.resolve_image(mut p: Painter, picture: kit.Picture) {
     let _ = put(mut data, p.image.last)
     let _ = put(mut data, [1.0 / p.wide.to_f32(), 1.0 / p.high.to_f32(), p.image.weight(), p.image.choice.sharp,
         if options.adapt { glow } else { -glow }, dt, if !picture.calm && options.blur && p.image.samples > 1 { 1.0 } else { 0.0 }, options.focus.clamp(0.0, 1000.0)])
+    if picture.day_meter.is_some() || p.image.daylight.is_some() {
+        let _ = put(mut data, p.image.meter(picture.day_meter, picture.camera.at, dt))
+    }
     p.out.write_buffer(IMAGE_SETUP, 0, data.view_of())
     p.image.time = picture.time
     p.image_pass(LAST_LIGHT + i, RESOLVE_PASS, RESOLVE_GROUPS + i)
