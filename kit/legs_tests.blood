@@ -136,6 +136,7 @@ test "in the last part of a leap the feet find the ground a little at a time" {
         p.step(Vec3 {}, AHEAD, false)
         let now = p.legs().aloft
         assert last - now < 0.25
+        if p.w.on_ground() { assert last >= 0.19 }
         high = high.max(now)
         last = now
         if p.w.on_ground() { break }

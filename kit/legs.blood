@@ -915,7 +915,8 @@ priv fn Strider.reaches_down<G: Ground>(mut s: Strider, w: Walker, body: Vec3, y
     let (g, run, begins) = (s.legs.paces(s.pace, size), s.pace > 1.0, s.holds <= 0.0)
     // When both feet come down together on a hill, one leg has farther to reach.
     // On the run the other foot is already on its way to the next step.
-    if !run { s.lifts = s.lifts.min(soft(0.0, LANDS, left)) }
+    // Leave the last fifth until contact, when the knees can give under him.
+    if !run { s.lifts = s.lifts.min(0.20 + 0.80 * soft(0.0, LANDS, left)) }
     let (under, high) = (body.plus(s.speed.times(left)), s.falls * left + 0.5 * w.steer.gravity * left * left)
     for i in 0..2u64 {
         let (f, first) = (s.feet[i], i == s.leads)
