@@ -22,7 +22,7 @@ fn Pair.goes(mut p: Pair, want: Vec3, way: Vec3, steps: u32) -> u64 {
     for _ in 0..steps { p.step(want, way, false) ; n += p.a.footfalls().len() }
     n
 }
-fn Pair.legs(p: Pair) -> SeenLegs { if p.a.seen(1.0).legs is .Some(l) { l } else { Strider { legs: strides() }.seen(1.0, 1.8, 0.0, 0.0) } }
+fn Pair.legs(p: Pair) -> SeenLegs { if p.a.seen(1.0).legs is .Some(l) { l } else { Strider { legs: strides() }.seen(1.0, 1.8, 0.0, 0.0, 0.0) } }
 test "a foot that is down stays exactly where it is, whatever he does" {
     let p = pair()
     let (falls, was) = (0u64, p.legs())
@@ -154,6 +154,19 @@ test "who goes aside turns his hips that way, and his chest stays where he looks
         assert p.legs().twist.abs() < 0.01
     }
 }
+/// How far he is round a quarter of a second after he wanted to go the other way.
+fn round_by(l: Legs) -> f32 {
+    let p = pair()
+    p.a = actor("man.glb", 1.8, Vec3 {}).with_legs(l)
+    let _ = p.goes(AHEAD, AHEAD, 90)
+    let _ = p.goes(AHEAD.times(-1.0), AHEAD.times(-1.0), 15)
+    turn_between(0.0, p.a.seen(1.0).yaw).abs()
+}
+test "a gait can have him turn round sooner than the others do" {
+    let sooner = strides()
+    sooner.gaits[1].turn = 13.0
+    assert round_by(sooner) > round_by(strides()) + 0.2
+}
 test "turned right round, hips and chest go the same way" {
     for first in [AHEAD, RIGHT, AHEAD.times(-1.0)] {
         let p = pair()
@@ -194,6 +207,110 @@ test "an act has all of him where the walker is, and then his feet go on from ho
     assert l.left.beat < 1.0 && l.right.beat < 1.0
     let _ = p.goes(AHEAD, AHEAD, 40)
     assert p.legs().shows == 1.0
+}
+test "who turns round out of a run is held back by a foot before him, and his hips don't fall for the one behind" {
+    let p = pair()
+    let _ = p.goes(RIGHT, RIGHT, 60)
+    let (sank, was) = (0.0f32, p.legs())
+    for k in 0..40u32 {
+        p.step(RIGHT.times(-1.0), RIGHT.times(-1.0), false)
+        let now = p.legs()
+        for (x, y) in [(was.left, now.left), (was.right, now.right)] { sank = sank.max((y.sinks - x.sinks).abs()) }
+        // where he is thrown back he has one foot at least as far out as he is himself
+        if p.a.place().x > p.w.at.x && p.w.steer.velocity.x < 0.0 && p.w.steer.velocity.x > -1.0 { assert now.left.at.x.max(now.right.at.x) > p.a.place().x - 0.15 }
+        was = now
+    }
+    // that would be two metres a second
+    assert sank < 0.034
+}
+test "carried aside he has his feet where that ends, one after the other, and they never cross" {
+    for way in [vec3(-1.0, 0.0, 0.0), RIGHT, AHEAD, AHEAD.times(-1.0)] {
+        let (p, falls) = (pair(), 0u64)
+        let from = p.w.at
+        // 2.9 m in 0.4 s, thrown into it and caught again
+        for k in 1..50u32 {
+            let t = (k.to_f32() / 24.0).min(1.0)
+            let now = from.plus(way.times(2.9 * t * t * t * (10.0 - 15.0 * t + 6.0 * t * t)))
+            p.w.steer.velocity = now.minus(p.w.at).times(1.0 / STEP)
+            p.w.at = now
+            p.a.act("Dodge", k)
+            p.a.afoot()
+            p.a.bound_for(from.plus(way.times(2.9)), (24.0 - k.to_f32()) * STEP)
+            p.a.treads(p.w, way, AHEAD, plate())
+            falls += p.a.footfalls().len()
+            let l = p.legs()
+            assert l.left.at.x < l.right.at.x
+        }
+        assert falls == 2
+        let l = p.legs()
+        assert l.left.at.minus(l.right.at).level().length() < 0.4
+        assert l.left.at.mix(l.right.at, 0.5).minus(p.w.at).level().length() < 0.15
+        // and there they stay
+        assert p.goes(Vec3 {}, AHEAD, 60) == 0
+    }
+}
+test "carried away as he runs, the foot that was nearly down goes up again and doesn't drag over the ground" {
+    for begins in 60..90u32 {
+        let p = pair()
+        let _ = p.goes(AHEAD, AHEAD, begins)
+        let (from, back) = (p.w.at, AHEAD.times(-1.0))
+        for k in 1..24u32 {
+            let t = k.to_f32() / 24.0
+            let now = from.plus(back.times(2.9 * t * t * t * (10.0 - 15.0 * t + 6.0 * t * t)))
+            p.w.steer.velocity = now.minus(p.w.at).times(1.0 / STEP)
+            p.w.at = now
+            p.a.act("Dodge", k)
+            p.a.afoot()
+            p.a.bound_for(from.plus(back.times(2.9)), (24.0 - k.to_f32()) * STEP)
+            let was = p.legs()
+            p.a.treads(p.w, back, AHEAD, plate())
+            let now = p.legs()
+            // in the middle of it no foot is fast and as good as on the ground
+            if k > 8 && k < 16 { for (x, y) in [(was.left, now.left), (was.right, now.right)] { if x.at.minus(y.at).length() > 0.10 { assert (y.beat - 1.5).abs() < 0.42 } } }
+        }
+    }
+}
+/// A step in which he waits in a clip, on feet of his own.
+fn Pair.waits(mut p: Pair, clip: str, jumps: bool) {
+    p.w.step(Vec3 {}, jumps, true, p.land)
+    p.a.play(clip)
+    p.a.afoot()
+    p.a.treads(p.w, Vec3 {}, AHEAD, p.land)
+}
+test "who waits with a weapon up is as low as that clip has him, and lands on his knees all the same" {
+    let p = pair()
+    p.a.stance(0.3, 0.4, 0.1)
+    for _ in 0..90u32 { p.waits("Guard", false) }
+    assert p.legs().low.abs() < 0.005
+    p.waits("Guard", true)
+    while !p.w.on_ground() { p.waits("Guard", false) }
+    let deep = 0.0f32
+    for _ in 0..30u32 { p.waits("Guard", false) ; deep = deep.max(p.legs().low) }
+    assert deep > 0.08
+}
+test "a blow that ends at once has his body end with it, for the feet of its clip go with him" {
+    let p = pair()
+    p.w.steer.push = 300.0
+    p.w.steer.brake = 1000.0
+    p.w.steer.speed = 9.0
+    for k in 0..60u32 {
+        p.w.step(if k >= 20 && k < 32 { AHEAD } else { Vec3 {} }, false, false, plate())
+        p.a.act("Blow", k)
+        p.a.treads(p.w, Vec3 {}, AHEAD, plate())
+        if k >= 14 { assert p.a.place().far_from(p.w.at) < 0.005 }
+    }
+    assert p.w.at.z < -1.5
+}
+test "a gait can go up and down more than its clip, highest over the foot that stands" {
+    let gait: fn(f32) -> Strider = { bob => Strider { legs: Legs { rest: "Idle", gaits: [Gait { clip: "Walk", speed: 2.0, long: 1.0, down: 0.56, bob }] }, pace: 2.0, was_pace: 2.0, round: 0.28, was_round: 0.28, holds: 1.0, was_holds: 1.0 } }
+    let (none, some) = (gait(0.0), gait(0.03))
+    assert none.seen(1.0, 1.8, 1.0, 0.0, 1.0).low == 0.0
+    assert (some.seen(1.0, 1.8, 1.0, 0.0, 1.0).low + 0.03).abs() < 0.0001
+    some.round = 0.53
+    some.was_round = 0.53
+    assert (some.seen(1.0, 1.8, 1.0, 0.0, 1.0).low - 0.03).abs() < 0.0001
+    // who doesn't go has nothing of it
+    assert some.seen(1.0, 1.8, 0.0, 0.0, 1.0).low == 0.0
 }
 test "afoot, a clip has all of him but his feet, and those step where he is carried" {
     let (p, falls) = (pair(), 0u64)
@@ -236,6 +353,35 @@ test "how he stands can change, and he steps into it" {
     let l = p.legs()
     assert l.right.at.z - l.left.at.z > 0.35
     assert (l.low - 0.1).abs() < 0.01
+    // and his toes point where they are to
+    p.a.stance(0.4, 0.5, 0.1, 0.0, 0.7)
+    assert p.goes(Vec3 {}, AHEAD, 90) >= 1
+    let l = p.legs()
+    assert (l.right.yaw + 0.70).abs() < 0.01
+    // the one before him needs no step for the little that it lacks
+    assert l.left.yaw.abs() <= SAME_WAY
+    assert p.goes(Vec3 {}, AHEAD, 60) == 0
+    // as he goes they point ahead
+    let _ = p.goes(AHEAD, AHEAD, 60)
+    assert p.legs().right.yaw.abs() < 0.01
+}
+test "what stands far away changes nothing, and what he comes to is there in time" {
+    let stair: fn(bool) -> Vec<Solid> = { far =>
+        let land = plate()
+        if far { for k in 0..40u32 { land.push(block(vec3(30.0 + k.to_f32(), 1.0, 0.0), vec3(0.5, 2.0, 0.5))) } }
+        for k in 0..8u32 { land.push(block(vec3(0.0, 0.08 * (k + 1).to_f32(), -6.0 - 0.34 * k.to_f32()), vec3(4.0, 0.16 * (k + 1).to_f32(), 0.34))) }
+        land
+    }
+    let (one, other, high) = (pair_on(stair(false)), pair_on(stair(true)), 0.0f32)
+    for _ in 0..150u32 {
+        one.step(AHEAD, AHEAD, false)
+        other.step(AHEAD, AHEAD, false)
+        let (a, b) = (one.legs(), other.legs())
+        assert a.left.at == b.left.at
+        assert a.right.at == b.right.at
+        high = high.max(a.left.at.y)
+    }
+    assert high > 0.5
 }
 test "the same steps give the same feet, to the bit" {
     let (p, q) = (pair(), pair())

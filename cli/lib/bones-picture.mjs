@@ -6,26 +6,26 @@ const PAPER = [236, 238, 240], GROUND = [206, 211, 205], BODY = [176, 184, 194],
 /** What goes to the right of a picture, and what comes nearer: `p` is x to its left, y up, z ahead. */
 const SIDES = [{ name: 'right', across: (p) => p[2], near: (p) => -p[0] }, { name: 'ahead', across: (p) => p[0], near: (p) => p[2] }];
 
-/** Four lists of places for each moment: bones in pairs, body and loads in threes, marks. */
+/** Five lists of places for each moment: bones in pairs, body and loads in threes, marks and pairs along the paths of the hands and weapon points. */
 function read(raw, many) {
   const b = Buffer.from(raw);
   let at = 0;
   return Array.from({ length: many }, () => {
-    const [bones, body, held, marks] = [0, 1, 2, 3].map(() => { const n = b.readUInt32LE(at); at += 4; const out = Array.from({ length: n }, (_, i) => [0, 4, 8].map((k) => b.readFloatLE(at + i * 12 + k))); at += n * 12; return out; });
-    return { bones, body, held, marks };
+    const [bones, body, held, marks, paths] = [0, 1, 2, 3, 4].map(() => { const n = b.readUInt32LE(at); at += 4; const out = Array.from({ length: n }, (_, i) => [0, 4, 8].map((k) => b.readFloatLE(at + i * 12 + k))); at += n * 12; return out; });
+    return { bones, body, held, marks, paths };
   });
 }
 /** All moments of one clip from both sides, as { png, label } for a sheet: a row for each side. */
 export function drawn(raw, seconds, { width, height, clip }) {
   const all = read(raw, seconds.length), rows = [];
   let [low, high, wide] = [0, 0, 0];
-  for (const m of all) for (const list of [m.body, m.held]) for (const p of list) { low = Math.min(low, p[1]); high = Math.max(high, p[1]); wide = Math.max(wide, Math.abs(p[0]), Math.abs(p[2])); }
+  for (const m of all) for (const list of [m.body, m.held, m.paths]) for (const p of list) { low = Math.min(low, p[1]); high = Math.max(high, p[1]); wide = Math.max(wide, Math.abs(p[0]), Math.abs(p[2])); }
   const scale = Math.min(width / (2 * wide || 1), height / (high - low || 1)) * 0.94;
   for (const side of SIDES) for (const [n, m] of all.entries()) rows.push({ png: one(m, side, { width, height, scale, low }), label: `${n ? '' : `${clip}  `}${Number(seconds[n].toFixed(2))} s` });
   return rows;
 }
 const FINE = 2;
-function one({ bones, body, held, marks }, { across, near }, { width, height, scale, low }) {
+function one({ bones, body, held, marks, paths }, { across, near }, { width, height, scale, low }) {
   const w = width * FINE, h = height * FINE, s = scale * FINE, dots = new Uint8Array(w * h * 3), deep = new Float32Array(w * h).fill(-Infinity), floor = h * 0.97 + low * s;
   const spot = (p) => [w / 2 + across(p) * s, floor - p[1] * s, near(p)], put = (i, c, light = 1) => { for (let k = 0; k < 3; k++) dots[i * 3 + k] = Math.min(255, c[k] * light); };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) put(y * w + x, y > floor ? GROUND : PAPER);
@@ -43,6 +43,12 @@ function one({ bones, body, held, marks }, { across, near }, { width, height, sc
     }
   }
   const ball = (x, y, r, c) => { for (let j = Math.ceil(y - r); j <= y + r; j++) for (let i = Math.ceil(x - r); i <= x + r; i++) if (i >= 0 && j >= 0 && i < w && j < h && (i - x) ** 2 + (j - y) ** 2 <= r * r) put(j * w + i, c); };
+  // A short path ends at the hand or point where it is now. It brightens towards that end.
+  for (let k = 0; k + 1 < paths.length; k += 2) {
+    const [a, b] = [spot(paths[k]), spot(paths[k + 1])], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]));
+    const colour = [190 + 8 * (k / 2 % 6), 109 + 10 * (k / 2 % 6), 12];
+    for (let i = 1; i <= n; i++) ball(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, FINE, colour);
+  }
   for (let k = 0; k + 1 < bones.length; k += 2) { const [a, b] = [spot(bones[k]), spot(bones[k + 1])], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]))); for (let i = 0; i <= n; i++) ball(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, 0.8 * FINE, BONE); ball(b[0], b[1], 1.8 * FINE, BONE); }
   for (const p of marks) { const [x, y] = spot(p); ball(x, y, 5 * FINE, PAPER); ball(x, y, 4 * FINE, WRONG); }
   const out = new Uint8Array(width * height * 3);

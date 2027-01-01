@@ -47,6 +47,23 @@ fn Set2.hung(mut s: Set2, who: kit.Actor, thing: kit.Thing) -> kit.Thing { let q
 fn close_to(a: kit.Vec3, b: kit.Vec3) -> bool { a.minus(b).length() < 0.0005 }
 fn post(tall: f32, at: kit.Vec3) -> kit.Actor { kit.actor("post.glb", tall, at) }
 
+test "somebody in the picture is posed once, however much he holds, and each holds his own" {
+    let (s, q) = (a_stage(1), kit.Picture.new())
+    let (a, b) = (post(1.8, kit.Vec3 {}), post(1.8, kit.vec3(3.0, 0.0, 0.0)))
+    q.actor(a)
+    q.actor(b)
+    for who in [b.clone(), a.clone(), b.clone()] { q.held(who, "hand", kit.Thing { shape: .Box, at: kit.vec3(0.0, 0.1, 0.0) }) }
+    s.cast.pose(mut q, mut s.p)
+    assert s.cast.poses == 2
+    assert q.things.len() == 3
+    // in the order in which they were asked for
+    assert close_to(q.things[0].at.minus(q.things[1].at), kit.vec3(3.0, 0.0, 0.0))
+    assert close_to(q.things[2].at, q.things[0].at)
+    // and whoever holds something and isn't in the picture himself is posed for it
+    let alone = s.held(post(1.8, kit.vec3(3.0, 0.0, 0.0)), kit.Thing { shape: .Box, at: kit.vec3(0.0, 0.1, 0.0) })
+    assert s.cast.poses == 1
+    assert close_to(alone.at, q.things[0].at)
+}
 test "a figure is made, drawn and given back in order, however many come and go" {
     for level in 0..3u32 {
         let s = a_stage(level)
