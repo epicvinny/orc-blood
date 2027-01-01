@@ -1,6 +1,7 @@
 // A planted shape near the eye comes apart into its pieces. Behind frame.wgsl, wind.wgsl and cull.wgsl, in games with assemblies.
 // The foot of each piece goes along with the whole in the wind here, so a corner needs to know nothing but its own piece.
-// A list has one row, its first piece, their number and how near. A piece has six: its place and size, its turn, its bend with its
+// A list has two rows: its first piece, their number, how near and the offset of the lists for the first square of the sun alone; then
+// how near a whole has to stand for the finest shapes of its pieces, and for the second ones. A piece has six: its place and size, its turn, its bend with its
 // share of the sky, how near and its sway in millimetres, a ball round it, its three meshes and whether it casts, and their errors.
 fn turned_by(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
@@ -12,8 +13,9 @@ fn sway_reach(sway: f32) -> f32 {
   return leans + leans * leans * 1.67 + sway * swing * 0.96 + 0.044 * (0.12 + 0.88 * blow);
 }
 
-fn apart(list: u32, whole: Copy, seen: bool, casts: bool) {
+fn apart(list: u32, whole: Copy, metres: f32, seen: bool, casts: bool) {
   let head = offsets[list];
+  let reach = bitcast<vec4f>(offsets[list + 1u]);
   let foot = vec3f(whole.x.w, whole.y.w, whole.z.w);
   let tall = max(length(vec3f(whole.x.y, whole.y.y, whole.z.y)), length(vec3f(whole.x.x, whole.y.x, whole.z.x)));
   let sway = sway_of(whole.surface.w);
@@ -53,21 +55,15 @@ fn apart(list: u32, whole: Copy, seen: bool, casts: bool) {
     item.surface.w = f32((u32(own * 1000.0) << 7u) | (u32(whole.surface.w) & 127u));
     if (shown) {
       let pixel = near / view.full.x;
-      emit(select(select(mesh.x, mesh.y, pixel >= error.x), mesh.z, pixel >= error.y), 0u, item);
+      // a full list of a finer shape leaves the piece to the next one
+      var took = pixel < error.x && metres < reach.x && emit(mesh.x, 0u, item);
+      took = took || (pixel < error.y && metres < reach.y && mesh.y != mesh.z && emit(mesh.y, 0u, item));
+      if (!took) { emit(mesh.z, 0u, item); }
     }
     if (!shades) { continue; }
-    // A shadow's points are larger than the picture's. Take a cheaper shape, by the distance alone, for turning the head must not change it.
-    let pixel = max(length(at) - r, 0.0) / tall / view.full.x;
-    let caster = select(mesh.y, mesh.z, pixel >= error.x) + 1u;
-    let lists = offsets[caster].w;
-    if (lists == 1u) { emit(caster, 0u, item); continue; }
+    // Only the first square of the sun is sharp enough to show pieces, and even there the cheapest shape of them will do. Into the
+    // others the whole throws its own shadow.
     let away = max(abs(dot(view.sun_right.xyz, at)), abs(dot(view.sun_up.xyz, at)));
-    var size = view.sun_right.w;
-    var texel = view.sun_up.w;
-    for (var layer = 0u; layer < lists; layer++) {
-      if (away <= size + texel + r) { emit(select(mesh.z + 1u, caster, layer == 0u), layer, item); }
-      size *= 4.0;
-      texel *= 4.0;
-    }
+    if (head.w == 0u || away <= view.sun_right.w + view.sun_up.w + r) { emit(mesh.z + 1u + head.w, 0u, item); }
   }
 }

@@ -14,7 +14,15 @@ priv const CULL_MARK: u32 = 7
 priv const CULL_TRAVEL: u32 = 8
 
 @derive(Copy)
-struct Bin { base: u32, mesh: u32, first: u32, args: u32, shadow: bool, near: bool, stride: u32 = 0 }
+struct Bin { base: u32, mesh: u32, first: u32, args: u32, shadow: bool, near: bool, stride: u32 = 0, wants: Wants = Wants {} }
+/// Whose pieces may ask for a shape: a bit for each assembly, for those that take it as their finest, as their second or at any distance.
+/// A shape that also stands for itself is wanted always.
+@derive(Copy)
+struct Wants { always: bool = true, first: u64 = 0, second: u64 = 0, any: u64 = 0 }
+/// A whole that can come apart, and where it stands.
+@derive(Copy)
+struct Whole { list: u32, x: f32, z: f32 }
+priv const WHOLE_CELL: f32 = 32.0
 
 /// Usually just one. A file that arrives after the first picture can add
 /// its own copies without sending all the others again.
@@ -27,6 +35,10 @@ struct Apart { row: u32, within: f32, middle: kit.Vec3, radius: f32 }
 struct Clusters {
     /// Put together near the eye, as the game gave them.
     built: Vec<kit.Assembly> = []
+    /// Where they stand, by squares, how near an eye has to be for each shape of their pieces, and whose are near it now.
+    wholes: Map<(i32, i32), Vec<Whole>> = Map.new<(i32, i32), Vec<Whole>>()
+    reach: Vec<(f32, f32, f32)> = []
+    here: Wants = Wants {}
     hidden: bool = false
     sampler: u32 = 0
     base: u32 = 0
@@ -123,16 +135,14 @@ priv fn Painter.piece_ball(p: Painter, piece: kit.Piece, leaves: bool) -> Option
     .Some((piece.at.plus(piece.turn.tidy().apply(lo.plus(hi).times(0.5 * piece.size))), hi.minus(lo).length() * 0.5 * piece.size))
 }
 
-/// No eye can have more wholes within reach of their pieces than this, for each assembly. Squares as wide as the longest reach: whatever is
-/// that near to an eye stands in its square or in one of the eight round it.
-priv fn most_near(all: [kit.Cluster], built: [kit.Assembly]) -> Vec<u32> {
-    let wide = 0.0f32
-    for c in all { if c.assembly is .Some(n) && n.to_u64() < built.len() { wide = wide.max(built[n.to_u64()].within * c.thing.size.y.abs()) } }
-    let (most, near) = (Vec.filled(built.len(), 0u32), Map.new<(i32, i32, u32), u32>())
-    if !(wide > 0.0) { return most }
+/// No eye can have more wholes of an assembly nearer than `reach` metres than this, for each assembly. Squares as wide as that: whatever
+/// is that near to an eye stands in its square or in one of the eight round it.
+priv fn most_near(all: [kit.Cluster], reach: [f32]) -> Vec<u32> {
+    let (most, near) = (Vec.filled(reach.len(), 0u32), Map.new<(i32, i32, u32), u32>())
     for c in all {
         let .Some(n) = c.assembly else { continue }
-        if n.to_u64() >= built.len() { continue }
+        if n.to_u64() >= reach.len() || !(reach[n.to_u64()] > 0.0) { continue }
+        let wide = reach[n.to_u64()]
         let (x, z) = ((c.thing.at.x / wide).floor().to_i32(), (c.thing.at.z / wide).floor().to_i32())
         for i in -1..=1i32 {
             for j in -1..=1i32 {
@@ -145,14 +155,45 @@ priv fn most_near(all: [kit.Cluster], built: [kit.Assembly]) -> Vec<u32> {
     }
     most
 }
+/// A metre of error in a piece is seen from this many metres away, on 1800 lines and the usual lens. With more lines or a longer lens a
+/// list of the finer shapes can run full. Then the next cheaper one takes the piece (cull_apart.wgsl).
+priv const SEEN_FROM: f32 = 1560.0
+
+/// How near an eye has to come to a whole of each assembly for the first, the second and any shape of one of its pieces.
+priv fn piece_reach(all: [kit.Cluster], built: [kit.Assembly]) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let (first, second, any) = (Vec.filled(built.len(), 0.0f32), Vec.filled(built.len(), 0.0f32), Vec.filled(built.len(), 0.0f32))
+    let size = Vec.filled(built.len(), 0.0f32)
+    for c in all { if c.assembly is .Some(n) { if n.to_u64() < built.len() { size[n.to_u64()] = size[n.to_u64()].max(c.thing.size.y.abs()).max(c.thing.size.x.abs()) } } }
+    for n in 0..built.len() {
+        let full = built[n].within * size[n]
+        any[n] = full
+        for q in built[n].pieces {
+            let aside = q.at.level().length() * size[n] + 1.0
+            if q.middle is .Some(m) { first[n] = first[n].max((m.1 * size[n] * SEEN_FROM + aside).min(full)) } else { first[n] = full }
+            // the first square of the sun takes the second shape
+            if q.far is .Some(m) { second[n] = second[n].max((m.1 * size[n] * SEEN_FROM + aside).max(16.0).min(full)) } else { second[n] = full }
+        }
+    }
+    (first, second, any)
+}
 
 /// The rows of the assemblies behind the table of places, which has `first` rows itself. Makes room for the most wholes that can stand
-/// near one eye at once, so a list on the card never runs over. Empty when a piece is wrong.
-priv fn Painter.take_apart(mut p: Painter, all: [kit.Cluster], first: u32, mut rows: std.bytes.Bytes, mut seats: [u32]) -> Vec<Apart> {
+/// near one eye at once. Empty when a piece is wrong.
+priv fn Painter.take_apart(mut p: Painter, all: [kit.Cluster], first: u32, near: u64, mut rows: std.bytes.Bytes, mut seats: [u32], mut wants: [Wants]) -> Vec<Apart> {
     let out: Vec<Apart> = []
-    let most = most_near(all, p.clusters.built)
+    let (reach, further, any) = piece_reach(all, p.clusters.built)
+    let counts = [most_near(all, reach), most_near(all, further), most_near(all, any)]
     let pieces = std.bytes.Bytes.new()
-    let next = first + p.clusters.built.len().to_u32()
+    let next = first + p.clusters.built.len().to_u32() * 2
+    p.clusters.reach = [(reach[n], further[n], any[n]) for n in 0..p.clusters.built.len()]
+    for c in all {
+        let .Some(list) = c.assembly else { continue }
+        let (x, z) = (c.thing.at.x, c.thing.at.z)
+        let cell = ((x / WHOLE_CELL).floor().to_i32(), (z / WHOLE_CELL).floor().to_i32())
+        let here = p.clusters.wholes.get(cell) ?? []
+        here.push(Whole { list, x, z })
+        p.clusters.wholes.insert(cell, here)
+    }
     for n in 0..p.clusters.built.len() {
         let list = p.clusters.built[n].pieces.clone()
         let within = p.clusters.built[n].within
@@ -172,8 +213,10 @@ priv fn Painter.take_apart(mut p: Painter, all: [kit.Cluster], first: u32, mut r
         let centre = lo.plus(hi).times(0.5)
         let round = 0.0f32
         for (middle, radius) in balls { round = round.max(middle.far_from(centre) + radius) }
-        out.push(Apart { row: first + n.to_u32(), within, middle: centre, radius: round })
-        for v in [next + pieces.len().to_u32() / 16, list.len().to_u32(), within.to_bits(), 0] { rows.push_u32_le(v) }
+        out.push(Apart { row: first + n.to_u32() * 2, within, middle: centre, radius: round })
+        for v in [next + pieces.len().to_u32() / 16, list.len().to_u32(), within.to_bits(), near.to_u32(), reach[n].to_bits(), further[n].to_bits(), 0, 0] { rows.push_u32_le(v) }
+        // beyond 64 assemblies nobody keeps count
+        let bit = if n < 64 { 1u64 << n.to_u32() } else { 0u64 }
         for k in 0..list.len() {
             let (piece, (middle, radius)) = (list[k], balls[k])
             let (second, e) = piece.middle ?? (piece.shape, 1.0e30f32)
@@ -182,13 +225,21 @@ priv fn Painter.take_apart(mut p: Painter, all: [kit.Cluster], first: u32, mut r
             let _ = put(mut pieces, [piece.at.x, piece.at.y, piece.at.z, piece.size, turn.x, turn.y, turn.z, turn.w,
                 piece.bend, piece.open, piece.until, (piece.sway * 1000.0).floor(), middle.x, middle.y, middle.z, radius])
             for v in [piece.shape * 2, second * 2, last * 2, if piece.casts { 1u32 } else { 0 }, e.to_bits(), f.to_bits(), 0, 0] { pieces.push_u32_le(v) }
-            let before = std.u32.MAX
-            for mesh in [piece.shape, second, last] {
-                if mesh == before { continue }
-                before = mesh
-                seats[mesh.to_u64() * 2] += most[n]
-                // the sun never asks for the finest
-                if piece.casts && (mesh != piece.shape || second == piece.shape) { seats[mesh.to_u64() * 2 + 1] += most[n] }
+            let shapes = [piece.shape, second, last]
+            for j in 0..3u64 {
+                // a shape that stands for the next ones too needs their room
+                if j < 2 && shapes[j] == shapes[j + 1] { continue }
+                let slot = shapes[j].to_u64() * 2
+                seats[slot] += counts[j][n]
+                if bit == 0 { wants[slot].always = true }
+                match j { 0 => wants[slot].first = wants[slot].first | bit, 1 => wants[slot].second = wants[slot].second | bit, _ => wants[slot].any = wants[slot].any | bit }
+            }
+            // the sun takes the cheapest, for its first square alone
+            if piece.casts {
+                let slot = last.to_u64() * 2 + 1 + near
+                seats[slot] += counts[2][n]
+                if bit == 0 { wants[slot].always = true }
+                wants[slot].any = wants[slot].any | bit
             }
         }
     }
@@ -197,7 +248,7 @@ priv fn Painter.take_apart(mut p: Painter, all: [kit.Cluster], first: u32, mut r
 }
 
 /// Bounds include all cheaper shapes and all positions between the full shape and its foot.
-priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b: std.bytes.Bytes, mut seats: [u32]) -> bool {
+priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b: std.bytes.Bytes, mut seats: [u32], mut wants: [Wants]) -> bool {
     let t = c.thing
     let first = 0u32
     let model_shape = false
@@ -251,8 +302,12 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b:
         let margin = if p.blades && i < p.maps.len() && p.maps[i] is .Some(.Foliage(_)) { 0.254f32 } else { 0.0 }
         radius = radius.max(box.middle.minus(centre).length() + span + margin + if p.blows[i] { wind } else { 0.0 })
         seats[mesh.to_u64() * 2] += 1
-        // The sun sees branches, never a card which faces the eye.
-        if shade > 0.0 && (c.crown == 0.0 || mesh != last) { seats[mesh.to_u64() * 2 + 1 + near] += 1 }
+        wants[mesh.to_u64() * 2].always = true
+        // The sun sees branches, never a card which faces the eye. A whole with pieces throws the shadow of its second shape.
+        if shade > 0.0 && (c.crown == 0.0 || mesh != last) && (c.assembly.is_none() || mesh == middle) {
+            seats[mesh.to_u64() * 2 + 1 + near] += 1
+            wants[mesh.to_u64() * 2 + 1 + near].always = true
+        }
     }
     let list = 0u32
     if c.assembly is .Some(n) {
@@ -279,7 +334,17 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b:
 /// Only a game with assemblies carries the text that takes them apart.
 fn cull_text(apart: bool) -> str {
     if !apart { return "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL" }
-    let body = CULL_WGSL.replace("// whole or pieces", "let list = plants[i].pick.w >> 16u; if (list != 0u && metres < bitcast<f32>(offsets[list].z) * length(vec3f(item.x.y, item.y.y, item.z.y))) { apart(list, item, seen, casts); return; }")
+    let body = CULL_WGSL.replace("// whole or pieces", "let list = plants[i].pick.w >> 16u;
+  var square = 0u;
+  if (list != 0u && metres < bitcast<f32>(offsets[list].z) * length(vec3f(item.x.y, item.y.y, item.z.y))) {
+    apart(list, item, metres, seen, casts);
+    // with several squares of sunlight the whole still throws its shadow into the wide ones
+    if (!casts || offsets[list].w == 0u) { return; }
+    square = 1u;
+    seen = false;
+  }")
+        .replace("// shadow of a whole", "if (list != 0u) { shadow = choice.y; }")
+        .replace("if (d <= size + texel + branches) { emit(slot, layer, item); } // each square", "if (layer >= square && d <= size + texel + branches) { emit(slot, layer, item); }")
     "$FRAME_WGSL$WIND_WGSL$CULL_DEPTH_WGSL$body$CULL_APART_WGSL"
 }
 
@@ -317,18 +382,19 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     let base = if first_set { p.clusters.base } else { p.next }
     if !first_set { p.next += CULL_RUN + 1 }
     let slots = (p.counts.len() - BUILT_IN.to_u64()) * 2
-    let split = p.shadows != .Usual && (all.any { c => c.thing.casts && c.thing.shadow_range == .Near })
+    let split = p.shadows != .Usual && (all.any { c => c.assembly.is_some() || (c.thing.casts && c.thing.shadow_range == .Near) })
     let seats = Vec.filled(if split { slots * 2 } else { slots }, 0u32)
+    let wants = Vec.filled(seats.len(), Wants { always: false })
     let b = std.bytes.Bytes.with_capacity(144 * all.len())
     let rows = std.bytes.Bytes.new()
     let built: Vec<Apart> = []
     if (all.any { c => c.assembly.is_some() }) {
-        if seats.len() + p.clusters.built.len() > 65535 { p.says("Give fewer meshes or assemblies.") ; return }
-        built = p.take_apart(all, seats.len().to_u32(), mut rows, mut seats)
+        if seats.len() + p.clusters.built.len() * 2 > 65535 { p.says("Give fewer meshes or assemblies.") ; return }
+        built = p.take_apart(all, seats.len().to_u32(), if split { slots } else { 0 }, mut rows, mut seats, mut wants)
         if built.is_empty() { return }
     }
     for i in 0..all.len() {
-        if !p.plant_one(all[i], built, mut b, mut seats) {
+        if !p.plant_one(all[i], built, mut b, mut seats, mut wants) {
             p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Use grow only before fade and without crown. Only mapped foliage can open. Use All or Near for shadows. A copy with an assembly can't fade or grow, and its assembly has to be there.")
             return
         }
@@ -359,11 +425,12 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
         let stride = if own { seats[i] } else { 0 }
         let copies = if own { maps } else { 1 }
         offsets.push_u32_le(stride)
-        offsets.push_u32_le(copies.to_u32())
+        // how many lists, and how long each may grow
+        offsets.push_u32_le(copies.to_u32() | (seats[i] << 3))
         if seats[i] == 0 { continue }
         let m = BUILT_IN + (i % slots / 2).to_u32()
         if i % 2 == 0 { p.plant_filter(m.to_u64()) }
-        p.clusters.bins.push(Bin { base, mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots, stride })
+        p.clusters.bins.push(Bin { base, mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots, stride, wants: wants[i] })
         for _ in 0..copies {
             reset.push_u32_le(p.counts[m.to_u64()])
             for _ in 0..4 { reset.push_u32_le(0) }
@@ -422,6 +489,7 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
         return
     }
     let _ = put(mut data, [pixels, 0.5, if same { 1.0 } else { 0.0 }, picture.grow_range])
+    if !p.clusters.wholes.is_empty() { p.clusters.here = p.clusters.near(cam.at) }
     let maps = outdoor_maps(p.shadows)
     if plants && maps.count > 1 {
         let eye = r3(cam.at)
@@ -443,6 +511,35 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
     p.clusters.bound = p.clusters.plantings.len()
 }
 
+/// The assemblies of which a whole stands near enough to this eye for the finest shapes of its pieces, for the second, for any.
+fn Clusters.near(c: Clusters, eye: kit.Vec3) -> Wants {
+    let w = Wants { always: false }
+    let wide = 0.0f32
+    for r in c.reach { wide = wide.max(r.2) }
+    let (x0, x1) = (((eye.x - wide) / WHOLE_CELL).floor().to_i32(), ((eye.x + wide) / WHOLE_CELL).floor().to_i32())
+    let (z0, z1) = (((eye.z - wide) / WHOLE_CELL).floor().to_i32(), ((eye.z + wide) / WHOLE_CELL).floor().to_i32())
+    for i in x0..=x1 {
+        for j in z0..=z1 {
+            let .Some(k) = c.wholes.index_of_opt((i, j)) else { continue }
+            for q in c.wholes.values_view()[k] {
+                if q.list >= 64 { continue }
+                let (dx, dz) = (q.x - eye.x, q.z - eye.z)
+                let far = dx * dx + dz * dz
+                let (a, b, e) = c.reach[q.list.to_u64()]
+                let bit = 1u64 << q.list
+                if far <= a * a { w.first = w.first | bit }
+                if far <= b * b { w.second = w.second | bit }
+                if far <= e * e { w.any = w.any | bit }
+            }
+        }
+    }
+    w
+}
+/// Whether anybody near the eye can have put a copy into this list.
+fn Wants.asked(w: Wants, here: Wants) -> bool {
+    w.always || (w.first & here.first) != 0 || (w.second & here.second) != 0 || (w.any & here.any) != 0
+}
+
 fn Painter.draw_clusters(mut p: Painter, pass: u32, square: u64 = 0) {
     if p.clusters.hidden { return }
     p.draw_trees(pass)
@@ -453,7 +550,7 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32, square: u64 = 0) {
     let last = 0u32
     for i in 0..p.clusters.bins.len() {
         let bin = p.clusters.bins[i]
-        if bin.shadow != (pass == SHADE) || (bin.near && square != 0) { continue }
+        if bin.shadow != (pass == SHADE) || (bin.near && square != 0) || !bin.wants.asked(p.clusters.here) { continue }
         let layer = if bin.stride == 0 { 0u32 } else { square.to_u32() }
         let m = bin.mesh.to_u64()
         let leaves = m < p.maps.len() && p.maps[m] is .Some(.Foliage(_))

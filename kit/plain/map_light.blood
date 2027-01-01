@@ -51,8 +51,8 @@ fn leaf_sky(shine: vec4f, piece: f32) -> vec3f {
 // of all to shine back from the wax, or a grey veil would fill every gap.
 priv const LEAF_BACK: str = r#"let back = saturate(-dot(n, sun.to_sun.xyz));
     let glare = pow(saturate(-dot(view, sun.to_sun.xyz)), 5.0);
-    let through = select(0.55 * back + 0.75 * glare, p.sky.y * (0.80 * back + 0.35 * glare), told);
-    c += s.albedo * vec3f(0.88, 1.0, 0.90) * sun.sun_light.rgb * (shade * select(s.occlusion, mix(1.0, more.r, 0.6), told) * through / PI);
+    let through = select(0.55 * back + 0.75 * glare, p.sky.y * (1.25 * back + 0.45 * glare), told);
+    c += s.albedo * select(vec3f(0.88, 1.0, 0.90), vec3f(0.94, 1.08, 0.66), told) * sun.sun_light.rgb * (shade * select(s.occlusion, mix(1.0, more.r, 0.6), told) * through / PI);
     if (told) { c += s.albedo * ambient_from(-s.normal) * (0.45 * p.sky.y * s.occlusion); }"#
 
 fn map_light(leaves: bool, triplanar: bool = false) -> str {
