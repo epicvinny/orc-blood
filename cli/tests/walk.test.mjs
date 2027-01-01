@@ -30,7 +30,7 @@ test('a measured play starts once, measures no more than one minute and stops at
       calls.push([k, arg]);
       if (k === 'card') return { name: 'Card', timestamps: true };
       if (k === 'go') return { gone: arg };
-      if (k === 'walk') return { steps: 300, frames: [{ at: 12, step: 61, between: 12, cardBetween: 6 }] };
+      if (k === 'walk') return { steps: 300, frames: [{ at: 12, step: 61, between: 12, gpu: 5, cardBetween: 9 }] };
       return true;
     },
   };
@@ -39,9 +39,51 @@ test('a measured play starts once, measures no more than one minute and stops at
   assert.equal(result.verdict, 'pass');
   assert.equal(result.steps, 300);
   assert.equal(result.worst.step, 61);
+  assert.equal(result.spans.under8_3, 1);
+  assert.equal(result.spans.p999, 5);
+  assert.equal(result.completions.under8_3, 0);
+  assert.equal(result.completions.max, 9);
   assert.deepEqual(calls.map(([k]) => k), ['card', 'start', 'go', 'draw', 'walk']);
   assert.deepEqual(calls.at(-1), ['walk', 3600]);
   await assert.rejects(measure(stage, { ...args, asked: [4000] }), /no play left/);
+});
+
+test('the page keeps orders through a late picture and matches the overlapping card results', async (t) => {
+  const frame = globalThis.requestAnimationFrame, used = new Set(), freed = new Set(), pending = [];
+  let time = 0, pictures = 0, done = false;
+  t.mock.method(performance, 'now', () => time);
+  globalThis.requestAnimationFrame = (go) => {
+    time += pictures === 34 ? 45 : 6;
+    go(time);
+  };
+  try {
+    const game = { steps: 60, problem() {}, draw: () => new Uint8Array(4), words() {} };
+    const player = { next: () => ++game.steps };
+    const host = {
+      runTimed(stream, opts, slot) {
+        assert.ok(!used.has(slot));
+        used.add(slot);
+        const n = ++pictures;
+        return new Promise((resolve) => {
+          pending.push(() => {
+            used.delete(slot);
+            resolve({ valid: true, span: n / 10, end: BigInt(n * 6e6), drawn: { passes: 2, draws: 5 } });
+          });
+          if (pending.length === 3) pending.shift()();
+        });
+      },
+      done() { done = true; pending.forEach((release) => release()); },
+      freeTimer(slot) { freed.add(slot); },
+    };
+    const result = await walk({ game, player, host, words: { show() {} }, settle() {} }, 4);
+    assert.equal(result.steps, 4);
+    assert.deepEqual(result.frames.map((r) => [r.step, r.between, r.gpu, r.cardBetween]),
+      [[60, 6, 3.4, 6], [63, 45, 3.5, 6], [63, 6, 3.6, 6], [63, 6, 3.7, 6], [64, 6, 3.8, 6]]);
+    assert.ok(done && !used.size && freed.size === 3);
+  } finally {
+    if (frame) globalThis.requestAnimationFrame = frame;
+    else delete globalThis.requestAnimationFrame;
+  }
 });
 
 test('a bad timer is reported and all its slots are released', async () => {

@@ -39,27 +39,34 @@ export const summary = ({ pictures, seconds, between, own }) => ({ perSecond: sh
 /** The middle one of several, by pictures a second. */
 export const middle = (all) => [...all].sort((a, b) => a.perSecond - b.perSecond)[Math.floor((all.length - 1) / 2)];
 
-/** Browser clock intervals in ms. Undo subtraction noise below one microsecond: 8.3 isn't under 8.3.
+// Undo subtraction noise below one microsecond: 8.3 isn't under 8.3.
+const ms = (x) => Math.round(x * 1000) / 1000;
+function distribution(frames, field) {
+  const sorted = frames.map((f) => ms(f[field])).sort((a, b) => a - b);
+  const under8_3 = sorted.filter((x) => x < 8.3).length;
+  return {
+    under8_3, shareUnder8_3: under8_3 / sorted.length, under12: sorted.filter((x) => x < 12).length,
+    over20: sorted.filter((x) => x > 20).length, p99: sorted[Math.floor(sorted.length * 0.99)],
+    p999: sorted[Math.floor(sorted.length * 0.999)], max: sorted.at(-1),
+  };
+}
+
+/** Browser clock intervals in ms.
  * A screen samples the latest finished picture at each refresh, even after a fast burst.
  * Use one phase for the whole walk, not a fresh deadline for each picture. */
 export function pacing(frames) {
-  const intervals = [], ms = (x) => Math.round(x * 1000) / 1000;
+  const { max, ...intervals } = distribution(frames, 'between');
   let worst = frames[0], elapsed = 0, tick = 0, missed120 = 0;
   for (const frame of frames) {
-    const between = ms(frame.between);
-    intervals.push(between);
-    if (between > ms(worst.between)) worst = frame;
+    if (ms(frame.between) > ms(worst.between)) worst = frame;
     elapsed += frame.cardBetween;
     const next = Math.floor(elapsed * 120 / 1000);
     missed120 += Math.max(0, next - tick - 1);
     tick = next;
   }
-  const under8_3 = intervals.filter((x) => x < 8.3).length, under12 = intervals.filter((x) => x < 12).length;
-  const over20 = intervals.filter((x) => x > 20).length;
   return {
-    pictures: intervals.length, under8_3, shareUnder8_3: under8_3 / intervals.length, under12, over20, missed120,
-    p99: at(intervals, 0.99), p999: at(intervals, 0.999),
-    worst: { ms: ms(worst.between), step: worst.step, at: ms(worst.step / STEPS), elapsed: ms(worst.at / 1000) },
+    pictures: frames.length, ...intervals, missed120,
+    worst: { ms: max, step: worst.step, at: ms(worst.step / STEPS), elapsed: ms(worst.at / 1000) },
   };
 }
 
@@ -136,15 +143,18 @@ export async function measure(stage, { play, asked, least, seed, level, scene = 
     await pause(500);
     const after = await quiet(2), counts = (before ?? 0) < IDLE && (after ?? 0) < IDLE;
     const problems = await stage.problems(), result = pacing(run.frames);
+    const spans = distribution(run.frames, 'gpu'), completions = distribution(run.frames, 'cardBetween');
     const { pictures, under8_3, under12, over20, p99, p999, worst, missed120 } = result;
     const lines = [
       `${card.name}, ${size}, level ${level}, steps ${here} to ${here + run.steps}${counts ? '' : ' (card busy, does not count)'}`,
       `${pictures} intervals, ${under8_3} under 8.3 ms (${(under8_3 * 100 / pictures).toFixed(2)}%), ${under12} under 12 ms, ${over20} over 20 ms`,
       `1 in 100 takes ${p99} ms, 1 in 1000 takes ${p999} ms, worst ${worst.ms} ms at step ${worst.step} (${worst.at} s)`,
+      `card from first pass to last: ${spans.under8_3} under 8.3 ms, 1 in 100 takes ${spans.p99} ms, worst ${spans.max} ms`,
+      `between card completions: ${completions.under8_3} under 8.3 ms, 1 in 100 takes ${completions.p99} ms, worst ${completions.max} ms`,
       `${missed120} estimated empty refreshes at 120 Hz from card completion times, before compositing`,
     ];
     const unchecked = ['actual screen presentation and other computers', ...(before === null ? ['whether other programs used the card'] : [])];
-    return { verdict: problems.length ? 'fail' : counts ? 'pass' : 'void', card: card.name, size, level, scene, from, steps: run.steps, ...result, frames: run.frames, problems, unchecked, lines };
+    return { verdict: problems.length ? 'fail' : counts ? 'pass' : 'void', card: card.name, size, level, scene, from, steps: run.steps, ...result, spans, completions, frames: run.frames, problems, unchecked, lines };
   }
   if (play) {
     // how long it is, by playing it once: better now than after a minute of measuring
