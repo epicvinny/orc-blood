@@ -298,7 +298,7 @@ fn Painter.paint_water(mut p: Painter, picture: kit.Picture, w: kit.Water, aspec
     // from below there is nothing to see yet
     if high <= 0.0 { return }
     p.prepare_water()
-    let time = picture.time - (1.0 - picture.between.clamp(0.0, 1.0)) * kit.STEP
+    let time = picture.time
     p.water.waves.go(w, time)
     p.water.learn(w, water_work(p.level).white_side)
     let tall = p.water.waves.tall()

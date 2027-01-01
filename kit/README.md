@@ -49,7 +49,7 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `panel3d.blood` | Buttons on a sign | `kit.Panel3d`, `kit.PanelHit`, `kit.PanelButton`, `kit.panel3d(at, turn, wide, high)`, `panel.button`, `panel.set_label`, `panel.set_enabled`, `panel.hit`, `panel.step`, `panel.draw` |
 | `actor.blood` | A figure with a skeleton, a person or a fox: what it does in every step | `g.fox.play("Walk")`, `g.fox.step(at, way)`, `p.actor(g.fox)` |
 | `daylight.blood` | Sun, moon, sky, horizon and shade by hour of the day | `p.daylight(g.hour, kit.Day {})`, `kit.daylight(hour, shape)` |
-| `water.blood` | A sea whose waves come from its wind, the same for the rules and for the picture | `g.waves.go(g.water, g.time)` in each step, then `g.waves.at(raft)`: its `level`, `normal` and `flow`; `p.water = .Some(g.water)`; `kit.Water.calm()`, `.breeze()`, `.fresh()`, `.storm()`; `g.water.mix(wanted, 0.002)`. "Water that lifts things" below |
+| `water.blood` | A sea whose waves come from its wind, the same for the rules and for the picture | `g.waves.go(g.water, seconds)` in each step, then `g.waves.at(raft)`: its `level`, `normal` and `flow`; `p.water = .Some(g.water)`; `kit.Water.calm()`, `.breeze()`, `.fresh()`, `.storm()`; `g.water.mix(wanted, 0.002)`. "Water that lifts things" below |
 | `weather.blood` | Rain, snow, wind and storms | `kit.WeatherKind`, `kit.Weather`, `kit.weather(seed)`, `sky.set(kind, steps)`, `sky.step()`, `sky.apply(mut p, focus)` |
 | `words.blood` | Text, boxes, bars, key tags, icons, images and pointer hit-testing fixed to corners, never to pixels; `width(size, text)` for a box that fits its words | `p.words.text(.TopLeft, 3.0, 3.0, 5.0, white, "Coins 2")`, `p.words.key(.BottomLeft, 3.0, 3.0, 3.5, "Q")`, `p.words.image(.TopLeft, 3.0, 3.0, 9.0, 9.0, "ui/badge.webp", 1.0)`, `kit.over(i.now, x, y, 11.4, 11.4)`, `p.words.tap(.Bottom, 0.0, 6.0, 40.0, 10.0, ASK, "Ask")` for a button, `p.words.field(..)` for a line to type into |
 | `radar.blood` | Map and hit directions | `kit.Radar`, `radar.project(target, true)`, `kit.damage_angle(at, yaw, source)`, `kit.damage_offset(at, yaw, source, radius)` |
@@ -1116,9 +1116,10 @@ Keep meshes small (65536 corners at most). In one WebAssembly run, building a mo
 
 ```blood
 g.water = kit.Water { level: -1.0, wind: kit.vec3(7.0, 0.0, -4.0) }   // metres a second, and where it blows to
-g.waves.go(g.water, g.time)                                         // once in each step; `waves: kit.Waves` in the game, `kit.Waves {}` in start
+g.waves.go(g.water, g.clock.to_f32() * kit.STEP)                    // once in each step; `waves: kit.Waves` in the game, `kit.Waves {}` in start
 let here = g.waves.at(g.raft.at)                                    // here.level, here.normal, here.flow
-p.water = .Some(g.water) ; p.time = g.time                          // in draw
+p.water = .Some(g.water)                                            // in draw
+p.time = (g.clock.to_f32() - 1.0 + p.between) * kit.STEP            // the moment between the last two steps that the picture shows
 ```
 
 - Say `fn waters() -> bool { true }` in `impl kit.Game`, or the picture has none and the game is told so. A game that doesn't say it carries nothing of it.
@@ -1126,7 +1127,7 @@ p.water = .Some(g.water) ; p.time = g.time                          // in draw
 - Let the weather turn slowly: `g.water = g.water.mix(kit.Water.storm(), 0.002)` in each step. No wave jumps: each keeps its length and way and only gets higher or lower.
 - The answer comes only from the settings and the time, to the bit, so a game may ask for any place at any moment. One costs about as much as a ray through a level. `here.flow` is how the water itself moves, up and down too.
 - Waves from 2 m on lift things and the sheet that is drawn. Shorter ones are only seen. Foam lies where the waves break, as much of it as was counted at sea at that wind.
-- Give `p.time` the time of the last `go`. Between two steps the picture finds the moment by itself.
+- `p.time` has to be the moment that the picture shows, as above, or the water is seen a little before or behind what swims in it.
 - From below it isn't drawn, and it needs the eye above its level.
 
 **Main camera targets for new passes.** In `impl kit.Game`, ask for the ones you will read with `fn frame_targets() -> kit.FrameTargets { kit.FrameTargets { pyramid: true, normal_rough: true, motion: true, history: true } }`. Each defaults to false. This alone does not change the colours on screen. See `kit/plain/frame_targets.blood` and the host contract for sizes, channels and the point at which each picture is ready. Keep things and actors in the same order between draws for motion. Give each thing a stable seed. A change of order can look like a jump. The surface is the geometric one before bumps, wetness and decals. Motion leaves out glass, particles, water and distant crowd cards.
