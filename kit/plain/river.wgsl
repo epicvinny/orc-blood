@@ -58,7 +58,9 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let here = water.rest.w / round_ + 0.35 * sin(r.down.z * 0.21 + r.down.w * 0.47);
   let a = fract(here); let b = fract(here + 0.5);
   let second = abs(2.0 * a - 1.0);
-  let spot = r.down.zw;
+  // The survey measures distance on the map. On a steep fall the foam
+  // travels down the face too, even where the map barely advances.
+  let spot = vec2f(r.down.z - (r.place.y + sun.eye.y) * 0.72, r.down.w);
   let gone = r.runs.xy * round_;
   let first_at = spot - gone * (a - 0.5) + floor(here) * vec2f(3.7, 1.3);
   let second_at = spot - gone * (b - 0.5) + floor(here + 0.5) * vec2f(2.9, 4.1) + 7.0;
@@ -84,13 +86,17 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
-  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), wake_foam(ring.w));
-  let scale = vec2f(3.1 * long, 3.1);
-  let first_web = textureSampleGrad(lace, repeated, first_at / scale, dx / scale, dy / scale).r;
-  let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
-  let web = mix(mix(m.w, mix(first_web, second_web, second), 0.5), 0.5, smoothstep(0.1, 0.9, along));
+  // Clumps of bubbles have a body as well as a fine edge. Bend the edge
+  // with the large folds so a long rapid doesn't leave straight streaks.
+  let white = max(saturate(r.runs.z * (0.45 + 0.72 * m.z) * water.banks.z), wake_foam(ring.w));
+  let scale = vec2f(3.1 * sqrt(long), 3.1);
+  let fold = 0.42 * (m.xy - 0.5) + 0.08 * (fine.xy - 0.5);
+  let first_web = textureSampleGrad(lace, repeated, (first_at + fold) / scale, dx / scale, dy / scale);
+  let second_web = textureSampleGrad(lace, repeated, (second_at + fold) / scale, dx / scale, dy / scale);
+  let bubbles = mix(first_web, second_web, second);
+  let web = mix(0.32 * m.w + 0.19 * bubbles.r + 0.33 * bubbles.b + 0.21 * m.z, 0.5, smoothstep(0.1, 0.9, along));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, vec4f(web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down);
+  var light = water_light(Point(r.place, n, lost, white, vec4f(0.0, 0.0, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down);
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;

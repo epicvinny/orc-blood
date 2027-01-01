@@ -128,7 +128,14 @@ test "the tint of the bed and the two edges reach the water" {
     assert std.f32.from_bits(words[3 + 22 * 4 + 1]) == 2.0
     assert std.f32.from_bits(words[3 + 22 * 4 + 2]) == 0.0
     assert std.f32.from_bits(words[3 + 22 * 4 + 3]) == 4.0
+    assert std.f32.from_bits(words[3 + 23 * 4]) == w.bed_tint.light().x
+    let clear = kit.Water { river_bed: .Some(kit.rgb(0xC0DAC0)), ..w }
+    let changed = of(painted(mut p, sea_picture(clear), 640, 360), 3).filter { b => b[0] == WATER_NUMBERS }
+    assert std.f32.from_bits(changed[0][3 + 21 * 4]) == w.bed_tint.light().x
+    assert std.f32.from_bits(changed[0][3 + 23 * 4 + 1]) == kit.rgb(0xC0DAC0).light().y
+    assert clear.mix(w, 0.5).river_bed == .Some(kit.rgb(0xC0DAC0).mix(w.bed_tint, 0.5))
     let mixed = w.mix(kit.Water {}, 0.5)
+    assert mixed.river_bed == .None
     assert mixed.bank_shade == 0.35 && mixed.river_foam == 0.5 && mixed.surf_foam == 1.5 && mixed.riffles == 3.5
 }
 test "the waves that one sees are those of the picture's own moment" {

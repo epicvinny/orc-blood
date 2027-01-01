@@ -10,6 +10,9 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `Water.river_bed` tints river stones separately, fading to `bed_tint` at the mouth. Foam follows the height of a fall as well as its length.
+- Short waves with less than 1/256 history use the frame's fresh detail filter.
+- The wet mark on boots and posts follows the run of the breaker at the shore.
 - Rivers darken wet earth, posts and stones up to `Water.damp` above their local level. Set it to zero to skip this draw.
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
