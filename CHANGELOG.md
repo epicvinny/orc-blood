@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
+
 - A short hanging link no longer swings up when only the far end of a limb moves beyond its reach.
 
 - Start with `MotionSet.new()`, `MotionPlayer.new()` and `MotionWalk.new()` so a game needs no private fields.

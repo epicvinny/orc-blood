@@ -486,6 +486,8 @@ pub struct SeenMorph { pub name: str, pub weight: f32 }
 /// What an actor does at one moment between two steps.
 pub struct Seen { pub cuts: Vec<ClipCut> = [], pub file: str, pub tall: f32, pub at: Vec3, pub yaw: f32, pub clips: Vec<SeenClip>, pub limbs: Vec<SeenLimb>, pub looks: Vec<SeenLook>, pub reaches: Vec<SeenReach> = [], pub floors: Vec<Solid> = [], pub slopes: Vec<Slope> = [], pub morphs: Vec<SeenMorph> = [], pub legs: Option<SeenLegs> = .None, pub fade: f32 }
 /// All the names it was asked for so far: `figure.Body.lacks_names` and `lacks_morphs` tell of the first that the file doesn't have.
+/// The current file, without evaluating any clips or making a pose.
+pub fn Actor.file_name(a: Actor) -> str { a.file.clone() }
 pub fn Actor.clip_names(a: Actor) -> [str] from { a } { a.clips.view_of() }
 pub fn Actor.joint_names(a: Actor) -> [str] from { a } { a.joints.view_of() }
 pub fn Actor.morph_names(a: Actor) -> Vec<str> {

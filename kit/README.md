@@ -978,6 +978,7 @@ p.lamp_on(g.man, "hand.L", kit.Lamp { at: kit.vec3(0.0, -0.2, 0.0), color: kit.r
 
 ```blood
 let bird = kit.actor("bird.glb", 1.2, perch).with_soft([kit.Soft { joint: "tassel" }])
+// bird.file_name() gives the current file without building a pose.
 ```
 
 Name the first joint of each loose chain, down to its last joint or a fork. Use separate branches. A link takes its length from the next joint and the last from the skin below it. A bare end takes the preceding length or 10 cm. The joint turns in place. Things held there go along.

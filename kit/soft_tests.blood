@@ -2,6 +2,8 @@ namespace kit
 
 priv fn swinging() -> Actor {
     let a = actor("bird.glb", 1.0, Vec3 {}).with_soft([Soft { joint: "tail" }])
+    assert a.file_name() == "bird.glb"
+    assert a.shown_as("far.glb").file_name() == "far.glb"
     a.step(Vec3 {}, AHEAD)
     a
 }

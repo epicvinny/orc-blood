@@ -201,7 +201,7 @@ fn Cast.names(c: Cast, picture: kit.Picture, mut p: Painter) {
 }
 priv fn Cast.knows(c: Cast, a: kit.Actor, more: [str], mut p: Painter) {
     if !p.wrong.is_empty() { return }
-    let file = a.seen(1.0).file
+    let file = a.file_name()
     let .Some(n) = c.role(file) else { p.says("The picture shows the figure \"$file\", and the game's `figures` doesn't name it. Put it into that list.") ; return }
     if c.roles[n].guest.is_empty() {
         if (c.takes.any { t => t.index == n && t.library }) { p.says("$file holds only clips. Show its figure instead.") }
