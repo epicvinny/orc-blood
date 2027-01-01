@@ -20,6 +20,11 @@ fn still_true(across: f32) -> f32 {
   // at the shore, where more of the ground is seen than of the water, and in a boat the ground keeps its own
   if (coverage(s) < 0.5 || (there / here - 1.0) * far * down < water.absorbs.w * 0.5 || stirred(s.place.xz).w < -1.0) { discard; }
   if (water.more.z < 0.5 || s.old.w <= 0.0) { return vec4f(0.0); }
+  // Below one part in 256 the contribution of the previous wave is
+  // negligible. Use the frame's fresh, sharpened path. A tiny non-zero
+  // weight would still pay for the reprojection and bypass sharpening.
+  let trust = still_true(far * length(frame.up.xyz) * 2.0 * frame.size.w);
+  if (trust < 0.00390625) { return vec4f(0.0); }
   // the water leaves no depth of its own, so the depth is that of the ground behind it
   var deep = 0.0;
   if (z > 0.0) {
@@ -27,5 +32,5 @@ fn still_true(across: f32) -> f32 {
     deep = ground.z / max(ground.w, 0.0001);
   }
   let to = s.old.xy / s.old.w * vec2f(0.5, -0.5) + 0.5 - uv;
-  return vec4f(clamp(to, vec2f(-2.0), vec2f(2.0)), deep, still_true(far * length(frame.up.xyz) * 2.0 * frame.size.w));
+  return vec4f(clamp(to, vec2f(-2.0), vec2f(2.0)), deep, trust);
 }
