@@ -1092,6 +1092,10 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         await host.done();
         const stats = game.drawStats(), mem = host.memory();
         const inspect = wantInspect ? game.inspect() : undefined;
+        if (opts?.poses) {
+          const { poses } = await import('./poses.js');
+          return { step: game.steps, poses: poses(game), problem: game.problem() };
+        }
         const memory = { textureBytes: mem.textureBytes, screenBytes: mem.screenBytes, bufferBytes: mem.bufferBytes, wasmBytes: game.memory(), peakWaitingBytes: mem.peakWaitingBytes };
         if (host.surfaces) {
           const { bytes, peak, groups } = host.surfaces;
