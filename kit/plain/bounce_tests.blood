@@ -91,6 +91,40 @@ test "directional visibility starts with the first box and shares the probe pass
     assert p.wrong.is_empty()
 }
 
+test "one damp floor uses the same passes and clears its index when it dries" {
+    let p = Painter.new(2)
+    p.needs_bounce()
+    p.prepare([])
+    let q = a_picture()
+    let passes = 0u64
+    for damp in [0.0f32, 0.875, 0.0] {
+        let floor = test_ground()
+        floor.damp = damp
+        q.indirect = .Some(kit.Indirect { blocks: [test_ground(), floor] })
+        let sent = painted(mut p, q, 644, 360)
+        let data = [c.words.clone() for c in sent if c.code == 3 && c.words[0] == FIELD_DATA]
+        assert data.len() == 1
+        assert std.f32.from_bits(data[0][6]) == (if damp > 0.0 { 2.0f32 } else { 0.0 })
+        assert std.f32.from_bits(data[0][30]) == damp
+        if passes == 0 { passes = of(sent, 12).len() }
+        assert of(sent, 12).len() == passes && p.wrong.is_empty()
+    }
+}
+
+test "an ambiguous or invalid damp floor never reaches the card" {
+    for damp in [std.f32.NAN, -0.01, 1.01, 0.75] {
+        let p = Painter.new(1)
+        let q = kit.Picture.new()
+        let floor = test_ground()
+        floor.damp = damp
+        let other = test_ground()
+        if damp == 0.75 { other.damp = 0.1 }
+        q.indirect = .Some(kit.Indirect { blocks: [floor, other] })
+        p.set_bounce(q)
+        assert !p.bounce.active && !p.wrong.is_empty()
+    }
+}
+
 test "invalid blocks and nonfinite gains never make a field" {
     let bad = test_ground()
     bad.cover = std.f32.NAN
