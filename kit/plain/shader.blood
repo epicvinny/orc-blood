@@ -2966,7 +2966,7 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
-  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), ring.w);
+  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), wake_foam(ring.w));
   let scale = vec2f(3.1 * long, 3.1);
   let first_web = textureSampleGrad(lace, repeated, first_at / scale, dx / scale, dy / scale).r;
   let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
@@ -4623,7 +4623,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
   lean += ring.xy;
-  white = max(white, ring.w);
+  white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough
   let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
@@ -4784,6 +4784,12 @@ fn stirred(rest: vec2f) -> vec4f {
     if (map.z > 0.0 && max(abs(p.x), abs(p.y)) < 0.49) { return textureSampleLevel(stirs, soft_, p + 0.5, i, 0.0); }
   }
   return vec4f(0.0);
+}
+
+// Overlapping wakes cover some of the same surface. Even along the middle there are gaps.
+fn wake_foam(sum: f32) -> f32 {
+  let much = max(sum, 0.0);
+  return much / (1.0 + much);
 }
 
 // the frame of the last picture; its places are from where the camera was then

@@ -67,6 +67,15 @@ test "a river takes it along" {
     assert a.at.z > 10.0
     assert (a.at.y - 1.95).abs() < 0.3
 }
+test "the dry part of a pointed hull lies inside the waterline, even when turned" {
+    for size in [vec3(1.5, 0.6, 5.6), vec3(2.0, 0.7, 9.0)] {
+        let boat = afloat(vec3(1.0, 0.0, 2.0), boat_hull(size.z, size.x, size.y), 210.0).facing(0.7)
+        let inside = boat.hollow(0.5)
+        assert inside.at == boat.at && inside.turn == boat.seen_turn(0.5)
+        assert inside.wide > size.x * 0.45 && inside.wide < size.x * 0.60
+        assert inside.long > size.z * 0.70 && inside.long < size.z * 0.85
+    }
+}
 test "the same waves carry it the same way to the bit" {
     let (a, b) = (afloat(vec3(1.0, 0.0, 2.0), boat_hull(5.6, 1.5, 0.6), 190.0), afloat(vec3(1.0, 0.0, 2.0), boat_hull(5.6, 1.5, 0.6), 190.0))
     floats(mut a, Water.fresh(), 20.0)

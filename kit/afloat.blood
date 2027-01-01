@@ -207,7 +207,7 @@ pub struct Hollow {
     pub long: f32
     pub wide: f32
 }
-/// A little smaller than its hull, so that the planks hide its edge.
+/// The waterline is narrower than the open rim. The planks must cover the edge even as the boat heels.
 pub fn Afloat.hollow(a: Afloat, between: f32) -> Hollow {
-    Hollow { at: a.seen_at(between), turn: a.seen_turn(between), long: a.half.z * 1.9, wide: a.half.x * 1.8 }
+    Hollow { at: a.seen_at(between), turn: a.seen_turn(between), long: a.half.z * 1.64, wide: a.half.x }
 }

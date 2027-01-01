@@ -71,6 +71,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The water comes up to the sides of a pointed hull and a long wake still shows water between its threads of foam.
+
 - Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
 
 - A waterfall keeps its foam and motion when seen from below. Its depth in the picture follows its slope.
