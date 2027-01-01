@@ -16,6 +16,7 @@ import { passed, sums, went } from './known.mjs';
 import { keyNameHints, strangers } from './names.mjs';
 import { runAbout, runPlays } from './run.mjs';
 import { exceptions, findings, judgeModule } from './bones-play.mjs';
+import { checkBones } from './bones-check.mjs';
 import { cardsOf, settingsOf } from './cards.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
 import { emptiness } from './see.mjs';
@@ -25,7 +26,7 @@ import { BLOOD, runBlood, systemClang } from './tools.mjs';
 import { VERSION, changesSince, engine as thisEngine, named as versionOf, newer, stands } from './version.mjs';
 import { weighModels, weightHints } from './weight.mjs';
 
-export const help = `orc check [--quick | --tests] [--anew] [--save-shots] [--compare-shots DIR [--threshold N]] [--json]
+export const help = `orc check [--quick | --tests] [--anew] [--accept-bones] [--save-shots] [--compare-shots DIR [--threshold N]] [--json]
   Looks at everything a program can judge, and says for each mistake what it is, where it is and what to do:
   types, the rules of a game's folder, files, shaders, sounds, the game's own unit tests, and every play that passed once.
   In a game with figures also a LOOK for a clip or joint that none of them has, where its name stands plainly in a call.
@@ -34,6 +35,8 @@ export const help = `orc check [--quick | --tests] [--anew] [--save-shots] [--co
   --quick             only types, rules and those names, in a second or two. The rest is then named as not checked.
   --tests             only types, rules, those names and the game's own unit tests: for tuning numbers. The rest is named, too.
   --anew              do everything, also what passed before with the very same files. Without it those steps say "as before".
+  --accept-bones      after reviewing .orc/check/bones.json, keep the counts of this full check in plays/bones-kept.json.
+                      A play fails for movement only above its own kept count (zero by default).
   --save-shots        keep PNG screenshots of checked replay checkpoints in .orc/check/.
   --compare-shots DIR compare checked replay checkpoints against baseline PNGs in DIR (cannot be .orc/check/); fails on missing, mismatched, or over-threshold baselines.
   --threshold N       with --compare-shots: allowed changed-pixel fraction from 0 to 1 (default 0).`;
@@ -356,7 +359,7 @@ async function unitTests(game) {
 
 /** Everything orc check does, for whoever is in line for the game: { answer, made }. What passed before with the very same files is taken from there (known.mjs), unless it is to be
  *  done `again`; `anew` also builds anew. */
-export async function judge(game, quick, onlyTests = false, { anew = false, again = anew, saveShots = false, compareShots = null, threshold = 0, openStage = Stage.open } = {}) {
+export async function judge(game, quick, onlyTests = false, { anew = false, again = anew, acceptBones = false, saveShots = false, compareShots = null, threshold = 0, openStage = Stage.open } = {}) {
   const { problems, notes, fit } = rules(game, quick || onlyTests), p = plays(game), checks = [], lines = [];
   const talk = { ...cardsOf(game), settings: settingsOf(game) };
   problems.push(...p.problems, ...talk.problems, ...talk.settings.problems);
@@ -493,14 +496,12 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
     if (!talk.problems.length) problems.push(...lost);
     add('talk', [...talk.problems, ...lost], 'each moment that the kept plays ask for stands on a card');
   }
+  const movement = [];
   ran.forEach((r, i) => {
     for (const f of r.files ?? []) asked.add(f);
     if (r.poses) {
-      const name = p.good[i].name, judged = findings(name, r.poses, accepted);
-      if (r.poses.count || r.poses.crowds) add(`${name} bones`, judged.problems, judged.summary);
-      problems.push(...judged.problems);
-      notes.push(...judged.unchecked.map((s) => `${name} ${s}`));
-      for (const f of judged.allowed) lines.push(`Allowed in ${name} at step ${f.step} on ${f.joint} for ${f.rule} because ${f.reason}`);
+      const name = p.good[i].name;
+      movement.push([name, findings(name, r.poses, accepted)]);
     } else if (bones && !r.problems.length) r.problems.push({ where: p.good[i].name, what: 'the final poses were not checked', fix: 'Run orc bones --play with this play.' });
     if (r.verdict === 'void') r.problems[0].what += ', and it is one of those that passed once';
     add(p.good[i].name, r.problems, `${r.steps} steps, ${r.judged.filter((j) => j.ok).length} of ${r.judged.length} expected`, r.known);
@@ -516,7 +517,16 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
   const later = !seen.stop && seen.checkpoints > 0
     ? `shaders and errors outside the first second and the ${seen.checkpoints} checked replay ${seen.checkpoints === 1 ? 'checkpoint' : 'checkpoints'}`
     : 'shaders and errors that show only later in the game than the first second';
-  return answer([later, ...never], { ...(saveShots && seen.shots?.length && { shots: seen.shots }), ...(compareShots && { comparisons: seen.comparisons ?? [] }) });
+  let review;
+  if (movement.some(([, r]) => r.checked || r.unchecked.length)) {
+    review = checkBones(game, movement, !!acceptBones && !problems.length && movement.length === p.good.length);
+    add('bones', review.problems, review.summary);
+    problems.push(...review.problems);
+    lines.push(...review.lines);
+    if (review.bones.unchecked) notes.push(`some joints or actors, see ${review.bones.report}`);
+  }
+  if (acceptBones && !review?.bones.accepted) lines.push('No movement counts kept. Check the errors above or keep a play with actors first.');
+  return answer([later, ...never], { ...(review && { bones: review.bones }), ...(saveShots && seen.shots?.length && { shots: seen.shots }), ...(compareShots && { comparisons: seen.comparisons ?? [] }) });
 }
 
 /** `asked`: what each question was, as text: [who, moment, knows, whether it was typed]. */
@@ -546,7 +556,8 @@ export function laterHint(game, spare, ran) {
 
 const checks = (answer) => answer.checks.filter((c) => c.known).length;
 export async function check(argv) {
-  const { named, plain } = options(argv, { quick: false, tests: false, anew: false, 'save-shots': false, 'compare-shots': true, threshold: true });
+  const { named, plain } = options(argv, { quick: false, tests: false, anew: false, 'accept-bones': false, 'save-shots': false, 'compare-shots': true, threshold: true });
+  if (named['accept-bones'] && (named.quick || named.tests)) throw stopped('--accept-bones needs all the kept plays', 'Use orc check --accept-bones on its own.');
   if (plain.length) throw stopped(`check takes no "${plain[0]}"`, 'Run it inside the game\'s folder: orc check');
   if (named.quick && named.tests) throw stopped('--quick and --tests don\'t go together', '--quick looks at types and rules, --tests at those and the unit tests.');
   if (named['save-shots'] && (named.quick || named.tests)) throw stopped('--save-shots goes only with a full orc check', 'Leave --quick and --tests away to render replay checkpoints and keep their PNGs.');
@@ -562,7 +573,7 @@ export async function check(argv) {
     if (samePath(compareShots, path.join(game, '.orc/check'))) throw stopped('--compare-shots folder cannot be .orc/check', 'Keep baseline screenshots in another folder so orc check never overwrites them.');
   }
   return inLine(game, 'orc check', async () => {
-    const { answer } = await judge(game, named.quick, named.tests, { anew: named.anew, saveShots: named['save-shots'], compareShots, threshold });
+    const { answer } = await judge(game, named.quick, named.tests, { anew: named.anew, acceptBones: named['accept-bones'], saveShots: named['save-shots'], compareShots, threshold });
     const { all, ...parts } = answer.seconds, slow = Object.entries(parts).filter(([, s]) => s >= 1).sort(([, a], [, b]) => b - a);
     answer.lines.push(`in ${all} s${slow.length ? `: ${slow.map(([name, s]) => `${name} ${s}`).join(', ')}` : ''}${checks(answer) ? `. ${checks(answer)} of ${answer.checks.length} passed before with the very same files: --anew does them again` : ''}`);
     // What an upgrade was ended before is done now.
