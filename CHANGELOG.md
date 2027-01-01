@@ -32,6 +32,11 @@ For those who change the engine: whoever changes something that a game notices w
 - Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
 - River foam gathers under a ledge and follows the current beyond a rapid. Raised waves catch patches of sky between reflected banks and the bed keeps its own tint in shallow water.
 - Narrow gaps between boards and overlapping leaves keep more of their contact shade. Cinema still samples every direction in the three nearest rings.
+- Glow uses four samples per step back up the pyramid, keeping the same soft spread even on odd sizes.
+
+- A live temporal game at `?level=cinema` follows the card's timestamps within the cinema row. Show the automatic percentage with `Picture.measured_scale` or see the actual one in `?stats`. Explicit scales and tools keep their fixed sizes.
+
+- Temporal pictures use a cubic history filter, keep fine lines across short changes in coverage and sample surfaces at the size shown. No game changes needed.
 
 - The blade shader avoids a name reserved by the graphics card.
 

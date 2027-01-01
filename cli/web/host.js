@@ -275,6 +275,8 @@ export class Host {
     this.surfaces?.clear();
     this.runId += 1;
     this.freeTimer();
+    if (this.samples) for (const slot of this.samples) this.freeTimer(slot);
+    this.samples = null;
     this.targets = null;
     for (const id of [...this.objects.keys()]) this.free(id);
     this.results.clear();
@@ -537,20 +539,32 @@ export class Host {
     return drawn;
   }
   /** Sample a live frame without ever waiting for a readback in the animation loop. */
-  sample(stream, report, fail) {
-    if (this.reading || !this.device.features.has('timestamp-query')) return this.run(stream);
+  sample(stream, report, fail, span = false) {
+    if (!this.device.features.has('timestamp-query')) return this.run(stream);
+    // One slow reply must not hide the very next slow picture. At most
+    // three reads may be in flight, with no waiting or per-frame buffers.
+    const slot = span ? (this.samples ??= [{}, {}, {}]).find((s) => !s.reading) : this;
+    if (!slot || slot.reading) return this.run(stream);
     const count = streamInfo(stream, true).passes;
     if (!count || count > 2048) return this.run(stream);
-    const timer = this.ensureTimer(Math.max(128, count));
+    const timer = this.ensureTimer(Math.max(128, count), slot);
     const drawn = this.run(stream, { timestamp: timer });
     const size = drawn.passes * 16;
-    this.reading = true;
+    const id = this.runId;
+    slot.reading = true;
     timer.readBuffer.mapAsync(GPUMapMode.READ, 0, size).then(() => {
+      if (id !== this.runId) return;
       try {
-        const result = sumTimestamps(new BigUint64Array(timer.readBuffer.getMappedRange(0, size)), drawn.passes);
-        if (result.valid) report(result.ms);
+        const stamps = new BigUint64Array(timer.readBuffer.getMappedRange(0, size));
+        if (span) {
+          const ns = stamps[stamps.length - 1] - stamps[0];
+          if (ns > 0n && ns <= 100000000n) report(Number(ns) / 1e6);
+        } else {
+          const result = sumTimestamps(stamps, drawn.passes);
+          if (result.valid) report(result.ms);
+        }
       } finally { timer.readBuffer.unmap(); }
-    }).catch(fail).finally(() => { this.reading = false; });
+    }).catch((e) => { if (id === this.runId) fail(e); }).finally(() => { slot.reading = false; });
     return drawn;
   }
   /** Give each picture in flight a slot until its read finishes. Reusing a mapped buffer loses both pictures.

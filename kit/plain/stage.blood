@@ -101,12 +101,18 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
 }
 // The words and the list of files are drawn separately, but must see the same quality.
 fn Stage.measured<G: kit.Game>(s: Stage<G>) -> Option<u32> {
-    if G.temporal() && s.painter.image.budget.count >= 30 { .Some(s.painter.image.budget.level) } else { .None }
+    let b = s.painter.image.budget
+    if G.temporal() && !b.named && b.count >= 30 { .Some(b.level) } else { .None }
+}
+priv fn Stage.measured_scale<G: kit.Game>(s: Stage<G>) -> Option<u32> {
+    let b = s.painter.image.budget
+    if G.temporal() && b.count > 0 && (b.named || b.count >= 30) { .Some(b.share) } else { .None }
 }
 fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f32) {
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
     let measured = s.measured()
-    let p = s.run.picture(between, measured)
+    let scale = s.measured_scale()
+    let p = s.run.picture(between, measured, scale)
     if s.hide_signs { p.signs.clear() }
     if s.studio is .Some(who) && !G.figures().is_empty() {
         if !p.crowds.is_empty() { s.cast[0].march(mut p, mut s.painter, true) }
@@ -421,7 +427,8 @@ pub fn camera<G: kit.Game + std.Storable>(h: u64, mut out: [f32]) -> u32 {
 pub fn words<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let s = std.hot.box_take<Stage<G>>(h)
     let measured = s.measured()
-    let p = s.run.picture(1.0, measured)
+    let scale = s.measured_scale()
+    let p = s.run.picture(1.0, measured, scale)
     // a name that a figure's file doesn't have is found here too, for a step that nobody draws
     s.names(p)
     if s.has_drawn {
@@ -447,6 +454,9 @@ priv fn write_item(mut w: std.json.Writer, name: str, buffers: [u32], instances:
 fn Stage.stats_json<G: kit.Game>(s: Stage<G>) -> str {
     let w = std.json.Writer.new()
     w.begin_object()
+    if G.temporal() && s.painter.wide > 0 {
+        w.field_u64("scale", s.painter.image.choice.scale.to_u64())
+    }
     let c = s.painter.lamp_count
     w.key("lights")
     w.begin_object()

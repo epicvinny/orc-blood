@@ -126,7 +126,8 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
   const ask = tool && !params.has('card') ? { forceFallbackAdapter: true } : { powerPreference: 'high-performance' };
   const wantPrices = tool && params.has('prices');
   // older.js is only loaded where there is nothing better, so that nobody else loads a line of it. The page in one file goes without, for there everybody would load it.
-  const got = await findCard(navigator.gpu, ask, { older: () => (globalThis.orcInside ? null : import('./older.js').catch(() => null)), extra: [(wantPrices || (!tool && !params.has('level'))) && 'timestamp-query', 'texture-compression-bc', 'texture-compression-etc2'], pauses: tool ? [] : PAUSES, on: () => running }).catch((e) => { if (tool) throw e; note({ kind: 'card', text: e.message }); return null; });
+  const wantClock = wantPrices || (!tool && (!params.has('level') || params.get('level') === 'cinema'));
+  const got = await findCard(navigator.gpu, ask, { older: () => (globalThis.orcInside ? null : import('./older.js').catch(() => null)), extra: [wantClock && 'timestamp-query', 'texture-compression-bc', 'texture-compression-etc2'], pauses: tool ? [] : PAUSES, on: () => running }).catch((e) => { if (tool) throw e; note({ kind: 'card', text: e.message }); return null; });
   if (!got) throw tool ? no(cannotDraw({ ua, touch, none: false })) : withoutCard();
   const { adapter, device, older } = got;
   const code = await brought('game.wasm', 'game.wasm');
@@ -685,11 +686,13 @@ function live(o, cover, again = false) {
       host.rays.toggle(words.place, wrong);
     }
   });
-  // Whoever names a level gets that one, fixed. Else the game may choose by how long its pictures really take.
-  const tells = game.i.has('orc_took') && !Object.hasOwn(LEVELS, params.get('level') ?? '');
+  // Older games would change the whole row if given feedback at a named level.
+  const cinema = params.get('level') === 'cinema' && game.about.temporal && game.about.liveScale;
+  const tells = game.i.has('orc_took') && (cinema || !Object.hasOwn(LEVELS, params.get('level') ?? ''));
   let work = 0, waiting = false, paused = false, pauses = 0;
   let clock = tells && game.about.temporal && host.device.features.has('timestamp-query');
   let sample = 0, gpuMs = null;
+  const pending = [];
   listen(document, 'visibilitychange', () => { paused = true; pauses += 1; work = 0; });
   const weights = readWeights(document.querySelector('#orc-weights')?.textContent ?? '');
   const stats = new Stats({ level: ref?.level ?? level, weights });
@@ -697,12 +700,13 @@ function live(o, cover, again = false) {
   window.orcStats = () => {
     const alive = here() && !game.i.dead;
     const lv = ref?.level ?? level;
+    const drawn = alive ? game.drawStats() : null;
     stats.updateMemory({
       gpu: host.memory(),
       wasmBytes: game.memory(),
       loadedFiles: game.loadedFiles,
       level: lv,
-      ...(alive && { lights: game.drawStats()?.lights ?? null }),
+      ...(alive && { lights: drawn?.lights ?? null, scale: drawn?.scale ?? null }),
       ...(alive && !statsPanel && { waitingBytes: game.waits() }),
     });
     return stats.snapshot();
@@ -719,8 +723,11 @@ function live(o, cover, again = false) {
     const valid = between > 0 && between < PAUSE && !paused && !document.hidden;
     if (valid) {
       window.orcTook = { between, work, ...(clock && { gpuMs }) };
-      if (tells && (!clock || gpuMs !== null)) game.took(between, clock ? gpuMs : work);
+      if (cinema && clock) {
+        for (const ms of pending) game.took(between, ms);
+      } else if (tells && !cinema && (!clock || gpuMs !== null)) game.took(between, clock ? gpuMs : work);
     }
+    pending.length = 0;
     gpuMs = null;
     if (!document.hidden) paused = false;
     return valid;
@@ -736,11 +743,15 @@ function live(o, cover, again = false) {
     const [width, height] = fit(), stream = game.draw(width, height, between);
     if (!game.lacks() && (canvas.width !== width || canvas.height !== height)) { canvas.width = width; canvas.height = height; }
     const epoch = pauses;
-    const drawn = clock && (++sample <= 60 || sample % 4 === 0)
-      ? host.sample(stream, (ms) => { if (epoch === pauses) gpuMs = ms; }, (e) => {
+    const drawn = clock && (cinema || ++sample <= 60 || sample % 4 === 0)
+      ? host.sample(stream, (ms) => {
+        if (epoch !== pauses) return;
+        gpuMs = ms;
+        if (cinema) pending.push(ms);
+      }, (e) => {
         clock = false;
-        note({ kind: 'card', text: 'GPU timing stopped. Using queue completion time. ' + e.message });
-      })
+        note({ kind: 'card', text: 'GPU timing stopped. ' + (cinema ? 'Keeping the last scale. ' : 'Using queue completion time. ') + e.message });
+      }, cinema)
       : host.run(stream);
     words.show(game.words(), view.width, view.height);
     words.hands.look();
@@ -833,7 +844,8 @@ function live(o, cover, again = false) {
       const lv = ref?.level ?? level;
       stats.recordFrame({ between: elapsed, valid, work, stepMs, drawMs, drawn, level: lv });
       if (samplePanel) {
-        stats.updateMemory({ gpu: host.memory(), wasmBytes: game.memory(), waitingBytes: preDrawWaiting, loadedFiles: game.loadedFiles, lights: !game.i.dead ? (game.drawStats()?.lights ?? null) : null, level: lv });
+        const detail = game.i.dead ? null : game.drawStats();
+        stats.updateMemory({ gpu: host.memory(), wasmBytes: game.memory(), waitingBytes: preDrawWaiting, loadedFiles: game.loadedFiles, lights: detail?.lights ?? null, scale: detail?.scale ?? null, level: lv });
         statsPanel.textContent = `${formatStatsText(stats.snapshot(), lv)}${marks && !ownsF8() ? '\nF8: keep the last seconds' : ''}`;
       }
     } catch (e) { return wrong(e); }

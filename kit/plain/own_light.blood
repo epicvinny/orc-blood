@@ -33,6 +33,11 @@ priv fn Painter.send_shader(mut p: Painter, id: u32, text: str) {
     else { p.both_lights(id, text, again) }
 }
 priv fn Painter.both_lights(mut p: Painter, id: u32, text: str, again: bool) {
+    if p.image.on && text.contains("let uv_across = dpdx(p.uv)") {
+        p.send_light(id, screen_samples(text), again)
+    } else { p.send_light(id, text, again) }
+}
+priv fn Painter.send_light(mut p: Painter, id: u32, text: str, again: bool) {
     if !again { p.own_light.shaders.push(id) }
     let painted = p.own_light.first != again
     // the page reads this line (cli/web/host.js): made beside the game, and until then drawn with the pipeline whose number is so far from its own

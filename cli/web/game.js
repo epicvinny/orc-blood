@@ -170,7 +170,7 @@ export function readAbout(instance) {
   try { a = JSON.parse(text); } catch (e) { throw new GameError(`orc_about is not JSON: ${e.message}`, 'See "Actions" in CONTRACT.md for its form.'); }
   const shape = a && typeof a === 'object' && typeof a.name === 'string' && ['none', 'look', 'point'].includes(a.mouse)
     && Array.isArray(a.actions) && a.actions.every((x) => x && typeof x.name === 'string' && Array.isArray(x.keys))
-    && [a.even, a.touch, a.modifiers, a.later, a.link, a.temporal, a.online].every((x) => [undefined, true, false].includes(x));
+    && [a.even, a.touch, a.modifiers, a.later, a.link, a.temporal, a.liveScale, a.online].every((x) => [undefined, true, false].includes(x));
   if (!shape) throw new GameError('orc_about does not have the form of the contract', 'It needs a name, mouse (none, look or point) and at most 24 actions, each with a name of its own in small letters and a list of keys. `even`, `touch`, `modifiers`, `later` and `link`, if they are there, are true or false.');
   if (a.actions.length > 24) {
     const more = a.actions.length - 25;
@@ -531,6 +531,9 @@ export class Game {
     let v;
     try { v = JSON.parse(text); } catch (e) { throw new GameError(`orc_draw_stats is not JSON: ${e.message}`, 'See CONTRACT.md for orc_draw_stats.'); }
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new GameError('orc_draw_stats does not have the form of the contract', 'It has to be a JSON object.');
+    if (v.scale !== undefined && (!Number.isInteger(v.scale) || v.scale < 1 || v.scale > 100)) {
+      throw new GameError('orc_draw_stats.scale must be a whole percentage from 1 to 100', 'See CONTRACT.md for orc_draw_stats.');
+    }
     if (v.lights !== undefined) {
       const l = v.lights, fields = ['selected', 'total', 'rejected', 'prioritySelected', 'priorityRejected', 'cap'];
       if (!l || typeof l !== 'object' || Array.isArray(l) || !fields.every((k) => Number.isInteger(l[k]) && l[k] >= 0)) {
