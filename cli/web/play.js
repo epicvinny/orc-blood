@@ -17,6 +17,7 @@
 //     type runa How old are you?                   the player types to somebody who talks; `leave runa`: Escape, or the cross beside the line
 //     see [LABEL]                                  render checkpoint at this step during orc check
 //     see at TIME [LABEL]                          render checkpoint at TIME during orc check
+import { asMarked } from './diary.js';
 import { GameError, STEPS } from './game.js';
 import { VOICES, plain } from './voice.js';
 
@@ -171,6 +172,7 @@ export class Player {
     this.sees = [];
     this.tells = [];     // words from outside since the last step, for a second game that plays along
     if (play.voice) game.speaks(play.voice);
+    if (play.mark) asMarked(game, play.mark);
     this.point = [0, 0];
     this.order = 0;
     this.gone = 0;       // steps of this order that are done
@@ -232,22 +234,31 @@ export class Player {
 /** How many steps a play has, if every `until` takes its whole time. */
 export const longest = (play) => play.orders.reduce((n, o) => n + (o.kind === 'expect' || o.kind === 'see' || o.kind === 'tell' ? 0 : o.kind === 'tap' ? 2 : o.steps), 0);
 
-/** Steps that were taken, as a play that does the same. `inputs`: what each step got. */
-export function writePlay(game, inputs, { seed, level, scene = null, title, last }) {
+/** The fewest digits, from six on, that give a step the same number back: a game takes each in 32 bits. `back`: what the reader makes of it. */
+function exactly(x, step, back) {
+  if (Object.is(step, -0)) return '-0';
+  for (let digits = 6; digits < 30; digits++) { const text = x.toFixed(digits).replace(/\.?0+$/, ''); if (Object.is(Math.fround(back(Number(text))), step)) return text; }
+  return x.toFixed(30);
+}
+
+/** Steps that were taken, as a play that does the same. `inputs`: what each step got, and one with an `n` stands for so many. `exact`: to the bit, in as many digits as that takes. */
+export function writePlay(game, inputs, { seed, level, scene = null, title, last, exact = false }) {
   const lines = [`# ${title}`, `seed ${seed}`, `level ${Object.keys(LEVELS)[level]}`, ...(scene ? [`scene ${scene}`] : [])];
   const short = (x) => String(Number(x.toFixed(6)));
   let run = null;
-  const close = () => {
-    if (!run) return;
+  const line = (n, wheel) => {
     const names = game.about.actions.filter((_, k) => run.held & (1 << k)).map((a) => a.name).join('+');
-    const look = run.look.some((x) => x) ? ` look ${run.look.map((x) => short(x / rad * run.n)).join(' ')}` : '';
-    lines.push(`${names ? `hold ${names}` : 'wait'} ${run.n}${look}${run.point.some((x) => x) || run.moved ? ` point ${run.point.map(short).join(' ')}` : ''}${run.wheel ? ` wheel ${short(run.wheel)}` : ''}`);
+    const turn = (x) => (exact ? exactly(x / rad * n, Math.fround(x), (t) => t * rad / n) : short(x / rad * n)), place = (x) => (exact ? exactly(x, Math.fround(x), (t) => t) : short(x));
+    const look = run.look.some((x) => x || (exact && Object.is(x, -0))) ? ` look ${run.look.map(turn).join(' ')}` : '';
+    lines.push(`${names ? `hold ${names}` : 'wait'} ${n}${look}${run.point.some((x) => x) || run.moved ? ` point ${run.point.map(place).join(' ')}` : ''}${wheel ? ` wheel ${place(wheel)}` : ''}`);
   };
+  const close = () => { for (let left = run?.n ?? 0, wheel = run?.wheel; left > 0; left -= LONGEST, wheel = 0) line(Math.min(left, LONGEST), wheel); };
+  const like = exact ? Object.is : (a, b) => a === b;
   for (const i of inputs) {
-    const same = run && !i.wheel && run.held === i.held && ['look', 'point'].every((k) => run[k][0] === i[k][0] && run[k][1] === i[k][1]);
-    if (same) { run.n += 1; continue; }
+    const same = run && !i.wheel && run.held === i.held && ['look', 'point'].every((k) => like(run[k][0], i[k][0]) && like(run[k][1], i[k][1]));
+    if (same) { run.n += i.n ?? 1; continue; }
     close();
-    run = { ...i, n: 1, moved: run ? run.point[0] !== i.point[0] || run.point[1] !== i.point[1] : false };
+    run = { ...i, n: i.n ?? 1, moved: run ? run.point[0] !== i.point[0] || run.point[1] !== i.point[1] : false };
   }
   close();
   return `${[...lines, ...last].join('\n')}\n`;

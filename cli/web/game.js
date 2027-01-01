@@ -359,10 +359,12 @@ export function soundWhere(name, why) {
 /** A running game. */
 export class Game {
   /** `voice`: who speaks for its people, a name of VOICES, or a voice itself. The tools only pretend, so nothing they do needs a key, the net or money. */
-  constructor(module, { seed = 1n, level = 1, scene = null, voice = 'pretend' } = {}) {
+  constructor(module, { seed = 1n, level = 1, scene = null, voice = 'pretend', diary = null } = {}) {
     const wrong = lacks(module);
     if (wrong.length) throw new GameError(wrong[0].what, wrong[0].fix);
     this.module = module;
+    /** What goes into it is written down here, if somebody wants that: a Diary (diary.js). */
+    this.diary = diary;
     this.i = new Instance(module);
     const abi = this.i.call('orc_abi') >>> 0;
     if (abi !== ABI) throw new GameError(`the game was made for version ${abi} of the contract, and this orc knows ${ABI}`, 'Use the engine copy and the orc of the same version.');
@@ -411,11 +413,13 @@ export class Game {
   }
   step({ held, look, point, wheel } = NOTHING) {
     this.talks?.before();
+    this.diary?.step({ held, look, point, wheel });
     // a game that falls frees nothing any more, and nobody waits for what it asked
     try { this.i.call('orc_step', this.h, held, look[0], look[1], point[0], point[1], wheel); } catch (e) { this.talks?.end(); throw e; }
     this.steps += 1;
     try { this.talks?.after(); } catch (e) { if (e instanceof GameError) throw e; throw new GameError(e.message, 'In impl kit.Game: fn told(mut g: Self, text: str) hands the text to `told` of each kit.Talk, and fn asks(g: Self) -> str gives what `question` of each gives, one behind the other. See "People who talk" in engine/kit/README.md.'); }
     if (this.i.has('orc_heard')) this.listen();
+    this.diary?.stepped(this);
   }
   /** The same as `heard`, asked for again: it stays until the next step. */
   hearAgain() { return this.i.has('orc_heard') ? this.i.text('orc_heard', this.h) : ''; }
@@ -475,7 +479,7 @@ export class Game {
     this.talks = this.i.has('orc_asks') ? new Talks(this, typeof voice === 'function' ? voice : VOICES[voice], voice === 'pretend') : null;
   }
   /** Words from outside, for the next step, and what the game wants from there. */
-  tell(text) { this.i.send('orc_tell', new TextEncoder().encode(text), this.h); }
+  tell(text) { this.diary?.words(this.steps, text); this.i.send('orc_tell', new TextEncoder().encode(text), this.h); }
   hears(how) { this.tell(`hears ${how}`); }
   /** The same from a play: what is typed waits for the step, behind the word who hears. */
   says(text) { if (/^(typed|left) /.test(text) && this.talks) this.talks.said.push(text); else this.tell(text); }
@@ -485,11 +489,16 @@ export class Game {
   /** The line of a game for many: `open`, `broken`, or how the pretended one is while there is no server, in milliseconds and 0 to 1. */
   wire(how) {
     if (!this.online) throw new GameError('nobody else plays in this game', 'Write fn online() -> bool { true } into its `impl kit.Game`, and see net/README.md.', 'play');
+    if (typeof how === 'string') this.diary?.line(this.steps, how);
     const { delay = 0, jitter = 0, loss = 0 } = typeof how === 'object' ? how : {};
     this.i.call('orc_wire', this.h, how === 'open' ? 1 : how === 'broken' ? 2 : 0, delay, jitter, loss);
   }
   /** A message from the server, before the next step. One that is too long for a game is left out, as the line would. */
-  receive(bytes) { if (bytes.length && bytes.length <= MOST_MESSAGE) this.i.send('orc_receive', bytes, this.h); }
+  receive(bytes) {
+    if (!bytes.length || bytes.length > MOST_MESSAGE) return;
+    this.diary?.message(this.steps, bytes);
+    this.i.send('orc_receive', bytes, this.h);
+  }
   /** The message for the server after the last step, or null. */
   toSend() { const bytes = this.i.receive('orc_send', this.h); return bytes.length ? copyBytes(bytes, this.i, 'a message') : null; }
   firstWords() { return this.i.has('orc_first_words') ? this.i.text('orc_first_words', this.h) : ''; }
@@ -576,7 +585,9 @@ export class Game {
     // A letter is a byte at least, so what is far too long isn't even looked at.
     if (!this.about.saves || text.length > MOST_SAVE || !text.isWellFormed()) return false;
     const bytes = new TextEncoder().encode(text);
-    return bytes.length <= MOST_SAVE && this.i.send('orc_load', bytes, this.h) >>> 0 === 1;
+    if (bytes.length > MOST_SAVE || this.i.send('orc_load', bytes, this.h) >>> 0 !== 1) return false;
+    if (this.diary) this.diary.save = text;
+    return true;
   }
   camera() {
     const v = this.i.floats('orc_camera', 11, this.h);
