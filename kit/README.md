@@ -1044,6 +1044,18 @@ p.leaves_lie(g.seed, trees, kit.Thing { shape: .Model(LITTER), at: kit.Vec3 {} }
 
 **Shadows while one walks:** how far the sharpest shadows reach is chosen by what stands near, in big steps, and in a wood one would see them change. `p.shadow_reach = 14.0` holds it, metres, 4 to 64.
 
+**Long views outdoors.** In the game use
+
+```blood
+fn shadows(level: u32) -> kit.Shadows {
+    if level == 0 { .Low } else if level == 1 { .Medium } else { .High }
+}
+```
+
+- Choose once when opening the game. Leave it out for `.Usual`, the shadows above. `.Off` keeps the lights and skips their maps. `.Cinema` is also a choice for the shadows alone.
+- The sun looks straight down its own rays onto squares centred on the camera, independent of where it faces. Their half widths are 9, 36 and 144 metres. `p.shadow_reach` sets the first, the others follow at four and sixteen times that. The first two run on Low (768 pixels across) and Medium (1280). High (1536) and Cinema (2048) have all three. Where squares meet, the painter blends them. On Medium and up, the farther the caster, the softer the edge.
+- A thing with `casts: false` casts nothing. Leave `shadow_range` at `.All` for a tree. Use `.Near` for little things like grass that only the first square needs. Use `.Ridge` for still ground, such as a mesh built from heights. It shades all three squares and beyond, up to about 1.5 km from the centre, from a layer of its own. Keep its shape and place still and the painter keeps this layer across frames. A change of sun, a different set of hills, a new shape or crossing a 128 m cell draws it again. Moving leaves and figures never go on it. A ridge casts no lamp shadow. With `.Usual` the painter ignores `shadow_range`.
+
 **Old stone:** `stuff: .Limestone` with `old: true` (or `p.old()` after `p.of(.Limestone)`) is pale stone that has stood outside for long, with rain streaks, lichen, dirt in its corners and moss on what looks up. Without `old` it is the same stone, kept clean. Old limestone is worked out by the shader and asks for no picture.
 
 **A corner's own colour:** `m.painted(at, normal, kit.rgb(0x4F7233).light())` instead of `m.corner(at, normal)`; it is multiplied with the thing's `color`.

@@ -48,11 +48,11 @@ priv fn marked(h: u64, floats: [f32]) -> u64 {
 priv const MARK: u64 = 0xcbf29ce484222325
 
 /// `anew`: how often its shape was sent anew.
+fn caster_mark(t: kit.Thing, mesh: u32, anew: u32) -> u64 {
+    marked(MARK, [mesh.to_f32(), anew.to_f32(), t.at.x, t.at.y, t.at.z, t.size.x, t.size.y, t.size.z, t.turn.x, t.turn.y, t.turn.z, t.turn.w, t.season])
+}
 fn caster_of(t: kit.Thing, mesh: u32, anew: u32, place: u32, block: Block, sways: bool) -> Caster {
-    Caster {
-        mesh, thing: place, block, sways
-        mark: marked(MARK, [mesh.to_f32(), anew.to_f32(), t.at.x, t.at.y, t.at.z, t.size.x, t.size.y, t.size.z, t.turn.x, t.turn.y, t.turn.z, t.turn.w, t.season])
-    }
+    Caster { mesh, thing: place, block, sways, mark: caster_mark(t, mesh, anew) }
 }
 /// Whether some of it may stand on this side of a lamp. `ahead` and the four edges of the side each cut a part away.
 fn Block.is_on(c: Block, side: u64, lamp: kit.Vec3, reach: f32) -> bool {
@@ -95,6 +95,7 @@ fn lamp_depth(l: Light) -> (f32, f32) {
 /// Which maps each lamp has in this picture. One that stands where it stood keeps its own.
 fn Painter.lamp_slots(mut p: Painter, lamps: [Light]) -> Vec<Option<u64>> {
     let out: Vec<Option<u64>> = [Option<u64>.None for _ in lamps]
+    if p.shadows == .Off { return out }
     let any = false
     for l in lamps { if l.casts { any = true } }
     if !any { return out }

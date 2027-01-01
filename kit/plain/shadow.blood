@@ -1,0 +1,102 @@
+/// Outdoor shadows. Keep whole squares in the depth array. They need neither a page table
+/// nor a pass to find out which pages the eye needs. The distant ground has a layer to itself.
+namespace plain
+
+/// The fifth matrix of Sun is free even with four squares. No square here is drawn in parts,
+/// so the layer after the last one is free too (see sun.shade_layers).
+const RIDGE: u64 = 4
+
+fn outdoor_maps(detail: kit.Shadows) -> sun.Maps {
+    let (count, pixels) = match detail {
+        .Low => (2u64, 768u32)
+        .Medium => (2u64, 1280u32)
+        .High => (3u64, 1536u32)
+        .Cinema => (3u64, 2048u32)
+        _ => (0u64, 16u32)
+    }
+    sun.Maps { count, pixels, reach: [9.0, 36.0, 144.0, 576.0] }
+}
+
+fn outdoor_sun(detail: kit.Shadows, mut out: render.Commands) -> sun.Sun {
+    let looks: u32 = match detail { .Cinema => 8, .High => 4, .Medium => 2, _ => 1 }
+    sun.Sun.with(SUN, outdoor_maps(detail), looks, mut out)
+}
+
+fn Painter.outdoor_light(mut p: Painter) { p.shadow_text = SHADOW_WGSL.clone() }
+
+/// All receivers use the same test, including water, cutouts, figures and painted things.
+/// Keep the package intact. A change of signature is caught by the shader tests.
+fn outdoor_shader(text: str, extra: str) -> str {
+    let body = text.replace("fn sun_shadow_by(", "fn small_world_shadow(")
+    "$body$extra"
+}
+
+@derive(Copy, Eq)
+struct Ridge { centre: kit.Vec3, light: kit.Vec3, mark: u64 }
+
+/// Move the height map in large steps. Its outer edge is beyond the last small square.
+/// A change to a shape, its place, the sun or the list (including removal) invalidates it.
+fn Painter.ridge_at(p: Painter, q: kit.Picture, casting: [Draw], whose: [u64]) -> Option<Ridge> {
+    let mark = MARK
+    let any = false
+    for d in casting {
+        for n in d.first..d.first + d.count {
+            let t = q.things[whose[n.to_u64()]]
+            if t.shadow_range != .Ridge { continue }
+            any = true
+            mark = mark_both(mark, caster_mark(t, d.mesh, p.sent_anew(d.mesh.to_u64())))
+        }
+    }
+    if !any { return .None }
+    let eye = q.camera.at
+    let centre = kit.vec3((eye.x / 128.0).round(), (eye.y / 128.0).round(), (eye.z / 128.0).round()).times(128.0)
+    .Some(Ridge { centre, light: q.sun.unit_or(kit.UP), mark })
+}
+
+/// Sun.step has already written the light. Replace just the squares in the same uniform
+/// (fourteen vec4s, then eight Cascade matrices). Facing north or south makes no difference.
+fn Painter.fit_shadows(mut p: Painter, mut throws: Vec<sun.Throw>, q: kit.Picture, casting: [Draw], whose: [u64]) {
+    if throws.is_empty() { return }
+    let maps = outdoor_maps(p.shadows)
+    let eye = r3(q.camera.at)
+    let light = r3(q.sun.unit_or(kit.UP))
+    let near = if q.shadow_reach > 0.0 { q.shadow_reach.clamp(4.0, 64.0) } else { 9.0 }
+    let b = std.bytes.Bytes.with_capacity(320)
+    for t in mut throws {
+        let radius = near * [1.0f32, 4.0, 16.0, 64.0][t.map]
+        let k = sun.Cascade.aim(light, eye, radius, maps.pixels, eye)
+        t.from = k
+        t.layer = t.map.to_u32()
+        t.slot = t.map
+        k.put(eye, t.layer, mut b)
+    }
+    for _ in throws.len()..RIDGE { for _ in 0..16 { b.push_u32_le(0) } }
+    let next = p.ridge_at(q, casting, whose)
+    if next is .Some(r) {
+        // The usual 420 m toward the sun cannot hold a mountain. Shift the middle along
+        // the ray so the 3492 m of depth reaches equally far on both sides.
+        let middle = r3(r.centre).add(light.scale(1326.0))
+        let k = sun.Cascade.aim(light, middle, 1536.0, maps.pixels, eye)
+        k.put(eye, maps.count.to_u32(), mut b)
+        if p.ridge != next {
+            throws.push(sun.Throw { map: RIDGE, part: 0, of: 1, layer: maps.count.to_u32(), slot: RIDGE, from: k })
+        }
+    }
+    p.ridge = next
+    p.out.write_buffer(SUN, 224, b.view_of())
+}
+
+/// Search only things that cast. A blade never spends three draws on a shadow smaller than a texel.
+/// Moving and still trees use the same cutout and wind as in the view from the eye.
+fn shadow_casters(t: sun.Throw, q: kit.Picture, casting: [Draw], blocks: [Block], whose: [u64]) -> Vec<bool> {
+    let seen: Vec<bool> = Vec.filled(blocks.len(), false)
+    for d in casting {
+        for n in d.first..d.first + d.count {
+            let i = n.to_u64()
+            let range = q.things[whose[i]].shadow_range
+            if (range == .Ridge) != (t.map == RIDGE) || (range == .Near && t.map != 0) { continue }
+            seen[i] = may_shade(t.from, blocks[i], q.camera.at)
+        }
+    }
+    seen
+}

@@ -1,0 +1,76 @@
+namespace plain
+
+priv fn in_sun(all: [Command]) -> Vec<u32> {
+    let layers: Vec<u32> = []
+    for c in all {
+        if c.code == 12 && c.words[0] == 0 && c.words[3] == SUN + 1 { layers.push(c.words[4]) }
+    }
+    layers
+}
+priv fn outside(detail: kit.Shadows) -> Painter {
+    let p = Painter.new(2, detail)
+    if detail != .Off && detail != .Usual { p.outdoor_light() }
+    p.prepare([])
+    p
+}
+test "an outdoor sun has a layer left for the ground on every level" {
+    for detail in [kit.Shadows.Low, .Medium, .High, .Cinema] {
+        let maps = outdoor_maps(detail)
+        assert maps.count < sun.shade_layers(maps.count)
+        let p = outside(detail)
+        let q = a_picture()
+        assert in_sun(painted(mut p, q, 640, 360)).len() == maps.count
+        q.sun_color = kit.rgb(0x000000)
+        assert in_sun(painted(mut p, q, 640, 360)).is_empty()
+    }
+}
+test "switching shadows off keeps a lamp lit and makes no passes for it or the sun" {
+    let p = outside(.Off)
+    let q = a_picture()
+    q.lamps.push(kit.Lamp { at: kit.UP, color: kit.rgb(0xFFFFFF), reach: 8.0, casts: true })
+    assert in_sun(painted(mut p, q, 640, 360)).is_empty()
+    assert p.lamp_count.kept == 1 && !p.lamp_maps.has_room
+}
+test "a ridge keeps its layer across a turn, a gust and a walk until the sun or the ground moves" {
+    let p = outside(.Cinema)
+    let q = a_picture()
+    q.things[0].shadow_range = .Ridge
+    q.things[1].shadow_range = .Near
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 1, 2, 3]
+    q.camera = kit.camera(kit.vec3(0.0, 0.0, 21.0), kit.vec3(7.0, 1.0, 21.0), 70.0)
+    q.time = 10.0
+    q.things[1].at.y += 1.0
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 1, 2]
+    q.sun = kit.vec3(0.05, 0.15, 1.0)
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 1, 2, 3]
+    q.things[0].at.y += 2.0
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 1, 2, 3]
+    q.things[0].casts = false
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 1, 2] && p.ridge.is_none()
+    q.things[0].casts = true
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 1, 2, 3]
+    q.camera.at.z += 200.0
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 1, 2, 3]
+}
+test "only the first square sees blades, and only the last sees a ridge" {
+    let q = a_picture()
+    q.camera.at = kit.Vec3 {}
+    q.things[0].shadow_range = .Ridge
+    q.things[1].shadow_range = .Near
+    let b = Block { middle: kit.Vec3 {}, halves: [kit.RIGHT, kit.UP, kit.AHEAD] }
+    let draws = [Draw { mesh: 0, first: 0, casting: 3, count: 3 }]
+    let k = sun.Cascade.aim(r3(kit.UP), r3(kit.Vec3 {}), 9.0, 1024, r3(kit.Vec3 {}))
+    let t = sun.Throw { map: 0, part: 0, of: 1, layer: 0, slot: 0, from: k }
+    assert shadow_casters(t, q, draws, [b; 3], [0, 1, 2]) == [false, true, true]
+    t.map = 1
+    assert shadow_casters(t, q, draws, [b; 3], [0, 1, 2]) == [false, false, true]
+    t.map = RIDGE
+    assert shadow_casters(t, q, draws, [b; 3], [0, 1, 2]) == [true, false, false]
+}
+test "outdoor receivers blend overlapping squares without using a pixel as a seed" {
+    assert sun.WGSL.contains("fn sun_shadow_by(")
+    let text = outdoor_shader(sun.WGSL, SHADOW_WGSL)
+    assert text.contains("fn small_world_shadow(") && text.contains("fn sun_shadow_by(")
+    assert SHADOW_WGSL.contains("shadow_share(") && !SHADOW_WGSL.contains("dither(")
+    assert outside(.Usual).shadow_text.is_empty()
+}
