@@ -1,0 +1,59 @@
+/// A hanging branch is posed last. It can follow a planted limb, but never move that limb.
+namespace figure
+
+@derive(Copy)
+pub struct Link {
+    priv joint: u64
+    pub next: Option<Joint>
+    /// Length in metres, including the figure's scale.
+    pub long: f32
+    priv along_joint: model.Vec3
+}
+
+/// A fork ends a chain. At the end take the reach of the skin below the joint.
+/// A bare socket has no skin, so give it the length of the preceding link.
+pub fn Figure.link(f: Figure, b: Body, joint: Joint, previous: f32 = 0.0) -> Option<Link> {
+    let i = joint.node
+    if i >= f.places.len() || f.mark != b.mark { return .None }
+    let child: Option<Joint> = .None
+    for k in i + 1..b.model.nodes.len() {
+        if b.model.nodes[k].parent is .Some(p) && p == i {
+            if child.is_some() { child = .None ; break }
+            child = .Some(Joint { node: k })
+        }
+    }
+    let .Some(back) = b.back[i] else { return .None }
+    if child is .Some(j) {
+        let v = b.model.nodes[j.node].rest.move_by
+        let length = along(f.places[i], v).length() * f.sized()
+        if length > 0.00001 { return .Some(Link { joint: i, next: child, long: length, along_joint: v }) }
+    }
+    let down = along(back, model.Vec3 { y: -1.0 }).normalized()
+    let reach: f32 = 0.0
+    for skin in b.model.skins {
+        for k in 0..skin.joints.len() {
+            if skin.joints[k] != i || skin.reach[k].is_empty() { continue }
+            let box = skin.reach[k]
+            let tip = model.Vec3 { x: if down.x < 0.0 { box.lo.x } else { box.hi.x }, y: if down.y < 0.0 { box.lo.y } else { box.hi.y }, z: if down.z < 0.0 { box.lo.z } else { box.hi.z } }
+            reach = reach.max(tip.dot(down))
+        }
+    }
+    let length = reach * along(f.places[i], down).length() * f.sized()
+    .Some(Link { joint: i, next: child, long: if length > 0.001 { length } else { previous.max(0.1) }, along_joint: down })
+}
+
+/// Pull in world axes, with a share of the clip. Limit the swing against the
+/// rest joint on its moving parent. A clip may already have taken it past that limit.
+pub fn Figure.hang(mut f: Figure, b: Body, link: Link, pull: model.Vec3, most: f32, keep: f32) {
+    let i = link.joint
+    if i >= f.places.len() || f.mark != b.mark || !is_way(pull) { return }
+    let node = b.model.nodes[i]
+    let rest = node.rest.to_affine()
+    if node.parent is .Some(p) { rest = f.places[p].times(rest) }
+    let straight = along(rest, link.along_joint).normalized()
+    let now = along(f.places[i], link.along_joint).normalized()
+    let aim = f.turned().inverse().turned(pull).normalized()
+    let turn = within(swing(straight, aim, FRONT), most.clamp(0.0, std.f32.PI))
+    let by = swing(now, turn.turned(straight), FRONT)
+    f.turns_branch(b, i, if keep > 0.0 { by.slerp(model.Quat {}, keep.min(1.0)) } else { by })
+}
