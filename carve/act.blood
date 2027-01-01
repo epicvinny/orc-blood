@@ -240,7 +240,7 @@ priv fn limb_of(r: Rig, name: str, limb: str) -> u64 fails { Error } {
 }
 
 /// What follows after, from moment to moment: where each joint of a tail begins and ends, and how fast the end goes.
-priv struct Trail { from: Vec<V3>, ends: Vec<V3>, goes: Vec<V3>, aims: Vec<V3>, fresh: bool }
+priv struct Trail { from: Vec<V3>, ends: Vec<V3>, goes: Vec<V3>, aims: Vec<V3>, fresh: bool, step: f32 }
 
 /// Lines that stand where they are told in the world, whatever they hang on does: a weapon, while the body goes ahead of it. None of them: both empty.
 priv struct Kept { rows: Vec<bool>, stands: Vec<Stand> }
@@ -256,7 +256,7 @@ priv fn own(turns: [V3], j: u64) -> Turn { let d = turns[j].mul(0.017453292) ; t
 
 /// Whether a line that follows hangs straight down at rest: then it swings by its own weight, like a chain. Any other is held as it was carved, like a tail.
 priv fn plumb(row: Row) -> bool { let d = row.line[row.line.len() - 1].sub(row.line[0]) ; row.does == .Follow && d.y < -0.9 * d.length() }
-/// A chain on its way through a thirtieth of a second: what it hangs on goes from where it was to `top`. A metre of it swings back and forth in two seconds.
+/// A chain on its way through one step: what it hangs on goes from where it was to `top`. A metre of it swings back and forth in two seconds.
 priv fn swing(row: Row, top: V3, mut trail: Trail) {
     let (first, count, small): (u64, u64, u64) = (row.first, row.line.len() - 1, 8)
     let long: Vec<f32> = [row.line[k + 1].distance(row.line[k]) for k in 0..count]
@@ -264,7 +264,7 @@ priv fn swing(row: Row, top: V3, mut trail: Trail) {
         let at = top
         for k in 0..count { at.y -= long[k] ; trail.ends[first + k] = at ; trail.goes[first + k] = at3(0.0, 0.0, 0.0) }
     } else {
-        let dt = 1.0 / (EACH * small.to_f32())
+        let dt = trail.step / small.to_f32()
         for s in 0..small {
             let from = trail.from[first].lerp(top, (s + 1).to_f32() / small.to_f32())
             let was: Vec<V3> = [trail.ends[first + k] for k in 0..count]
@@ -433,7 +433,7 @@ priv fn posed(r: Rig, one: Pose3, two: Pose3, s: f32, ways: [f32], turns: [V3], 
                         let carry = at.sub(trail.from[j]).mul((1.0 - 0.25 / fine) / 8.0)
                         let was = trail.aims[j]
                         let w = TAU * (3.6 - 1.8 * k.to_f32() / n.to_f32()) * fine
-                        let dt = 1.0 / (EACH * 8.0)
+                        let dt = trail.step / 8.0
                         for part in 1..9u64 {
                             trail.ends[j] = trail.ends[j].add(carry)
                             trail.goes[j] = trail.goes[j].add(was.lerp(goal, part.to_f32() / 8.0).sub(trail.ends[j]).mul(w * w * dt)).sub(trail.goes[j].mul(1.3 * w * dt))
@@ -483,7 +483,7 @@ priv fn waits(a: Aim, there: [bool]) -> bool { match a { .By(j, _) => !there[j],
 priv fn aim_at(r: Rig, all: [Stand], a: Aim, free: V3) -> V3 {
     match a { .Free => free, .At(p) => p, .By(j, p) => all[j].p.add(all[j].q.of(p)) }
 }
-priv fn trail_of(r: Rig) -> Trail { Trail { from: [at3(0.0, 0.0, 0.0) for _ in 0..r.bones.len()], ends: [at3(0.0, 0.0, 0.0) for _ in 0..r.bones.len()], goes: [at3(0.0, 0.0, 0.0) for _ in 0..r.bones.len()], aims: [at3(0.0, 0.0, 0.0) for _ in 0..r.bones.len()], fresh: true } }
+priv fn trail_of(r: Rig) -> Trail { Trail { step: 1.0 / EACH, from: [at3(0.0, 0.0, 0.0) for _ in 0..r.bones.len()], ends: [at3(0.0, 0.0, 0.0) for _ in 0..r.bones.len()], goes: [at3(0.0, 0.0, 0.0) for _ in 0..r.bones.len()], aims: [at3(0.0, 0.0, 0.0) for _ in 0..r.bones.len()], fresh: true } }
 
 /// The time of a part that goes ahead `lead` times as far, 0 to 3, out of the times for 0, 1, 2 and 3.
 priv fn clock_at(clocks: [f32], lead: f32) -> f32 {
@@ -533,7 +533,7 @@ priv fn leads_of(r: Rig, all: [Pose3]) -> (Vec<bool>, Vec<f32>, Vec<bool>) {
     }
     (early, leads, held_rows)
 }
-/// An act as its file has it, 30 moments a second.
+/// An act as its file has it, about 30 moments a second, with both ends at their own times.
 pub fn acted(r: Rig, name: str, seconds: f32, keys: [Key]) -> Track fails { Error } {
     named(name)?
     let all = poses(r, name, seconds, keys)?
@@ -549,10 +549,15 @@ pub fn acted(r: Rig, name: str, seconds: f32, keys: [Key]) -> Track fails { Erro
     let pins = false
     for h in held_rows { if h { pins = true } }
     let (trail, moments): (Trail, Vec<Vec<Stand>>) = (trail_of(r), [])
+    if seconds != steps / EACH {
+        trail.step = seconds / steps
+        aside.step = trail.step
+    }
     // of each limb the moment at which it lacks most, and whether the body went ahead there
     let worst: Vec<(f32, f32, bool)> = [(0.0, 0.0, false) for _ in 0..r.rows.len()]
     for k in 0..steps.to_u64() + 1 {
-        let t = low(k.to_f32() / EACH, seconds)
+        // Keys need not fall on thirtieths. Sample at the times the file will play, including the last key.
+        let t = if seconds == steps / EACH { k.to_f32() / EACH } else { k.to_f32() / steps * seconds }
         let (one, two, s) = keys_at(all.view_of(), t)
         // one start for all parts, or the hips would come after the chest there
         let whip = mix(all[one].whip, all[two].whip, s * s * (3.0 - 2.0 * s))
@@ -632,7 +637,7 @@ pub fn acted(r: Rig, name: str, seconds: f32, keys: [Key]) -> Track fails { Erro
     }
     let count = moments.len()
     let (turns, by) = told(r, moments)
-    Track { name: name.clone(), round: false, seconds: steps / EACH, speed: 0.0, moments: count, sink: 0.0, held: stays, turns, by }
+    Track { name: name.clone(), round: false, seconds, speed: 0.0, moments: count, sink: 0.0, held: stays, turns, by }
 }
 priv fn wrist_of(l: Row) -> u64 { if l.does == .Arm { l.first + 2 } else if l.does == .Leg { l.first + l.line.len() - 1 } else { l.first } }
 priv fn print(a: Aim, rest: V3) -> V3 { match a { .At(p) => p, .Free => rest, .By(_, _) => rest.add(at3(0.0, 1.0e6, 0.0)) } }
