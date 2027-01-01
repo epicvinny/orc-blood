@@ -59,6 +59,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Planted shapes clear only the draws they can use. Even with many other meshes, each picture sends one small list of counts and reuses space for the drawing commands.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
 - A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
 - Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.

@@ -59,7 +59,8 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
         data.set([0.04, 0.1], off + 32);
       }
       buffer(2, data.byteLength, s, data);
-      buffer(3, 24, s, new Uint32Array([0, 1, 2, 3, 4, 5]));
+      // The argument rows can be in a different order from the mesh slots.
+      buffer(3, 48, s, new Uint32Array([0, 2, 1, 3, 2, 1, 3, 0, 4, 4, 5, 5]));
       buffer(4, 480, s | GPUBufferUsage.VERTEX);
       const args = buffer(5, 120, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
       const sides = new Float32Array(24);
@@ -122,7 +123,7 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
     }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cull.wgsl'),
       read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cluster_mesh.wgsl')]);
     assert.deepEqual(result.errors, []);
-    assert.deepEqual(result.counts, [1, 1, 1, 0, 1, 0]);
+    assert.deepEqual(result.counts, [0, 1, 1, 1, 1, 0]);
     assert.deepEqual(result.near.sort(), [0, 1, 1, 2, 2, 3]);
     assert.deepEqual(result.far, [0, 1, 3]);
     assert.deepEqual(result.behind, []);

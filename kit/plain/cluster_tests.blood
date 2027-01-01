@@ -72,7 +72,7 @@ test "planted shapes share one copy for all views and keep shadow places separat
     assert p.clusters.bins[0].first == 0 && p.clusters.bins[1].first == 2
     assert p.clusters.bins[2].first == 3 && p.clusters.bins[3].first == 4
     let writes = of(read(p.out.bytes()), 3)
-    assert writes[0][2] == 288 && writes[1][2] == 16
+    assert writes[0][2] == 288 && writes[1][2] == 32
     p.out.clear()
     let picture = a_picture()
     p.inner = (641, 360)
@@ -87,9 +87,30 @@ test "planted shapes share one copy for all views and keep shadow places separat
     assert of(c, 33).len() == 1
     assert of(c, 34).len() == 2 && of(c, 34)[1][1] == 40
     p.clusters.clear()
-    assert p.clusters.added == 0 && p.clusters.extra.is_empty()
+    assert p.clusters.added.len() == 0 && p.clusters.extra.is_empty()
     p.drop_depth()
     assert !p.clusters.ready && p.clusters.last.is_empty()
+}
+
+test "only a planted shape pays for clearing its arguments each picture" {
+    let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
+    p.out.clear()
+    p.plant([kit.Cluster { thing: kit.Thing { shape: .Own(2), at: kit.UP, casts: false } }])
+    assert p.wrong.is_empty()
+    assert p.clusters.reset.len() == 20 && p.clusters.bins.len() == 1
+    assert p.clusters.bins[0].args == 0
+    let offsets = of(read(p.out.bytes()), 3)[1]
+    assert offsets[3 + 8] == 0 && offsets[3 + 9] == 0
+    p.out.clear()
+    for _ in 0..2 {
+        p.clusters.clear()
+        p.extra(33, [88, 1, 1, 1])
+        p.extra(34, [89, 0])
+        let buf = Vec.filled(40, 0u8)
+        assert p.clusters.send(mut buf, []) == 40
+        let sent = read(buf)
+        assert sent.len() == 2 && sent[0].words[0] == 88 && sent[1].words[0] == 89
+    }
 }
 
 test "a missing shape and decreasing errors stop before a dispatch" {

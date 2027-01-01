@@ -844,13 +844,14 @@ struct Draw {
   indices: u32, copies: atomic<u32>, first: u32, base: i32, start: u32,
 }
 @group(0) @binding(1) var<storage, read> plants: array<Plant>;
-@group(0) @binding(2) var<storage, read> offsets: array<u32>;
+@group(0) @binding(2) var<storage, read> offsets: array<vec2u>;
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 
 fn emit(slot: u32, item: Copy) {
-  let i = atomicAdd(&draws[slot].copies, 1u);
-  visible[offsets[slot] + i] = item;
+  let bin = offsets[slot];
+  let i = atomicAdd(&draws[bin.y].copies, 1u);
+  visible[bin.x + i] = item;
 }
 
 @compute @workgroup_size(64)

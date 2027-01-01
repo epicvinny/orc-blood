@@ -30,8 +30,8 @@ struct Clusters {
     card: str = ""
     ready: bool = false
     last: Vec<f32> = []
-    extra: Vec<(u64, std.bytes.Bytes)> = []
-    added: u64 = 0
+    extra: Vec<(u64, u64)> = []
+    added: std.bytes.Bytes
 }
 
 fn Painter.cluster_files(p: Painter, models: u64, mut places: Vec<u64>) {
@@ -156,12 +156,15 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     let reset = std.bytes.Bytes.new()
     let first = 0u32
     for i in 0..seats.len() {
+        // The table is sent once. Give an argument row only to shapes
+        // that can be drawn, since those rows are reset every picture.
         offsets.push_u32_le(first)
+        offsets.push_u32_le(p.clusters.bins.len().to_u32())
+        if seats[i] == 0 { continue }
         let m = BUILT_IN + (i % slots / 2).to_u32()
+        p.clusters.bins.push(Bin { mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots })
         reset.push_u32_le(p.counts[m.to_u64()])
         for _ in 0..4 { reset.push_u32_le(0) }
-        if seats[i] == 0 { continue }
-        p.clusters.bins.push(Bin { mesh: m, first, args: i.to_u32() * 20, shadow: i % 2 == 1, near: i >= slots })
         first += seats[i]
     }
     let size = first.to_u64() * THING_BYTES.to_u64()
@@ -174,7 +177,7 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     p.out.buffer(base + CULL_OFFSETS, offsets.len(), render.STORAGE)
     p.out.write_buffer(base + CULL_OFFSETS, 0, offsets.view_of())
     p.out.buffer(base + CULL_OUTPUT, size, render.STORAGE | render.VERTEX)
-    p.out.buffer(base + CULL_ARGS, seats.len() * 20, render.STORAGE | 0x100)
+    p.out.buffer(base + CULL_ARGS, p.clusters.reset.len(), render.STORAGE | 0x100)
     p.out.buffer(base + CULL_VIEW, 96, render.UNIFORM)
     if p.clusters.motion {
         // One vec4 marks rooted rows. An ordinary list has at least four.

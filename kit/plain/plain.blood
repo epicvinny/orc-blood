@@ -149,7 +149,7 @@ struct Painter {
     finish: str = ""
     beam_room: BeamRoom = BeamRoom {}
     sign_room: SignRoom = SignRoom {}
-    clusters: Clusters = Clusters {}
+    clusters: Clusters
     decal_room: bool = false
     water: WaterRoom = no_water()
     harm_room: HarmRoom = HarmRoom {}
@@ -219,7 +219,7 @@ fn Painter.new(level: u32, shadows: kit.Shadows = .Usual) -> Painter {
     let out = render.Commands.new()
     let light = if shadows == .Usual { sun_of(level, mut out) } else { outdoor_sun(shadows, mut out) }
     let seen: Option<lens.Occlusion> = if level > 0 { .Some(lens.Occlusion.new(LENS, mut out)) } else { .None }
-    Painter { out, level, light, seen, shadows, image: Image { choice: kit.level(level) }, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
+    Painter { out, level, light, seen, shadows, clusters: Clusters { added: std.bytes.Bytes.new() }, image: Image { choice: kit.level(level) }, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
 }
 
 /// The pictures of one material by their numbers, and the group that shows them.
@@ -857,6 +857,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let harm_wanted: u32 = 0
     let first: u32 = 0
     for m in 0..p.counts.len() {
+        if begins[m] == begins[m + 1] { continue }
         // those that are harmed are drawn by themselves, after the others of the same shape
         let some_harmed = G.harms() && harms && p.takes_harm(m) && (sorted[begins[m]..begins[m + 1]].any { i => picture.things[i].harm.shows() })
         for harmed in [false, true] {
