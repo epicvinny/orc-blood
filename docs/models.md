@@ -260,6 +260,26 @@ What a figure carries is no part of its skin when the game puts it into the hand
 - Two things that one learns from it: a lift that is faster than its blow takes the blow's place as the fastest moment, so give it time; and where the game carries a figure on while its foot is down, that foot slides. Let it step and be carried until the blow lands, and stand from there on.
 - The limits are what healthy adults reach and 15 degrees more. A monster may go beyond: then its alarms are meant so.
 
+### Captured movements for another figure
+
+`orc retarget takes.json --onto assets/guard.glb --out assets/steps.glb` writes a new file. It never replaces one. Put this in takes.json and credit the captures in CREDITS.md.
+
+```json
+{
+  "fps": 30,
+  "clips": [
+    { "name": "Walk", "file": "walk.bvh" },
+    { "name": "Hop", "file": "motions.glb", "clip": "Jump", "start": 0.3, "end": 1.4, "rate": 1.1 }
+  ]
+}
+```
+
+Use trusted files relative to the plan. Give cuts in source seconds and 30 or 60 keys a second. Use glTF 2.0 with straight or stepped keys and one buffer (binary .glb, embedded or a .bin beside the .gltf), or BVH with one line per frame. Export separate turns, positions and fixed uniform scales, Y up. The figure should use metres. Make sure the skeleton stands straight at rest.
+
+The reader recognises common joint names. To choose your own, give `"map": {"hips":"Waist","kneeL":"LeftShin"}` on the plan or a clip. Use `onto` for the receiving skeleton. The roles are hips, thighL, kneeL, heelL (ankle), armL (shoulder), elbowL and handL, and the same with R. Also root, back, chest, neck, head and toeL and toeR when present. A null name omits an optional role. Give `"turns": {"handR":[0,0,0,1]}` to adjust a grip in the figure's rest axes with a unit quaternion.
+
+The path in each animation's `extras.path` gives metres right, metres forward and radians left from the start every sixtieth of a second. The last sample is at the end, even for a shorter last step. With no separate root, the pelvis supplies the path. The hips keep their height changes. Elbows and knees bend towards the captured places. A reach beyond a limb's length stops at full stretch. Check the grip, floor and turn in the game.
+
 ### A file with a skeleton of its own: orc move
 
 A `.glb` that already has a skeleton (such as a person made elsewhere; one without is [below](#a-still-file-from-a-glb-without-a-skeleton-to-a-walk)) gets its movements from the same `figure` function, in `impl carve.Moves` instead of `Shape`, with `joints` from the file in place of `points`. Keep the downloaded original outside `assets/` — for example `art/source/Fox.glb`, separate from the generated `assets/fox.glb`. Run `orc model art/source/Fox.glb` first to see its joint names and compare its reported height (in the file's own units) against expected metres (`kit.actor`'s `tall` only sizes playback; `orc move` needs a metre-scale source before writing gaits or raising `.Go` speed), then write `models/NAME.blood` and run `orc move fox --onto art/source/Fox.glb`. Separate example with `NAME` = `hero` (`orc move hero --onto art/source/Hero.glb`):
