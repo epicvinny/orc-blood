@@ -44,7 +44,7 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
   let top = max(max(raised.x, raised.y), max(raised.z, raised.w));
   var w = shares * max(vec4f(0.0), raised - top + 0.44);
   w /= max(0.00001, dot(w, vec4f(1.0)));
-  let color = base[0] * w.x + base[1] * w.y + base[2] * w.z + base[3] * w.w;
+  let color = base[0] * p.first_tile * w.x + base[1] * w.y + base[2] * w.z + base[3] * w.w;
   let relief = detail[0] * w.x + detail[1] * w.y + detail[2] * w.z + detail[3] * w.w;
   let fine = near * (1.0 - smoothstep(0.006, 0.038, footprint));
   let slope = mix(vec2f(0.5), relief.rg, fine);

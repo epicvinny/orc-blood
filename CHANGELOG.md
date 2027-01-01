@@ -8,6 +8,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `Mesh.first_tile` lets the nearest layer of a tiled surface follow the colours painted at the corners.
+
+- `Mesh.blade_edge` keeps narrow ribbons of foliage visible at a distance, including their shadows and motion.
+
 - `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
 
 - A short hanging link no longer swings up when only the far end of a limb moves beyond its reach.

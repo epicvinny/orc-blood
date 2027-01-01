@@ -43,8 +43,8 @@ fn map_light(leaves: bool) -> str {
             .replace("let lamps = s.albedo", "given *= leaf_share; glint *= leaf_share;\n  let lamps = s.albedo")
         return "var<private> leaf_share: f32;\n$body"
     }
-    body = body.replace("// mask varying", "@location(13) layer: vec2f, @location(14) tint: vec3f,")
-        .replace("// mask corner", "out.layer = shine.yz; out.tint = color.rgb;")
+    body = body.replace("// mask varying", "@location(13) layer: vec2f, @location(14) tint: vec3f, @location(15) first_tile: vec3f,")
+        .replace("// mask corner", "out.layer = shine.yz; out.tint = color.rgb; out.first_tile = select(vec3f(1.0), paint.rgb * unpack4x8unorm(u32(shine.w)).rgb * (255.0 / 8.0), shine.w > 0.0);")
         .replace(COLOR_READ, "let coat = on_ground(p, within_right, within_down); let paint = coat.color; let data = coat.detail;")
         .replace(NORMAL_READ, "let bump = vec3f(0.0, 0.0, 1.0);")
         .replace("s.albedo = p.color * paint.rgb;", "s.albedo = mix(p.color, paint.rgb * p.tint, paint.a);")
@@ -82,7 +82,7 @@ fn Painter.map_pipelines(mut p: Painter) {
         if !leaves && !(p.maps.any { m => m is .Some(.Layers(_, _)) }) { continue }
         let shader = if leaves { FOLIAGE_SHADER } else { TILE_SHADER }
         let base = if leaves { FOLIAGE } else { TILES }
-        let body = if leaves { crown_shader(map_light(true), p.clusters.card, false) } else { map_light(false) }
+        let body = if leaves { p.blade_text(crown_shader(map_light(true), p.clusters.card, false)) } else { map_light(false) }
         p.shader(shader, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL$body")
         for pass in [THING, THING_ALONE] {
             let equal = before && pass == THING
@@ -90,13 +90,14 @@ fn Painter.map_pipelines(mut p: Painter) {
         }
         if !leaves || p.own_light.again { continue }
         if before {
-            p.out.shader(FOLIAGE_FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${p.form_text(crown_shader(foliage_form(), p.clusters.card, true), false, true)}")
+            let depth = p.form_text(crown_shader(foliage_form(), p.clusters.card, true), false, true)
+            p.out.shader(FOLIAGE_FORM, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}${p.blade_text(depth)}")
             p.out.pipeline(FOLIAGE + FORM, render.Pipeline { shader: FOLIAGE_FORM, layouts: [p.form_layout(), SURFACE_LAYOUT], slots: slots.clone(), targets: p.form_targets(), depth: .Some(.Greater), cull: 0 })
         }
         for pass in [SHADE, LAMP_SHADE] {
             let cast = if pass == SHADE { FOLIAGE_SUN } else { FOLIAGE_LAMP }
             let project = if pass == SHADE { sun.CAST_WGSL.clone() } else { LAMP_CAST_WGSL.clone() }
-            p.out.shader(cast, "$FRAME_WGSL$WIND_WGSL$project${foliage_shadow()}")
+            p.out.shader(cast, "$FRAME_WGSL$WIND_WGSL$project${p.blade_text(foliage_shadow())}")
             p.out.pipeline(FOLIAGE + pass, render.Pipeline { shader: cast, layouts: [FRAME_LAYOUT, if pass == SHADE { p.light.cast_layout() } else { FRAME_LAYOUT }, SURFACE_LAYOUT], slots: slots.clone(), depth: .Some(.Less), depth_bias: 2, cull: 0 })
         }
     }

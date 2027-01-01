@@ -1,0 +1,20 @@
+/// Use the same widened shape for all four passes. A planted shape has
+/// no previous rows of its own. Take its previous width at the old eye.
+namespace plain
+
+fn Painter.blade_text(p: Painter, source: str) -> str {
+    if !p.blades { return source.clone() }
+    let at = "let still = vec3f(dot(x, c), dot(y, c), dot(z, c));"
+    let place = "let site = vec3f(dot(x, c), dot(y, c), dot(z, c));"
+    let here = "let ribbon = blade_at(site, x, y, z, shine, frame.ahead.xyz, frame.up.xyz, frame.size.w); let still = ribbon.xyz;"
+    let then = "x, y, z, shine, before.ahead.xyz, before.up.xyz, before.size.w).xyz"
+    let body = source.replace(at, "$place $here")
+        .replace("fn last_corner(i: u32,", "fn last_corner(shine: vec4f, i: u32,")
+        .replace("last_corner(instance,", "last_corner(shine, instance,")
+        .replace("$here\n  let wind = last_swayed", "let still = blade_at(site, $then;\n  let wind = last_swayed")
+        .replace("let old_wind = last_swayed(c.xyz, foot + shift, still.y", "let previous = blade_at(site + shift, $then; let old_wind = last_swayed(c.xyz, foot + shift, previous.y")
+        .replace("still + shift + old_wind.xyz", "previous + old_wind.xyz")
+        .replace("out.normal = n +", "out.normal = mix(b / dot(b, b), n, 0.34 + 0.66 * ribbon.w) +")
+        .replace("out.color = paint.rgb * color.rgb;", "out.color = paint.rgb * color.rgb * (0.62 + 0.38 * ribbon.w);")
+    "$BLADE_WGSL$body"
+}
