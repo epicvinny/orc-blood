@@ -152,11 +152,14 @@ fn path_light(start: vec3f, first: Surface, eye: vec3f, plane: vec4f) -> vec3f {
   let n = normalize(normal.xyz);
   let s = Surface(paint.rgb, paint.a, saturate(normal.w), n, 1.0, 0.0);
   let i = u32(at.y) * u32(frame.size.x) + u32(at.x);
-  let old = means[i];
+  // One buffer per strip. Even the last, shorter strip wraps once without aliasing.
+  // Keep the random sequence tied to the full picture, independent of the split.
+  let address = i % arrayLength(&means);
+  let old = means[address];
   state = ((i+1u)*0x9e3779b9u) ^ ((u32(old.w)+1u)*0x85ebca6bu);
   state = ((state ^ (state >> 16u))*0x7feb352du) | 1u;
   let color = own.rgb + path_light(p, s, v, plane);
   let average = old.rgb + (color - old.rgb) / (old.w + 1.0);
-  means[i] = vec4f(average, old.w + 1.0);
+  means[address] = vec4f(average, old.w + 1.0);
   return vec4f(min(in_haze(average, p), vec3f(20000)), 1.0);
 }

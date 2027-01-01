@@ -236,9 +236,9 @@ function using(d, pipeline, resources, index = 0) {
   return d.createBindGroup({ layout: pipeline.getBindGroupLayout(index), entries });
 }
 
-function begin(encoder, views, depth) {
+function begin(encoder, views, depth, loadOp = 'clear') {
   return encoder.beginRenderPass({
-    colorAttachments: views.map((view) => ({ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] })),
+    colorAttachments: views.map((view) => ({ view, loadOp, storeOp: 'store', clearValue: [0, 0, 0, 0] })),
     ...(depth && { depthStencilAttachment: { view: depth, depthReadOnly: true } }),
   });
 }
@@ -351,6 +351,18 @@ function triangles(scene, positions) {
   return out;
 }
 
+// Keep a costly path pass short, even for a large still. A strip of rows has its own
+// average buffer, so the whole picture need not fit in a single storage binding.
+export function strips(width, height) {
+  const result = [];
+  for (let y = 0; y < height; y += 128) {
+    const tiles = [], rows = Math.min(128, height - y);
+    for (let x = 0; x < width; x += 256) tiles.push([x, y, Math.min(256, width - x), rows]);
+    result.push({ tiles, bytes: width * rows * 16 });
+  }
+  return result;
+}
+
 async function trace(host, scene, resources, count, live) {
   const d = host.device, light = host.get(LIGHT, 'texture').texture;
   const { width, height } = light;
@@ -364,7 +376,7 @@ async function trace(host, scene, resources, count, live) {
       return b;
     },
   };
-  if (Math.max(scene.triangles * 48, width * height * 16) > d.limits.maxStorageBufferBindingSize) fail('One binding is too large. Reduce the size or level.');
+  if (scene.triangles * 48 > d.limits.maxStorageBufferBindingSize) fail('Too many triangles for one binding. Reduce the size or level.');
   if (scene.textures.length >= d.limits.maxTextureArrayLayers) fail('Too many colour sheets. Reduce the number of materials.');
   const { corners, hits, data } = await capture(host, scene, make, width, height);
   const faces = make.upload(data, B.STORAGE);
@@ -418,19 +430,31 @@ async function trace(host, scene, resources, count, live) {
   const module = await checked(d, walk + '\n' + shadow + '\n' + shaders.shade);
   const pipeline = await d.createRenderPipelineAsync({ layout: 'auto', vertex: { module, entryPoint: 'screen' },
     fragment: { module, entryPoint: 'gather', targets: [{ format: light.format }] } });
-  const means = make.buffer(width * height * 16, B.STORAGE);
-  const groups = [using(d, pipeline, [host.get(FRAME, 'buffer').buffer]), using(d, pipeline, [host.get(scene.sun, 'buffer').buffer], 1),
-    using(d, pipeline, [boxes, faces, corners.createView(), atlas.createView(), sampler, host.get(AROUND, 'texture').view,
-      ...hits, host.layer(DEPTH, 0), sky.createView(), means], 2)];
+  const frame = using(d, pipeline, [host.get(FRAME, 'buffer').buffer]);
+  const sun = using(d, pipeline, [host.get(scene.sun, 'buffer').buffer], 1);
+  const common = [boxes, faces, corners.createView(), atlas.createView(), sampler, host.get(AROUND, 'texture').view,
+    ...hits, host.layer(DEPTH, 0), sky.createView()];
+  const target = light.createView();
+  const rows = strips(width, height).map(({ tiles, bytes }) => ({
+    tiles, group: using(d, pipeline, [...common, make.buffer(bytes, B.STORAGE)], 2),
+  }));
   let samples = 0;
   try {
     while (samples < count && (!live || live(samples))) {
-      const draw = d.createCommandEncoder(), pass = begin(draw, [light.createView()]);
-      pass.setPipeline(pipeline);
-      groups.forEach((g, i) => pass.setBindGroup(i, g));
-      pass.draw(3);
-      pass.end();
-      d.queue.submit([draw.finish()]);
+      let pending = 0;
+      for (const { tiles, group } of rows) for (const tile of tiles) {
+        const draw = d.createCommandEncoder();
+        const pass = begin(draw, [target], null, pending ? 'load' : 'clear');
+        pass.setScissorRect(...tile);
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, frame);
+        pass.setBindGroup(1, sun);
+        pass.setBindGroup(2, group);
+        pass.draw(3);
+        pass.end();
+        d.queue.submit([draw.finish()]);
+        if (++pending % 8 === 0) await d.queue.onSubmittedWorkDone();
+      }
       samples++;
       if (live || samples === count) host.run(scene.tail);
       await host.done();

@@ -5,8 +5,31 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { throwAway } from '../lib/cache.mjs';
-import { casters, photoPasses } from '../lib/rays-page.mjs';
+import { casters, photoPasses, strips } from '../lib/rays-page.mjs';
 import { kitGame } from './kit-game.mjs';
+
+test('a large still covers every pixel once with bounded passes and distinct averages', () => {
+  for (const [width, height] of [[1, 1], [513, 135], [6257, 1760], [8192, 8192]]) {
+    let y = 0;
+    for (const { tiles, bytes } of strips(width, height)) {
+      const rows = tiles[0][3];
+      assert.equal(bytes, width * rows * 16);
+      assert.ok(bytes <= 16 * 1024 * 1024);
+      const starts = new Set();
+      for (let r = 0; r < rows; r++) starts.add((y + r) * width % (bytes / 16));
+      assert.equal(starts.size, rows);
+      let x = 0;
+      for (const [left, top, w, h] of tiles) {
+        assert.deepEqual([left, top, h], [x, y, rows]);
+        assert.ok(w * h > 0 && w * h <= 32768);
+        x += w;
+      }
+      assert.equal(x, width);
+      y += rows;
+    }
+    assert.equal(y, height);
+  }
+});
 
 test('a still keeps the lens and restores the moving picture without feeding it back', () => {
   const pass = (target) => [12, 11, 1, 3, target, 0, 0, 1, 0, 0, 0, 0, 0, 19, 0];
@@ -49,7 +72,7 @@ test('a still traces the same paths twice and leaves game numbers alone', () => 
     });
     function see(...args) {
       const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '../orc.mjs'), 'see', '--no-words',
-        '--size', '160x96', '--level', 'low', '--json', ...args], { cwd, encoding: 'utf8' });
+        '--size', '272x144', '--level', 'low', '--json', ...args], { cwd, encoding: 'utf8' });
       return { code: r.status, ...JSON.parse(r.stdout) };
     }
     assert.notEqual(see('--samples', '1').code, 0);
