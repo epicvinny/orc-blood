@@ -41,6 +41,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Fine waves keep their shape when walking with temporal reconstruction, including at a shallow viewing angle.
+
 - Water follows the selected detail for waves, reflections and shadows. The sea and rivers now receive the same outdoor shadows as the ground.
 
 - Wet ground now darkens along the waterline even when the bank faces a bright sky.

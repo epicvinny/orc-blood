@@ -199,6 +199,23 @@ test "rings and boats are drawn into their maps only while there are any" {
     assert squares.len() == 2
     assert p.wrong.is_empty()
 }
+test "water motion follows the time between pictures even at a standstill" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.prepare([])
+    let q = sea_picture(kit.Water {})
+    p.choose_image(q.display)
+    q.time = 2.0
+    let _ = painted(mut p, q, 640, 360)
+    for step in [kit.STEP, 0.0, kit.STEP * 0.5] {
+        q.time += step
+        let all = painted(mut p, q, 640, 360)
+        let sent = of(all, 3).filter { w => w[0] == WATER_NUMBERS }
+        // Last of the four numbers in past, just before the table of slopes.
+        assert (std.f32.from_bits(sent[0][3 + 20 * 4 + 3]) - step).abs() < 0.000001
+        assert p.wrong.is_empty()
+    }
+}
 test "the water says where it was only if somebody asks for that" {
     for asks in [false, true] {
         let p = Painter.new(0)
