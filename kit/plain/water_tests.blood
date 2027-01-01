@@ -113,3 +113,69 @@ test "a share of all time tells how high something has to be for it" {
     assert (above(0.02275) - 2.0).abs() < 0.001
     assert (above(0.00135) - 3.0).abs() < 0.001
 }
+/// What the card reads out of a number of half the length.
+priv fn unhalved(h: u16) -> f32 {
+    let v = h.to_u32()
+    if v & 0x7FFF == 0 { return 0.0 }
+    let m = (1.0 + (v & 1023).to_f32() / 1024.0) * ((v >> 10 & 31).to_f32() - 15.0).exp2()
+    if v & 0x8000 != 0 { -m } else { m }
+}
+test "numbers of half the length keep what the ground needs of them" {
+    for x in [0.0f32, 1.0, -1.0, 0.1, -0.37, 7.113, -63.9, 499.9, 0.0009] { assert (unhalved(half_float(x)) - x).abs() <= x.abs() / 1900.0 }
+    assert half_float(1.0e9) == 0x7BFF
+}
+/// What `lifted` in waves.wgsl makes of the numbers that the card gets: the same sum, written once more.
+priv fn lifted_by(words: [u32], first: u64, many: u64, x: f32, z: f32) -> kit.Vec3 {
+    let out = kit.Vec3 {}
+    for i in 0..many {
+        let w = [std.f32.from_bits(words[first + i * 8 + k]) for k in 0..8u64]
+        let t = (w[0] * x + w[1] * z + w[2]) * std.f32.TAU
+        out = out.plus(kit.vec3(-w[4] * t.sin(), w[3] * t.cos(), -w[5] * t.sin()))
+    }
+    out
+}
+test "the card lifts the water to where the rules say that it is" {
+    for water in [kit.Water.calm(), kit.Water.breeze(), kit.Water.fresh(), kit.Water.storm()] {
+        let p = ready([])
+        let q = sea_picture(water)
+        q.time = 37.4
+        let sent = of(painted(mut p, q, 640, 360), 3).filter { w => w[0] == WATER_NUMBERS }
+        let waves = kit.Waves {}
+        waves.go(water, 37.4)
+        // they stand last in the numbers, eight for each
+        let many = waves.list().len()
+        let first = sent[0].len() - many * 8
+        for i in 0..60u32 {
+            let (x, z) = (i.to_f32() * 1.7 - 40.0, i.to_f32() * 2.3 - 90.0)
+            let moved = lifted_by(sent[0].view_of(), first, many, x, z)
+            let told = waves.at(kit.vec3(q.camera.at.x + x + moved.x, 0.0, q.camera.at.z + z + moved.z)).level
+            assert (water.level + moved.y - told).abs() < 0.02
+        }
+    }
+}
+test "rings and boats are drawn into their maps only while there are any" {
+    let p = ready([])
+    let q = sea_picture(kit.Water {})
+    let none = painted(mut p, q, 640, 360)
+    assert !(of(none, 13).any { w => w[0] == WATER_PIPELINES + 8 })
+    q.time = 8.0
+    q.stirs = [kit.Stir { at: kit.vec3(2.0, 0.0, -4.0), when: 7.0, wide: 0.4, high: 0.05 }, kit.Stir { at: kit.vec3(900.0, 0.0, 0.0), when: 7.5, wide: 0.4, high: 0.05 }]
+    q.hollows = [kit.Hollow { at: kit.vec3(0.0, 0.0, -6.0), long: 4.0, wide: 1.2 }]
+    let some = painted(mut p, q, 640, 360)
+    // the near map and the wide one, each with the ring that is near and the boat
+    let squares = of(some, 17).filter { w => w[0] == 6 && w[1] == 2 }
+    assert squares.len() == 2
+    assert p.wrong.is_empty()
+}
+test "the water says where it was only if somebody asks for that" {
+    for asks in [false, true] {
+        let p = Painter.new(0)
+        p.require_frame(kit.FrameTargets { motion: asks })
+        p.prepare([])
+        let all = painted(mut p, sea_picture(kit.Water {}), 640, 360)
+        assert (of(all, 13).any { w => w[0] == SHEET_TRAVEL }) == asks
+        // it is no light, and is drawn where the light isn't
+        assert sheets(all).len() == 1
+        assert p.wrong.is_empty()
+    }
+}

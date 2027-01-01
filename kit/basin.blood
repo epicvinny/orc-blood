@@ -1,0 +1,129 @@
+/// The ground that water lies in. With it the waves get lower where it is shallow, turn towards the shore, break there and run up the beach, for the rules
+/// and in the picture alike.
+///
+///     fn basin() -> kit.Basin { kit.basin(kit.vec3(-200.0, 0.0, -200.0), 2.0, 201, 201, LEVEL, { x, z => ground(x, z) }) }     // in `impl kit.Game`
+///     waves: kit.Waves { basin: Play.basin() }                                            // in start
+///     let here = g.waves.at(g.man.at)                                                     // now here.depth and here.kind say what is under it
+///
+/// How long a wave runs to the shore comes from the depth on its way (Green 1838: in shallow water it goes as fast as the root of 9.81 times the depth),
+/// worked out once for the whole grid by going over it in four directions (Zhao, "A Fast Sweeping Method for Eikonal Equations", 2005).
+namespace kit
+
+pub struct Basin {
+    /// What runs through it. `with` puts one more in.
+    pub rivers: Vec<River> = []
+    /// The level that `shore` was worked out for.
+    level: f32 = 0.0
+    /// The corner with the smallest x and z, metres from point to point, and how many points there are along x and z. 0: there is no ground, only open water.
+    x: f32 = 0.0
+    z: f32 = 0.0
+    cell: f32 = 1.0
+    cols: u32 = 0
+    rows: u32 = 0
+    /// Of each point how high its ground is, and how many seconds a wave runs from there to the shore. Below 0 on land: so long the water needs up there.
+    ground: Vec<f32> = []
+    shore: Vec<f32> = []
+}
+
+/// A wave that is so many seconds away from the shore is an open one.
+const SHORE_MOST: f32 = 24.0
+/// How fast water runs up a beach, metres a second.
+priv const UP_THE_BEACH: f32 = 1.6
+
+/// `corner`: of the grid with the smallest x and z. `ground`: how high it is at a place. `level`: that of the water at rest.
+pub fn basin(corner: Vec3, cell: f32, cols: u32, rows: u32, level: f32, ground: (f32, f32) -> f32) -> Basin {
+    if !(corner.is_finite() && cell.is_finite() && cell > 0.0 && level.is_finite()) || cols < 2 || rows < 2 || cols > 4096 || rows > 4096 { return Basin {} }
+    let heights: Vec<f32> = Vec.with_capacity((cols * rows).to_u64())
+    for j in 0..rows {
+        for i in 0..cols {
+            let h = ground(corner.x + i.to_f32() * cell, corner.z + j.to_f32() * cell)
+            heights.push(if h.is_finite() { h } else { level - 1000.0 })
+        }
+    }
+    let b = Basin { x: corner.x, z: corner.z, cell, cols, rows, ground: heights, level }
+    b.find_shore(level)
+    b
+}
+
+/// The same with a river, or a brook, or a pool. It may end in the sea.
+pub fn Basin.with(move b: Basin, move r: River) -> Basin { b.rivers.push(r) ; b }
+
+/// How long it is from each point to the shore.
+priv fn Basin.find_shore(mut b: Basin, level: f32) {
+    let (cols, rows) = (b.cols.to_u64(), b.rows.to_u64())
+    // seconds for a metre, and the points right at the shore: those with a neighbour on the other side
+    let slow: Vec<f32> = Vec.with_capacity(cols * rows)
+    for h in b.ground { slow.push(if h < level { 1.0 / (WATER_G * (level - h).max(0.12)).sqrt() } else { 1.0 / UP_THE_BEACH }) }
+    let t: Vec<f32> = Vec.filled(cols * rows, 1.0e9f32)
+    for j in 0..rows {
+        for i in 0..cols {
+            let n = j * cols + i
+            let here = b.ground[n] - level
+            let near = 1.0e9f32
+            for (ok, m) in [(i > 0, n.saturating_sub(1)), (i + 1 < cols, n + 1), (j > 0, n.saturating_sub(cols)), (j + 1 < rows, n + cols)] {
+                if !ok { continue }
+                let there = b.ground[m] - level
+                if (here < 0.0) != (there < 0.0) { near = near.min(here / (here - there)) }
+            }
+            if near <= 1.0 { t[n] = near * b.cell * slow[n] }
+        }
+    }
+    for _ in 0..2u32 {
+        for way in 0..4u32 {
+            for a in 0..rows {
+                let j = if way < 2 { a } else { rows - 1 - a }
+                for c in 0..cols {
+                    let i = if way % 2 == 0 { c } else { cols - 1 - c }
+                    let n = j * cols + i
+                    let across = (if i > 0 { t[n - 1] } else { 1.0e9f32 }).min(if i + 1 < cols { t[n + 1] } else { 1.0e9f32 })
+                    let along = (if j > 0 { t[n - cols] } else { 1.0e9f32 }).min(if j + 1 < rows { t[n + cols] } else { 1.0e9f32 })
+                    let step = slow[n] * b.cell
+                    let (low, high) = (across.min(along), across.max(along))
+                    let next = if high - low >= step { low + step } else { (low + high + (2.0 * step * step - (high - low) * (high - low)).max(0.0).sqrt()) * 0.5 }
+                    if next < t[n] { t[n] = next }
+                }
+            }
+        }
+    }
+    b.shore.clear()
+    for n in 0..cols * rows { b.shore.push(if b.ground[n] < level { t[n].min(SHORE_MOST) } else { -t[n].min(SHORE_MOST) }) }
+}
+
+/// What lies under a place: how high the ground is, and how far the shore is in seconds, with how much that grows along x and z on a metre.
+@derive(Copy)
+struct Under { ground: f32, shore: f32, along_x: f32, along_z: f32 }
+fn Basin.under(b: Basin, x: f32, z: f32) -> Under {
+    if b.cols == 0 { return Under { ground: -1.0e9, shore: SHORE_MOST, along_x: 0.0, along_z: 0.0 } }
+    // beyond its edges it goes on as it is there
+    let u = ((x - b.x) / b.cell).clamp(0.0, (b.cols - 1).to_f32())
+    let v = ((z - b.z) / b.cell).clamp(0.0, (b.rows - 1).to_f32())
+    let (i, j) = (std.num.min(u.to_u32(), b.cols - 2), std.num.min(v.to_u32(), b.rows - 2))
+    let (fx, fz) = (u - i.to_f32(), v - j.to_f32())
+    let n = (j * b.cols + i).to_u64()
+    let m = n + b.cols.to_u64()
+    let (ga, gb, gc, gd) = (b.ground[n], b.ground[n + 1], b.ground[m], b.ground[m + 1])
+    let (sa, sb, sc, sd) = (b.shore[n], b.shore[n + 1], b.shore[m], b.shore[m + 1])
+    let (top, low) = (sa + (sb - sa) * fx, sc + (sd - sc) * fx)
+    Under {
+        ground: (ga + (gb - ga) * fx) * (1.0 - fz) + (gc + (gd - gc) * fx) * fz
+        shore: top + (low - top) * fz
+        along_x: ((sb - sa) * (1.0 - fz) + (sd - sc) * fz) / b.cell
+        along_z: (low - top) / b.cell
+    }
+}
+/// For the painter, each point of the grid: how high its ground is over the level, the seconds to the shore, and how these grow along x and z on a metre.
+pub fn Basin.points(b: Basin) -> Vec<[f32; 4]> {
+    let out: Vec<[f32; 4]> = Vec.with_capacity(b.ground.len())
+    let (cols, rows) = (b.cols.to_u64(), b.rows.to_u64())
+    for j in 0..rows {
+        for i in 0..cols {
+            let n = j * cols + i
+            let (w, e) = (if i > 0 { n - 1 } else { n }, if i + 1 < cols { n + 1 } else { n })
+            let (a, s) = (if j > 0 { n - cols } else { n }, if j + 1 < rows { n + cols } else { n })
+            out.push([(b.ground[n] - b.level).clamp(-500.0, 500.0), b.shore[n], (b.shore[e] - b.shore[w]) / (b.cell * (e - w).to_f32()), (b.shore[s] - b.shore[a]) / (b.cell * ((s - a) / cols).to_f32())])
+        }
+    }
+    out
+}
+/// Its corner, the metres between its points, how many there are, and the level it was made for.
+pub fn Basin.grid(b: Basin) -> (f32, f32, f32, u32, u32, f32) { (b.x, b.z, b.cell, b.cols, b.rows, b.level) }

@@ -2,9 +2,9 @@
 /// picture. So a boat lies where its water is seen, and the same moment is the same water on every computer.
 ///
 ///     g.water = kit.Water { wind: kit.vec3(7.0, 0.0, -4.0) }      // all its settings are in this one struct; kit.Water.storm() is a ready one
-///     g.waves.go(g.water, g.time)                                // once in each step: the waves of this moment
+///     g.waves.go(g.water, g.clock.to_f32() * kit.STEP)           // once in each step: the waves of this moment
 ///     let here = g.waves.at(g.man.at)                            // how high it stands there, which way is up on it, how it runs
-///     p.water = .Some(g.water) ; p.time = g.time                 // in draw, in a game that says `fn waters() -> bool { true }`
+///     p.water = .Some(g.water)                                   // in draw, in a game that says `fn waters() -> bool { true }`
 ///
 /// Open water is a sum of waves (Fournier and Reeves, "A Simple Model of Ocean Waves", 1986; Tessendorf, "Simulating Ocean Water", 2001): each runs as
 /// fast as its length says, and pushes the water together under its crest. How high each one is comes from what was measured of seas under a wind
@@ -43,8 +43,16 @@ pub struct Water {
     pub absorbs: Vec3 = Vec3 { x: 0.74, y: 0.42, z: 0.52 }
     /// How much of a low sun comes through the crests.
     pub glow: f32 = 1.0
-    /// How much of the land and of what stands by it is mirrored, 0 to 1. The sky always is.
-    pub mirrors: f32 = 0.8
+    /// How much it mirrors: 1 as clear water does, less where one rather wants to see its own colour. And how much of the sky in that mirror the land hides, and
+    /// what stands by it: 1 all that is before it, 0 nothing. Steep land all round takes the light from the waves, so a little less than 1 looks livelier.
+    pub mirrors: f32 = 1.0
+    pub land: f32 = 0.8
+    /// How bright the net of light is that the sun throws through the ripples on shallow ground, 0 to 1.
+    pub net: f32 = 0.45
+    /// How hard it rains on it, 0 to 1. Only rings, no drops in the air.
+    pub rain: f32 = 0.0
+    /// Times the height of the waves that break at the shore and run up the beach. Only where there is a `kit.Basin`.
+    pub shore: f32 = 1.0
     /// Another number, other waves.
     pub seed: u64 = 0
 }
@@ -79,12 +87,16 @@ pub fn Water.mix(a: Water, b: Water, k: f32) -> Water {
         absorbs: a.absorbs.mix(b.absorbs, part)
         glow: a.glow.lerp(b.glow, part)
         mirrors: a.mirrors.lerp(b.mirrors, part)
+        land: a.land.lerp(b.land, part)
+        net: a.net.lerp(b.net, part)
+        rain: a.rain.lerp(b.rain, part)
+        shore: a.shore.lerp(b.shore, part)
         seed: a.seed
     }
 }
 /// Whether all its numbers are numbers.
 pub fn Water.is_finite(w: Water) -> bool {
-    [w.foam, w.foam_lasts, w.gusts, w.glow, w.mirrors].all { x => x.is_finite() } && w.absorbs.is_finite() && w.level.is_finite() && w.wind.is_finite() && w.fetch.is_finite() && w.high.is_finite() && w.chop.is_finite() && w.straight.is_finite() && w.swell.is_finite() && w.swell_way.is_finite() && w.swell_long.is_finite()
+    [w.foam, w.foam_lasts, w.gusts, w.glow, w.mirrors, w.land, w.net, w.rain, w.shore].all { x => x.is_finite() } && w.absorbs.is_finite() && w.level.is_finite() && w.wind.is_finite() && w.fetch.is_finite() && w.high.is_finite() && w.chop.is_finite() && w.straight.is_finite() && w.swell.is_finite() && w.swell_way.is_finite() && w.swell_long.is_finite()
 }
 
 const WATER_G: f32 = 9.81
@@ -177,13 +189,13 @@ pub struct Running {
 
 /// What water there is at a place.
 @derive(Copy, Eq, Show)
-pub enum WaterKind { Dry, Sea }
+pub enum WaterKind { Dry, Sea, River }
 
 @derive(Copy, Eq, Show)
 pub struct WaterSpot {
     /// How high the surface stands, metres.
     pub level: f32 = 0.0
-    /// So many metres of water are under it. 0 or less: dry, and so far above the water. 1000 on open water.
+    /// So many metres of water are under it. 0 or less: dry, and so far above the water. 1000 where there is no ground (kit.Basin).
     pub depth: f32 = 1000.0
     /// Which way is up on it.
     pub normal: Vec3 = UP
@@ -195,7 +207,12 @@ pub struct WaterSpot {
 /// The waves of one moment. Keep them in the game, `waves: kit.Waves`, and let them go on once in each step. What they answer comes only from the water
 /// and the time of the last `go`, whatever was before.
 pub struct Waves {
+    /// What the water lies in. Without it there is only open water.
+    pub basin: Basin = Basin {}
     water: Water = Water { wind: Vec3 {} }
+    seconds: f32 = 0.0
+    /// What has stirred it lately (kit/stir.blood).
+    stirred: Vec<Stir> = []
     set: Vec<Wave> = []
     /// Those that are high enough to count, and which of the set each is.
     running: Vec<Running> = []
@@ -220,6 +237,7 @@ pub fn Waves.go(mut w: Waves, water: Water, time: f32) {
         w.rise()
     }
     let seconds = if time.is_finite() { time.to_f64() } else { 0.0 }
+    w.seconds = seconds.to_f32()
     for i in 0..w.running.len() {
         let one = w.set[w.which[i]]
         let t = one.start - one.rate * seconds
@@ -273,7 +291,7 @@ pub fn Waves.tall(w: Waves) -> f32 { w.tall }
 
 /// Sine and cosine of so many whole turns. Only + and *, so that it is the same to the bit everywhere and quick.
 @inline
-priv fn of_turn(t: f32) -> (f32, f32) {
+fn of_turn(t: f32) -> (f32, f32) {
     let r = t - (t + 0.5).floor()
     let a = r.abs()
     let (s, c) = (quarter(0.25 - (a - 0.25).abs()), quarter(0.25 - a))
@@ -324,22 +342,78 @@ fn Waves.sum(w: Waves, x: f32, z: f32) -> Sum {
     out
 }
 
-/// The water at a place; how high that lies doesn't matter.
-pub fn Waves.at(w: Waves, place: Vec3) -> WaterSpot { w.over(place, w.water.level - 1000.0) }
+/// The waves at the shore at one moment. The painter gives the same numbers to the card.
+@derive(Copy)
+pub struct Surf {
+    /// Metres that a breaking wave is high, and that it runs up the beach.
+    pub high: f32
+    pub up: f32
+    /// Turns a second, and how many there have been, without whole thousands: 0 to 1024.
+    pub rate: f32
+    pub beat: f32
+}
+pub fn Waves.surf(w: Waves) -> Surf {
+    let much = w.water.shore.clamp(0.0, 4.0)
+    // a higher sea comes in slower
+    let rate = 1.0 / (3.5 * (w.tall / 0.5).clamp(0.3, 9.0).sqrt().sqrt())
+    let beats = w.seconds.to_f64() * rate.to_f64() / 1024.0
+    Surf { high: 0.30 * w.tall * much, up: (0.28 * w.tall * much).min(0.9), rate, beat: ((beats - beats.floor()) * 1024.0).to_f32() }
+}
+/// How much higher the water stands for it, so many seconds from the shore. The same as in plain/waves.wgsl.
+fn Surf.at(s: Surf, shore: f32, x: f32, z: f32) -> f32 {
+    if s.high <= 0.0 || shore >= 9.0 { return 0.0 }
+    // No beach is straight, and no wave comes to all of it at once.
+    let turn = s.beat + shore * s.rate + 0.25 * (0.11 * x + 0.07 * z).sin() + 0.2 * (0.13 * z - 0.06 * x + 1.7).sin()
+    let (k, f) = (turn.floor(), turn - turn.floor())
+    let many = 0.72 + 0.28 * ((k * 0.3876953 + 0.011 * x - 0.017 * z) * std.f32.TAU).sin()
+    // steep before its crest and long behind it
+    let (behind, before) = (f / 0.20, (1.0 - f) / 0.085)
+    let crest = (-behind * behind).exp() + (-before * before).exp()
+    let climb = (std.f32.PI * f.sqrt()).sin()
+    many * (s.high * smooth(9.0, 3.0, shore) * smooth(0.0, 1.2, shore) * crest + s.up * smooth(2.0, 0.2, shore) * climb * climb)
+}
 
-/// The same over ground that lies so high there: waves get lower where it is shallow, and there may be none at all.
-fn Waves.over(w: Waves, place: Vec3, ground: f32) -> WaterSpot {
+/// The water at a place; how high that lies doesn't matter. Where a river runs it is the river's, and at its mouth it goes over into the sea's.
+pub fn Waves.at(w: Waves, place: Vec3) -> WaterSpot {
+    let spot = w.still_at(place)
+    if w.stirred.is_empty() || !place.is_finite() || spot.kind == .Dry { return spot }
+    let (high, lean_x, lean_z) = w.rings(place.x, place.z)
+    let n = spot.normal
+    WaterSpot { level: spot.level + high, depth: spot.depth + high, normal: vec3(n.x / n.y.max(0.01) - lean_x, 1.0, n.z / n.y.max(0.01) - lean_z).unit(), ..spot }
+}
+/// How the water runs there, without its waves.
+fn Waves.runs(w: Waves, place: Vec3) -> Vec3 { if w.still_at(place).kind == .River { w.still_at(place).flow.level() } else { Vec3 {} } }
+
+/// The same without what has stirred it.
+priv fn Waves.still_at(w: Waves, place: Vec3) -> WaterSpot {
+    for r in w.basin.rivers {
+        let .Some(here) = r.at(place.x, place.z) else { continue }
+        let spot = here.spot(w.seconds)
+        let sea = sea_share(here.level, w.water.level)
+        if sea <= 0.0 { return spot }
+        let open = w.sea_at(place)
+        let level = spot.level + (open.level - spot.level) * sea
+        return WaterSpot {
+            level, depth: level - (here.level - here.cell.deep), normal: spot.normal.mix(open.normal, sea).unit()
+            flow: spot.flow.times(1.0 - sea * 0.7).plus(open.flow.times(sea)), kind: if sea > 0.5 { .Sea } else { .River }
+        }
+    }
+    w.sea_at(place)
+}
+/// How much of a river that stands so high is the sea already.
+pub fn sea_share(level: f32, sea: f32) -> f32 { smooth(0.45, 0.05, level - sea) }
+
+priv fn Waves.sea_at(w: Waves, place: Vec3) -> WaterSpot {
     let rest = w.water.level
     if !(place.x.is_finite() && place.z.is_finite()) { return WaterSpot { level: rest } }
-    let deep = if ground.is_finite() { rest - ground } else { 1000.0 }
-    if deep <= 0.0 { return WaterSpot { level: rest, depth: deep, kind: .Dry } }
-    let part = w.shoaled(deep)
-    if w.running.is_empty() || part <= 0.0 { return WaterSpot { level: rest, depth: deep } }
+    let (surf, ground) = (w.surf(), w.basin.under(place.x, place.z).ground)
     // The crests push the water aside. So look for the water that has come to lie here: Newton's way, and three rounds are enough in a storm.
     let (x, z) = (place.x, place.z)
-    let s = Sum {}
+    let out = WaterSpot { level: rest }
     for n in 0..5u32 {
-        s = w.sum(x, z)
+        let under = w.basin.under(x, z)
+        let part = w.shoaled(rest - under.ground)
+        let s = if part > 0.0 { w.sum(x, z) } else { Sum {} }
         let (miss_x, miss_z) = (place.x - x - part * s.x, place.z - z - part * s.z)
         let (xx, xz, zz) = (1.0 + part * (s.xx - 1.0), part * s.xz, 1.0 + part * (s.zz - 1.0))
         let one = 1.0 / (xx * zz - xz * xz).max(0.15)
@@ -349,12 +423,18 @@ fn Waves.over(w: Waves, place: Vec3, ground: f32) -> WaterSpot {
             z += dz
             continue
         }
-        // the last few centimetres along the slope
-        let level = rest + part * (s.high + s.lean_x * dx + s.lean_z * dz)
-        let normal = vec3(-part * (zz * s.lean_x - xz * s.lean_z) * one, 1.0, -part * (xx * s.lean_z - xz * s.lean_x) * one).unit()
-        return WaterSpot { level, depth: level - ground.max(rest - 1000.0), normal, flow: vec3(part * s.east, part * s.up, part * s.south) }
+        // the last few centimetres go along the slope
+        let raised = surf.at(under.shore, x, z)
+        let steep = if raised > 0.0 { (surf.at(under.shore + 0.05, x, z) - surf.at(under.shore - 0.05, x, z)) * 10.0 } else { 0.0 }
+        let (lean_x, lean_z) = (part * s.lean_x + steep * under.along_x, part * s.lean_z + steep * under.along_z)
+        out.level += raised + part * s.high + lean_x * dx + lean_z * dz
+        out.normal = vec3(-(zz * lean_x - xz * lean_z) * one, 1.0, -(xx * lean_z - xz * lean_x) * one).unit()
+        out.flow = vec3(part * s.east, part * s.up, part * s.south)
+        break
     }
-    WaterSpot { level: rest, depth: deep }
+    out.depth = (out.level - ground).min(1000.0)
+    if out.depth <= 0.0 { return WaterSpot { level: out.level, depth: out.depth, kind: .Dry } }
+    out
 }
 /// How much of their height the waves keep over so many metres of water. A wave as high as that has broken.
-priv fn Waves.shoaled(w: Waves, deep: f32) -> f32 { if w.tall <= 0.0 { 1.0 } else { 1.0 - (-1.2 * deep / w.tall).exp() } }
+priv fn Waves.shoaled(w: Waves, deep: f32) -> f32 { if w.tall <= 0.0 { 1.0 } else if deep <= 0.0 { 0.0 } else { 1.0 - (-1.2 * deep / w.tall).exp() } }
