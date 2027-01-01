@@ -20,8 +20,10 @@ fn fold(q: vec2f, h: f32) -> f32 {
 // Two scales of rounded tops in each read. Integer frequencies keep
 // the same 256-cell period as the shadow, even in the finer creases.
 fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
+  if (weights.x <= 0.0) { return 0.0; }
   let uv = q + vec2f(0.074 * ripple + 0.13 * h, 0.17 * h);
   let broad = textureSampleLevel(folds, repeat_air, uv * (3.0 / 16.0), 0.0).ba;
+  if (weights.z <= 0.0) { return dot(broad - 0.58, weights.xy); }
   let small = textureSampleLevel(folds, repeat_air, uv * (9.0 / 16.0) + 0.37, 0.0).ba;
   return dot(vec4f(broad, small) - 0.58, weights);
 }
@@ -52,6 +54,11 @@ fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
   let stride = length(ray) * span / f32(CLOUD_STEPS);
   let weight = 1.0 - smoothstep(vec4f(0.25), vec4f(0.80), stride * vec4f(3.0, 6.0, 9.0, 18.0));
   let lobes = vec4f(0.49, 0.26, 0.17, 0.08) * weight;
+  // Skip empty space before reading any folds. Each signed pair can
+  // add at most half its weight, each dome at most 1 - 0.58.
+  let coarse = select(1.0, weight.y, fine);
+  let detail = select(1.0, weight.w, fine);
+  let extra = dot(lobes, vec4f(0.30 * 0.42)) + 0.095 * coarse + 0.04 * detail;
   // Small tufts on the underside can be sampled directly at the
   // condensation plane. They pass the eye even at a grazing angle,
   // where the steps through the volume would miss them.
@@ -62,6 +69,7 @@ fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
     let close = smoothstep(0.17, 0.51, way.y);
     tuft = dot(fringe - 0.58, vec2f(0.062, 0.038)) * close;
   }
+  let empty = select(-0.16, -0.034 - extra - max(0.0, tuft), fine);
   var through_air = 1.0;
   var radiance = vec3f(0.0);
   for (var j = 0; j < CLOUD_STEPS; j++) {
@@ -70,9 +78,11 @@ fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
     let side = 2.0 * h - 1.0;
     let roof = select(0.18 * side * side, 0.045 + 0.34 * h * h, fine);
     let cover = deck(q) - frame.horizon.w - roof;
-    if (cover < select(-0.16, -0.32, fine)) { continue; }
-    let billow = (fold(q * 7.0, h * select(2.0, 3.0, fine)) - 0.5) * select(1.0, weight.y, fine);
-    let ripple = (fold(q * 17.0, h * 5.0) - 0.5) * select(1.0, weight.w, fine);
+    if (cover < empty) { continue; }
+    var billow = 0.0;
+    var ripple = 0.0;
+    if (coarse > 0.0) { billow = (fold(q * 7.0, h * select(2.0, 3.0, fine)) - 0.5) * coarse; }
+    if (detail > 0.0) { ripple = (fold(q * 17.0, h * 5.0) - 0.5) * detail; }
     var shape = cover + 0.19 * billow + 0.08 * ripple;
     var density = smoothstep(-0.08, 0.13, shape);
     if (fine) {

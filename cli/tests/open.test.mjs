@@ -951,12 +951,13 @@ test('icons and images reuse DOM elements across text/order/type updates, handle
       });
       w.show('box tl 1 1 10 10 1 ffffffff\ntext tl 2 2 5 ffffffff one\nicon tl 3 3 5 ffffffff M0 0L10 10Z\nimage tl 4 4 8 6 ui/badge.png\n', 640, 360);
       const [b0, t0, s0, i0] = [...host.children];
+      const box = w.last.all[0], text = w.last.all[1];
       // A changing counter leaves the box alone. A new size must still move it.
       const changes = new MutationObserver(() => {});
       changes.observe(b0, { attributes: true });
       const counter = 'box tl 1 1 10 10 1 ffffffff\ntext tl 2 2 5 ffffffff next\n';
       w.show(counter, 640, 360);
-      const still = !changes.takeRecords().length && t0.textContent === 'next';
+      const still = !changes.takeRecords().length && t0.textContent === 'next' && w.last.all[0] === box && w.last.all[1] !== text;
       changes.disconnect();
       w.show(counter, 1280, 720);
       const resized = b0.style.width === '72px';
