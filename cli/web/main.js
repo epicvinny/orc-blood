@@ -909,7 +909,8 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
     card: () => card,
     /** For orc speed: plays on for so many seconds, one step and one picture at a time. `rate` 0 goes as fast as the card and the computer can,
      *  60 waits between two pictures as a screen does. Gives the milliseconds between pictures, and of the game's own work on each. */
-    async pace(seconds, rate) {
+    async pace(seconds, rate, timeGame = false) {
+      const gameTimes = timeGame ? [] : null;
       const width = canvas.width = innerWidth, height = canvas.height = innerHeight, between = [], own = [], waits = [];
       const soon = () => new Promise((done) => { requestAnimationFrame(done); });
       const from = performance.now();
@@ -925,7 +926,9 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         if (!over) { if (this.player ? this.player.next() : (game.step(), true)) steps += 1; else over = true; }
         const why = game.problem();
         if (why) throw Error(why);
-        host.run(game.draw(width, height, 1));
+        const commands = game.draw(width, height, 1);
+        if (gameTimes && !over) gameTimes.push(performance.now() - begun);
+        host.run(commands);
         words.show(game.words(), width, height);
         own.push(performance.now() - begun);
         // two pictures may be on their way to the card, as in a browser that somebody plays in; the third waits
@@ -933,7 +936,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         if (waits.length > 2) await waits.shift();
       }
       await host.done();
-      return { pictures: own.length, seconds: (performance.now() - from) / 1000, between, own, steps, over };
+      return { pictures: own.length, seconds: (performance.now() - from) / 1000, between, own, steps, over, ...(gameTimes && { gameTimes }) };
     },
     listen(on) { soundLog = on ? new SoundLog(game.sounds, STEPS) : null; },
     soundEvents() { return { stepRate: STEPS, events: soundLog?.events ?? [] }; },

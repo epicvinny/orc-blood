@@ -12,7 +12,8 @@ import { build, findGame, onPage } from './project.mjs';
 import { options, stopped, tell } from './say.mjs';
 import { Stage } from './stage.mjs';
 
-export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high] [--scene NAME] [--size 1920x1080] [--least 60] [--prices] [--json]
+export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high] [--scene NAME] [--size 1920x1080] [--least 60] [--prices [--whole]] [--json]
+  --size takes 64 to 5120 pixels across and 64 to 4096 down, at most as many pixels as 4096 by 4096.
   How fast the game is on this computer, with its real graphics card and without a window: pictures a second as fast as it
   can, milliseconds of the game's own work on each, and how much of the processor it takes at 60 pictures a second.
   With a play it is measured at those moments of it, or at a quarter, a half and three quarters: orc speed win --at 5s --at 40s
@@ -21,6 +22,7 @@ export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high] [
   --scene NAME   begin in one of the game's named scenes; only without a play, which says its own
   --least 60     fails when a moment has fewer pictures a second. Without it nothing is too slow
   --prices       measures GPU cost of each marked shader part and top drawn items on one frozen steady picture (default: 1s, or play midpoint)
+  --whole        with --prices, time only the whole picture, then sample the game's step and draw for one second
   Uses this computer's real graphics card fully: ask the person first, and never run it on a stranger's game.
   Close other games, films and builds first. Where orc can ask (on a Mac) it waits until the card is idle, and what was
   measured beside other work doesn't count: it is tried again, nine times at most.`;
@@ -49,11 +51,15 @@ async function idle(tries) {
 }
 
 export async function speed(argv) {
-  const { named, plain } = options(argv, { at: 'many', level: true, size: true, least: true, seed: true, scene: true, prices: false });
+  const { named, plain } = options(argv, { at: 'many', level: true, size: true, least: true, seed: true, scene: true, prices: false, whole: false });
+  if (named.whole && !named.prices) throw stopped('--whole needs --prices', 'Use --prices --whole.');
   const game = findGame();
   if (plain.length > 1) throw stopped('orc speed measures one play at a time', 'Name only one.');
   const size = /^(\d+)x(\d+)$/.exec(named.size ?? '1920x1080')?.slice(1).map(Number);
-  if (!size || size.some((n) => n < 64 || n > 4096)) throw stopped('--size is written as 1920x1080, from 64 to 4096', 'For example: --size 1280x720');
+  // Leave room for the kit to draw at one and a half times the width on a card with an 8192 limit.
+  if (!size || size.some((n) => n < 64) || size[0] > 5120 || size[1] > 4096 || size[0] * size[1] > 4096 * 4096) {
+    throw stopped('--size is written as 1920x1080, from 64 to 5120 across and 64 to 4096 down, at most 16777216 pixels', 'For example: --size 1280x720');
+  }
   if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium or high', 'For example: --level low');
   const least = named.least === undefined ? null : Number(named.least);
   if (least !== null && !(least > 0 && least <= 1000)) throw stopped('--least is a number of pictures a second', 'For example: --least 60');
@@ -72,7 +78,7 @@ export async function speed(argv) {
     const [width, height] = size, seed = play?.seed ?? BigInt(named.seed ?? 1), level = play ? Object.keys(LEVELS)[play.level] : named.level ?? 'medium', scene = play?.scene ?? named.scene ?? null;
     const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, card: true, prices: !!named.prices });
     try {
-      if (named.prices) return await measurePrices(stage, { play, playName: plain[0] ?? null, asked, seed, level, scene, size: `${width}x${height}`, quiet: idle, pause: wait });
+      if (named.prices) return await measurePrices(stage, { play, playName: plain[0] ?? null, asked, seed, level, scene, size: `${width}x${height}`, quiet: idle, pause: wait, whole: !!named.whole });
       return await measure(stage, { play, asked, least, seed, level, scene, size: `${width}x${height}` });
     } finally { await stage.close(); }
   });
