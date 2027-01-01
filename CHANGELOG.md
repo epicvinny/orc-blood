@@ -10,6 +10,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Rooted flames spread over their fuel. Their tips curl away in the wind and fade without extra particles.
 - `kit.Fog.clear` lets a moving point part banks of mist without using a bank or clearing dust from the whole view.
 - The high veil lets through a little less blue sky between the clouds. Near folds on the underside move with the base.
 - Fine folds fade into the cloud base where a shallow view would show stripes.
