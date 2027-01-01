@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `orc bones --play NAME` checks every actor after posing. For each deliberate exception give a bound and a reason in `plays/bones.json`. See the figures chapter of the kit guide.
+
 - The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
 
 - `orc see PLAY --around` follows an actor from ten sides as sheets or a film. Look closer with `--near`, alone with `--studio`, under the skin with `--bones`, or next to a recording with `--beside`.

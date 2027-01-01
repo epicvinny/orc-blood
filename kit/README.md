@@ -928,6 +928,22 @@ To follow a moving point call `director.chase("ride", eye, target, 45.0, 20)` in
 
 ## Figures
 
+### What moves in a play
+
+`orc bones --play NAME` runs without a browser. A full `orc check` uses the same judgement on every kept play. Use `orc see NAME --around --at STEP --studio --bones` to look from ten directions. Choose `--actor 1` for the second actor, `--near hand.L` for a joint, `--beside Walk` for a recording, or `--film --for 1s` to see what leads up to a fault. The studio floor marks the origin. Check a slope again with the scenery on.
+
+The text gives the worst example in each direction per joint, rule and continuous track, with a count. `--json` gives the whole list in `faults`. Each track has peak deviations in degrees for every joint, height differences and the measured strides. Tracks follow the actor number and file in the picture. An absence, a file change or a jump of more than a body length starts a new one. Keep the order of actors stable. The main cue is sampled alone at its own time, before the other layers, aiming and foot placement. A large change can be quite deliberate.
+
+Judge the gait on level ground first. Foot targets and their normals give local contact planes. Without targets the origin gives a flat floor. The tool measures motion of the planted sole in world space. A moving platform needs a look in the picture. A mesh fitted to a body part includes its armour. Samples on the carried meshes can miss narrow contacts. The recorded height, bend and gait ranges are guides for ordinary walking and running, including 94 to 99 percent of standing height over a stride and about 30 percent flight in a run. The two fastest rows, at 5 and 6 m/s, are estimates. See `figure/gait.blood` for the table and tolerances. Figures need names identifying two hands, two feet and a head. Missing links and groups without individual skeletons are reported as unchecked.
+
+To allow an intentional fault, give `plays/bones.json` an array like this. Copy the six identifying fields from `faults`, choose the furthest value to allow in the same units and say why. The example lowers the floor for one actor's turn. The original floor still applies to every other play, actor, file, joint and rule. A measurement beyond the new limit still fails.
+
+```json
+[
+  { "play": "race", "actor": 0, "file": "doll.glb", "joint": "hips", "rule": "turn height", "side": "low", "limit": 0.78, "reason": "Ducks under a branch on the bend" }
+]
+```
+
 For a recorded play the figure viewer takes the final matrices from the engine after blending, foot placement, aiming and posing. `figure.Body.review` measures one actor of one file for consecutive steps, in sixtieths of a second. Each `figure.Sample` pairs the final model-space places with the recording alone. Give the actor's transform in `world`, its origin at the feet in `root`, and carried objects as world transforms and mesh indices. Start a fresh track after a cut. Missing links are listed separately in `figure.Review.missing`. This work belongs to the tools and adds no measurement loop to a running game.
 
 To share captured clips, name the files together in `fn figures() -> Vec<str> { ["guard.glb", "far.glb", "steps.glb"] }`. Add `fn moves() -> Vec<(str, str)> { [("guard.glb", "steps.glb"), ("far.glb", "steps.glb")] }` beside it. Each pair gives a figure and a file from `orc retarget` (see `docs/models.md`). Only the figure can be an actor. It waits for all its files. Clip names must be unique on that figure. The animated joints must agree in name, rest pose and parent. Credit the moves file too.

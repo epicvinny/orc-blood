@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { Instance, STEPS, readAbout, readNumbers, soundWhere } from '../web/game.js';
 import { Player } from '../web/play.js';
+import { Tracks } from './tracks.mjs';
 import { readWords } from '../web/words.js';
 import { asProblem, isGameError, newGame, reader } from './project.mjs';
 import { written, proveSave } from './prove-save.mjs';
@@ -33,7 +34,7 @@ export function formatPlayMemory(e, { game = null, loadedFiles = [], level = 1, 
 }
 
 /** Plays it here and now. { verdict, problems, judged, steps, numbers, watched, inputs, seconds } */
-async function playHere(game, module, play, beat, { name, watch = [], every = STEPS, auto = 0, order = false, saves = false } = {}) {
+async function playHere(game, module, play, beat, { name, watch = [], every = STEPS, auto = 0, order = false, saves = false, bones, posesOnly = false } = {}) {
   /** Reads a file, and says before that it is being loaded: loading has a limit of its own. */
   const load = (file) => { Atomics.store(beat, 1, 1); parentPort.postMessage({ file }); return files.read(file); };
   const problems = [], watched = [], inputs = [], files = reader(game), at = (line) => (line ? `${name}:${line}` : name);
@@ -61,6 +62,24 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
   };
   let one = null, two = null, player = null, input = null;
   try {
+    const tracks = bones && new Tracks();
+    if (posesOnly) {
+      one = newGame(module, play);
+      one.drops = true;
+      player = new Player(one, play);
+      for (;;) {
+        Atomics.store(beat, 0, one.steps + 1);
+        await one.settle(load);
+        Atomics.store(beat, 1, 0);
+        input = player.input();
+        if (!input) break;
+        one.step(input);
+        await tracks.step(one, load);
+        const why = one.problem();
+        if (why) throw stopped(why, 'Look at this step with orc see.');
+      }
+      return done('pass', { judged: player.judged, poses: tracks.result(bones, load) });
+    }
     [one, two] = [newGame(module, play), newGame(module, play)];
     two.forgets = true;
     one.drops = two.drops = true;      // nobody looks at their pictures
@@ -105,6 +124,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
       inputs.push(input);
       one.step(input);
       two.step(input);
+      if (tracks) await tracks.step(two, load);
       // Each step fills its picture, painted or not: orc_words does that without painting. So a name that isn't there is
       // told by orc_problem, however short the thing was there that asked for it, and a line that can't be read is found.
       if (n < STEPS || n % LOOKS === 0) { two.draw(640, 360, 1); sample(); }
@@ -136,7 +156,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
     }
     const judged = player.judged;
     for (const j of judged) if (!j.ok) problems.push({ where: at(j.line), what: `${j.said}: it is ${j.got} after ${j.step} steps (${clock(j.step)})`, fix: j.said.startsWith('until') ? 'Watch the numbers on the way with --watch, or look with: orc see. What comes after this line was not played.' : 'Either the game is wrong or the play expects the wrong thing. Look with: orc see' });
-    return done(judged.length || auto ? 'pass' : 'void', { ...(order && { needed }), judged, look, sees: player.sees, talks: [...one.talks?.asked ?? []], numbers, memory: { began, ended: one.memory() } });
+    return done(judged.length || auto ? 'pass' : 'void', { ...(tracks && { poses: tracks.result(bones, load) }), ...(order && { needed }), judged, look, sees: player.sees, talks: [...one.talks?.asked ?? []], numbers, memory: { began, ended: one.memory() } });
   } catch (e) {
     if (!isGameError(e)) throw e;
     const line = e.line ?? player?.play.orders[player.order]?.line, held = input && one ? one.about.actions.filter((_, k) => input.held & (1 << k)).map((a) => a.name).join('+') : '';

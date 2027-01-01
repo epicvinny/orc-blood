@@ -17,7 +17,11 @@ import { Stage } from './stage.mjs';
 import { HOME, PARTS, wrong } from './tools.mjs';
 import { Instance } from '../web/game.js';
 
-export const help = `orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.glb on JOINT at X,Y,Z .."] [--allow-speed "CLIP on JOINT up to DEGREES because WHY"] [--plant "..."] [--grip "..."] [--tall 1.8] [--out STRIP.png] [--json]
+export const help = `orc bones --play NAME [--json]
+  Checks final poses after blending and foot placement, at every step, including actors outside the picture. See orc see NAME --around --at STEP --bones.
+  A full orc check does this too for each kept play. In plays/bones.json a game can give a reason for one measured exception at a time.
+
+orc bones FILE.glb [--clip NAME | --quick] [--holds "THING.glb on JOINT at X,Y,Z .."] [--allow-speed "CLIP on JOINT up to DEGREES because WHY"] [--plant "..."] [--grip "..."] [--tall 1.8] [--out STRIP.png] [--json]
   Looks at every clip of a figure that is built like a person, 60 moments a second, and says what people can't do and what no fighter would, the worst first: clip,
   second, joint, by how much, and what to change.
     joints    an elbow or a knee that bends the wrong way or sideways, a shoulder, wrist, hip, back or neck turned further than people turn it, an arm that is wrung,
@@ -96,6 +100,7 @@ export function speeds(said, clips, joints, found) {
 }
 
 export async function bones(argv) {
+  if (argv.includes('--play')) return (await import('./bones-play.mjs')).bonesPlay(argv);
   const { named, plain } = options(argv, { clip: true, quick: false, holds: 'many', 'allow-speed': 'many', plant: 'many', grip: 'many', tall: true, out: true });
   if (plain.length !== 1) throw stopped('it needs one file', 'For example: orc bones assets/knight.glb');
   let game = null;
