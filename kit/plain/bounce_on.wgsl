@@ -6,7 +6,7 @@
   if (z >= 85.0) { return vec4f(0.0); }
   let n = unpack_normal(textureLoad(form, pixel, 0).zw);
   let place = ray_at(pixel) * z;
-  let q = (at.xy - 1.5) * 0.5;
+  let q = (at.xy - 1.5) / f32(light_step());
   let last = vec2i(textureDimensions(lit)) - 1;
   var sum = vec4f(0.0);
   var weight = 0.0;

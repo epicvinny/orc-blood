@@ -72,6 +72,10 @@ fn Painter.ridge_at(p: Painter, q: kit.Picture, casting: [Draw], whose: [u64]) -
     .Some(Ridge { centre, light: q.sun.unit_or(kit.UP), mark })
 }
 
+fn shadow_radius(q: kit.Picture) -> f32 {
+    if q.shadow_reach > 0.0 { q.shadow_reach.clamp(4.0, 64.0) } else { 9.0 }
+}
+
 /// Sun.step has already written the light. Replace just the squares in the same uniform
 /// (fourteen vec4s, then eight Cascade matrices). Facing north or south makes no difference.
 fn Painter.fit_shadows(mut p: Painter, mut throws: Vec<sun.Throw>, q: kit.Picture, casting: [Draw], whose: [u64]) {
@@ -79,7 +83,7 @@ fn Painter.fit_shadows(mut p: Painter, mut throws: Vec<sun.Throw>, q: kit.Pictur
     let maps = outdoor_maps(p.shadows)
     let eye = r3(q.camera.at)
     let light = r3(q.sun.unit_or(kit.UP))
-    let near = if q.shadow_reach > 0.0 { q.shadow_reach.clamp(4.0, 64.0) } else { 9.0 }
+    let near = shadow_radius(q)
     let b = std.bytes.Bytes.with_capacity(320)
     for t in mut throws {
         let radius = near * [1.0f32, 4.0, 16.0, 64.0][t.map]
