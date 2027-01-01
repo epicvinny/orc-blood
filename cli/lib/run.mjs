@@ -35,15 +35,15 @@ export function formatPlayMemory(e, { game = null, loadedFiles = [], level = 1, 
 }
 
 /** The games that the plays of one thread begin with. Making the world and unpacking its files is nearly all the work of a short play. So what two plays share is made once: the world for
- *  its seed and level, and from it each scene with its files. The games that are played are twins of that. */
-export function beginnings(module) {
+ *  its seed and level, and from it each scene with its files. The games that are played are twins of that. `pictures` false: nothing is unpacked that only a picture needs. */
+export function beginnings(module, { pictures = true } = {}) {
   let world = null, scene = null;
   /** `order`: also which of its files the first picture can do without. */
   return async (play, load, { order = false } = {}) => {
     const how = `${play.seed} ${play.level}`, its = JSON.stringify([how, play.scene, play.voice, order]);
     if (scene?.its !== its) {
       scene = null;
-      if (world?.how !== how) { world = null; const game = newGame(module, { ...play, scene: null }); world = { how, game, began: game.memory() }; }
+      if (world?.how !== how) { world = null; const game = newGame(module, { ...play, scene: null }); if (!pictures) game.job = () => null; world = { how, game, began: game.memory() }; }
       const game = world.game.twin();
       game.enter(play.scene);
       game.speaks(play.voice ?? 'pretend');

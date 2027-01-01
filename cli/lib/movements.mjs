@@ -82,7 +82,7 @@ export function movesInWords(m) {
  *  figures stand, as one with an older engine, or when `signal` ends it. */
 export async function movementsOf(game, module, plays, { wide = 2, hears = () => {}, signal } = {}) {
   let silent = false;
-  const out = [], next = plays.map((play, i) => ({ play, i })).sort((a, b) => `${a.play.seed} ${a.play.level} ${a.play.scene}`.localeCompare(`${b.play.seed} ${b.play.level} ${b.play.scene}`)), part = Math.ceil(next.length / wide);
+  const out = [], next = plays.map((play, i) => ({ play, i })).sort((a, b) => `${a.play.seed} ${a.play.scene}`.localeCompare(`${b.play.seed} ${b.play.scene}`)), part = Math.ceil(next.length / wide);
   await Promise.all(Array.from({ length: Math.min(wide, next.length) }, (_, k) => next.slice(k * part, (k + 1) * part)).filter((jobs) => jobs.length).map((jobs) => new Promise((done, fail) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: { movements: true, game, module, jobs } });
     const leave = () => worker.terminate();
@@ -95,11 +95,13 @@ export async function movementsOf(game, module, plays, { wide = 2, hears = () =>
   return silent || signal?.aborted ? null : out;
 }
 if (!isMainThread && workerData?.movements) {
-  const { game, module, jobs } = workerData, begin = beginnings(module);
-  for (const { play, i } of jobs) {
+  const { game, module, jobs } = workerData, begin = beginnings(module, { pictures: false });
+  for (const { play: asked, i } of jobs) {
+    // How good the picture is changes nothing in how somebody moves. On one level all plays share one world, and that is most of the work.
+    const play = { ...asked, level: 1 };
     let result;
     try {
-      const { all, steps } = await ofPlay(game, module, play, { begin, others: 6, every: EVERY }), { about, floats } = packed({ title: play.name, first: 0 }, all.map(({ about: a, steps: s }) => ({ about: a, steps: s.filter((_, k) => k % EVERY === 0) })));
+      const { all, steps } = await ofPlay(game, module, play, { begin, others: 16, every: EVERY }), { about, floats } = packed({ title: play.name, first: 0 }, all.map(({ about: a, steps: s }) => ({ about: a, steps: s.filter((_, k) => k % EVERY === 0) })));
       result = { name: play.name, steps, figures: opened(about, floats).figures.map(reduced) };
     } catch (e) { if (e.kind === 'silent') { parentPort.postMessage({ i }); break; } result = { name: play.name, steps: 0, figures: [], ...(e.name !== 'Stopped' && { wrong: e.message }) }; }      // a play without figures is none at fault
     parentPort.postMessage({ i, result });
