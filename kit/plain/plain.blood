@@ -774,8 +774,8 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         return
     }
     if resize {
-        if G.indirect() { p.free_bounce() }
         if G.clusters() { p.drop_depth() }
+        if G.indirect() { p.free_bounce() }
         p.resize(width, height, inner)
         glows = if p.image.on { std.num.min(p.glows, p.image.choice.bloom) } else { p.glows }
         frame.clear()

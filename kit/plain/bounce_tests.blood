@@ -29,6 +29,28 @@ test "indirect light replaces corner shade, and the field costs a pass only for 
     }
 }
 
+test "planted copies and compact solids use only the corner picture drawn this time" {
+    let p = Painter.new(2)
+    p.needs_bounce()
+    p.prepare([kit.box_mesh()])
+    p.inner = (641, 360)
+    p.plant([kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.AHEAD } }])
+    p.clusters.models.push(DenseMesh { mesh: BUILT_IN, base: 4500, groups: 1, active: true })
+    for on in [false, true, false] {
+        let q = a_picture()
+        if on { q.indirect = .Some(kit.Indirect { blocks: [test_ground()] }) }
+        p.set_bounce(q)
+        p.clusters.clear()
+        p.out.clear()
+        p.draw_clusters(THING)
+        let shade = [c.words[1] for c in read(p.out.bytes()) if c.code == 14 && c.words[0] == 3]
+        let want = if on { OPEN_GROUP } else { SEEN_GROUP }
+        assert shade == [want, want]
+        assert p.clusters.extra.len() == 2
+        assert p.wrong.is_empty()
+    }
+}
+
 test "the half picture rounds up, and resize gives back the groups before the pictures" {
     let p = Painter.new(1)
     p.prepare([])

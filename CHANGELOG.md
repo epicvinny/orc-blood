@@ -59,6 +59,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Planted shapes and compact solids no longer read an empty corner shade picture when indirect light is on.
+
 - The time for indirect light now appears under timer 7, separate from compute work on timer 5.
 
 - Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
