@@ -32,9 +32,34 @@ pub struct MotionWeights {
 @derive(Copy)
 priv struct Moment { query: MotionQuery, clip: u64, frame: u64, group: u32, last: u64, looped: bool }
 
+/// Neighbours in time often head the same way. A box round their furthest destinations lets
+/// a search miss a whole stretch without guessing which one would have won.
+@derive(Copy)
+priv struct Stretch {
+    first: u64, until: u64, group: u32
+    low: MotionPoint, high: MotionPoint
+}
+priv fn Stretch.include(mut b: Stretch, p: MotionPoint) {
+    b.low.at.x = b.low.at.x.min(p.at.x)
+    b.low.at.z = b.low.at.z.min(p.at.z)
+    b.high.at.x = b.high.at.x.max(p.at.x)
+    b.high.at.z = b.high.at.z.max(p.at.z)
+    b.low.front.x = b.low.front.x.min(p.front.x)
+    b.low.front.z = b.low.front.z.min(p.front.z)
+    b.high.front.x = b.high.front.x.max(p.front.x)
+    b.high.front.z = b.high.front.z.max(p.front.z)
+}
+priv fn Stretch.closest(b: Stretch, p: MotionPoint) -> MotionPoint {
+    MotionPoint {
+        at: vec3(p.at.x.clamp(b.low.at.x, b.high.at.x), 0.0, p.at.z.clamp(b.low.at.z, b.high.at.z))
+        front: vec3(p.front.x.clamp(b.low.front.x, b.high.front.x), 0.0, p.front.z.clamp(b.low.front.z, b.high.front.z))
+    }
+}
+
 /// Share one of these between the actors. The clip numbers are the game's own.
 pub struct MotionSet {
     priv rows: Vec<Moment> = []
+    priv stretches: Vec<Stretch> = []
     priv sums: [Vec3; 13] = [Vec3 {}; 13]
     priv squares: [Vec3; 13] = [Vec3 {}; 13]
     scales: [Vec3; 13] = [Vec3 {}; 13]
@@ -101,6 +126,16 @@ pub fn MotionSet.add(mut s: MotionSet, clip: u64, group: u32, frames: [MotionFra
         }
         s.rows.push(Moment { query, clip, frame: i, group, last, looped })
     }
+    let i = last + 1 - count
+    let end = if looped { last + 1 } else { last }
+    while i < end {
+        let p = s.rows[i].query.path[3]
+        let until = std.num.min(i + 16, end)
+        let b = Stretch { first: i, until, group, low: p, high: p }
+        for j in (i + 1)..until { b.include(s.rows[j].query.path[3]) }
+        s.stretches.push(b)
+        i = until
+    }
     let total = s.rows.len().to_f32()
     for j in 0..13u64 {
         let (m, v) = (s.sums[j], s.squares[j])
@@ -164,11 +199,15 @@ fn MotionSet.nearest(s: MotionSet, q: MotionQuery, group: u32, stay: u64, w: Mot
         best = motion_price(q, s.rows[stay].query, k, best) - w.change.max(0.0)
     }
     // A tie keeps the next frame, then the first in file order.
-    for i in 0..s.len() {
+    for b in s.stretches {
         if best <= 0.0 { break }
-        if i == s.rows[i].last && !s.rows[i].looped || s.rows[i].group != group { continue }
-        let cost = motion_price(q, s.rows[i].query, k, best)
-        if cost < best { best = cost ; pick = i }
+        if b.group != group { continue }
+        let far = q.path[3]
+        if path_cost(far, b.closest(far), k[0], k[1]) >= best { continue }
+        for i in b.first..b.until {
+            let cost = motion_price(q, s.rows[i].query, k, best)
+            if cost < best { best = cost ; pick = i }
+        }
     }
     pick
 }

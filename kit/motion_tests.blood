@@ -54,6 +54,25 @@ test "the weights can ask for the same foot first instead of the same way" {
     assert s.nearest(q, 0, s.len(), MotionWeights { travel: 0.0, speed: 0.0, hips: 0.0 }) >= first.len()
     assert s.scales[8].y > 24.9 && s.scales[8].y < 25.1
 }
+test "a stretch never hides an exact match at a turn or near the end" {
+    let s = MotionSet {}
+    let frames = straight(AHEAD)
+    for i in 0..frames.len() {
+        let u = i.to_f32() * 0.18
+        frames[i].root.x = u.cos()
+        frames[i].yaw = u.sin()
+    }
+    assert s.add(0, 1, frames)
+    assert s.add(1, 0, straight(RIGHT))
+    assert s.add(2, 0, frames)
+    assert s.add(3, 0, frames)
+    for i in 0..45u64 {
+        let q = motion_query(frames, i)
+        assert s.nearest(q, 0, s.len(), MotionWeights {}) == 92 + i
+        assert s.nearest(q, 1, s.len(), MotionWeights {}) == i
+        assert s.nearest(q, 0, 138 + i, MotionWeights {}) == 138 + i
+    }
+}
 test "a missing or bad recording leaves the others alone" {
     let s = MotionSet {}
     let frames = straight(AHEAD)
