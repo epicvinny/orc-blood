@@ -21,7 +21,7 @@ Checks prerequisites and installs pinned Blood 0.0.26, LLVM, Playwright, and hea
 ### `orc new NAME --from space|arena [--json]`
 Creates a game folder outside the `orc-blood` repo (`NAME` must be empty except dotfiles like `.git` or `.claude`, and what `npx skills add` places there). Copies `engine/` (kit, docs, `engine/art/sculpt.mjs`), starter `game/`, `assets/`, `plays/`, `CREDITS.md`, and `AGENTS.md`.
 
-### `orc check [--quick | --tests] [--save-shots] [--compare-shots DIR [--threshold N]] [--json]`
+### `orc check [--quick | --tests] [--anew] [--save-shots] [--compare-shots DIR [--threshold N]] [--json]`
 Checks types, folder rules, missing files, shaders, figure clip/joint string literals, sounds, unit tests, and every kept play in `plays/kept.json`. Kept plays may include `see [LABEL]` or `see at TIME [LABEL]` lines to render and check those replay moments in WebGPU. Emits a `LOOK` hint (without failing) when loaded `.glb` models exceed safe decoded GPU memory limits on any quality level.
 - `--quick`: types, folder rules, and clip/joint names in seconds (inner loop).
 - `--tests`: `--quick` plus native unit tests (for tuning numbers).
@@ -63,6 +63,15 @@ Whoever plays a page of `orc open` with `?stats` behind the address presses F8 w
 - `orc marks` lists them, the newest first. `orc marks mark-3` shows one: its picture, the word, the numbers, slow pictures, and whether this game still does the very same. When a game falls there, its last step is kept by itself.
 - `orc see mark-3 --strip 12` shows the marked seconds, `--at -2s` a moment two seconds before the key. `orc play mark-3 --watch hero.x --every 0.1s` prints numbers on the way.
 - `--as-played` takes the build that was played. Look at a fault with it first, and without it after you mended the game.
+
+### `orc pose PLAY|MARK|FILE.glb` · a figure from all sides
+For how a figure stands, walks or strikes, take this before `orc see`: it needs no scene and shows ten sides at once, in a few seconds.
+- `orc pose win --at 2s` is one moment from ten sides. Without a time it takes the one with the lowest hips. `orc pose win --from 1.8s --to 2.4s --sides "left,front"` puts moments beside each other.
+- The dashed line is how high the hips are when it stands. The number beside the yellow mark says how high they are now, in red below 80 %. In the curves the dashed line is the clip alone: what lies between the two, the game added itself.
+- Green rings are feet that stand, orange ones where a foot is going.
+- `--beside ../before` shows the same moments of another copy of the game in a row below, `--beside RunF` a clip of the game, `--beside FILE.bvh` a recording. `--over` lays it on the figure.
+- `--bones`, `--axes`, `--path`, `--clip-too`, `--ghosts 5`, `--near handR`, `--plain`, and `--open` for a page on which each of these is a key.
+- `--json` has the curves as numbers, and `strange`: the steps at which the hips are lowest, a standing knee is deepest and the hips jump most.
 
 #### `.play` syntax
 ```text

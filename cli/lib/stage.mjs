@@ -1,12 +1,13 @@
 // A game on its page in the browser without a window, driven step by step. `orc see` and `orc check` look through this.
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { formatBytesNote, memoryFix } from '../web/memory.js';
-import { CLI, launch, onCard } from './browser.mjs';
+import { CLI, launch, launchPage, onCard } from './browser.mjs';
 import { PIXEL_TOLERANCE, validatePngBuffer } from './compare.mjs';
 import { assetsOf, filesIn, reader } from './project.mjs';
-import { stopped } from './say.mjs';
+import { stopped, tell } from './say.mjs';
 import { heaviestModels, weighModels } from './weight.mjs';
 import { raysPage } from './rays.mjs';
 
@@ -75,6 +76,9 @@ export function enrichMemoryProblem(p, { snapshot = null, game = null, level = '
 
 // Seconds for one answer: drawing in software on a busy computer takes its time.
 const PATIENCE = Number(process.env.ORC_PATIENCE) || 90;
+/** When others have taken nearly all of the processor meanwhile, the page gets the same time again, so often. */
+const AGAIN = 4, BUSY = 0.85;
+const spent = () => os.cpus().reduce((n, { times: t }) => ({ idle: n.idle + t.idle, all: n.all + t.user + t.nice + t.sys + t.irq + t.idle }), { idle: 0, all: 0 });
 export class Stage {
   static async open(game, wasm, { width, height, seed = 1n, level = 'medium', scene = null, files, ownEnd, card = false, prices = false, samples = 0 }) {
     const s = new Stage();
@@ -83,9 +87,9 @@ export class Stage {
     s.found = [];
     try {
       // One after the other, and what is open is closed whatever happens: an open server or browser keeps orc from ending.
-      s.browser = await launch({ ownEnd, card });
-      s.browser.on('disconnected', () => { s.gone = true; });
       s.server = await serve(game, wasm, files);
+      s.browser = await launchPage({ ownEnd, card, port: s.server.address().port, viewport: { width, height } });
+      s.browser.on('disconnected', () => { s.gone = true; });
       s.page = await s.browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
       s.page.on('crash', () => { s.gone = true; });
       s.page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) s.found.push({ kind: 'page', text: m.text() }); });
@@ -104,12 +108,26 @@ export class Stage {
     s.found = [];
     try { s.browser = await launch(); s.server = await serve(null, null); return s; } catch (e) { await s.close(); throw e; }
   }
-  get address() { return `http://127.0.0.1:${this.server.address().port}`; }
+  get address() { return this.browser.home ?? `http://127.0.0.1:${this.server.address().port}`; }
   /** Runs something in the page. A step that never ends would hold it for ever. */
   async ask(work, given) {
     if (this.hangs) throw Object.assign(new Error('the page doesn\'t answer any more'), { late: true });
-    let late;
-    const patience = new Promise((_, fail) => { late = setTimeout(() => { this.hangs = true; fail(Object.assign(new Error(`the page gave no answer for ${PATIENCE} seconds`), { late: true })); }, PATIENCE * 1000); });
+    let late, from = spent(), times = 1;
+    const patience = new Promise((_, fail) => {
+      const over = () => {
+        const now = spent(), busy = 1 - (now.idle - from.idle) / Math.max(1, now.all - from.all);
+        if (busy > BUSY && times < AGAIN) {
+          if (times === 1) tell(`the page is still at it after ${PATIENCE} seconds: other programs have ${Math.round(busy * 100)}% of the processor, so it gets more time`);
+          times += 1;
+          from = now;
+          late = setTimeout(over, PATIENCE * 1000);
+          return;
+        }
+        this.hangs = true;
+        fail(Object.assign(new Error(`the page gave no answer for ${PATIENCE * times} seconds`), { late: true }));
+      };
+      late = setTimeout(over, PATIENCE * 1000);
+    });
     try { return await Promise.race([this.page.evaluate(work, given), patience]); } finally { clearTimeout(late); }
   }
   /** `what`: start, go, draw or look of the page's `window.orc`. Null when the game failed; `problems()` says why. */

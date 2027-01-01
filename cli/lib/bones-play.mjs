@@ -5,12 +5,13 @@ import { plainly } from './apart.mjs';
 import { inLine } from './line.mjs';
 import { viewer } from './model.mjs';
 import { badLines, loadPlay } from './play.mjs';
-import { build, findGame } from './project.mjs';
+import { build, findGame, sum } from './project.mjs';
 import { runPlay } from './run.mjs';
 import { noLink, options, stopped } from './say.mjs';
 import { HOME } from './tools.mjs';
 
-export const judgeModule = () => inLine(path.join(HOME, 'viewer'), 'orc bones', async () => (await viewer('figure')).module);
+/** { module, sum }: the sum says which judge it was, for whoever keeps what it found. */
+export const judgeModule = () => inLine(path.join(HOME, 'viewer'), 'orc bones', async () => { const { module, bytes } = await viewer('figure'); return { module, sum: sum(bytes) }; });
 const rules = 'plays/bones.json';
 const key = (f) => JSON.stringify([f.play, f.actor, f.file, f.joint, f.rule, f.side]);
 
@@ -74,7 +75,7 @@ export async function bonesPlay(argv) {
   return inLine(game, 'orc bones', async () => {
     const { module, problems } = await build(game, { quick: true });
     if (!module) return { verdict: 'fail', problems, lines: [] };
-    const bones = await judgeModule(), start = performance.now();
+    const { module: bones } = await judgeModule(), start = performance.now();
     const ran = await runPlay(game, module, play, { name: play.name, bones, posesOnly: true });
     if (!ran.poses || ran.problems.length) return { verdict: 'fail', problems: ran.problems, lines: [] };
     const r = findings(play.name, ran.poses, table);
