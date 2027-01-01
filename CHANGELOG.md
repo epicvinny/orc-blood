@@ -13,6 +13,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
 
 - The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
@@ -132,6 +133,7 @@ For those who change the engine: whoever changes something that a game notices w
 - Upright leaf cards with smoothed normals no longer catch a nearby lamp as if every blade were flat on the ground.
 
 - The page reuses render target descriptions and keeps unchanged lines of the last sign when just one number moves.
+- On uneven ground the hips take the weight of a two-foot landing gradually. The knees take the last fifth at contact. A lifting foot no longer pulls the hips down as if it were standing.
 - The sun skips work behind a ridge and on fully lit patches. Contact uses a slightly wider footprint and a single bounds check.
 - Outdoor High and Cinema keep contact at the feet of objects even in shade. Depth gaps over twelve centimetres do not count.
 

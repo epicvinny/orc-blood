@@ -913,6 +913,10 @@ priv fn Strider.ahead_of(s: Strider, body: Vec3) -> u64 {
 /// ground as he is himself.
 priv fn Strider.reaches_down<G: Ground>(mut s: Strider, w: Walker, body: Vec3, yaw: f32, left: f32, size: f32, solids: [Solid], land: G) {
     let (g, run, begins) = (s.legs.paces(s.pace, size), s.pace > 1.0, s.holds <= 0.0)
+    // When both feet come down together on a hill, one leg has farther to reach.
+    // On the run the other foot is already on its way to the next step.
+    // Leave the last fifth until contact, when the knees can give under him.
+    if !run { s.lifts = s.lifts.min(0.20 + 0.80 * soft(0.0, LANDS, left)) }
     let (under, high) = (body.plus(s.speed.times(left)), s.falls * left + 0.5 * w.steer.gravity * left * left)
     for i in 0..2u64 {
         let (f, first) = (s.feet[i], i == s.leads)
@@ -934,7 +938,7 @@ priv fn Strider.reaches_down<G: Ground>(mut s: Strider, w: Walker, body: Vec3, y
 // --- for whoever paints it ---
 
 /// A foot at one moment. `at`: the ground under its ball, `yaw` how the body is turned that it stands for, `beat` from 0 when it comes down to 1 when it lifts and to
-/// 2 through the air, `flat` how much of the clip's rolling is left out, `sinks` so many metres his hips go down for it at most while it is in the air.
+/// 2 through the air, `flat` how much of the clip's rolling is left out, `sinks` how far his hips drop for it at most until it reaches for the ground again.
 @derive(Copy)
 pub struct SeenFoot { pub at: Vec3, pub yaw: f32, pub up: Vec3, pub beat: f32, pub flat: f32, pub sinks: f32 }
 /// `shows`: how much of all that he does is on feet of his own. `gaits`: the clips that say how the feet go, with their shares, together 1. `much`: how much the feet are where they are told here, and not where the clips have them.
