@@ -51,7 +51,7 @@ export function keep(game, list) {
 }
 
 export function loadPlay(game, file) {
-  const from = [path.resolve(file), path.join(game, file), path.join(game, 'plays', file), path.join(game, 'plays', `${file}.play`), path.join(marksOf(game), file), path.join(marksOf(game), `${file}.play`)].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+  const from = [path.resolve(file), path.resolve(`${file}.play`), path.join(game, file), path.join(game, 'plays', file), path.join(game, 'plays', `${file}.play`), path.join(marksOf(game), file), path.join(marksOf(game), `${file}.play`)].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
   if (!from) throw stopped(`there is no play ${file}`, `Plays are in plays/: ${fs.existsSync(path.join(game, 'plays')) ? fs.readdirSync(path.join(game, 'plays')).filter((f) => f.endsWith('.play')).join(', ') || 'none yet' : 'none yet'}.`);
   const text = fs.readFileSync(from, 'utf8'), name = short(game, from);
   const play = { ...readPlay(text), name, text }, mark = markOf(from);
