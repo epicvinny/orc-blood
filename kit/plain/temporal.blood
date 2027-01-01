@@ -34,6 +34,8 @@ struct Image {
 fn Painter.start_image(mut p: Painter, level: u32) {
     p.image.on = true
     p.image.level = std.num.min(level, 3)
+    // Files can arrive before the first draw. Give them the right room from the start.
+    p.store.budget = texture_budget(kit.level(p.image.level).textures)
     p.require_frame(kit.FrameTargets { motion: true })
 }
 
@@ -49,7 +51,7 @@ fn Painter.choose_image(mut p: Painter, display: kit.Display) {
     p.ease.detail = std.num.min(choice.textures, 2).to_f32()
     // fit_pictures notices a smaller allowance itself. Marking every choice
     // as adjusted would keep scanning even a store that has always fitted.
-    p.store.budget = texture_budget(std.num.min(choice.textures, 2))
+    p.store.budget = texture_budget(choice.textures)
     p.ease.lamps = [4u64, 10, 14, 16][choice.light.to_u64()]
     p.ease.looks = [3u32, 5, 9, 12][choice.shadow.to_u64()]
     p.ease.corners = p.seen.is_some() && choice.light > 0
