@@ -1001,7 +1001,7 @@ for f in g.man.footfalls() { s.play(.Step, 0.4 * f.hard, 1.0) }
 
 ### Choosing a moment by motion
 
-Give `kit.MotionSet {}` one `.add(clip_number, group, frames)` per recording. Check the result. It needs at least two finite `kit.MotionFrame`s, one per thirtieth of a second, root, left foot, right foot and hips in the same space in metres, yaw in radians. Record the travel even when the clip plays in place. Keep the set once in the game, a `kit.MotionPlayer {}` per actor.
+Give `kit.MotionSet.new()` one `.add(clip_number, group, frames)` per recording. Check the result. It needs at least two finite `kit.MotionFrame`s, one per thirtieth of a second, root, left foot, right foot and hips in the same space in metres, yaw in radians. Record the travel even when the clip plays in place. Keep the set once in the game, a `kit.MotionPlayer.new()` per actor.
 
 After each step of the walker call `player.step(set, query, group, changed, weights)`. Give one group at a time, for example one for going freely and another for going with a shield. Set `changed` when the wish changes. It searches then and every tenth of a second. A missing group gives `None`. Otherwise `pick.clip` and `pick.frame` name the recording and sample, `pick.part` is the fraction of a sample and `pick.jump` asks for a new transition. Start a fresh player after a teleport.
 
@@ -1011,7 +1011,7 @@ After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` shows ju
 
 At a cut the old recording stops playing. Each joint keeps its offset and speed and loses both smoothly over 0.1 to 0.2 seconds (default 0.16). `rate` gives how fast the clip goes, normally 1.0, or 0.0 for a held pose. It tells the painter where to measure speed, while you still give `at`. This needs no previous picture, including at a change of model.
 
-On a figure with legs keep a `kit.MotionWalk {}` instead of the bare player. Call `walk.choose(actor, set, walker, wish, group)` after `treads`. It takes the past from the last twelve steps, the foot places from the plan and the path ahead from the same steering and springs. Give the resulting `pick` to `actor.cut_to(name, pick.at(), pick.jump, pick.rate, 0.16, pick.twist)`. It fits the pace by at most 15 percent and steers the hips by at most 30 degrees. For a straight repeating stride pass `true` as the fourth argument to `set.add`, including a last sample with the first pose one stride further along. The search sees across the seam.
+On a figure with legs keep a `kit.MotionWalk.new()` instead of the bare player. Call `walk.choose(actor, set, walker, wish, group)` after `treads`. It takes the past from the last twelve steps, the foot places from the plan and the path ahead from the same steering and springs. Give the resulting `pick` to `actor.cut_to(name, pick.at(), pick.jump, pick.rate, 0.16, pick.twist)`. It fits the pace by at most 15 percent and steers the hips by at most 30 degrees. For a straight repeating stride pass `true` as the fourth argument to `set.add`, including a last sample with the first pose one stride further along. The search sees across the seam.
 
 ### Thousands of walkers
 

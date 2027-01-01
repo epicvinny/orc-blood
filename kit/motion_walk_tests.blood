@@ -1,7 +1,7 @@
 namespace kit
 
 test "a recording keeps travelling across its seam even when it is shorter than the look ahead" {
-    let (s, m) = (MotionSet {}, MotionPlayer {})
+    let (s, m) = (MotionSet.new(), MotionPlayer.new())
     let frames = straight(AHEAD.times(2.0))
     assert s.add(4, 0, frames[0..5], true)
     let q = motion_query(frames, 11)
@@ -18,7 +18,7 @@ test "a recording keeps travelling across its seam even when it is shorter than 
     assert m.step(s, q, 0, true) is .Some(slow) && slow.rate == 0.85
 }
 test "the planner supplies a path without changing the walker or either foot" {
-    let (s, m) = (MotionSet {}, MotionWalk {})
+    let (s, m) = (MotionSet.new(), MotionWalk.new())
     assert s.add(1, 0, straight(AHEAD.times(4.0)), true)
     assert s.add(2, 0, straight(Vec3 {}), true)
     let p = pair()

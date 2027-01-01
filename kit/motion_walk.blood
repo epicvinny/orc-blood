@@ -10,6 +10,8 @@ pub struct MotionWalk {
     priv speed: f32 = 0.0
 }
 
+pub fn MotionWalk.new() -> MotionWalk { MotionWalk {} }
+
 priv fn coming(s: Strider, w: Walker, want: Vec3, at: Vec3, yaw: f32, past: MotionPoint) -> [MotionPoint; 4] {
     let path = [MotionPoint {}; 4]
     path[0] = MotionPoint { at: past.at.minus(at).level().turned(-yaw), front: past.front.turned(-yaw) }

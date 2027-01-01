@@ -40,6 +40,9 @@ pub struct MotionSet {
     scales: [Vec3; 13] = [Vec3 {}; 13]
 }
 
+pub fn MotionSet.new() -> MotionSet { MotionSet {} }
+pub fn MotionPlayer.new() -> MotionPlayer { MotionPlayer {} }
+
 priv fn MotionFrame.point(f: MotionFrame, other: MotionFrame) -> MotionPoint {
     MotionPoint { at: other.root.minus(f.root).level().turned(-f.yaw), front: way_of(other.yaw - f.yaw, 0.0) }
 }
