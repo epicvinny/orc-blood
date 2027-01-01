@@ -1,0 +1,35 @@
+/// Only a live page with no fixed quality feeds samples here. Ignore startup,
+/// then judge several pictures together so a single upload cannot cost us detail.
+namespace plain
+
+struct Budget {
+    level: u32 = 1
+    count: u32 = 0
+    average: f32 = 0.0
+    share: u32 = 59
+    slow: u32 = 0
+    quick: u32 = 0
+}
+
+fn Budget.record(mut b: Budget, work: f32) {
+    if !work.is_finite() || work <= 0.0 || work > 100.0 { return }
+    b.count = std.num.min(b.count + 1, 1000000000)
+    if b.count <= 6 { return }
+    b.average = if b.count == 7 { work } else { b.average + 0.12 * (work.min(b.average * 2.0) - b.average) }
+    if b.count < 30 { return }
+    if b.count == 30 {
+        // The first measurement used the middle level. Leave room for the larger picture.
+        b.level = if b.average < 3.8 { 3 } else if b.average < 5.0 { 2 } else if b.average < 8.0 { 1 } else { 0 }
+        b.share = kit.level(b.level).scale
+        return
+    }
+    let l = kit.level(b.level)
+    b.slow = if b.average > l.budget * 1.05 { b.slow + 1 } else { 0 }
+    b.quick = if b.average < l.budget * 0.77 { b.quick + 1 } else { 0 }
+    if b.slow >= 12 || b.quick >= 60 {
+        let wanted = b.share.to_f32() * (0.92 * l.budget / b.average).sqrt()
+        b.share = std.num.clamp(std.num.clamp(wanted.round().to_u32(), b.share - 3, b.share + 2), l.min_scale, l.scale)
+        b.slow = 0
+        b.quick = 0
+    }
+}

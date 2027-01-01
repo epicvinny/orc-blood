@@ -35,9 +35,10 @@ priv fn Stage.scan_first<G: kit.Game>(mut s: Stage<G>) {
 
 fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let l = std.num.min(level, 2)
-    let run = kit.run<G>(seed, l)
+    let run = kit.run<G>(seed, if G.temporal() { std.num.min(level, 3) } else { l })
     let painter = Painter.new(l)
     painter.require_frame(G.frame_targets())
+    if G.temporal() { painter.start_image(level) }
     // shaders take seconds on a first visit: only those of the light that the game opens with
     painter.own_light.first = run.preview(1.0).painted_light
     if G.harms() { painter.has_harms() }
@@ -76,7 +77,8 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
 }
 fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f32) {
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
-    let p = s.run.picture(between)
+    let measured: Option<u32> = if G.temporal() && s.painter.image.budget.count >= 30 { .Some(s.painter.image.budget.level) } else { .None }
+    let p = s.run.picture(between, measured)
     let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps) }
     s.order.shows(places)
     // It would have a hole. What came goes to the card all the same, and the page keeps the picture before.
@@ -90,6 +92,7 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     for n in again { s.order.asked.push(n) }
     let gone = s.painter.store.trim()
     for n in gone { s.painter.shrink(n) }
+    if G.temporal() { s.painter.choose_image(p.display) }
     let resize = s.painter.fit_pictures()
     for n in resize { s.order.asked.push(n) }
     if height > 0 { p.camera = p.camera.placed(s.aspect) }
@@ -258,7 +261,7 @@ fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8]) {
     }
 }
 
-pub fn about<G: kit.Game>(mut out: [u8]) -> u32 { give(mut out, std.bytes.of_str(G.about().json_with_scenes(G.scenes()))) }
+pub fn about<G: kit.Game>(mut out: [u8]) -> u32 { give(mut out, std.bytes.of_str(G.about().json_with_scenes(G.scenes(), G.temporal()))) }
 pub fn new_game<G: kit.Game + std.Storable>(seed: u64, level: u32) -> u64 { std.hot.box_new(open<G>(seed, level)) }
 /// Sets up a named scene right after `new_game`, before the first step. Invalid UTF-8 is passed over.
 pub fn scene<G: kit.Game + std.Storable>(h: u64, name: [u8]) {
