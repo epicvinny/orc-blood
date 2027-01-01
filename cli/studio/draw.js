@@ -128,16 +128,18 @@ export class Draw {
     this.groups = null;
     return (this[name] = this.device.createBuffer({ size: Math.max(size, 256), usage: usage | GPUBufferUsage.COPY_DST }));
   }
+  /** Takes a model off the card again. */
+  drop(key) { for (const thing of this.models.get(key)?.own ?? []) thing.destroy(); this.models.delete(key); }
   /** Brings a model onto the card once. */
   async add(key, m) {
     if (this.models.has(key)) return this.models.get(key);
-    const { device } = this, buffer = (data, usage) => { const b = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
+    const { device } = this, own = [], buffer = (data, usage) => { const b = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); own.push(b); return b; };
     const white = this.white ??= this.still([255, 255, 255, 255]), pictures = new Map();
-    for (const { image } of m.materials) if (image >= 0 && m.images[image] && !pictures.has(image)) pictures.set(image, this.picture(m.images[image]).catch(() => white));
+    for (const { image } of m.materials) if (image >= 0 && m.images[image] && !pictures.has(image)) pictures.set(image, this.picture(m.images[image]).then((t) => { own.push(t); return t; }, () => white));
     const stuff = async (s) => device.createBindGroup({ layout: this.stuffLayout, entries: [
       { binding: 0, resource: { buffer: buffer(new Float32Array([...s.colour, s.metal, s.rough, s.cut, 0, ...s.glow, 0]), GPUBufferUsage.UNIFORM) } }, { binding: 1, resource: this.smooth }, { binding: 2, resource: (await pictures.get(s.image) ?? white).createView() }] });
     const bare = { colour: [0.6, 0.6, 0.6, 1], metal: 0, rough: 0.8, cut: 0, glow: [0, 0, 0], image: -1 }, looks = await Promise.all([...m.materials, bare].map(stuff));
-    const on = { palette: m.palette, parts: m.parts.map((p) => ({ corners: buffer(p.corners, GPUBufferUsage.VERTEX), order: buffer(p.order, GPUBufferUsage.INDEX), many: p.order.length, look: looks.at(p.material) })) };
+    const on = { own, palette: m.palette, parts: m.parts.map((p) => ({ corners: buffer(p.corners, GPUBufferUsage.VERTEX), order: buffer(p.order, GPUBufferUsage.INDEX), many: p.order.length, look: looks.at(p.material) })) };
     this.models.set(key, on);
     return on;
   }

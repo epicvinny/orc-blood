@@ -70,8 +70,16 @@ For how a figure stands, walks or strikes, take this before `orc see`: it needs 
 - The dashed line is how high the hips are when it stands. The number beside the yellow mark says how high they are now, in red below 80 %. In the curves the dashed line is the clip alone: what lies between the two, the game added itself.
 - Green rings are feet that stand, orange ones where a foot is going.
 - `--beside ../before` shows the same moments of another copy of the game in a row below, `--beside RunF` a clip of the game, `--beside FILE.bvh` a recording. `--over` lays it on the figure.
-- `--bones`, `--axes`, `--path`, `--clip-too`, `--ghosts 5`, `--near handR`, `--plain`, and `--open` for a page on which each of these is a key.
+- `--bones`, `--axes`, `--path`, `--clip-too`, `--ghosts 5`, `--near handR`, `--plain`.
+- `orc pose --open` is a page for a person: every play, mark, figure and movement of the game on the left, and each of these on a key. It stays while you work, and takes what changed in the folder anew at the same step. N lays the version before the change beside it. `--port 4175` keeps its address the same. It runs until Ctrl+C, so start it in the background.
 - `--json` has the curves as numbers, and `strange`: the steps at which the hips are lowest, a standing knee is deepest and the hips jump most.
+
+### `orc trace PLAY|MARK` · why it stands like this
+When a pose is wrong, this says which part of its making did it, so you mend that one and no other.
+- `orc trace win --from 1.8s --to 2.4s` gives the step with the lowest hips and a sentence such as `low in the knees -16.9 (the push 18.7 at 12 m/s2, asked for 6 steps before)`. Below it stands a table: the clip alone, and what each part added or took, in centimetres. `--at 2s` is one step with all its parts and both feet.
+- The parts come in this order: the blend of clips, limbs over it, what is left of a cut, low in the knees (gait, hill and push), turned hips, leaning, the clip's own feet on the ground, down for a short leg, left foot, right foot, looking, reaching, and what hangs.
+- It also lists the words, flags and whole numbers of the game that changed in these steps, and what was chosen. For that the game says its choices in `fn reasons(g: Game, mut r: kit.Reasons)`, such as `r.walk(g.hero.man, g.hero.walk, g.steps, g.names)`.
+- `--who` takes another figure, and `--json` has every step with every part.
 
 #### `.play` syntax
 ```text

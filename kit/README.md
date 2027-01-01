@@ -1057,6 +1057,8 @@ For a sharp change of course at a run, `pivots: true` in `kit.Legs` brings the o
 
 On a figure with legs keep a `kit.MotionWalk.new()` instead of the bare player. Call `walk.choose(actor, set, walker, wish, group)` after `treads`. It takes the past from the last twelve steps, the foot places from the plan and the path ahead from the same steering and springs. Give the resulting `pick` to `actor.cut_to(name, pick.at(), pick.jump, pick.rate, 0.16, pick.twist)`. It fits the pace by at most 15 percent and steers the hips by at most 30 degrees. For a straight repeating stride pass `true` as the fourth argument to `set.add`, including a last sample with the first pose one stride further along. The search sees across the seam.
 
+Why did it take that moment? Give `fn reasons(g: Play, mut r: kit.Reasons) { r.walk(g.hero.man, g.hero.walk, g.steps, g.names) }` in `impl kit.Game`, with the names of the clips by their numbers. `orc trace` then says what each choice cost by part, and what it beat. `r.chose(actor, "what next", ways)` tells any other choice, the one taken first. Only that tool asks, so it costs the game nothing.
+
 ### Thousands of walkers
 
 Keep the hero as an actor. For people repeating one walk or idle clip, declare the file as a figure and name the loop. Each pair gets a number starting at zero.

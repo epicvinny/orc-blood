@@ -515,6 +515,10 @@ pub fn draw_stats<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     std.hot.box_put(h, move s)
     give(mut out, std.bytes.of_str(text))
 }
+/// From this mode on `inspect` gives the making of the actor of that number.
+priv const MAKING: u32 = 1 << 30
+/// In this mode what the game says about its choices.
+priv const REASONS: u32 = 1 << 29
 /// Opt-in scene inspection for `orc see --inspect` and `--debug` (cli/CONTRACT.md).
 /// mode 1: arm capture for the next `draw`; mode 0: disarm and clear; mode 2: read last captured JSON (read-only).
 pub fn inspect<G: kit.Game + std.Storable>(h: u64, mode: u32, mut out: [u8]) -> u32 {
@@ -535,6 +539,12 @@ pub fn inspect<G: kit.Game + std.Storable>(h: u64, mode: u32, mut out: [u8]) -> 
     } else if mode == 3 {
         let poses = s.poses()
         n = give(mut out, poses.view_of())
+    } else if mode >= MAKING && mode < std.u32.MAX {
+        let making = s.making((mode - MAKING).to_u64())
+        n = give(mut out, making.view_of())
+    } else if mode == REASONS {
+        let reasons = s.reasons()
+        n = give(mut out, reasons.view_of())
     } else if mode == std.u32.MAX {
         s.beside = std.text.from_utf8_lossy(out)
     } else if mode >= 4 {

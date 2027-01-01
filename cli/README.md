@@ -20,6 +20,8 @@ Every command answers in short text, or in JSON with `--json`. The exit code is 
 | `lib/builds.mjs`, `lib/known.mjs` | What one folder built or checked is known in all others: finished modules, and the steps of a check that passed, each under one sum of all that it depends on |
 | `lib/marks.mjs`, `web/diary.js`, `web/marks.js` | `orc marks`: what somebody kept with F8 while they played, and the page's side of it |
 | `lib/pose.mjs`, `lib/takes.mjs`, `studio/` | `orc pose`: takes what figures do out of a play or a clip as numbers, and a small page of its own draws them from all sides |
+| `lib/pose-page.mjs` | `orc pose --open`: the page that stays, with all plays and movements to choose from, and everything taken anew when it changes |
+| `lib/trace.mjs`, `studio/making.js` | `orc trace`: what each part of a pose's making did, and what the game says about its choices |
 | `lib/bones.mjs`, `lib/bones-picture.mjs` | `orc bones`: gives a figure and what it carries to the judge in `figure/judge.blood`, and draws the strip of what that saw |
 | `viewer/` | The two games that show a model or a figure for `orc model`, and answer for `orc bones` |
 | `CONTRACT.md` | What a game exports so that this command, the browser runner, or any other host can run it |

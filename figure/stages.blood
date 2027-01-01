@@ -1,0 +1,33 @@
+/// For `orc trace`: how a figure stood after each step of its making, and what that step reckoned with. Nobody writes that down unless somebody asks for it, and then it costs
+/// one question for each step.
+namespace figure
+
+/// Every node as in `Figure.places`, after the step of this name, and the numbers that it went by.
+pub struct Stage { pub name: str, pub places: Vec<model.Affine>, pub says: Vec<(str, f32)> }
+
+/// From now on it writes down how it stands after each step, until somebody takes that with `told`.
+pub fn Figure.tells(mut f: Figure) {
+    f.telling = true
+    f.stages.clear()
+}
+pub fn Figure.told(mut f: Figure) -> Vec<Stage> {
+    f.telling = false
+    std.mem.replace(mut f.stages, [])
+}
+
+/// A step is done, and this is how it stands.
+fn Figure.tell(mut f: Figure, name: str) {
+    if f.telling { f.stages.push(Stage { name: name.clone(), places: f.places.clone(), says: [] }) }
+}
+/// The same as long as only the turns of its joints are known.
+fn Figure.tell_pose(mut f: Figure, b: Body, name: str) {
+    if !f.telling { return }
+    let places: Vec<model.Affine> = []
+    b.model.places(f.pose, mut places)
+    f.stages.push(Stage { name: name.clone(), places: move places, says: [] })
+}
+/// A number that the last step went by.
+fn Figure.say(mut f: Figure, what: str, much: f32) {
+    let n = f.stages.len()
+    if f.telling && n > 0 { f.stages[n - 1].says.push((what.clone(), much)) }
+}
