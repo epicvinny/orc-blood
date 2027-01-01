@@ -128,7 +128,9 @@ test('a missing file and a crash are told, with what to do', async () => {
   assert.equal(ask.code, 1);
   assert.ok(says(ask.json, /^assets\/not\/there\.png$/, /asks for this file, and it is not there/), JSON.stringify(ask.json.problems));
   assert.equal(crash.code, 1);
-  assert.ok(says(crash.json, null, /stopped inside orc_step/));
+  const fell = says(crash.json, /^game\/game\.blood:\d+$/, /^an index past the end of a list, in game\.Game\.step: if held & CRASH/);
+  assert.ok(fell, JSON.stringify(crash.json.problems));
+  assert.match(g.read('game/game.blood').toString().split('\n')[Number(fell.where.split(':')[1]) - 1], /g\.wants\[7\]/);
 });
 
 test('a strip is one sheet, from the beginning to the end', async () => {
