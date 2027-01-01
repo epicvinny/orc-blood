@@ -1,5 +1,22 @@
 namespace plain
 
+test "the atmosphere keeps two sparse layers of stars fixed through dusk" {
+    assert SKY2_WGSL.contains("stars_on(way, 170.0, 0.016")
+    assert SKY2_WGSL.contains("stars_on(way, 48.0, 0.019")
+    assert !SKY2_WGSL.contains("stars_on(way, 410.0")
+    let p = Painter.new(2)
+    p.prepare([])
+    let q = kit.Picture.new()
+    q.atmosphere = true
+    p.paint(q, 320, 180)
+    for stars in [0.0f32, 0.01, 0.25, 1.0, 0.0] {
+        q.stars = stars
+        let changes = painted(mut p, q, 320, 180)
+        assert of(changes, 8).len() == 0 && of(changes, 11).len() == 0
+        assert p.sky_active && p.wrong.is_empty()
+    }
+}
+
 test "the overcast sheet wraps together with its shadow at the end of a round" {
     let q = kit.Picture.new()
     q.atmosphere = true

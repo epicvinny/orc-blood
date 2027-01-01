@@ -3890,7 +3890,9 @@ fn atmosphere(way: vec3f, fine: bool) -> vec3f {
   let clear = cloud.a * up;
   sky += frame.sun_color.rgb * (light * clear);
   if (fine && frame.more.x > 0.0) {
-    let stars = stars_on(way, 410.0, 0.09, 0.36, 0) + stars_on(way, 170.0, 0.06, 1.3, 1) + stars_on(way, 48.0, 0.025, 4.0, 2);
+    // About five hundred stars per cube face on a clear night. The
+    // atmosphere hides the faintest layer. Fade the same points at dusk.
+    let stars = stars_on(way, 170.0, 0.016, 0.37, 1) + stars_on(way, 48.0, 0.019, 1.9, 2);
     sky += stars * (frame.more.x * clear * (1.0 - disc) * smoothstep(0.0, 0.18, way.y));
   }
   return sky;
