@@ -18,7 +18,8 @@ struct Meter { shift: vec4f, screen: vec4f, lens: vec4f }
       sum += log2(clamp(dot(color, vec3f(0.2126, 0.7152, 0.0722)) * frame.tone.x, 0.002, 0.6));
     }
   }
-  let wanted = clamp(log2(0.065) - sum / 96.0, 0.0, 2.5);
+  // Allow for the toe of the print curve and the falloff towards the corners.
+  let wanted = clamp(log2(0.10) - sum / 96.0, 0.0, 2.5);
   if (settings.screen.z == 0.0) { return wanted; }
   let old = textureLoad(prior, vec2i(0), 0).r;
   return old + clamp(wanted - old, -2.0 * settings.lens.y, 0.9 * settings.lens.y);

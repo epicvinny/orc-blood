@@ -1,5 +1,5 @@
 /// A pair of full-size pictures, one for reading and one for writing. No history
-/// goes across a cut or a resize. Only drawing advances the subpixel sequence.
+/// goes across a cut or a screen resize. Only drawing advances the subpixel sequence.
 namespace plain
 
 priv const IMAGE_SETUP: u32 = 98100
@@ -24,6 +24,7 @@ struct Image {
     choice: kit.Level
     budget: Budget = Budget {}
     phase: u32 = 0
+    samples: u32 = 0
     next: u32 = 0
     shift: [f32; 2] = [0.0; 2]
     last: [f32; 2] = [0.0; 2]
@@ -46,11 +47,9 @@ fn Painter.choose_image(mut p: Painter, display: kit.Display) {
     p.ease.least = p.ease.scale
     p.ease.high = 8192.0
     p.ease.detail = std.num.min(choice.textures, 2).to_f32()
-    let bytes = texture_budget(std.num.min(choice.textures, 2))
-    if p.store.budget != bytes {
-        p.store.budget = bytes
-        p.adjusted = true
-    }
+    // fit_pictures notices a smaller allowance itself. Marking every choice
+    // as adjusted would keep scanning even a store that has always fitted.
+    p.store.budget = texture_budget(std.num.min(choice.textures, 2))
     p.ease.lamps = [4u64, 10, 14, 16][choice.light.to_u64()]
     p.ease.looks = [3u32, 5, 9, 12][choice.shadow.to_u64()]
     p.ease.corners = p.seen.is_some() && choice.light > 0
@@ -68,12 +67,18 @@ fn radical(index: u32, base: u32) -> f32 {
 }
 
 fn Image.sample(mut image: Image, fresh: bool, inner: (u32, u32)) {
-    if fresh { image.phase = 0 }
+    if fresh { image.phase = 0 ; image.samples = 0 }
+    image.samples = std.num.min(image.samples + 1, 32)
     image.last = image.shift
     let n = image.phase
     image.shift = if n == 0 { [0.0f32, 0.0f32] } else { [radical(n, 2) / inner.0.to_f32(), radical(n, 3) / inner.1.to_f32()] }
     image.phase = n % 16 + 1
 }
+/// A cut starts from a single observation, never a full history.
+fn Image.weight(image: Image) -> f32 {
+    (1.0 - 1.0 / std.num.max(image.samples, 1).to_f32()).min(image.choice.history)
+}
+
 fn shifted(matrix: [f32; 16], jitter: [f32; 2]) -> [f32; 16] {
     let m = matrix
     for i in 0..3u64 {
@@ -97,19 +102,24 @@ fn Painter.image_pipelines(mut p: Painter) {
     p.out.pipeline(SHOW_PASS, render.Pipeline { shader: SHOW_SHADER, layouts: [FRAME_LAYOUT, SHOW_LAYOUT], targets: [.Screen], cull: 0 })
 }
 
-fn Painter.free_image(mut p: Painter) {
+// Changing the inside scale invalidates the groups but the two full-size
+// pictures still fit. Keep their storage on the card across level changes.
+fn Painter.free_image(mut p: Painter, screen_changed: bool) {
     for i in 0..2u32 {
         p.out.free(RESOLVE_GROUPS + i)
         p.out.free(METER_GROUPS + i)
         p.out.free(SHOW_GROUPS + i)
     }
+    if !screen_changed { return }
     for i in 0..2u32 { p.out.free(LAST_LIGHT + i) ; p.out.free(EYE_LIGHT + i) }
 }
 
-fn Painter.fit_image(mut p: Painter) {
-    for i in 0..2u32 {
-        p.out.texture(LAST_LIGHT + i, p.wide, p.high, 1, 1, .Rgba16Float, render.TARGET | render.SAMPLED)
-        p.out.texture(EYE_LIGHT + i, 1, 1, 1, 1, .R16Float, render.TARGET | render.SAMPLED)
+fn Painter.fit_image(mut p: Painter, screen_changed: bool) {
+    if screen_changed {
+        for i in 0..2u32 {
+            p.out.texture(LAST_LIGHT + i, p.wide, p.high, 1, 1, .Rgba16Float, render.TARGET | render.SAMPLED)
+            p.out.texture(EYE_LIGHT + i, 1, 1, 1, 1, .R16Float, render.TARGET | render.SAMPLED)
+        }
     }
     for i in 0..2u32 {
         p.out.group(RESOLVE_GROUPS + i, RESOLVE_LAYOUT, [(.Uniform, IMAGE_SETUP), (.Texture, LIGHT), (.Texture, MOTION), (.DepthTexture, DEPTH), (.Texture, LAST_LIGHT + 1 - i), (.Sampler, SMOOTH), (.Uniform, OLD_FRAME)])
@@ -136,8 +146,8 @@ fn Painter.resolve_image(mut p: Painter, picture: kit.Picture) {
     let dt = (picture.time - p.image.time).clamp(0.0, 0.1)
     let _ = put(mut data, p.image.shift)
     let _ = put(mut data, p.image.last)
-    let _ = put(mut data, [1.0 / p.wide.to_f32(), 1.0 / p.high.to_f32(), if p.shared.valid { p.image.choice.history } else { 0.0 }, p.image.choice.sharp,
-        if options.adapt { glow } else { -glow }, dt, if !picture.calm && options.blur && p.shared.valid { 1.0 } else { 0.0 }, options.focus.clamp(0.0, 1000.0)])
+    let _ = put(mut data, [1.0 / p.wide.to_f32(), 1.0 / p.high.to_f32(), p.image.weight(), p.image.choice.sharp,
+        if options.adapt { glow } else { -glow }, dt, if !picture.calm && options.blur && p.image.samples > 1 { 1.0 } else { 0.0 }, options.focus.clamp(0.0, 1000.0)])
     p.out.write_buffer(IMAGE_SETUP, 0, data.view_of())
     p.image.time = picture.time
     p.image_pass(LAST_LIGHT + i, RESOLVE_PASS, RESOLVE_GROUPS + i)
