@@ -88,6 +88,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- A capture waits for the remaining picture sizes even if the last draw finished an upload.
+
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
 
 - Planted shapes can stream packed pictures. Their requests follow all compute and draw commands.

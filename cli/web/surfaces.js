@@ -106,6 +106,7 @@ export class SurfacePool {
     for (const g of this.groups.values()) this.drop(g);
     this.samplers.clear();
     this.choice = this.lastLevel = undefined;
+    this.redraw = false;
     this.peak = 0;
   }
   sampler(fade) {
@@ -219,6 +220,7 @@ export class SurfacePool {
     g.side = side;
     g.idle = 0;
     this.rebind(g);
+    if (this.settings.tool) this.redraw = true;
     this.upload = null;
   }
   tick() {
@@ -269,13 +271,17 @@ export class SurfacePool {
     else if (best) this.start({ ...best, total: this.bytes + best.bytes });
   }
   async settle() {
-    let changed = false;
+    // The last draw may have finished an upload after recording its passes.
+    // Draw with the new size even if that upload left no other job in flight.
+    let changed = !!this.redraw;
+    if (changed && !this.pending && !this.upload) this.tick();
     while (this.pending || this.upload) {
       if (this.pending) await this.pending.done;
       this.tick();
       if (!this.pending && !this.upload) this.tick();
       changed = true;
     }
+    this.redraw = false;
     return changed;
   }
 }

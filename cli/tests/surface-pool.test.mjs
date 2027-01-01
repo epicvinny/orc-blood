@@ -213,3 +213,23 @@ test('walls borrow a single ground pair and follow its lifetime, even when the g
   pool.clear();
   assert.equal(pool.bytes, 0);
 });
+
+test('a capture still settles when the last draw completed an upload', async () => {
+  globalThis.GPUTextureUsage = { TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2 };
+  for (const pixels of [100, 4096]) {
+    const { pool, words, live } = scene();
+    words[3] = pixels;
+    pool.ask(words);
+    pool.tick();
+    await pool.pending.done;
+    pool.tick();
+    assert.equal(pool.groups.get(1).side, 256);
+    assert.equal(pool.pending, null);
+    assert.equal(pool.upload, null);
+    assert.equal(await pool.settle(), true);
+    assert.equal(pool.groups.get(1).side, pixels === 100 ? 256 : 4096);
+    assert.equal(await pool.settle(), false);
+    pool.clear();
+    assert.equal(live.size, 0);
+  }
+});
