@@ -64,6 +64,18 @@ test "planted leaves share one filter across passes while the donor keeps its ow
         assert [c.words[1] for c in read(p.out.bytes()) if c.code == 14 && c.words[1] == leaf] == [leaf, leaf, leaf]
     }
 }
+
+test "mapped ground and leaves keep the open part of the sky under a local shadow" {
+    let open = "sky_blocked *= 1.0 - 0.74 * saturate(flat_.y);"
+    for leaves in [true, false] {
+        let body = map_light(leaves)
+        let text = outdoor_shader(body, SHADOW_WGSL, SHADOW_LAMP_WGSL)
+        assert text.contains("shade *= cloud;\n  $open")
+        assert text.contains("from_everywhere(s, view) * sky_left(s) + lamps")
+        assert !body.contains("sky_blocked") && !outdoor_shader(body, SHADOW_WGSL).contains(open)
+    }
+    assert !outdoor_shader(painted_shader(), SHADOW_WGSL, SHADOW_LAMP_WGSL).contains(open)
+}
 test "a mapped triangle borrows its pictures and casts with the same holes" {
     let own = [mapped_triangle(.Foliage(0)), mapped_triangle(.Layers(0, 2.5))]
     let p = Painter.new(1)
