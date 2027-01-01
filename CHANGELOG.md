@@ -16,6 +16,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - Water reports the wetness of a bank and its deep colour. A game can set the time between breakers, their run up a beach, the wet strip, the soft edge and the tint of the bed.
 
+- Leaves cast short contact shade. With light boxes, `Indirect.corners` also darkens sheltered ground under a roof or crown.
 - Light probes look farther ahead and check for walls on the way to each surface. A picture without boxes needs no probe textures.
 - Local light follows the outdoor sun, the camera's subpixel shift and the chosen light level, including cinema.
 - Nearby solid objects now darken the ground between them with `Indirect.corners`.
@@ -85,9 +86,13 @@ For those who change the engine: whoever changes something that a game notices w
 
 - Movement beyond a lamp's reach no longer redraws shadows at the corners of its maps.
 - Outdoor sun maps skip tall things whose full reach, including wind, lies outside the light's view.
+- Planted shapes and compact solids no longer read an empty corner shade picture when indirect light is on.
+
+- The time for indirect light now appears under timer 7, separate from compute work on timer 5.
+
+- Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
 - A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
-- Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
 - Wet ground now darkens along the waterline even when the bank faces a bright sky.
 
 - Waves slow down all the way to the shore, including when it lies between two points of the ground.

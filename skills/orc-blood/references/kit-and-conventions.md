@@ -1,6 +1,6 @@
 # Kit API, coordinates, and engine conventions
 
-- **Local light.** Say `fn indirect() -> bool { true }` and set `p.indirect = .Some(kit.Indirect {})`. Adjust `bounce`, `mirrors` and `corners` from 0 to 2. With temporal reconstruction the light level follows `p.display`. Use `many_lamps: true` for up to 512 nearby lights with shadows on the ordinary slots. Supply up to 48 `kit.LightBlock` boxes in `blocks` for off-screen surfaces. See the kit's Looks section.
+- **Local light.** Say `fn indirect() -> bool { true }` and set `p.indirect = .Some(kit.Indirect {})`. Adjust `bounce`, `mirrors` and `corners` from 0 to 2. With temporal reconstruction the light level follows `p.display`. Use `many_lamps: true` for up to 512 nearby lights with shadows on the ordinary slots. Supply up to 48 `kit.LightBlock` boxes in `blocks` for off-screen surfaces. With `corners`, overhead boxes cast shade. See the kit's Looks section.
 
 For a game with saves, run `orc play` through a checkpoint. It tries the save and damaged copies in memory. Check a LOOK about changed values.
 
