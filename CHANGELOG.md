@@ -10,11 +10,18 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
+- The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+
+- That water can have ground and rivers: `fn basin() -> kit.Basin` in the game. Then its waves get lower over shallow ground, break at the shore and run up the beach, a river runs fast where it is narrow and white where it falls, and `g.waves.at(place)` knows the depth and the current.
+- What goes through that water leaves rings and a wake (`kit.Wake`, `p.stirs`), throws up drops (`p.splash`), and is slowed and carried by it. `kit.afloat` is a boat, a raft or a barrel that swims on the same waves, with a hull, a weight and a rope.
 - `orc bones FILE.glb` looks at how a figure that is built like a person moves, 60 moments a second, and says the worst first what people can't do: an elbow or a knee that bends the wrong way, a shoulder, wrist, hip, back or neck turned too far, a joint too fast or that turns over at once, and a hand, a forearm, a weapon or a shield that goes into the own body, or a sword through the shield. Of a blow it says when the point of the weapon is fastest, and whether that is before the figure and within reach, whether the edge leads, or the point in a thrust, whether hips and chest drive the arm, and whether both feet carry it. A strip shows skeleton and volumes from two sides, red where something is wrong. Limits are published ranges of healthy adults.
 - `.Turn("leg.L.foot", 0.0, 90.0, 0.0)` turns heel and knee of that leg with the toes. So a figure can turn round on its feet in an act: turn the hips by as much, and `.Put` the feet where it steps.
 - `holds: [carve.Carry { .. }]` in a figure's `carve.Figure`: what it carries in the game, for `orc bones`. `orc make` writes it into the file; `orc move` refuses it. For files from elsewhere say it behind the command, with `--holds`.
 - `p.float_text(at, size, color, text)`: words at a place in the world without a ground, such as what a blow took. They stay where they are, also when they cover each other.
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
+- Before a temporal shot, the tool draws up to sixteen preceding steps.
+
 - Games can opt into temporal scaling and film with four quality levels, live adjustment and separate controls for the parts of a picture.
 
 - Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
@@ -37,6 +44,10 @@ For those who change the engine: whoever changes something that a game notices w
 ### Mended
 
 - `orc bones` no longer counts a shin well beside a thin foot as going through it. A point beyond both ends of a nearly flat outline is outside.
+- Wet ground now darkens along the waterline even when the bank faces a bright sky.
+
+- Waves slow down all the way to the shore, including when it lies between two points of the ground.
+
 - A game no longer gives up when the browser has no graphics card for a moment, as after a crash. The page asks again for about five seconds, says which of three things it found (the browser keeps the card to itself, draws without it, or finds none) and what helps, has a button, and tries once more by itself after two minutes. When the browser then draws the game in software only, a line over the game says why it is slow. A game that is already online gets this with its next `orc publish`.
 - Empty-hand walk and run on two legs swing the upper arms further, so they no longer hang when the same-side leg steps ahead. The chest of every two-legged figure rolls a little more against the hips, also when it holds something. A figure that you made before moves as it did until you run `orc make` or `orc move` for it again.
 - Who runs on two legs (`.Trot` in `orc make`) does it as 28 measured runners did at 2.5 to 4.5 m/s: the steps get longer with the speed, the foot stands shorter, the heel goes up behind and comes ahead low, and the knee bends by 94 to 119 degrees. Before, the feet hardly left the ground. A figure that you made before runs as it did until you run `orc make` or `orc move` for it again.

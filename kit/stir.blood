@@ -1,0 +1,120 @@
+/// What stirs the water: the rings round a stone that fell in, the waves round somebody who wades, the wake of a boat.
+///
+///     g.waves.stir(stone.at, 0.4, 0.06, 0.5)                              // metres wide, metres high, and how much foam it leaves, 0 to 1
+///     g.steps.wade(mut g.waves, foot, 0.16)                               // in each step, `steps: kit.Wake` for each foot and each boat
+///     p.stirs = g.waves.stirs()                                           // in draw, beside `p.water`
+///     p.splash(g.seed, stone.at, p.time - g.fell, 1.0)                    // drops, and mist over them
+///
+/// A ring runs out as fast as waves of its length do and gets lower on its way. Many of them one after the other make a wake by themselves: where they meet
+/// they add up, and elsewhere they cancel out (Huygens). Rings lift what swims in them, too.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct Stir {
+    pub at: Vec3
+    /// The second when it began, by the time of `Waves.go`.
+    pub when: f32
+    pub wide: f32
+    pub high: f32
+    pub foam: f32 = 0.0
+    /// The water there ran so fast, and carries the rings along.
+    pub drift: Vec3 = Vec3 {}
+}
+/// So many of them at once. A new one takes the place of the oldest.
+pub const MOST_STIRS: u64 = 64
+/// After so many seconds nothing is left of a ring.
+pub const STIR_LASTS: f32 = 4.0
+
+/// Something stirs the water here now.
+pub fn Waves.stir(mut w: Waves, at: Vec3, wide: f32, high: f32, foam: f32) {
+    if !(at.is_finite() && wide.is_finite() && high.is_finite() && foam.is_finite()) || wide <= 0.0 { return }
+    let now = w.seconds
+    w.stirred.retain { s => now - s.when < STIR_LASTS && s.when <= now }
+    while w.stirred.len() >= MOST_STIRS { let _ = w.stirred.remove(0) catch { _ => return } }
+    let drift = if w.basin.rivers.is_empty() { Vec3 {} } else { w.runs(at) }
+    w.stirred.push(Stir { at, when: now, wide: wide.clamp(0.05, 6.0), high: high.clamp(-0.5, 0.5), foam: foam.clamp(0.0, 1.0), drift })
+}
+/// For the picture: `p.stirs = g.waves.stirs()`.
+pub fn Waves.stirs(w: Waves) -> Vec<Stir> { w.stirred.clone() }
+
+/// How high a ring lifts the water so far from its middle, and how steep it is there outwards. The same as in plain/water_stir.wgsl.
+fn Stir.ring(s: Stir, far: f32, age: f32) -> (f32, f32) {
+    if age < 0.0 || age >= STIR_LASTS { return (0.0, 0.0) }
+    let k = std.f32.TAU / (2.6 * s.wide)
+    let fast = (WATER_G / k).sqrt()
+    let (front, broad) = (s.wide * 0.5 + 0.62 * fast * age, s.wide * (0.9 + 0.7 * age))
+    let off = (far - front) / broad
+    if off.abs() > 2.6 { return (0.0, 0.0) }
+    let left = (1.0 - age / STIR_LASTS) * (-age / 1.15).exp() * s.wide / (s.wide + front)
+    let much = s.high * left * (-off * off).exp()
+    let (sine, cosine) = of_turn((far - fast * age) / (2.6 * s.wide))
+    (much * cosine, much * (-k * sine - 2.0 * off / broad * cosine))
+}
+/// All of them together at a place: how much higher the water is, and how steep along x and z.
+fn Waves.rings(w: Waves, x: f32, z: f32) -> (f32, f32, f32) {
+    let (high, lean_x, lean_z) = (0.0f32, 0.0f32, 0.0f32)
+    for s in w.stirred {
+        let age = w.seconds - s.when
+        let (dx, dz) = (x - s.at.x - s.drift.x * age, z - s.at.z - s.drift.z * age)
+        let far = (dx * dx + dz * dz).sqrt()
+        // it can't have come this far yet
+        if far > s.wide * 12.0 + 12.0 { continue }
+        let (h, steep) = s.ring(far, age)
+        high += h
+        if far > 0.0001 {
+            lean_x += steep * dx / far
+            lean_z += steep * dz / far
+        }
+    }
+    (high, lean_x, lean_z)
+}
+
+/// Whatever goes through the water leaves rings behind it: one of these for each foot, each swimmer and each boat.
+@derive(Copy, Eq, Show)
+pub struct Wake {
+    last: Option<Vec3> = .None
+    /// Steps since its last ring.
+    since: u32 = 0
+    was_in: bool = false
+}
+/// `at`: where it goes through the surface now, or the lowest point of it. `wide`: metres across what goes through.
+/// Says how hard it has just struck the water, metres a second, and 0 while it only goes on through it: for a splash and its sound.
+pub fn Wake.wade(mut k: Wake, mut w: Waves, at: Vec3, wide: f32) -> f32 {
+    if !at.is_finite() { return 0.0 }
+    let here = w.at(at)
+    let (is_in, was_in, last) = (here.kind != .Dry && at.y < here.level, k.was_in, k.last ?? at)
+    k.last = .Some(at)
+    k.was_in = is_in
+    k.since = std.num.min(k.since + 1, 1000)
+    let moved = at.minus(last).times(1.0 / STEP)
+    // nobody goes that fast: it was set down somewhere else
+    if !is_in || moved.length() > 60.0 { return 0.0 }
+    let through = moved.minus(here.flow)
+    let speed = through.level().length().min(20.0)
+    let on = at.level().plus(vec3(0.0, here.level, 0.0))
+    if !was_in {
+        let struck = through.length().min(20.0)
+        if struck > 0.6 { w.stir(on, wide * 2.0, -(0.02 + struck * 0.02).min(0.10), soft(1.5, 5.0, struck)) ; k.since = 0 }
+        return struck
+    }
+    // it goes up before whatever moves as high as its speed would throw it, and never more than a hand
+    if speed > 0.25 && (k.since.to_f32() * STEP * speed > wide * 0.9 || k.since > 20) {
+        w.stir(on, wide * 1.3, (speed * speed / 19.6 * 0.5).min(0.065), soft(2.0, 6.0, speed) * 0.4)
+        k.since = 0
+    }
+    0.0
+}
+
+/// Drops that fly up where something struck the water, and a little mist. `age`: seconds since then. `strong`: 1 is somebody who runs, 3 a boulder.
+pub fn Picture.splash(mut p: Picture, seed: u64, at: Vec3, age: f32, strong: f32) {
+    if !(age >= 0.0 && age < 1.2 && strong > 0.0 && strong.is_finite()) { return }
+    let k = strong.min(8.0).sqrt()
+    let white = rgb(0xDCE6E8)
+    p.burst(seed, "splash", at, age, Burst { look: .Smoke, count: (16.0 * k).to_u32(), speed: 3.3 * k, life: 0.55 * k, size: 0.055 * k, color: white, bright: 1.0, falls: 9.8, spread: 0.45 })
+    p.burst(seed, "mist", at, age, Burst { look: .Smoke, count: (5.0 * k).to_u32(), speed: 1.3 * k, life: 0.7 * k, size: 0.28 * k, color: white, bright: 1.0, falls: 2.5, spread: 0.8 })
+}
+
+/// How fast somebody can walk in this water, as a share of dry ground: wet feet hardly matter, to the knee it is three quarters, to the chest a third.
+pub fn WaterSpot.pace(s: WaterSpot) -> f32 { if s.kind == .Dry { 1.0 } else { 1.0 - 0.14 * soft(0.05, 0.25, s.depth) - 0.52 * soft(0.25, 1.1, s.depth) } }
+/// How fast it takes somebody along who stands in it, metres a second: nothing to the ankle, and half its own speed to the chest.
+pub fn WaterSpot.carries(s: WaterSpot) -> Vec3 { if s.kind == .Dry { Vec3 {} } else { s.flow.level().times(0.5 * soft(0.35, 1.3, s.depth)) } }

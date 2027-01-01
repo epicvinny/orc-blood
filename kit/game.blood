@@ -33,6 +33,8 @@ pub trait Game {
     fn monitors() -> bool { false }
     /// ... for water that the wind moves (`Picture.water`), ...
     fn waters() -> bool { false }
+    /// The ground that this water lies in and the rivers that run into it. Asked for once. Without it there is open water everywhere. See `kit.Basin`.
+    fn basin() -> Basin { Basin {} }
     /// ... and for colours and drops over the whole picture (`Picture.filter`).
     fn filters() -> bool { false }
     /// Main camera targets for additional passes. Each can be requested independently.
@@ -525,7 +527,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32, measured: Option<u32> =
     if G.decals() { r.note(p.mend_decals()) } else if !p.decals.is_empty() { r.note(unsaid("has a mark", "decals")) ; p.decals.clear() }
     if G.monitors() { r.note(p.mend_screens()) } else if !p.screens.is_empty() { r.note(unsaid("has a monitor", "monitors")) ; p.screens.clear() }
     if !G.harms() && (p.things.any { t => t.harm.shows() }) { r.note(unsaid("has a thing with `harm`", "harms")) ; for t in mut p.things { t.harm = Harm {} } }
-    if G.waters() { r.note(p.mend_water()) } else if p.water.is_some() { r.note(unsaid("has `water`", "waters")) ; p.water = .None }
+    if G.waters() { r.note(p.mend_water()) } else if p.water.is_some() { r.note(unsaid("has `water`", "waters")) ; p.water = .None ; p.stirs.clear() ; p.hollows.clear() }
     if G.filters() { r.note(p.mend_filter()) } else if p.filter.is_some() { r.note(unsaid("has a filter", "filters")) ; p.filter = .None }
     r.camera = p.camera
     r.seen = r.steps + 1

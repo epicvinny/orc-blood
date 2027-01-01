@@ -65,13 +65,16 @@ export function webkitEnv(folder, env = process.env, home = HOME) {
   };
 }
 
+/** Whether pictures come from the real graphics card: much quicker on a strong one, but another card or driver may draw them a little differently. */
+export const onCard = () => process.env.ORC_PICTURES === 'card';
+
 /** `card`: draw with the real graphics card, for measuring. `ownEnd`: whoever calls it ends the browser itself after Ctrl+C or a kill, and has something to save before. */
 export async function launch({ ownEnd = false, card = false } = {}) {
   if (!pins) throw stopped(`orc knows no browser for ${systemName}`, SYSTEMS, 'system');
   for (const part of ['playwright', 'browser']) { const w = wrong(part); if (w) throw stopped(`${PARTS[part].name} ${w}`, 'Run: orc doctor --install', part); }
   let chromium;
   try { ({ chromium } = await import(pathToFileURL(path.join(folderOf('playwright'), 'index.mjs')).href)); } catch (e) { throw stopped(`Playwright can't be read: ${e.message.split('\n')[0]}`, ANEW, 'playwright'); }
-  try { return await chromium.launch({ executablePath: programOf('browser'), headless: true, args: card ? CARD : FLAGS, ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) }); } catch (e) {
+  try { return await chromium.launch({ executablePath: programOf('browser'), headless: true, args: card || onCard() ? CARD : FLAGS, ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) }); } catch (e) {
     const library = /error while loading shared libraries: (\S+?):/.exec(e.message)?.[1];
     if (library) throw stopped(`the browser doesn't start: this computer has no ${library}`, bringsLibrary(library), 'browser');
     throw stopped(`the browser doesn't start: ${e.message.split('\n')[0]}`, ANEW, 'browser');

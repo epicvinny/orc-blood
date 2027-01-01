@@ -1,0 +1,103 @@
+/// Rivers (kit/river.blood): each a ribbon of triangles that stays on the card. Only the stretches that the camera may see are drawn, the farthest first.
+namespace plain
+
+priv const RIVER_BUFFERS: u32 = WATER + 300
+const RIVER_PIPELINE: u32 = WATER_PIPELINES + 7
+priv const RIVER_BYTES: u32 = 64
+/// Metres from one row of points to the next at most, and rows in a stretch.
+priv const RIVER_CLOSE: f32 = 0.6
+priv const RIVER_ROWS: u64 = 24
+/// A stretch this far away is drawn with every fourth row.
+priv const RIVER_FAR: f32 = 170.0
+
+struct RiverStretch { middle: kit.Vec3, half: kit.Vec3, first: u32, count: u32, far_first: u32, far_count: u32 }
+struct RiverMesh { stretches: Vec<RiverStretch> }
+
+fn Painter.prepare_rivers(mut p: Painter, level: f32) {
+    if p.water.waves.basin.rivers.is_empty() { return }
+    p.out.shader(WATER_SHADERS + 7, "const LOOKS = ${water_work(p.level).looks};\nconst SHADOW_LOOKS = ${water_work(p.level).shadow_looks};\n$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$RIVER_WGSL")
+    let slot = render.VertexSlot { stride: RIVER_BYTES, per_instance: false, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
+    p.out.pipeline(RIVER_PIPELINE, render.Pipeline { shader: WATER_SHADERS + 7, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+    if p.shared.want.motion { p.water_travels(RIVER_TRAVEL, RIVER_WGSL, "Ribbon", [slot]) }
+    for n in 0..p.water.waves.basin.rivers.len() {
+        let across = p.water.waves.basin.rivers[n].across().to_u64()
+        let points = p.water.waves.basin.rivers[n].points(RIVER_CLOSE)
+        if points.is_empty() { p.water.rivers.push(RiverMesh { stretches: [] }) ; continue }
+        let b = std.bytes.Bytes.with_capacity(points.len() * RIVER_BYTES.to_u64())
+        for q in points {
+            let _ = put(mut b, [
+                q.at.x, q.at.y, q.at.z, q.far, q.down.x, q.down.z, q.side, q.cell.along,
+                q.cell.aside, q.cell.white, q.cell.uneven, 0.0, q.lean_x, q.lean_z, kit.sea_share(q.at.y, level), q.cell.deep,
+            ])
+        }
+        let (rows, corners) = (points.len() / across, std.bytes.Bytes.new())
+        let stretches: Vec<RiverStretch> = []
+        let first = 0u64
+        while first + 1 < rows {
+            let last = std.num.min(first + RIVER_ROWS, rows - 1)
+            let (low, high) = (points[first * across].at, points[first * across].at)
+            for q in points[first * across..(last + 1) * across] {
+                low = kit.vec3(low.x.min(q.at.x), low.y.min(q.at.y), low.z.min(q.at.z))
+                high = kit.vec3(high.x.max(q.at.x), high.y.max(q.at.y), high.z.max(q.at.z))
+            }
+            let near_from = corners.len() / 4
+            river_rows(mut corners, first, last, 1, across)
+            let far_from = corners.len() / 4
+            river_rows(mut corners, first, last, 4, across)
+            let room = kit.vec3(1.0, 1.0, 1.0)
+            stretches.push(RiverStretch { middle: low.plus(high).times(0.5), half: high.minus(low).times(0.5).plus(room), first: near_from.to_u32(), count: (far_from - near_from).to_u32(), far_first: far_from.to_u32(), far_count: (corners.len() / 4 - far_from).to_u32() })
+            first = last
+        }
+        let id = RIVER_BUFFERS + n.to_u32() * 2
+        p.out.buffer(id, b.len(), render.VERTEX)
+        p.out.write_buffer(id, 0, b.view_of())
+        p.out.buffer(id + 1, corners.len(), render.INDEX)
+        p.out.write_buffer(id + 1, 0, corners.view_of())
+        p.water.rivers.push(RiverMesh { stretches })
+    }
+}
+priv fn river_rows(mut out: std.bytes.Bytes, first: u64, last: u64, step: u64, across: u64) {
+    let row = first
+    while row < last {
+        let next = std.num.min(row + step, last)
+        for j in 0..across - 1 {
+            let (a, c) = (row * across + j, next * across + j)
+            for i in [a, a + 1, c, a + 1, c + 1, c] { out.push_u32_le(i.to_u32()) }
+        }
+        row = next
+    }
+}
+
+/// A stretch of a river in this picture: how far it is, which buffers hold it, and its triangles in them.
+@derive(Copy)
+struct RiverDraw { away: f32, buffers: u32, first: u32, count: u32 }
+/// What the camera may see of all rivers, the farthest first.
+fn Painter.rivers_seen(p: Painter, c: kit.Camera, aspect: f32) -> Vec<RiverDraw> {
+    let out: Vec<RiverDraw> = []
+    if p.water.rivers.is_empty() { return out }
+    let sight = sight_of(c.matrix(aspect), c.at)
+    for n in 0..p.water.rivers.len() {
+        for s in p.water.rivers[n].stretches {
+            if !sight.sees(Block { middle: s.middle, halves: [kit.vec3(s.half.x, 0.0, 0.0), kit.vec3(0.0, s.half.y, 0.0), kit.vec3(0.0, 0.0, s.half.z)] }) { continue }
+            let away = s.middle.far_from(c.at)
+            let far = away - s.half.length() > RIVER_FAR
+            out.push(RiverDraw { away, buffers: RIVER_BUFFERS + n.to_u32() * 2, first: if far { s.far_first } else { s.first }, count: if far { s.far_count } else { s.count } })
+        }
+    }
+    out.sort_by { (a: RiverDraw, b: RiverDraw) -> std.Ordering => if a.away > b.away { .Less } else if a.away < b.away { .Greater } else { .Equal } }
+    out
+}
+/// Inside the pass of the water, with its groups bound.
+fn Painter.paint_rivers(mut p: Painter, draws: [RiverDraw], pipeline: u32) {
+    if draws.is_empty() { return }
+    p.out.use_pipeline(pipeline)
+    let last = 0u32
+    for d in draws {
+        if d.buffers != last {
+            p.out.vertices(0, d.buffers, 0)
+            p.out.indices(d.buffers + 1, 0)
+            last = d.buffers
+        }
+        p.out.draw_indexed(d.count, 1, d.first, 0, 0)
+    }
+}

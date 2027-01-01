@@ -1,0 +1,77 @@
+namespace kit
+
+priv fn still() -> Waves { let w = Waves {} ; w.go(Water { wind: Vec3 {} }, 0.0) ; w }
+/// Lets it float for so many seconds on moving water.
+priv fn floats(mut a: Afloat, water: Water, seconds: f32) {
+    let w = Waves {}
+    for i in 0..(seconds * 60.0).to_u32() {
+        w.go(water, i.to_f32() * STEP)
+        a.step(w, water.wind)
+    }
+}
+
+test "a box comes to rest as deep as its weight of water" {
+    // a square metre of wood 0.4 m thick, 240 kg: 0.24 m of it are under water
+    let a = afloat(vec3(0.0, 0.6, 0.0), box_hull(vec3(1.0, 0.4, 1.0)), 240.0)
+    for _ in 0..900u32 { a.step(still(), Vec3 {}) }
+    assert (a.at.y - 0.2 + 0.24).abs() < 0.01
+    assert a.velocity.length() < 0.01
+    assert a.turn.apply(UP).y > 0.9999
+}
+test "heavier than its water it sinks, and lighter it lies higher" {
+    let (stone, cork) = (afloat(Vec3 {}, box_hull(vec3(1.0, 0.4, 1.0)), 900.0), afloat(Vec3 {}, box_hull(vec3(1.0, 0.4, 1.0)), 60.0))
+    for _ in 0..600u32 { stone.step(still(), Vec3 {}) ; cork.step(still(), Vec3 {}) }
+    assert stone.at.y < -2.0
+    assert (cork.at.y - 0.2 + 0.06).abs() < 0.01
+}
+test "pushed over a little it comes up again" {
+    let a = afloat(vec3(0.0, 0.0, 0.0), boat_hull(5.6, 1.5, 0.6), 190.0)
+    a.turn = turn_about(AHEAD, 0.4)
+    for _ in 0..900u32 { a.step(still(), Vec3 {}) }
+    assert a.turn.apply(UP).y > 0.999
+}
+test "it goes up and down with the water under it" {
+    let water = Water.breeze()
+    let (a, w) = (afloat(vec3(3.0, 0.0, 4.0), box_hull(vec3(1.2, 0.3, 1.2)), 200.0), Waves {})
+    let (worst, most, least) = (0.0f32, -9.0f32, 9.0f32)
+    for i in 0..1800u32 {
+        w.go(water, i.to_f32() * STEP)
+        a.step(w, water.wind)
+        if i < 300 { continue }
+        let level = w.at(a.at).level
+        worst = worst.max((a.at.y - level).abs())
+        most = most.max(a.at.y)
+        least = least.min(a.at.y)
+    }
+    // it swims about 14 cm of its 30 deep, so its middle is right at the surface
+    assert worst < 0.17
+    assert most - least > 0.25
+    assert a.turn.apply(UP).y > 0.8
+}
+test "wind and waves carry it off slowly, and a rope holds it" {
+    let (free, tied) = (afloat(Vec3 {}, boat_hull(5.6, 1.5, 0.6), 190.0), afloat(Vec3 {}, boat_hull(5.6, 1.5, 0.6), 190.0))
+    tied.tie(vec3(-2.0, 0.5, 1.0), vec3(0.0, 0.3, -2.6), 3.0)
+    floats(mut free, Water.breeze(), 60.0)
+    floats(mut tied, Water.breeze(), 60.0)
+    let gone = free.at.level().length()
+    assert gone > 4.0 && gone < 60.0
+    // downwind
+    assert free.at.x > 0.0
+    assert tied.at.plus(tied.turn.apply(vec3(0.0, 0.3, -2.6))).far_from(vec3(-2.0, 0.5, 1.0)) < 3.6
+}
+test "a river takes it along" {
+    let w = Waves { basin: Basin {}.with(river([RiverCut { at: vec3(0.0, 2.0, 0.0), wide: 6.0, deep: 1.0 }, RiverCut { at: vec3(0.0, 1.9, 60.0), wide: 6.0, deep: 1.0 }], 5.0)) }
+    w.go(Water { level: -50.0, wind: Vec3 {} }, 0.0)
+    let a = afloat(vec3(0.0, 2.0, 3.0), box_hull(vec3(0.8, 0.3, 0.8)), 100.0)
+    for _ in 0..900u32 { a.step(w, Vec3 {}) }
+    assert a.at.z > 10.0
+    assert (a.at.y - 1.95).abs() < 0.3
+}
+test "the same waves carry it the same way to the bit" {
+    let (a, b) = (afloat(vec3(1.0, 0.0, 2.0), boat_hull(5.6, 1.5, 0.6), 190.0), afloat(vec3(1.0, 0.0, 2.0), boat_hull(5.6, 1.5, 0.6), 190.0))
+    floats(mut a, Water.fresh(), 20.0)
+    floats(mut b, Water.fresh(), 20.0)
+    assert a.at == b.at
+    assert a.turn == b.turn
+    assert a.at.is_finite()
+}
