@@ -106,6 +106,7 @@ A game keeps the engine it was made with. For a newer one, run `git pull` in `or
 | `play` | Plays written input, the same every time, tests saves, and says whether what you expect came true |
 | `sound` | Makes a game's sounds and measures them: silent, clipped, a tick, a beep. With a sound's name also a picture of it, and a `.wav` for a person to listen to |
 | `open` | The game in your own browser, built again when a file changes |
+| `serve` | A game for many on your own computer: builds its server, all in Blood, starts it and opens a window for each player. Needs clang 16 or newer |
 | `talk` | Who speaks for the people in a game: a pretended voice, or a real one with your own key, on your own computer only. Says what is missing and holds a limit for each day |
 | `speed` | Pictures a second on this computer's own graphics card, processor share, and per-part GPU cost (`--prices`). On a Mac, leaves out what other programs disturbed |
 | `make` | A model, machine, tree, or animated figure (`fn figure`: bipeds, two- to eight-legged animals, snakes or wings) out of a shape written as formulas: triangles, baked pictures, joints and clips. Needs clang 16 or newer |

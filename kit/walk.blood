@@ -169,6 +169,51 @@ pub fn walker(at: Vec3) -> Walker { Walker { at } }
 pub fn Walker.body(w: Walker) -> Solid { ball(w.at.plus(UP.times(w.radius)), w.radius) }
 pub fn Walker.on_ground(w: Walker) -> bool { w.stands_on.is_some() }
 
+/// What a walker remembers from one step to the next besides its place and its speed, as plain numbers: to send it over a line or keep it, and put it back. How fast it is and how it
+/// grips, which a game sets itself, isn't in it.
+@derive(Copy, Eq, Show)
+pub struct Footing {
+    /// The number of what it stands on, and 1; 0 in the air.
+    pub on: u32 = 0
+    /// It is a triangle of the ground and no solid.
+    pub land: bool = false
+    pub since_ground: u32 = LONG_AGO
+    pub since_press: u32 = LONG_AGO
+    pub rising: bool = false
+    pub turns: bool = false
+}
+pub fn Walker.footing(w: Walker) -> Footing {
+    Footing { on: if w.stands_on is .Some(i) { i.to_u32() + 1 } else { 0 }, land: w.standing_static, since_ground: w.steer.since_ground, since_press: w.steer.since_press, rising: w.steer.rising, turns: w.steer.turns }
+}
+/// Puts it back, after `at` and `steer.velocity`, with the same solids and the same ground: then the next step is the same to the bit. What stands in no list is no ground.
+pub fn Walker.stands_as<G: Ground>(mut w: Walker, f: Footing, solids: [Solid], land: G) {
+    w.steer.since_ground = f.since_ground
+    w.steer.since_press = f.since_press
+    w.steer.rising = f.rising
+    w.steer.turns = f.turns
+    w.stands_on = .None
+    w.standing_static = false
+    w.ground_surface = Surface {}
+    if f.on == 0 { return }
+    let i = (f.on - 1).to_u64()
+    if f.land && i >= solids.len() {
+        w.standing_static = true
+        w.ground_surface = land.material(i - solids.len())
+    } else if !f.land && i < solids.len() {
+        w.ground = solids[i]
+        w.ground_surface = solids[i].surface
+    } else { return }
+    w.stands_on = .Some(i)
+}
+/// The list of solids is another one from now on, as when only what is near is in it: what it stands on has another number there. Without this a walker on a stone would be carried
+/// to whatever has the stone's number now.
+pub fn Walker.relists(mut w: Walker, old: [Solid], new: [Solid]) {
+    let .Some(i) = w.stands_on else { return }
+    if w.standing_static { w.stands_on = .Some(i - std.num.min(i, old.len()) + new.len()) ; return }
+    w.stands_on = .None
+    if i < old.len() { for k in 0..new.len() { if new[k] == old[i] { w.stands_on = .Some(k) ; return } } }
+}
+
 /// The steepest edge of a step it goes up: half its radius high.
 priv const EDGE_NORMAL: f32 = 0.495
 /// Overlaps up to this are rounding, and nobody is pushed for them. Metres.

@@ -1,0 +1,41 @@
+/// Orders: rounded once, and a run of them in few bits.
+namespace net
+
+test "an order says the same on both sides" {
+    let o = order(0b1001, -0.5, 0.25).at(0.5, -2.0)
+    assert (o.yaw() - (std.f32.TAU - 0.5)).abs() < 0.0001 && (o.up() - 0.25).abs() < 0.0001
+    assert o.holds(0) && !o.holds(1) && o.holds(3) && !o.holds(40)
+    assert (o.point().0 - 0.5).abs() < 0.0001 && o.point().1 == -1.0
+    // rounding what was rounded changes nothing
+    assert order(o.held, o.yaw(), o.up()).turn == o.turn && order(o.held, o.yaw(), o.up()).tilt == o.tilt
+}
+test "angles that are none become 0" {
+    let o = order(1, std.f32.NAN, std.f32.INFINITY).at(std.f32.NAN, 0.0)
+    assert o == (Order { held: 1 })
+    assert order(0, 1.0e9, 9.0).up() < 1.61
+}
+test "a run of orders comes back" {
+    let r = kit.dice(5, "orders")
+    let all: Vec<Order> = []
+    let (held, yaw) = (0u32, 0.0f32)
+    for _ in 0..200u32 {
+        if r.below(9) == 0 { held = held ^ (1u32 << r.below(24).to_u32()) }
+        yaw += r.range_f32(-0.2, 0.2)
+        all.push(order(held, yaw, r.range_f32(-1.5, 1.5)).at(if r.below(4) == 0 { r.range_f32(-1.0, 1.0) } else { 0.0 }, 0.0))
+    }
+    let b = Bits.new()
+    let was = Order {}
+    for o in all { b.order(o, was) ; was = o }
+    let back = read_bits(b.bytes())
+    was = Order {}
+    for o in all { was = back.order(was) ; assert was == o }
+    assert back.whole()
+}
+test "the same order again is one bit" {
+    let b = Bits.new()
+    let o = order(5, 1.0, 0.1)
+    b.order(o, Order {})
+    let first = b.len()
+    for _ in 0..23u32 { b.order(o, o) }
+    assert b.len() == first + 23
+}

@@ -1,0 +1,84 @@
+/// A yard in which everybody who comes in walks about and strikes. Alone it goes through the same zone and the same messages as with others, only all in this page.
+namespace game
+
+pub struct Play {
+    us: net.Online<Yard>
+    eye: kit.Follow
+    /// Everybody as he was one step ago, for the pictures between two steps.
+    was: Vec<kit.Vec3>
+    slip_was: kit.Vec3 = kit.Vec3 {}
+    how: str = "alone"
+}
+const COLORS: [u32; 8] = [0xD9822B, 0x3E7CB1, 0x7A9E3A, 0xB13E53, 0x8E5FA8, 0xD8C25A, 0x4FA39A, 0xA0A7AD]
+
+impl kit.Game for Play {
+    fn about() -> kit.About {
+        kit.about("Yard").mouse(.Look)
+            .action("left", ["KeyA", "ArrowLeft"]).action("right", ["KeyD", "ArrowRight"]).action("ahead", ["KeyW", "ArrowUp"]).action("back", ["KeyS", "ArrowDown"])
+            .action("strike", ["Mouse0", "Space"])
+    }
+    fn meshes(_level: u32) -> Vec<kit.Mesh> { [] }
+    fn online() -> bool { true }
+    fn start(seed: u64, _level: u32) -> Self {
+        let us = net.online<Yard>(seed)
+        let at = us.c.world.all[us.c.me.to_u64()].at
+        let eye = kit.follow(at, [])
+        eye.away = 7.0
+        eye.yaw = us.c.world.all[us.c.me.to_u64()].yaw
+        Play { us, eye, was: Vec.filled<kit.Vec3>(MOST.to_u64(), kit.Vec3 {}) }
+    }
+    fn wire(mut g: Self, how: kit.Wire) { g.how = match how { .Alone { .. } => "alone", .Open => "open", .Broken => "broken" } ; g.us.wire(how) }
+    fn from_server(mut g: Self, bytes: [u8]) { g.us.hear(bytes) }
+    fn to_server(mut g: Self, mut out: std.bytes.Bytes) { g.us.say(mut out) }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {
+        for k in 0..g.was.len() { g.was[k] = g.us.c.world.all[k].at }
+        let struck = g.us.c.world.all[g.us.c.me.to_u64()].struck
+        g.slip_was = g.us.c.slip
+        // the whole view goes along, not how far it turned: an order that is lost turns nobody
+        g.eye.step(g.me().at, i.now.look_x, i.now.look_y, [])
+        g.us.step(net.order(i.now.held, g.eye.yaw, g.eye.tilt))
+        if g.me().struck > struck { s.play(.Hit, kit.How {}) }
+    }
+    fn draw(g: Self, mut p: kit.Picture) {
+        p.camera = g.eye.seen(p.between)
+        p.box(kit.vec3(0.0, -0.1, 0.0), kit.vec3(HALF * 2.0 + 2.0, 0.2, HALF * 2.0 + 2.0), kit.rgb(0x6F7B68))
+        for k in 0..13u32 { for j in 0..13u32 { if (k + j) % 2 == 0 { p.box(kit.vec3(k.to_f32() * 4.0 - 24.0, 0.005, j.to_f32() * 4.0 - 24.0), kit.vec3(4.0, 0.01, 4.0), kit.rgb(0x7C8873)) } } }
+        for who in 0..MOST {
+            if !g.us.c.world.here(who) { continue }
+            let b = g.us.c.world.all[who.to_u64()]
+            let at = g.was[who.to_u64()].mix(b.at, p.between)
+            if at.far_from(b.at) > 2.0 { at = b.at }
+            if who == g.us.c.me { at = at.plus(g.slip_was.mix(g.us.c.slip, p.between)) }
+            let turn = kit.turn_about(kit.UP, b.yaw)
+            let color = kit.rgb(COLORS[(who % 8).to_u64()])
+            p.add(kit.Thing { shape: .Cylinder, at: at.plus(kit.UP.times(0.75)), size: kit.vec3(0.7, 1.5, 0.7), turn, color, rough: 0.7 })
+            p.add(kit.Thing { shape: .Ball, at: at.plus(kit.UP.times(1.75)), size: kit.vec3(0.5, 0.5, 0.5), color: kit.rgb(0xE2C4A0), rough: 0.8 })
+            // the arm with the stick goes from behind to the front, and is there when the blow lands
+            let swing = if b.strikes == 0 { -0.5f32 } else { -2.2 + 3.0 * kit.soft(4.0, LANDS.to_f32(), b.strikes.to_f32() - 1.0 + p.between) }
+            let way = kit.way_of(b.yaw - swing, 0.0)
+            p.add(kit.Thing { shape: .Box, at: at.plus(kit.UP.times(1.2)).plus(way.times(1.0)), size: kit.vec3(0.10, 0.10, 1.5), turn: kit.turn_about(kit.UP, b.yaw - swing), color: kit.rgb(0x5A4632), rough: 0.9 })
+        }
+        p.words.text(.TopLeft, 2.0, 2.0, 2.6, kit.rgb(0xFFFFFF), "${g.how}, ${g.seen()} here")
+    }
+    fn state(g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) {
+        n.word("line", g.how)
+        n.count("me", g.us.c.me.to_i64())
+        n.place("at", g.me().at)
+        n.count("strikes", g.me().strikes.to_i64())
+        n.count("struck", g.me().struck.to_i64())
+        n.count("seen", g.seen().to_i64())
+        n.count("mended", g.us.c.felt.mended.to_i64())
+        n.number("mended_most", g.us.c.felt.most)
+        n.count("open", g.us.c.open().to_i64())
+        // the first of the others
+        let other: Body = Body {}
+        for who in 0..MOST { if who != g.us.c.me && g.us.c.world.here(who) { other = g.us.c.world.all[who.to_u64()] ; break } }
+        n.place("other", other.at)
+        n.count("other_strikes", other.strikes.to_i64())
+    }
+    /// Goes round in a bow and strikes now and then.
+    fn auto(g: Self) -> Option<kit.Moves> { .Some(kit.Moves { held: if g.me().held & kit.holding([STRIKE]) == 0 && g.me().strikes == 0 && g.eye.yaw.sin() > 0.95 { kit.holding([GO_AHEAD, STRIKE]) } else { kit.holding([GO_AHEAD]) }, look_x: 0.02 }) }
+}
+fn Play.me(g: Play) -> Body { g.us.c.world.all[g.us.c.me.to_u64()] }
+fn Play.seen(g: Play) -> u32 { let n: u32 = 0 ; for who in 0..MOST { if g.us.c.world.here(who) { n += 1 } } ; n }

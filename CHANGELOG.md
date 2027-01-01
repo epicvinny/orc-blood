@@ -13,6 +13,11 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
 - `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
+- A walker's `footing()` and `stands_as(foot, solids, land)` keep the ground and the timing of jumps across a correction.
+
+- `orc serve --server-port N` chooses the game's port beside the page's `--port`. The server only binds a datagram socket with `--udp`. A port given to the native server then holds for both protocols.
+
+- `net.Fields.restores()` and `net.Exact.restores()` tell a game when to put a view or a correction back into a body. `net.snapshot` lets tests compare the whole state of a player to the bit.
 - `orc bones` measures speed through the last key even when the clip ends between thirtieths of a second.
 - `orc bones` draws the recent paths of hands and weapon points, reports the peak angular jerk of each clip in `--json`, and checks a foot on its print with `--plant` and both wrists on a shaft with `--grip`.
 - `orc bones --allow-speed "Spin on hips up to 980 because the dancer turns on ice"` allows a measured turn up to that many degrees a second for this joint and clip. It reports the exception and its reason.
@@ -88,6 +93,8 @@ For those who change the engine: whoever changes something that a game notices w
 - A game can choose outdoor shadows with `Game.shadows(level)`. The sun keeps its detail through turns, blends the maps at their edges and can keep a separate map of distant ground. See `ShadowRange` in the kit.
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.
 - `orc speed --size` accepts wide screens up to 5120 pixels across, with the same limit on the total number of pixels. `orc speed --prices --whole` times a whole picture on the card and samples the game's step and draw without going through each shader and item.
+- **A game for many.** The new package `net` holds a server's zone, a page's player and the messages between them: what one does oneself is there at once and is put right only when it was wrong, and others are shown as soon as their message is there. Orders are repeated until they are confirmed, so a lost message costs nothing. `serve` is the server program around it, all in Blood, for 127.0.0.1 only. `orc serve` builds it, starts it and opens a window for each player. Start with `engine/net/README.md`.
+- For such a game `kit.Game` has `fn online()`, `fn wire`, `fn from_server` and `fn to_server`, the contract `orc_wire`, `orc_receive` and `orc_send`, and a play the order `wire 80ms jitter 20ms loss 5%`. A game without `fn online` has nothing to change and costs what it did.
 - Run `node tools/check-all.mjs` for seven checks of the engine. Use `--fast` for a shorter run.
 - `orc open --window` opens the game in a Chrome window of its own, for when it can't start in your browser: WebGPU is switched on there also where Chrome holds it back, as it often does on Linux. It has its own profile, reaches nothing but this computer, and your browser stays as it is. When a game can't start, `orc open` says why and offers it.
 - Games should run on more older Android phones, in Chrome 146 or newer: where the browser finds no chip for all of WebGPU, the page asks for WebGPU's compatibility mode and draws the same picture there. Nobody has tried it on a real older phone yet. Some of those chips can't draw games with figures or crowds; then the page says so. Not in a page made with `--one-file`.
@@ -113,6 +120,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 - A quality menu now sees the same measured level as the picture behind it.
 
+- A page playing with others keeps at most two pictures on their way to the graphics card. A busy card no longer gets a long queue of old pictures while the players fight. Orders still go out every step.
+- A walker who stood on a stone was carried to another solid when a game made its list of solids anew with other things before the stone, as a large map does that only keeps what is near. Call `walker.relists(old, new)` after each new list: it finds the stone again. A game whose list keeps its order needs nothing.
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
 - A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
 - A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.

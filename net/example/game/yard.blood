@@ -1,0 +1,108 @@
+/// The rules of the yard: who stands where, who strikes, who is pushed. The page and the server hold the same, and nothing here knows which of them it is.
+namespace game
+
+pub const GO_LEFT: u32 = 0
+pub const GO_RIGHT: u32 = 1
+pub const GO_AHEAD: u32 = 2
+pub const GO_BACK: u32 = 3
+pub const STRIKE: u32 = 4
+
+pub const MOST: u32 = 256
+pub const HALF: f32 = 24.0
+/// Steps: when a blow lands, and how long it is.
+pub const LANDS: u32 = 14
+pub const LONG: u32 = 34
+const REACH: f32 = 2.2
+
+/// All of somebody. Plain numbers, so that it can be told, kept and put back.
+@derive(Copy, Eq, Show)
+pub struct Body {
+    pub at: kit.Vec3 = kit.Vec3 {}
+    pub speed: kit.Vec3 = kit.Vec3 {}
+    pub yaw: f32 = 0.0
+    /// Steps since his blow began, 0 for none.
+    pub strikes: u32 = 0
+    /// How often he was struck, and in which step of the zone the last time.
+    pub struck: u32 = 0
+    pub struck_at: u32 = 0
+    /// The keys of the step before: a press is what is held now and wasn't then.
+    pub held: u32 = 0
+}
+pub struct Yard {
+    pub all: Vec<Body>
+    here: Vec<bool>
+    /// Who landed a blow in this step, and how many steps late he sees the others.
+    lands: Vec<(u32, u32)> = []
+    past: net.Past<kit.Vec3>
+    step: u32 = 0
+}
+fn axis(o: net.Order, minus: u32, plus: u32) -> f32 { (if o.holds(plus) { 1.0f32 } else { 0.0 }) - (if o.holds(minus) { 1.0f32 } else { 0.0 }) }
+/// Two and two face each other, on a spiral from the middle outwards.
+fn post_of(who: u32) -> kit.Vec3 {
+    let pair = (who / 2).to_f32()
+    let a = pair * 2.4
+    kit.vec3(a.cos(), 0.0, a.sin()).times(pair.sqrt() * 2.0).plus(kit.vec3(0.0, 0.0, if who % 2 == 0 { 1.5 } else { -1.5 }))
+}
+
+impl net.World for Yard {
+    fn rules() -> str { "yard 1" }
+    fn bodies() -> u32 { MOST }
+    fn begin(_seed: u64, _decides: bool) -> Self { Yard { all: Vec.filled<Body>(MOST.to_u64(), Body {}), here: Vec.filled<bool>(MOST.to_u64(), false), past: net.past<kit.Vec3>(MOST, kit.Vec3 {}) } }
+    fn enter(mut w: Self, who: u32) {
+        w.all[who.to_u64()] = Body { at: post_of(who), yaw: if who % 2 == 0 { 0.0 } else { std.f32.PI } }
+        w.here[who.to_u64()] = true
+        w.past.fill(who, post_of(who))
+    }
+    fn leave(mut w: Self, who: u32) { w.here[who.to_u64()] = false }
+    fn rest(mut w: Self, who: u32, away: bool) { w.here[who.to_u64()] = !away }
+    fn here(w: Self, who: u32) -> bool { w.here[who.to_u64()] }
+    fn at(w: Self, who: u32) -> kit.Vec3 { w.all[who.to_u64()].at }
+    fn act(mut w: Self, who: u32, o: net.Order) {
+        let b = w.all[who.to_u64()]
+        let pressed = o.holds(STRIKE) && b.held >> STRIKE & 1 == 0
+        b.held = o.held
+        if b.strikes > 0 { b.strikes = if b.strikes >= LONG { 0 } else { b.strikes + 1 } } else if pressed { b.strikes = 1 ; b.yaw = o.yaw() }
+        if b.strikes == LANDS { w.lands.push((who, o.back)) }
+        let wish = if b.strikes > 0 { kit.Vec3 {} } else { kit.wish(axis(o, GO_LEFT, GO_RIGHT), axis(o, GO_BACK, GO_AHEAD), o.yaw()).times(5.0) }
+        b.speed = b.speed.towards(wish, 40.0 * kit.STEP)
+        b.at = b.at.plus(b.speed.times(kit.STEP))
+        b.at = kit.vec3(b.at.x.clamp(-HALF, HALF), 0.0, b.at.z.clamp(-HALF, HALF))
+        if wish.length() > 0.1 { b.yaw = kit.turn_towards(b.yaw, kit.yaw_of(wish), 0.2) }
+        w.all[who.to_u64()] = b
+    }
+    fn turn(mut w: Self) {
+        w.step += 1
+        for (who, back) in w.lands {
+            let me = w.all[who.to_u64()]
+            for n in 0..MOST {
+                if n == who || !w.here[n.to_u64()] { continue }
+                // where the striker saw him: 1 is the end of the last step
+                let there = if back == 0 { w.all[n.to_u64()].at } else { w.past.at(n, back - 1) }
+                let gap = there.minus(me.at).level()
+                if gap.length() > REACH || gap.unit_or(kit.UP).dot(kit.way_of(me.yaw, 0.0)) < 0.7 { continue }
+                w.all[n.to_u64()].struck += 1
+                w.all[n.to_u64()].struck_at = w.step
+                w.all[n.to_u64()].speed = kit.way_of(me.yaw, 0.0).times(7.0)
+            }
+        }
+        w.lands.clear()
+        w.past.turn()
+        for n in 0..MOST { w.past.keep(n, w.all[n.to_u64()].at) }
+    }
+    fn forget(mut w: Self) { w.lands.clear() }
+    fn seen(mut w: Self, who: u32, mut f: net.Fields) {
+        let b = w.all[who.to_u64()]
+        f.place(mut b.at.x, -HALF, HALF, 0.01)
+        f.place(mut b.at.z, -HALF, HALF, 0.01)
+        f.turn(mut b.yaw, 10)
+        f.runs(mut b.strikes, LONG)
+        f.count(mut b.struck, 1000000)
+        w.all[who.to_u64()] = b
+    }
+    fn own(mut w: Self, who: u32, mut e: net.Exact) {
+        let b = w.all[who.to_u64()]
+        e.place(mut b.at) ; e.place(mut b.speed) ; e.number(mut b.yaw)
+        e.count(mut b.strikes) ; e.count(mut b.struck) ; e.count(mut b.struck_at) ; e.count(mut b.held)
+        w.all[who.to_u64()] = b
+    }
+}
