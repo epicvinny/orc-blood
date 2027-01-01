@@ -18,13 +18,11 @@ struct Film {
   let angle = water.sheet.x + water.sheet.y * f32(v >> 1u);
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
-  let place = vec3f(rest.x, water.rest.x + water.surf.y + FILM, rest.y);
+  let place = vec3f(rest.x, water.rest.x + water.surf.y + water.stones.w, rest.y);
   // a triangle that is folded at one corner only is bent out of its place, so they fold well outside of where anything is to be seen
   if (under.y > 9.0 || under.y < -14.0 || row.x > 300.0) { return Film(vec4f(0.0, 0.0, -1.0, 1.0), place, 99.0); }
   return Film(frame.matrix * vec4f(place, 1.0), place, under.y);
 }
-// So much higher than the highest run the ground is wet by what soaks up.
-const FILM = 0.07;
 
 @fragment fn fs(f: Film) -> @location(0) vec4f {
   let here = dot(f.place, frame.ahead.xyz);
@@ -34,7 +32,7 @@ const FILM = 0.07;
   // how far under the highest run it lies, 0 to 1, with an uneven edge
   let uneven = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 9.0, 0.0).b;
   let under = f.place.y - ground.y;
-  let wet = smoothstep(0.0, 0.5, under / (water.surf.y + FILM) - uneven * 0.35) * smoothstep(4.0, 1.5, f.shore) * smoothstep(-8.0, -5.0, f.shore) * smoothstep(300.0, 220.0, here) * smoothstep(0.5, 0.75, abs(n.y)) * step(under, 2.5);
+  let wet = smoothstep(0.0, 0.5, under / max(water.surf.y + water.stones.w, 0.001) - uneven * 0.35) * smoothstep(4.0, 1.5, f.shore) * smoothstep(-8.0, -5.0, f.shore) * smoothstep(300.0, 220.0, here) * smoothstep(0.5, 0.75, abs(n.y)) * step(under, 2.5);
   // Wet grains scatter less light. A grazing look gives back a little of their own light.
   // Mirroring the open sky here would paint a bright line even along a bank in shadow.
   let across = 1.0 - abs(dot(normalize(ground), n));

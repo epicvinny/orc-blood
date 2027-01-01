@@ -53,6 +53,20 @@ pub struct Water {
     pub rain: f32 = 0.0
     /// Times the height of the waves that break at the shore and run up the beach. Only where there is a `kit.Basin`.
     pub shore: f32 = 1.0
+    /// Seconds between breakers in a breeze, and how far they climb as a share of wave height.
+    pub period: f32 = 3.5
+    pub run_up: f32 = 0.28
+    /// Metres above the run that stay wet, and depth over which the edge fades into the ground.
+    pub damp: f32 = 0.07
+    pub edge: f32 = 0.12
+    /// Colour of wet stones compared with dry ones, before the water takes away light.
+    pub bed_tint: Color = Color { r: 255, g: 255, b: 255 }
+    /// How much of the surrounding light the banks take away in the shallows.
+    pub bank_shade: f32 = 0.0
+    /// Foam near the beach and in rapids, and the small ripples a stream makes, each 0 to 4 times as much.
+    pub surf_foam: f32 = 1.0
+    pub river_foam: f32 = 1.0
+    pub riffles: f32 = 1.0
     /// Another number, other waves.
     pub seed: u64 = 0
 }
@@ -91,11 +105,22 @@ pub fn Water.mix(a: Water, b: Water, k: f32) -> Water {
         net: a.net.lerp(b.net, part)
         rain: a.rain.lerp(b.rain, part)
         shore: a.shore.lerp(b.shore, part)
+        period: a.period.lerp(b.period, part)
+        run_up: a.run_up.lerp(b.run_up, part)
+        damp: a.damp.lerp(b.damp, part)
+        edge: a.edge.lerp(b.edge, part)
+        bed_tint: a.bed_tint.mix(b.bed_tint, part)
+        bank_shade: a.bank_shade.lerp(b.bank_shade, part)
+        surf_foam: a.surf_foam.lerp(b.surf_foam, part)
+        river_foam: a.river_foam.lerp(b.river_foam, part)
+        riffles: a.riffles.lerp(b.riffles, part)
         seed: a.seed
     }
 }
 /// Whether all its numbers are numbers.
 pub fn Water.is_finite(w: Water) -> bool {
+    if !(w.bank_shade.is_finite() && w.surf_foam.is_finite() && w.river_foam.is_finite() && w.riffles.is_finite()) { return false }
+    if !(w.period.is_finite() && w.run_up.is_finite() && w.damp.is_finite() && w.edge.is_finite()) { return false }
     [w.foam, w.foam_lasts, w.gusts, w.glow, w.mirrors, w.land, w.net, w.rain, w.shore].all { x => x.is_finite() } && w.absorbs.is_finite() && w.level.is_finite() && w.wind.is_finite() && w.fetch.is_finite() && w.high.is_finite() && w.chop.is_finite() && w.straight.is_finite() && w.swell.is_finite() && w.swell_way.is_finite() && w.swell_long.is_finite()
 }
 
@@ -202,6 +227,9 @@ pub struct WaterSpot {
     /// How the water itself moves, metres a second: to and fro and up and down with the waves.
     pub flow: Vec3 = Vec3 {}
     pub kind: WaterKind = .Sea
+    /// Deep colour before lighting, and how wet the ground is from 0 (high and dry) to 1 (under water).
+    pub tint: Color = Color {}
+    pub wet: f32 = 0.0
 }
 
 /// The waves of one moment. Keep them in the game, `waves: kit.Waves`, and let them go on once in each step. What they answer comes only from the water
@@ -238,6 +266,11 @@ pub fn Waves.go(mut w: Waves, water: Water, time: f32) {
     }
     let seconds = if time.is_finite() { time.to_f64() } else { 0.0 }
     w.seconds = seconds.to_f32()
+    // An old wake must go even if nothing else ever falls in.
+    if !w.stirred.is_empty() {
+        let now = w.seconds
+        w.stirred.retain { s => now - s.when < STIR_LASTS && s.when <= now }
+    }
     for i in 0..w.running.len() {
         let one = w.set[w.which[i]]
         let t = one.start - one.rate * seconds
@@ -355,9 +388,9 @@ pub struct Surf {
 pub fn Waves.surf(w: Waves) -> Surf {
     let much = w.water.shore.clamp(0.0, 4.0)
     // a higher sea comes in slower
-    let rate = 1.0 / (3.5 * (w.tall / 0.5).clamp(0.3, 9.0).sqrt().sqrt())
+    let rate = 1.0 / (w.water.period.clamp(0.5, 30.0) * (w.tall / 0.5).clamp(0.3, 9.0).sqrt().sqrt())
     let beats = w.seconds.to_f64() * rate.to_f64() / 1024.0
-    Surf { high: 0.30 * w.tall * much, up: (0.28 * w.tall * much).min(0.9), rate, beat: ((beats - beats.floor()) * 1024.0).to_f32() }
+    Surf { high: 0.30 * w.tall * much, up: (w.water.run_up.clamp(0.0, 2.0) * w.tall * much).min(0.9), rate, beat: ((beats - beats.floor()) * 1024.0).to_f32() }
 }
 /// How much higher the water stands for it, so many seconds from the shore. The same as in plain/waves.wgsl.
 fn Surf.at(s: Surf, shore: f32, x: f32, z: f32) -> f32 {
@@ -365,7 +398,9 @@ fn Surf.at(s: Surf, shore: f32, x: f32, z: f32) -> f32 {
     // No beach is straight, and no wave comes to all of it at once.
     let turn = s.beat + shore * s.rate + 0.25 * (0.11 * x + 0.07 * z).sin() + 0.2 * (0.13 * z - 0.06 * x + 1.7).sin()
     let (k, f) = (turn.floor(), turn - turn.floor())
-    let many = 0.72 + 0.28 * ((k * 0.3876953 + 0.011 * x - 0.017 * z) * std.f32.TAU).sin()
+    // Change to the next breaker's height in the trough. Its two faces meet at one height.
+    let wave = k + smooth(0.55, 0.90, f)
+    let many = 0.72 + 0.28 * ((wave * 0.3876953125 + 0.011 * x - 0.017 * z) * std.f32.TAU).sin()
     // steep before its crest and long behind it
     let (behind, before) = (f / 0.20, (1.0 - f) / 0.085)
     let crest = (-behind * behind).exp() + (-before * before).exp()
@@ -376,13 +411,27 @@ fn Surf.at(s: Surf, shore: f32, x: f32, z: f32) -> f32 {
 /// The water at a place; how high that lies doesn't matter. Where a river runs it is the river's, and at its mouth it goes over into the sea's.
 pub fn Waves.at(w: Waves, place: Vec3) -> WaterSpot {
     let spot = w.still_at(place)
-    if w.stirred.is_empty() || !place.is_finite() || spot.kind == .Dry { return spot }
-    let (high, lean_x, lean_z) = w.rings(place.x, place.z)
-    let n = spot.normal
-    WaterSpot { level: spot.level + high, depth: spot.depth + high, normal: vec3(n.x / n.y.max(0.01) - lean_x, 1.0, n.z / n.y.max(0.01) - lean_z).unit(), ..spot }
+    spot.tint = w.water.color
+    if !place.is_finite() { return spot }
+    if !w.stirred.is_empty() && spot.kind != .Dry {
+        let (high, lean_x, lean_z) = w.rings(place.x, place.z)
+        let n = spot.normal
+        spot.level += high
+        spot.depth += high
+        spot.normal = vec3(n.x / n.y.max(0.01) - lean_x, 1.0, n.z / n.y.max(0.01) - lean_z).unit()
+    }
+    if spot.depth > 0.0 { spot.wet = 1.0 ; return spot }
+    // How wet a bank stays depends on the highest run, not the wave of this instant.
+    let reach = w.water.damp.clamp(0.0, 1.0)
+    let below = spot.depth
+    if spot.kind != .River { reach += w.surf().up ; below += w.water.level - spot.level }
+    spot.kind = .Dry
+    spot.flow = Vec3 {}
+    if reach > 0.0 { spot.wet = soft(-reach, 0.0, below) }
+    spot
 }
 /// How the water runs there, without its waves.
-fn Waves.runs(w: Waves, place: Vec3) -> Vec3 { if w.still_at(place).kind == .River { w.still_at(place).flow.level() } else { Vec3 {} } }
+fn Waves.runs(w: Waves, place: Vec3) -> Vec3 { let here = w.still_at(place) ; if here.kind == .River { here.flow.level() } else { Vec3 {} } }
 
 /// The same without what has stirred it.
 priv fn Waves.still_at(w: Waves, place: Vec3) -> WaterSpot {

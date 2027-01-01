@@ -10,6 +10,15 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Games can tune the shade cast by the banks, foam on the beach and in rapids, and ripples on a stream independently of the open sea.
+
+- Set `RiverCut.down` where a survey gives the direction of the current across a fall or through a bend, even when the middle of the bed moves sideways.
+
+- Water reports the wetness of a bank and its deep colour. A game can set the time between breakers, their run up a beach, the wet strip, the soft edge and the tint of the bed.
+
+- Light probes look farther ahead and check for walls on the way to each surface. A picture without boxes needs no probe textures.
+- Local light follows the outdoor sun, the camera's subpixel shift and the chosen light level, including cinema.
+- Nearby solid objects now darken the ground between them with `Indirect.corners`.
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 
@@ -20,13 +29,23 @@ For those who change the engine: whoever changes something that a game notices w
 - `holds: [carve.Carry { .. }]` in a figure's `carve.Figure`: what it carries in the game, for `orc bones`. `orc make` writes it into the file; `orc move` refuses it. For files from elsewhere say it behind the command, with `--holds`.
 - `p.float_text(at, size, color, text)`: words at a place in the world without a ground, such as what a blow took. They stay where they are, also when they cover each other.
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
-- Before a temporal shot, the tool draws up to sixteen preceding steps.
+- Before a temporal shot, including each still of a strip, the tool draws up to sixteen preceding steps.
+
+- Automatic scaling leaves room for slow pictures and responds to repeated overruns even when the average fits.
+
+- Changing the inside scale keeps temporal samples and exposure until the camera cuts or the screen size changes.
+
+- Temporal pictures build history gradually after a cut. Moving edges discard mixed depths and water can refuse the sky or ground behind it. Changing the inside scale reuses both full-size pictures.
 
 - Games can opt into temporal scaling and film with four quality levels, live adjustment and separate controls for the parts of a picture.
 
 - Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+- `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
+- Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.
+- Reflections use the shared roughness and leave out leaves and distant crowd forms.
+- `Game.indirect` lets nearby surfaces return light and shade one another, with coarse boxes for what is outside the picture.
 
 - Picture.emit sends a source of sparks, fire, smoke, dust or weather to the card. It needs no state in the game.
 - An emitter with `from_eye: true` can follow the camera even when a tool changes the view.
@@ -61,8 +80,23 @@ For those who change the engine: whoever changes something that a game notices w
 - Fog and lit particles follow the same overlapping shadows and distant ground as the surfaces.
 - Thin overcast moves with the lower clouds and fades into the distant haze.
 - Sky and fog now follow changes of the display preset unless the picture overrides their level.
+- Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
+
+- A waterfall keeps its foam and motion when seen from below. Its depth in the picture follows its slope.
+
+- Foam follows back eddies without a jump. Dry river cells leave the ground and its motion visible.
+
+- A running step throws a fan of drops that fall under gravity. Old wakes leave the picture after four seconds even in still water.
+
+- Fine waves keep their shape when walking with temporal reconstruction, including at a shallow viewing angle.
+
+- Water follows the selected detail for waves, reflections and shadows. The sea and rivers now receive the same outdoor shadows as the ground.
+
+- Movement beyond a lamp's reach no longer redraws shadows at the corners of its maps.
+- Outdoor sun maps skip tall things whose full reach, including wind, lies outside the light's view.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
 - A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
+- Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
 - Wet ground now darkens along the waterline even when the bank faces a bright sky.
 
 - Waves slow down all the way to the shore, including when it lies between two points of the ground.
