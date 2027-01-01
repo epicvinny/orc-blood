@@ -100,7 +100,7 @@ export async function launchPage({ ownEnd = false, card = false, port, viewport 
   let context;
   try {
     const { chromium } = await import(pathToFileURL(path.join(folderOf('playwright'), 'index.mjs')).href);
-    context = await chromium.launchPersistentContext(own.at, { executablePath: programOf('browser'), headless: true, args: [...flagsFor(card), `--host-resolver-rules=MAP orc.localhost 127.0.0.1:${port}`, '--gpu-disk-cache-size-kb=262144'], viewport, deviceScaleFactor: 1, ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) });
+    context = await chromium.launchPersistentContext(own.at, { executablePath: programOf('browser'), headless: true, args: [...flagsFor(card), `--host-resolver-rules=MAP orc.localhost 127.0.0.1:${port}`, '--gpu-disk-cache-size-kb=98304'], viewport, deviceScaleFactor: 1, ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) });
   } catch { own.leave(); return plainly(); }      // and if nothing starts at all, that one says why
   const browser = context.browser(), blank = context.pages();
   return {

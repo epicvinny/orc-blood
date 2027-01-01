@@ -10,8 +10,9 @@ import { stopped } from './say.mjs';
 import { program } from './find.mjs';
 
 const ALL = path.join(FOLDER, 'versions');
-/** So many lie there at most. The one that was not used for longest goes first. */
-const KEPT = 6;
+/** So many bytes may lie there, and the last two in any case. The one that was not used for longest goes first. */
+const ROOM = 400e6, LAST = 2;
+const sizeOf = (at) => fs.readdirSync(at, { recursive: true, withFileTypes: true }).reduce((n, e) => n + (e.isFile() ? fs.statSync(path.join(e.parentPath, e.name)).size : 0), 0);
 const isGame = (at) => fs.existsSync(path.join(at, 'game/package.blood')) && fs.existsSync(path.join(at, 'workspace.blood'));
 const git = (folder, args, env = {}) => { const r = spawnSync(program('git'), ['-C', folder, '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, ...env } }); return r.status === 0 ? r.stdout.trim() : null; };
 
@@ -58,7 +59,8 @@ function laidOut(game, tree) {
     removeFile(mark);
   }
   const older = fs.readdirSync(ALL).filter((f) => /^[0-9a-f]{40,64}$/.test(f) && f !== tree).map((f) => ({ f, used: fs.statSync(path.join(ALL, f)).mtimeMs })).sort((a, b) => b.used - a.used);
+  let sum = sizeOf(at);
   // moved away as a whole first: where somebody works in it that fails, and it stays whole
-  for (const { f } of older.slice(KEPT - 1)) { const gone = path.join(ALL, `${f}.${process.pid}.gone`); try { fs.renameSync(path.join(ALL, f), gone); fs.rmSync(gone, { recursive: true, force: true }); } catch { /* somebody works in it */ } }
+  for (const [k, { f }] of older.entries()) { sum += sizeOf(path.join(ALL, f)); if (k < LAST - 1 || sum <= ROOM) continue; const gone = path.join(ALL, `${f}.${process.pid}.gone`); try { fs.renameSync(path.join(ALL, f), gone); fs.rmSync(gone, { recursive: true, force: true }); } catch { /* somebody works in it */ } }
   return used();
 }

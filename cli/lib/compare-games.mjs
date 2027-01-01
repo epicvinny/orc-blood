@@ -43,7 +43,7 @@ export function camerasOf({ camera: { eye, ahead, lens }, me }) {
 const VIEWS = ['as played', 'near', 'far'];
 
 /** Pictures by what they were made from, beside the builds. */
-const SHOTS = path.join(FOLDER, 'shots'), ROOM = 500e6;
+const SHOTS = path.join(FOLDER, 'shots'), ROOM = 250e6;
 function kept(key, name) { try { const at = path.join(SHOTS, `${key}.${name}`), bytes = fs.readFileSync(at), now = new Date(); try { fs.utimesSync(at, now, now); } catch { /* then it only goes sooner */ } return bytes; } catch { return null; } }
 const isKept = (key, name) => fs.existsSync(path.join(SHOTS, `${key}.${name}`));
 function keep(key, name, bytes) {
