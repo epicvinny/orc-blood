@@ -555,6 +555,17 @@ priv fn stands(r: Rig, w: Way, t: f32, stride: f32, sink: f32, pace: f32) -> (Ve
                     top = glide.p.add(glide.q.of(row.line[0].sub(rest)))
                 }
                 let (knee, heel, more) = bent(row.line.view_of(), top, end, s.more, s.flat)
+                if w.kick > 0.0 {
+                    // however high a runner throws his feet, no knee folds further than with the heel at the seat
+                    let (away, long) = (heel.sub(top), row.line[1].distance(row.line[0]) + row.line[2].distance(row.line[1]))
+                    let (near, from, least) = (away.length(), 0.50 * long, 0.36 * long)
+                    if near < from && near > 0.0001 * h {
+                        let wants = from - (from - least) * (1.0 - (-(from - near) / (from - least)).exp())
+                        end = end.add(away.mul((wants - near) / near))
+                        let (k2, h2, m2) = bent(row.line.view_of(), top, end, s.more, s.flat)
+                        knee = k2 ; heel = h2 ; more = m2
+                    }
+                }
                 short = high(short, more)
                 let way = if n == 4 { [top, knee, heel, end] } else { [top, knee, end, end] }
                 for i in 0..n - 1 { all[first + i] = Stand { p: way[i], q: aimed(row.line[i + 1].sub(row.line[i]), way[i + 1].sub(way[i])) } }

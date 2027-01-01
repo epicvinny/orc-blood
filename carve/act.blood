@@ -22,7 +22,7 @@ pub struct Key { pub at: f32, pub does: Vec<Do>, pub comes: Comes = .Soft }
 /// `.Swing(joint, degrees, times, phase)`: only in `.GoWith` and `.RestWith`: to and fro by so many degrees about x, y and z, so many times in a round. With `phase` 0
 /// it is in its middle when the first left foot comes down, 0.25 is a quarter of a swing later. A line that does `.Stiff` can be `.Put` and held like a hand, by its
 /// first point: a weapon that falls, a lid that is taken off.
-/// `.High(much)`: only in `.GoWith`: how high the feet go, 1 as they do by themselves. A runner with 2 throws his heels up to his seat.
+/// `.High(much)`: only in `.GoWith`: how high the feet go, 1 as they do by themselves. A runner with 2 throws his heels up to his seat, and they come no further.
 pub enum Do {
     Turn(str, f32, f32, f32)
     Curl(str, f32, f32, f32)

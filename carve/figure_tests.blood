@@ -366,6 +366,15 @@ test "with .High a runner throws his heels further up" {
     }
     assert b > a + 5.0
 }
+test "however high a runner throws his heels, no knee folds further than people's" {
+    let r = whole_rig(person())?
+    for speed in [3.6f32, 5.6] {
+        let (t, most) = (tracked(r, "Go", .Trot, speed, [.High(4.0)])?, 0.0f32)
+        for k in 0..60u64 { most = high(most, knee(r, t, k.to_f32() / 60.0)) }
+        assert most > 125.0
+        assert most < 142.0
+    }
+}
 /// By how many degrees the left knee is bent at a share of the round.
 priv fn knee(r: Rig, t: Track, share: f32) -> f32 {
     let now = put_together(r, t, (share * (t.moments - 1).to_f32()).round().to_u64())
