@@ -190,7 +190,7 @@ Whatever walks needs neither bones nor names: say where the lines through its bo
 
 ### Blows, leaps, and things that open
 
-`.Rest("Idle")` stands and breathes. `.Act(name, seconds, keys)` goes from pose to pose, once, in at most 30 seconds. A key says at which second it is reached and what is different then; what it doesn't name stays as it was, and a foot stays on its print.
+`.Rest("Idle")` stands and breathes. `.Act(name, seconds, keys)` goes from pose to pose, once, in at most 30 seconds. A key says at which second it is reached and what is different then; what it doesn't name stays as it was, and a foot stays on its print. The file holds about 30 moments a second, evenly spaced to the very end. For 33 game steps give 0.55 seconds.
 
 ```blood acts
         moves: [.Rest("Idle"), .Go("Walk", .Walk, 1.2),

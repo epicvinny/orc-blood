@@ -37,6 +37,15 @@ test "a wheel goes all the way round, and a chain hangs down after the door has 
     assert put_together(r, still, still.moments - 1)[c].q.of(at3(0.0, -1.0, 0.0)).y < -0.97
 }
 
+test "an act that ends between thirtieths reaches the last key at its own time" {
+    let r = whole(person())?
+    for seconds in [0.41f32, 0.42, 0.55] {
+        let t = acted(r, "Lift", seconds, [Key { at: seconds, does: [.Body(0.1, 0.0, 0.0)], comes: .Even }])?
+        assert t.seconds == seconds
+        assert (put_together(r, t, t.moments - 1)[0].p.x - r.bones[0].at.0 - 0.1).abs() < 0.00001
+    }
+}
+
 test "in a leap everything leaves the ground, highest at its key, and is down at the next" {
     for lines in [person(), beast()] {
         let r = whole(lines)?
