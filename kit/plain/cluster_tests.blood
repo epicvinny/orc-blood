@@ -74,3 +74,23 @@ test "a planted root does not depend on the slot of a moving thing" {
     assert body.contains("last_corner(instance") && body.contains("before.eye.xyz")
     assert body.contains("old_wind") && body.contains("arrayLength(&last_things)")
 }
+
+test "the first frame, a camera move and a resize keep solid groups even without planting" {
+    let p = ready([])
+    p.clusters.fixed = true
+    p.out.clear()
+    p.plant([])
+    assert of(read(p.out.bytes()), 1)[0][0] == CULL_VIEW
+    let picture = a_picture()
+    p.inner = (640, 360)
+    for i in 0..5 {
+        p.out.clear()
+        if i == 2 { picture.camera.at.x += 1.0 }
+        if i == 4 { p.drop_depth() }
+        p.cull(picture, 1.0)
+        let writes = of(read(p.out.bytes()), 3)
+        assert writes.len() == 1 && writes[0][0] == CULL_VIEW
+        assert (writes[0][3 + 22] != 0) == (i == 1 || i == 3)
+    }
+    assert p.clusters.extra.is_empty()
+}

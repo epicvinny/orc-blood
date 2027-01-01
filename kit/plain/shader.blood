@@ -329,15 +329,20 @@ fn fits(i: u32, b: vec4f, pixels: f32) -> bool {
   return error == 0.0 || error * pixels <= dot(frame.ahead.xyz, b.xyz) - b.w;
 }
 
-@compute @workgroup_size(64)
-fn cs(@builtin(global_invocation_id) id: vec3u) {
+// A whole group copies each strip together. Using one lane per strip
+// would read several hundred unrelated indices between adjacent lanes.
+var<workgroup> kept: atomic<u32>;
+var<workgroup> strips: array<vec3u, 64>;
+
+fn choose(id: vec3u) {
   let count = tree[arrayLength(&tree) - 4u];
   if (id.x >= count) { return; }
   let i = id.x * 8u;
   let axes = transpose(mat3x3f(rows.x.xyz, rows.y.xyz, rows.z.xyz));
   let scale = max(length(axes[0]), max(length(axes[1]), length(axes[2])));
   let b = sphere(i, scale);
-  let pixels = scale * frame.size.y * 0.5 / length(frame.up.xyz);
+  let limit = clamp(3.0 - frame.right.w, 1.0, 3.0);
+  let pixels = scale * frame.size.y * 0.5 / (limit * length(frame.up.xyz));
   if (!fits(i, b, pixels)) { return; }
   let parent = tree[i + 5u];
   if (parent < count && fits(parent * 8u, sphere(parent * 8u, scale), pixels)) { return; }
@@ -349,10 +354,24 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     if (dot(c, a) < -b.w * length(a.xyz) || dot(c, d) < -b.w * length(d.xyz)) { return; }
   }
   if (dot(c, m[3] - m[2]) < -b.w) { return; }
+  if (hidden(b.xyz, b.w)) { return; }
   let src = tree[i + 6u];
   let n = tree[i + 7u];
   let first = atomicAdd(&draw[0], n);
-  for (var j = 0u; j < n; j++) { indices[first + j] = tree[src + j]; }
+  strips[atomicAdd(&kept, 1u)] = vec3u(src, first, n);
+}
+
+@compute @workgroup_size(64)
+fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
+  choose(id);
+  workgroupBarrier();
+  let count = atomicLoad(&kept);
+  for (var i = 0u; i < count; i++) {
+    let part = strips[i];
+    for (var j = lane; j < part.z; j += 64u) {
+      indices[part.y + j] = tree[part.x + j];
+    }
+  }
 }
 "#
 
@@ -544,10 +563,6 @@ struct Plant {
   pick: vec4u,
   error: vec4f,
 }
-struct View {
-  sides: array<vec4f, 5>,
-  full: vec4f,
-}
 struct Draw {
   indices: u32, copies: atomic<u32>, first: u32, base: i32, start: u32,
 }
@@ -555,37 +570,6 @@ struct Draw {
 @group(0) @binding(2) var<storage, read> offsets: array<u32>;
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
-@group(0) @binding(5) var<uniform> view: View;
-@group(0) @binding(6) var depth: texture_2d<f32>;
-
-// Greene, Kass and Miller, Hierarchical Z-Buffer Visibility. Infinite reverse Z:
-// the nearest point must be *behind the farthest* sample of every touched tile.
-// A hole, the near plane, a change of camera or an incomplete footprint keeps the object.
-fn hidden(at: vec3f, r: f32) -> bool {
-  if (view.full.z == 0.0) { return false; }
-  let clip = frame.matrix * vec4f(at, 1.0);
-  if (clip.w <= r + clip.z) { return false; }
-  let ndc = clip.xy / clip.w;
-  let scale = 1.0 / vec2f(length(frame.right.xyz), length(frame.up.xyz));
-  let halfsize = frame.size.xy * 0.5;
-  let middle = (vec2f(ndc.x, -ndc.y) + 1.0) * halfsize;
-  let pad = halfsize * (scale + abs(ndc)) * r / (clip.w - r) + 2.0;
-  if (any(middle < pad) || any(middle + pad >= frame.size.xy)) { return false; }
-  // The first level is half size. Map by the actual size, including odd edges.
-  let level = min(u32(ceil(log2(max(pad.x, pad.y)))), textureNumLevels(depth) - 1u);
-  let scale_uv = vec2f(textureDimensions(depth, level)) / frame.size.xy;
-  let lo = vec2u((middle - pad) * scale_uv);
-  let hi = vec2u((middle + pad) * scale_uv);
-  if (any(hi - lo > vec2u(2u))) { return false; }
-  // The shared minimum is binary16. Leave one rounding step, even below 2^-14.
-  let nearest = (clip.z / (clip.w - r)) * 1.001 + 0.00000012;
-  for (var y = lo.y; y <= hi.y; y++) {
-    for (var x = lo.x; x <= hi.x; x++) {
-      if (nearest >= textureLoad(depth, vec2u(x, y), level).x) { return false; }
-    }
-  }
-  return true;
-}
 
 fn emit(slot: u32, item: Copy) {
   let i = atomicAdd(&draws[slot].copies, 1u);
@@ -653,6 +637,43 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   }
   if (seen) { emit(mesh, item); }
   if (casts) { emit(mesh + 1u, item); }
+}
+"#
+
+pub const CULL_DEPTH_WGSL: str = r#"struct View {
+  sides: array<vec4f, 5>,
+  full: vec4f,
+}
+@group(0) @binding(5) var<uniform> view: View;
+@group(0) @binding(6) var depth: texture_2d<f32>;
+
+// Greene, Kass and Miller, Hierarchical Z-Buffer Visibility. Infinite reverse Z:
+// the nearest point must be *behind the farthest* sample of every touched tile.
+// A hole, the near plane, a change of camera or an incomplete footprint keeps the object.
+fn hidden(at: vec3f, r: f32) -> bool {
+  if (view.full.z == 0.0) { return false; }
+  let clip = frame.matrix * vec4f(at, 1.0);
+  if (clip.w <= r + clip.z) { return false; }
+  let ndc = clip.xy / clip.w;
+  let scale = 1.0 / vec2f(length(frame.right.xyz), length(frame.up.xyz));
+  let halfsize = frame.size.xy * 0.5;
+  let middle = (vec2f(ndc.x, -ndc.y) + 1.0) * halfsize;
+  let pad = halfsize * (scale + abs(ndc)) * r / (clip.w - r) + 2.0;
+  if (any(middle < pad) || any(middle + pad >= frame.size.xy)) { return false; }
+  // The first level is half size. Map by the actual size, including odd edges.
+  let level = min(u32(ceil(log2(max(pad.x, pad.y)))), textureNumLevels(depth) - 1u);
+  let scale_uv = vec2f(textureDimensions(depth, level)) / frame.size.xy;
+  let lo = vec2u((middle - pad) * scale_uv);
+  let hi = vec2u((middle + pad) * scale_uv);
+  if (any(hi - lo > vec2u(2u))) { return false; }
+  // The shared minimum is binary16. Leave one rounding step, even below 2^-14.
+  let nearest = (clip.z / (clip.w - r)) * 1.001 + 0.00000012;
+  for (var y = lo.y; y <= hi.y; y++) {
+    for (var x = lo.x; x <= hi.x; x++) {
+      if (nearest >= textureLoad(depth, vec2u(x, y), level).x) { return false; }
+    }
+  }
+  return true;
 }
 "#
 

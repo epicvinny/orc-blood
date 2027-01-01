@@ -14,6 +14,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 - A planted shape can also be a solid model. Planted copies share the frame's depth ranges and use their roots to recover last frame's wind. A turning crown leaves its motion invalid.
 - `Game.clusters()` lets the card choose groups of a packed mesh and select planted shapes for the main camera and sun. An upright tree can use 64 views with normals and depth. Hosts need commands 32 through 34.
+- A solid group may move by up to two pixels on medium and three on low. High keeps a one pixel limit.
+- With still occluders a game can use `cluster_depth()` to skip hidden groups of a solid model after the camera stands still.
 - On a shallow mesh, groups follow its two long axes. Where all triangles face the same way along the short axis the height range bounds the error across levels.
 - The error of a simplified group uses the thickness of a patch where its projection stays unbroken. Flat surfaces can now use fewer triangles up close.
 - `orc model FILE.glb --clusters NEW.glb` adds cheaper groups with shared borders to one solid mesh.

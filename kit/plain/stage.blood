@@ -37,9 +37,12 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let run = kit.run<G>(seed, l)
     let painter = Painter.new(l)
     painter.require_frame(G.frame_targets())
-    if G.clusters() { painter.clusters.motion = painter.shared.want.motion }
+    if G.clusters() {
+        painter.clusters.motion = painter.shared.want.motion
+        painter.clusters.fixed = G.cluster_depth()
+    }
     let roots: Vec<kit.Cluster> = if G.clusters() { run.game.planted() } else { [] }
-    if G.clusters() && (roots.any { c => c.occlusion }) { painter.require_frame(kit.FrameTargets { pyramid: true }) }
+    if G.clusters() && (painter.clusters.fixed || (roots.any { c => c.occlusion })) { painter.require_frame(kit.FrameTargets { pyramid: true }) }
     // shaders take seconds on a first visit: only those of the light that the game opens with
     painter.own_light.first = run.preview(1.0).painted_light
     if G.harms() { painter.has_harms() }

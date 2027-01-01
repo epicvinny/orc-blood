@@ -45,7 +45,8 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       frame[16] = frame[21] = 1;
       frame[26] = -1;
       frame.set([64, 64, 1 / 64, 1 / 64], 56);
-      buffer(1, frame.byteLength, u, frame);
+      frame[19] = 2;
+      const camera = buffer(1, frame.byteLength, u, frame);
       const n = 100000, data = new Float32Array(n * 36);
       const bits = new Uint32Array(data.buffer);
       for (let i = 0; i < n; i++) {
@@ -64,7 +65,7 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       const sides = new Float32Array(24);
       sides.set([-1, 0, -1, 0, 1, 0, -1, 0]);
       sides.set([100, 0.5, 1, 0], 20);
-      buffer(6, 96, u, sides);
+      const control = buffer(6, 96, u, sides);
       const texture = device.createTexture({ size: [32, 32], mipLevelCount: 6, format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
       host.put(8, { kind: 'texture', texture, view: texture.createView() });
       const enc = device.createCommandEncoder();
@@ -94,7 +95,7 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       const transform = buffer(15, 80, u);
       const indices = buffer(16, 36, s | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC);
       const command = buffer(17, 20, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
-      host.run(new Uint8Array(new Uint32Array([32, 7, 18, 13, 1, 14, 15, 16, 17]).buffer));
+      host.run(new Uint8Array(new Uint32Array([32, 9, 18, 13, 1, 14, 15, 16, 17, 6, 0x80000008]).buffer));
       async function cut(z) {
         device.queue.writeBuffer(transform, 0, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z]));
         device.queue.writeBuffer(command, 0, new Uint32Array([0, 1, 0, 0, 0]));
@@ -108,17 +109,24 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
         const found = new Uint32Array(answer.getMappedRange());
         return [...found.slice(1, 1 + found[0])];
       }
-      const near = await cut(-3), far = await cut(-20), behind = await cut(5);
+      const hidden = await cut(-20);
+      // The first frame after a camera change may never use yesterday's wall.
+      device.queue.writeBuffer(control, 22 * 4, new Float32Array([0]));
+      const near = await cut(-5), far = await cut(-20), behind = await cut(5);
+      device.queue.writeBuffer(camera, 19 * 4, new Float32Array([0]));
+      const low = await cut(-5);
       const error = await device.popErrorScope();
       if (error) errors.push(error.message);
       device.destroy();
-      return { counts, near, far, behind, errors };
-    }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull.wgsl'),
-      read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cluster_mesh.wgsl')]);
+      return { counts, near, far, behind, hidden, low, errors };
+    }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cull.wgsl'),
+      read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cluster_mesh.wgsl')]);
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.counts, [1, 1, 1, 0, 1, 0]);
     assert.deepEqual(result.near.sort(), [0, 1, 1, 2, 2, 3]);
     assert.deepEqual(result.far, [0, 1, 3]);
     assert.deepEqual(result.behind, []);
+    assert.deepEqual(result.hidden, []);
+    assert.deepEqual(result.low, result.far);
   } finally { await browser.close(); }
 });

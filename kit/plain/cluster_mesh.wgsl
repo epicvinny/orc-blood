@@ -17,15 +17,20 @@ fn fits(i: u32, b: vec4f, pixels: f32) -> bool {
   return error == 0.0 || error * pixels <= dot(frame.ahead.xyz, b.xyz) - b.w;
 }
 
-@compute @workgroup_size(64)
-fn cs(@builtin(global_invocation_id) id: vec3u) {
+// A whole group copies each strip together. Using one lane per strip
+// would read several hundred unrelated indices between adjacent lanes.
+var<workgroup> kept: atomic<u32>;
+var<workgroup> strips: array<vec3u, 64>;
+
+fn choose(id: vec3u) {
   let count = tree[arrayLength(&tree) - 4u];
   if (id.x >= count) { return; }
   let i = id.x * 8u;
   let axes = transpose(mat3x3f(rows.x.xyz, rows.y.xyz, rows.z.xyz));
   let scale = max(length(axes[0]), max(length(axes[1]), length(axes[2])));
   let b = sphere(i, scale);
-  let pixels = scale * frame.size.y * 0.5 / length(frame.up.xyz);
+  let limit = clamp(3.0 - frame.right.w, 1.0, 3.0);
+  let pixels = scale * frame.size.y * 0.5 / (limit * length(frame.up.xyz));
   if (!fits(i, b, pixels)) { return; }
   let parent = tree[i + 5u];
   if (parent < count && fits(parent * 8u, sphere(parent * 8u, scale), pixels)) { return; }
@@ -37,8 +42,22 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     if (dot(c, a) < -b.w * length(a.xyz) || dot(c, d) < -b.w * length(d.xyz)) { return; }
   }
   if (dot(c, m[3] - m[2]) < -b.w) { return; }
+  if (hidden(b.xyz, b.w)) { return; }
   let src = tree[i + 6u];
   let n = tree[i + 7u];
   let first = atomicAdd(&draw[0], n);
-  for (var j = 0u; j < n; j++) { indices[first + j] = tree[src + j]; }
+  strips[atomicAdd(&kept, 1u)] = vec3u(src, first, n);
+}
+
+@compute @workgroup_size(64)
+fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
+  choose(id);
+  workgroupBarrier();
+  let count = atomicLoad(&kept);
+  for (var i = 0u; i < count; i++) {
+    let part = strips[i];
+    for (var j = lane; j < part.z; j += 64u) {
+      indices[part.y + j] = tree[part.x + j];
+    }
+  }
 }
