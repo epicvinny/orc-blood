@@ -51,7 +51,7 @@ test('a measured play starts once, measures no more than one minute and stops at
 
 test('the page keeps orders through a late picture and matches the overlapping card results', async (t) => {
   const frame = globalThis.requestAnimationFrame, used = new Set(), freed = new Set(), pending = [];
-  let time = 0, pictures = 0, done = false;
+  let time = 0, pictures = 0, done = false, prepared = 0;
   t.mock.method(performance, 'now', () => time);
   t.mock.method(globalThis, 'setTimeout', (go, interval) => {
     assert.equal(interval, 6);
@@ -62,10 +62,20 @@ test('the page keeps orders through a late picture and matches the overlapping c
     go(time);
   };
   try {
-    const game = { steps: 60, problem() {}, draw: () => new Uint8Array(4), words() {} };
+    const game = { steps: 60, firstWords: () => 'map', problem() {}, draw: () => new Uint8Array(4), words() {} };
+    const words = {
+      async prepare(text, width, height) {
+        assert.deepEqual([text, width, height, game.steps, pictures], ['map', 800, 600, 60, 0]);
+        await Promise.resolve();
+        prepared++;
+        time += 120;
+      },
+      show() {},
+    };
     const player = { next: () => ++game.steps };
     const host = {
       runTimed(stream, opts, slot) {
+        assert.equal(prepared, 1);
         assert.ok(!used.has(slot));
         used.add(slot);
         const n = ++pictures;
@@ -80,7 +90,7 @@ test('the page keeps orders through a late picture and matches the overlapping c
       done() { done = true; pending.forEach((release) => release()); },
       freeTimer(slot) { freed.add(slot); },
     };
-    const result = await walk({ game, player, host, words: { show() {} }, settle() {} }, 4);
+    const result = await walk({ game, player, host, words, settle() {}, width: 800, height: 600 }, 4);
     assert.equal(result.steps, 4);
     assert.deepEqual(result.frames.map((r) => [r.step, r.between, r.gpu, r.cardBetween]),
       [[60, 6, 3.4, 6], [63, 45, 3.5, 6], [63, 6, 3.6, 6], [63, 6, 3.7, 6], [64, 6, 3.8, 6]]);
@@ -96,8 +106,8 @@ test('a bad timer is reported and all its slots are released', async () => {
   globalThis.requestAnimationFrame = (done) => done();
   try {
     const host = { runTimed: async () => ({ valid: false, reason: 'inverted' }), freeTimer: (s) => freed.push(s) };
-    const game = { steps: 0, problem() {}, draw: () => new Uint8Array(4), words() {} };
-    await assert.rejects(walk({ game, host, words: { show() {} }, settle() {} }, 1), /inverted/);
+    const game = { steps: 0, firstWords: () => '', problem() {}, draw: () => new Uint8Array(4), words() {} };
+    await assert.rejects(walk({ game, host, words: { prepare() {}, show() {} }, settle() {} }, 1), /inverted/);
     assert.equal(new Set(freed).size, 3);
   } finally {
     if (frame) globalThis.requestAnimationFrame = frame;

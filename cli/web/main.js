@@ -961,7 +961,6 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
     card: () => card,
     async walk(steps) {
       const { walk } = await import('./walk.js');
-      await words.prepare(game.firstWords(), canvas.width, canvas.height);
       return walk({ game, player: this.player, host, words, settle, width: canvas.width, height: canvas.height }, steps);
     },
     /** For orc speed: plays on for so many seconds, one step and one picture at a time. `rate` 0 goes as fast as the card and the computer can,

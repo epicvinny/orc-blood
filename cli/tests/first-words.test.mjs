@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Game } from '../web/game.js';
+import { Game, MAY } from '../web/game.js';
 import { Words } from '../web/words.js';
 
 const sample = 'box tl 1 2 18 7 1 151515aa\nicon tl 1 2 4 ddccbbff M0 0L5 5Z\ntext c 0 0 4 ffffffff Play';
 
 test('the first signs are optional and borrow only the current handle', () => {
+  assert.ok(MAY.includes('orc_first_words'));
   const game = Object.assign(Object.create(Game.prototype), { h: 9n, i: { has: () => false } });
   assert.equal(game.firstWords(), '');
   game.i.has = (name) => name === 'orc_first_words';

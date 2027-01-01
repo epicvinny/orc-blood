@@ -5,6 +5,7 @@ import { STEPS } from './game.js';
 export const WALK_INTERVAL = 6;
 
 export async function walk({ game, player, host, words, settle, width, height }, steps) {
+  await words.prepare(game.firstWords(), width, height);
   const slots = [{}, {}, {}], rows = [];
   const soon = () => new Promise((done) => requestAnimationFrame(done));
   const start = game.steps, until = start + steps;
