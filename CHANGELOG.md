@@ -94,6 +94,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `orc speed --prices` can time a shared tile in metres and the layers over it separately.
 - Packed pictures follow live changes to the texture setting in a temporal game, including the filter when the size stays the same.
+- Drawing into the same texture layer again reuses its view on the card.
+
+- A quality menu now sees the same measured level as the picture behind it.
+
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
 - A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
 - A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.
