@@ -378,6 +378,22 @@ test "pieces throw their shadow into the sharp square of the sun alone, and the 
     assert wide.len() == 1 && wide[0] == 3
 }
 
+test "a distant copy may be its picture from the start, if it throws no shadow" {
+    for casts in [false, true] {
+        let p = ready([kit.box_mesh(), kit.plane_mesh()])
+        for _ in p.maps.len()..p.counts.len() { p.maps.push(.None) }
+        p.maps[(BUILT_IN + 1).to_u64()] = .Some(.Foliage(0))
+        p.out.clear()
+        p.plant([kit.Cluster { thing: kit.Thing { shape: .Own(1), at: kit.AHEAD, casts }, crown: 8.0 }])
+        if casts { assert !p.wrong.is_empty() } else { assert p.wrong == "" }
+        if casts { continue }
+        // one list alone, and the card takes the picture at any distance
+        assert p.clusters.bins.len() == 1 && p.clusters.bins[0].mesh == BUILT_IN + 1
+        let row = of(read(p.out.bytes()), 3)[0]
+        assert row[3 + 28] == row[3 + 30] && std.f32.from_bits(row[3 + 33]) < 0.00001
+    }
+}
+
 test "no list of pieces is drawn while the eye is far from every whole" {
     let p = ready([kit.box_mesh(), kit.plane_mesh(), kit.box_mesh()])
     p.clusters.built = two_boughs()

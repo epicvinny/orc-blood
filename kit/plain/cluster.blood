@@ -135,17 +135,17 @@ priv fn Painter.piece_ball(p: Painter, piece: kit.Piece, leaves: bool) -> Option
     .Some((piece.at.plus(piece.turn.tidy().apply(lo.plus(hi).times(0.5 * piece.size))), hi.minus(lo).length() * 0.5 * piece.size))
 }
 
-/// No eye can have more wholes of an assembly nearer than `reach` metres than this, for each assembly. Squares as wide as that: whatever
-/// is that near to an eye stands in its square or in one of the eight round it.
+/// No eye can have more wholes of an assembly nearer than `reach` metres than this, for each assembly. Squares of a third of that: whatever
+/// is that near to an eye stands in its square or in the three rings of squares round it.
 priv fn most_near(all: [kit.Cluster], reach: [f32]) -> Vec<u32> {
     let (most, near) = (Vec.filled(reach.len(), 0u32), Map.new<(i32, i32, u32), u32>())
     for c in all {
         let .Some(n) = c.assembly else { continue }
         if n.to_u64() >= reach.len() || !(reach[n.to_u64()] > 0.0) { continue }
-        let wide = reach[n.to_u64()]
+        let wide = reach[n.to_u64()] / 3.0
         let (x, z) = ((c.thing.at.x / wide).floor().to_i32(), (c.thing.at.z / wide).floor().to_i32())
-        for i in -1..=1i32 {
-            for j in -1..=1i32 {
+        for i in -3..=3i32 {
+            for j in -3..=3i32 {
                 let k = (x + i, z + j, n)
                 let count = (near.get(k) ?? 0) + 1
                 near.insert(k, count)
@@ -155,9 +155,9 @@ priv fn most_near(all: [kit.Cluster], reach: [f32]) -> Vec<u32> {
     }
     most
 }
-/// A metre of error in a piece is seen from this many metres away, on 1800 lines and the usual lens. With more lines or a longer lens a
+/// A metre of error in a piece is seen from this many metres away, on 1440 lines and the usual lens. With more lines or a longer lens a
 /// list of the finer shapes can run full. Then the next cheaper one takes the piece (cull_apart.wgsl).
-priv const SEEN_FROM: f32 = 1560.0
+priv const SEEN_FROM: f32 = 1250.0
 
 /// How near an eye has to come to a whole of each assembly for the first, the second and any shape of one of its pieces.
 priv fn piece_reach(all: [kit.Cluster], built: [kit.Assembly]) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
@@ -170,8 +170,7 @@ priv fn piece_reach(all: [kit.Cluster], built: [kit.Assembly]) -> (Vec<f32>, Vec
         for q in built[n].pieces {
             let aside = q.at.level().length() * size[n] + 1.0
             if q.middle is .Some(m) { first[n] = first[n].max((m.1 * size[n] * SEEN_FROM + aside).min(full)) } else { first[n] = full }
-            // the first square of the sun takes the second shape
-            if q.far is .Some(m) { second[n] = second[n].max((m.1 * size[n] * SEEN_FROM + aside).max(16.0).min(full)) } else { second[n] = full }
+            if q.far is .Some(m) { second[n] = second[n].max((m.1 * size[n] * SEEN_FROM + aside).min(full)) } else { second[n] = full }
         }
     }
     (first, second, any)
@@ -275,7 +274,10 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b:
     let (from, full) = c.grow ?? (0.0f32, 0.0f32)
     if c.grow.is_some() && (!c.fade.is_some() || c.crown > 0.0 || !from.is_finite() || !full.is_finite() || from < 0.0 || from >= full || full > start) { return false }
     if c.crown > 0.0 {
-        if !c.far.is_some() || last == first || last == middle || last >= p.own { return false }
+        // a copy that nobody comes near may be the picture from the start, but a picture throws no shadow
+        let flat = last == first && last == middle && !t.casts
+        if last >= p.own || (!flat && (!c.far.is_some() || last == first || last == middle)) { return false }
+        if flat { e = 1.0e-6 ; f = 1.0e-6 }
         let slot = (last + BUILT_IN).to_u64()
         if slot >= p.maps.len() || !(p.maps[slot] is .Some(.Foliage(_))) { return false }
         if p.clusters.card.is_empty() { p.clusters.card = CLUSTER_CARD_WGSL.clone() }
@@ -405,7 +407,7 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
         size += bytes
         if i < slots && i % 2 == 1 { casters += bytes }
     }
-    if size + p.clusters.visible > 134217728 { p.says("Planted copies need over 128 MiB of visible places. Give fewer shapes or turn off distant shadows.") ; return }
+    if size + p.clusters.visible > 134217728 { p.says("Planted copies need ${(size + p.clusters.visible) / 1048576} MiB of visible places, over the 128 MiB there are. Give fewer shapes or turn off distant shadows.") ; return }
     // Never take space from a file still on its way, or exclude a
     // planting that fits by sharing the same list between squares.
     let maps = outdoor_maps(p.shadows).count
