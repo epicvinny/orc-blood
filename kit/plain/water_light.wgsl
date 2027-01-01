@@ -233,7 +233,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let open = smoothstep(0.046, 0.22, ridge) * smoothstep(0.12, 0.34, r.y);
     let overhead = sky_along(r, rough);
     let clear = max(overhead, ambient_from(vec3f(0.0, 1.0, 0.0)) * vec3f(1.89, 2.21, 2.48));
-    sky = mix(sky, clear, fresh * open * 0.95);
+    sky = mix(sky, clear, fresh * open * (0.97 - 0.53 * smoothstep(0.24, 0.84, p.much)));
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
@@ -262,7 +262,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     if (web < 0.0) { web = threads(p.web.xy, p.web.z); }
     let cover = smoothstep(1.0 - much, 1.3 - much, web) * saturate(much * 3.0);
     let bubbles = mix(vec3f(1.0), vec3f(0.75, 0.87, 0.95) * (0.25 + 0.42 * web + 0.42 * p.web.x), fresh);
-    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n) * (1.0 + 0.72 * fresh)) * bubbles, cover * mix(0.94, 0.81, fresh));
+    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n) * (1.0 + 0.48 * fresh)) * bubbles, cover * mix(0.94, 0.81, fresh));
   }
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));
