@@ -66,7 +66,10 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
         painter.map_shapes(shapes, about.models().len())
         painter.prepare(shapes)
     } else { painter.prepare(G.meshes(l)) }
-    if G.clusters() { painter.roots(mut roots, about.models().len()) }
+    if G.clusters() {
+        painter.clusters.built = run.game.assemblies()
+        painter.roots(mut roots, about.models().len())
+    }
     if G.mapped_meshes() { painter.map_pipelines() }
     painter.reflections_are(about.reflections())
     painter.skies_are(about.skies())

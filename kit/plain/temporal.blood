@@ -53,6 +53,9 @@ fn screen_samples(text: str) -> str {
         .replace("textureSample(color_picture, pictures, p.mask.xy)", "textureSampleBias(color_picture, pictures, p.mask.xy, log2($scale))")
         .replace("textureSample(normal_picture, pictures, p.uv)", "textureSampleBias(normal_picture, pictures, p.uv, log2($scale))")
         .replace("textureSample(surface_picture, pictures, p.uv)", "textureSampleBias(surface_picture, pictures, p.uv, log2($scale))")
+        // a leaf that tells of its light is read a little sharper already
+        .replace("textureSampleBias(color_picture, pictures, p.uv, $LEAF_SHARP)", "textureSampleBias(color_picture, pictures, p.uv, log2($scale) + $LEAF_SHARP)")
+        .replace("textureSampleBias(surface_picture, pictures, p.uv, $LEAF_SHARP)", "textureSampleBias(surface_picture, pictures, p.uv, log2($scale) + $LEAF_SHARP)")
 }
 
 fn Painter.choose_image(mut p: Painter, display: kit.Display) {
