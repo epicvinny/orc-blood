@@ -9,6 +9,7 @@ import { launch } from '../lib/browser.mjs';
 import { sceneRepro } from '../lib/check.mjs';
 import { build } from '../lib/project.mjs';
 import { measure } from '../lib/speed.mjs';
+import { Stage } from '../lib/stage.mjs';
 import { Game, readAbout } from '../web/game.js';
 import { readPlay, writePlay } from '../web/play.js';
 import { game, says } from './kit.mjs';
@@ -249,6 +250,26 @@ test('orc open serves --scene, shows named scenes on reload after rename, and ne
     assert.ok(await until(async () => /<b>xss<\/b>/.test(await page.locator('#stop').innerText().catch(() => ''))));
     assert.equal(await page.locator('#stop b').count(), 0);
   } finally { await browser.close(); await o.end(); g.end(); }
+});
+
+test('a scene after others is the same picture as on a page of its own, and the card makes nothing twice', async () => {
+  const g = game(withScenes()), alone = async (scene) => { const s = await Stage.open(g.at, wasm, { width: 320, height: 180, scene }); try { await s.do('go', 20); await s.do('draw'); return { png: await s.bare(), made: (await s.ask(async () => (await window.orc).snapshot())).made }; } finally { await s.close(); } };
+  const { bytes: wasm, problems } = await build(g.at);
+  assert.deepEqual(problems, []);
+  try {
+    const moved = await alone('moved'), plain = await alone(null), stage = await Stage.open(g.at, wasm, { width: 320, height: 180 });
+    try {
+      for (const [scene, one] of [[null, plain], ['moved', moved], [null, plain], ['moved', moved]]) {
+        assert.ok(await stage.reset({ seed: '1', level: 1, scene }));
+        await stage.do('go', 20);
+        await stage.do('draw');
+        assert.ok((await stage.bare()).equals(one.png), `${scene}`);
+        assert.equal((await stage.ask(async () => (await window.orc).snapshot())).made, one.made);
+      }
+      assert.deepEqual(await stage.problems(), []);
+      assert.ok(plain.made > 0 && !plain.png.equals(moved.png));
+    } finally { await stage.close(); }
+  } finally { g.end(); }
 });
 
 test('published folder and --one-file pages ignore ?scene=', async () => {

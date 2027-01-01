@@ -33,8 +33,31 @@ export function formatPlayMemory(e, { game = null, loadedFiles = [], level = 1, 
   return extra;
 }
 
+/** The games that the plays of one thread begin with. Making the world and unpacking its files is nearly all the work of a short play. So what two plays share is made once: the world for
+ *  its seed and level, and from it each scene with its files. The games that are played are twins of that. */
+function beginnings(module) {
+  let world = null, scene = null;
+  /** `order`: also which of its files the first picture can do without. */
+  return async (play, load, { order = false } = {}) => {
+    const how = `${play.seed} ${play.level}`, its = JSON.stringify([how, play.scene, play.voice, order]);
+    if (scene?.its !== its) {
+      scene = null;
+      if (world?.how !== how) { world = null; const game = newGame(module, { ...play, scene: null }); world = { how, game, began: game.memory() }; }
+      const game = world.game.twin();
+      game.enter(play.scene);
+      game.speaks(play.voice ?? 'pretend');
+      game.drops = true;
+      // what the first picture can do without is asked before its files are here
+      const spares = order ? game.spare() : [];
+      await game.settle(load);
+      scene = { its, spares, began: world.began, twin: () => game.twin() };
+    }
+    return scene;
+  };
+}
+
 /** Plays it here and now. { verdict, problems, judged, steps, numbers, watched, inputs, seconds } */
-async function playHere(game, module, play, beat, { name, watch = [], every = STEPS, auto = 0, order = false, saves = false } = {}) {
+async function playHere(game, module, play, beat, { name, watch = [], every = STEPS, auto = 0, order = false, saves = false, apart = false } = {}, begin = beginnings(module)) {
   /** Reads a file, and says before that it is being loaded: loading has a limit of its own. */
   const load = (file) => { Atomics.store(beat, 1, 1); parentPort.postMessage({ file }); return files.read(file); };
   const problems = [], watched = [], inputs = [], files = reader(game), at = (line) => (line ? `${name}:${line}` : name);
@@ -62,19 +85,22 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
   };
   let one = null, two = null, player = null, input = null;
   try {
-    [one, two] = [newGame(module, play), newGame(module, play)];
+    const begun = await begin(play, load, { order });
+    one = begun.twin();
+    // In a full check one play begins twice the whole way, and its second game gives each job to a new instance: a job must not count on what another one left behind.
+    two = apart ? newGame(module, play) : begun.twin();
     two.forgets = true;
     one.drops = two.drops = true;      // nobody looks at their pictures
     player = new Player(one, play);
     if (play.mark) asMarked(two, play.mark);
     // Only kept plays in a full check sample their pictures for the order of later files.
-    const waiting = new Set(order ? two.spare() : []), needed = [];
+    const waiting = new Set(order ? begun.spares : []), needed = [];
     const sample = () => {
       if (!waiting.size) return;
       const spare = new Set(two.spare());
       for (const f of waiting) if (!spare.has(f)) { needed.push([f, two.steps]); waiting.delete(f); }
     };
-    const began = one.memory();
+    const { began } = begun;
     const checking = saves && two.about.saves && !play.scene;
     let look;
     if (auto && !one.auto()) throw stopped('this game has no player of its own', 'Export orc_auto (cli/CONTRACT.md), or write a play.');
@@ -134,7 +160,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
     }[why] ?? { what: `the game says that something is wrong with it in step ${step}: ${why}`, fix: 'Look for that word in the code that writes orc_heard.' }) });
     if (checking && !problems.length) {
       const text = written(two);
-      if (same(one.numbersText())) look = await proveSave(text, () => newGame(module, play), load);
+      if (same(one.numbersText())) look = await proveSave(text, () => begun.twin(), load);
     }
     const judged = player.judged;
     for (const j of judged) if (!j.ok) problems.push({ where: at(j.line), what: `${j.said}: it is ${j.got} after ${j.step} steps (${clock(j.step)})`, fix: j.said.startsWith('until') ? 'Watch the numbers on the way with --watch, or look with: orc see. What comes after this line was not played.' : 'Either the game is wrong or the play expects the wrong thing. Look with: orc see' });
@@ -153,48 +179,74 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
   }
 }
 
-/** Seconds that one step may take. A good one takes less than a hundredth; the rest is for a busy computer. */
+/** Seconds of the processor that one step may take. A good one takes less than a hundredth. By the clock it may be much longer: other programs want the processor, too. */
 const PATIENCE = 15;
-/** Seconds for loading: reading and unpacking all files that the game asks for at once, for both games. A busy computer may need long for large ones. */
+/** The same for loading: reading and unpacking all files that the game asks for at once, for both games. */
 const LOADING = 60;
+/** So many seconds by the clock for one of the processor, before a thread counts as stuck that gets none. */
+const WAITS = 20;
+
+/** Ends a thread in which nothing goes on. `now()` says where it is, and `limit()` how many seconds of the processor it may take there. Gives a function that ends the watching. */
+function watching(worker, { now, limit, stuck }) {
+  let last = now(), used = 0, since = Date.now(), from = 0, ends = false;
+  const look = async () => {
+    // Node 22 doesn't say what a thread used. There the clock has to do.
+    const u = await worker.cpuUsage?.().catch(() => null);
+    if (ends) return;
+    used = u ? (u.user + u.system) / 1e6 : (Date.now() - since) / 1000;
+    const at = now();
+    if (at !== last) { last = at; from = used; since = Date.now(); if (!u) from = 0; return; }
+    const clock = (Date.now() - since) / 1000;
+    if (used - from >= limit() || clock >= limit() * WAITS) { ends = true; stuck(); }
+  };
+  const timer = setInterval(look, 1000);
+  return () => { ends = true; clearInterval(timer); };
+}
 
 /** Even orc_about can loop. Give it as long as a step, without starting the game. */
 export async function runAbout(module) {
   const worker = new Worker(new URL(import.meta.url), { workerData: { about: module } });
-  const signal = AbortSignal.timeout(PATIENCE * 1000);
-  try {
-    const [result] = await once(worker, 'message', { signal });
-    return result;
-  } catch (e) {
-    if (!signal.aborted) throw e;
-    return { problem: { where: 'orc_about', what: `orc_about did not end within ${PATIENCE} seconds`, fix: 'Look for a loop that never ends in about().' } };
-  } finally { await worker.terminate(); }
+  let over;
+  const late = new Promise((done) => { over = watching(worker, { now: () => '', limit: () => PATIENCE, stuck: () => done([{ problem: { where: 'orc_about', what: `orc_about did not end within ${PATIENCE} seconds`, fix: 'Look for a loop that never ends in about().' } }]) }); });
+  try { return (await Promise.race([once(worker, 'message'), late]))[0]; } finally { over(); await worker.terminate(); }
 }
 
-/** The same in a thread. { verdict, problems, judged, steps, numbers, watched, inputs, memory } */
-export function runPlay(game, module, play, { patience = PATIENCE, loading = LOADING, ...options }) {
-  // Which step it is, and whether files are being loaded for it.
-  const beat = new Int32Array(new SharedArrayBuffer(8)), asked = new Set();
-  let at = '';
-  const worker = new Worker(new URL(import.meta.url), { workerData: { game, module, play, options, beat }, stdout: false });
-  return new Promise((done, fail) => {
-    let last = '', still = 0;
-    const watch = setInterval(() => {
-      const step = Atomics.load(beat, 0), loads = Atomics.load(beat, 1) === 1, now = `${step} ${loads}`;
-      still = now === last ? still + 1 : 0;
-      last = now;
-      if (still < (loads ? loading : patience)) return;
+/** So many plays at once: each has two games in the memory. */
+const WIDE = 4;
+/** Plays all of them side by side and gives their results in order: [{ verdict, problems, judged, steps, numbers, watched, inputs, memory }]. Those with the same world go one after the
+ *  other in one thread. `apart`: the first one begins twice. */
+export async function runPlays(game, module, plays, { wide = WIDE, ...options } = {}) {
+  const out = [], most = Math.max(1, Math.ceil(plays.length / wide)), groups = [];
+  const all = plays.map((play, i) => ({ i, play, how: `${play.seed} ${play.level}`, options: { name: play.name, ...options, ...(i && { apart: false }) } })).sort((a, b) => a.how.localeCompare(b.how) || `${a.play.scene}`.localeCompare(`${b.play.scene}`) || a.i - b.i);
+  for (const job of all) { const last = groups.at(-1); if (last?.[0].how === job.how && last.length < most) last.push(job); else groups.push([job]); }
+  const next = groups.sort((a, b) => b.length - a.length).values();
+  await Promise.all(Array.from({ length: wide }, async () => { for (const jobs of next) await inThread(game, module, jobs, (i, r) => { out[i] = r; }); }));
+  return out;
+}
+/** One play in a thread. */
+export const runPlay = async (game, module, play, options) => (await runPlays(game, module, [play], options))[0];
+
+/** Some plays with the same world, one after the other. One that hangs ends its thread, and the rest goes on in another. */
+async function inThread(game, module, jobs, done) {
+  for (let from = 0; from < jobs.length;) from = await new Promise((next, fail) => {
+    // Which play it is, which step, and whether files are being loaded for it.
+    const beat = new Int32Array(new SharedArrayBuffer(12)), worker = new Worker(new URL(import.meta.url), { workerData: { game, module, jobs: jobs.slice(from), beat }, stdout: false });
+    const its = () => jobs[from + Atomics.load(beat, 2)], loads = () => Atomics.load(beat, 1) === 1;
+    let at = '', asked = new Set(), play = from;
+    const limits = () => { const { patience = PATIENCE, loading = LOADING } = its().options; return loads() ? loading : patience; };
+    const end = watching(worker, { now: () => beat.join(), limit: limits, stuck: () => {
+      const step = Atomics.load(beat, 0), { i, options } = its(), long = limits(), problem = loads()
+        ? { what: `the game's files were not loaded within ${long} seconds: it was at assets/${at}, and had asked for ${asked.size} so far`, fix: 'Other programs are not the reason, for only its own time on the processor counts. Make the largest files smaller, or split them.' }
+        : { what: `step ${step} did not end within ${long} seconds`, fix: 'Look for a loop that never ends in what the game does then.' };
+      done(i, { verdict: 'fail', steps: Math.max(0, step - 1), judged: [], watched: [], inputs: [], numbers: null, problems: [{ where: options.name, ...problem }] });
+      next(from + Atomics.load(beat, 2) + 1);
       worker.terminate();
-      const problem = loads
-        ? { what: `the game's files were not loaded within ${loading} seconds: it was at assets/${at}, and had asked for ${asked.size} so far`, fix: 'The computer may be busy with something else: try again when it is quiet. If it stays so, make the largest files in assets/ smaller, or look at what the game does with a file that has come.' }
-        : { what: `step ${step} did not end within ${patience} seconds`, fix: 'Look for a loop that never ends in what the game does then.' };
-      done({ verdict: 'fail', steps: Math.max(0, step - 1), judged: [], watched: [], inputs: [], numbers: null, problems: [{ where: options.name, ...problem }] });
-    }, 1000);
-    worker.on('message', ({ file, result, stop }) => {
-      if (file) { at = file; asked.add(file); } else if (stop) fail(stopped(stop.what, stop.fix)); else done(result);
+    } });
+    worker.on('message', ({ file, i, result, stop }) => {
+      if (file) { at = file; asked.add(file); } else if (stop) { end(); worker.terminate(); fail(stopped(stop.what, stop.fix)); } else { asked = new Set(); done(i, result); play += 1; }
     });
-    worker.on('error', fail);
-    worker.on('exit', () => clearInterval(watch));
+    worker.on('error', (e) => { end(); fail(e); });
+    worker.on('exit', () => { end(); if (play === from) fail(Error('a play ended without a word')); next(play); });
   });
 }
 
@@ -204,9 +256,15 @@ if (!isMainThread && workerData?.about instanceof WebAssembly.Module) {
     parentPort.postMessage({ problem: asProblem(e, 'orc_about') });
   }
 } else if (!isMainThread && workerData?.beat) {
-  const { game, module, play, options, beat } = workerData;
-  try { parentPort.postMessage({ result: await playHere(game, module, play, beat, options) }); } catch (e) {
-    if (e.name !== 'Stopped') throw e;
-    parentPort.postMessage({ stop: { what: e.message, fix: e.fix } });
+  const { game, module, jobs, beat } = workerData, begin = beginnings(module);
+  for (const [n, { i, play, options }] of jobs.entries()) {
+    Atomics.store(beat, 0, 0);
+    Atomics.store(beat, 1, 0);
+    Atomics.store(beat, 2, n);
+    try { parentPort.postMessage({ i, result: await playHere(game, module, play, beat, options, begin) }); } catch (e) {
+      if (e.name !== 'Stopped') throw e;
+      parentPort.postMessage({ stop: { what: e.message, fix: e.fix } });
+      break;
+    }
   }
 }

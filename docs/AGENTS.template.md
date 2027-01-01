@@ -12,7 +12,7 @@ Run everything through `orc` — never invoke `blood` directly in parallel (two 
 
 ```sh
 orc doctor [--install]                   # check or install Blood 0.0.26, clang, wasm-ld, browser
-orc check [--quick | --tests] [--json]   # full check, --quick (types and rules, in seconds) or --tests (those and the unit tests, for tuning)
+orc check [--quick | --tests] [--json]   # full check, --quick (types and rules, in seconds) or --tests (those and the unit tests, for tuning); what passed with the very same files says "as before", --anew does it again
 orc see [play] [--strip 12] [--at 7.6s]  # shot, strip, or --film, from that time on -> .orc/see/; --no-words, --json
 orc see --from 0,20,30 --to 0,0,0        # free camera shot (never changes game numbers)
 orc see win --at 3s --at 16s --from eyes --from 26,16,22 --to 0,1,-6   # several moments and cameras: ONE run, one browser start; review a scene like this

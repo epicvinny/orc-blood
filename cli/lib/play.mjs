@@ -6,7 +6,7 @@ import { LEVELS, readPlay, steps as readSteps, writePlay } from '../web/play.js'
 import { inLine } from './line.mjs';
 import { asPlayed, markOf, marksOf } from './marks.mjs';
 import { build, findGame, newGame, short, sum } from './project.mjs';
-import { runPlay } from './run.mjs';
+import { runPlay, runPlays } from './run.mjs';
 import { noLink, options, stopped } from './say.mjs';
 
 export const help = `orc play FILE... [--watch NAMES] [--every TIME] [--json]
@@ -94,9 +94,9 @@ export async function play(argv) {
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so nothing was played.'] };
     if (named.auto) return byItself(game, module, { watch, every, most: named.for ? time(named.for, 'for') : 5 * 60 * STEPS, seed: BigInt(named.seed ?? 1), level: LEVELS[named.level ?? 'medium'], scene: named.scene ?? null, write: named.write, own });
     const all = [], lines = [], wrong = [], list = kept(game);
+    const good = plays.filter((p) => !p.wrong.length), ran = new Map((await runPlays(game, module, good, { watch, every, saves: true })).map((r, i) => [good[i], r]));
     for (const p of plays) {
-      const bad = badLines(p);
-      const r = bad.length ? { verdict: 'fail', problems: bad, judged: [], steps: 0, watched: [] } : await runPlay(game, module, p, { name: p.name, watch, every, saves: true });
+      const r = ran.get(p) ?? { verdict: 'fail', problems: badLines(p), judged: [], steps: 0, watched: [] };
       wrong.push(...r.problems);
       if (r.look) lines.push(`LOOK   ${p.name}: ${r.look}`);
       const { verdict } = r;

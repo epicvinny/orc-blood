@@ -173,6 +173,7 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
     // What such a chip refuses it refuses in each picture: a player would sit before a black one. Whoever makes the game reads the fault itself.
     if (older && !tool && !dev) { o.over = true; o.keep?.(); stop(ref.game.steps ? 'The game stopped' : 'This game can’t start here', cannotDraw({ ua, touch, none: false })); }
   }, older);
+  if (tool) host.kept = new Map();
   if (!params.has('no-surfaces')) host.surfaceSettings = {
     tool, level: () => ref.level,
     read: async (path, signal) => {
@@ -184,7 +185,7 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
   if (wantPrices) host.enablePrices();
   host.beside = !tool;      // whoever plays doesn't wait for a second set of pipelines; the tools do, or a film would change from run to run
   if (dev && params.has('truth')) host.rays = (await import('./rays.js')).photographer(host, Number(params.get('truth') || 128));
-  game.flush = (stream) => host.run(stream);
+  game.flush = tool ? async (stream) => { await host.prepare(stream); host.run(stream); } : (stream) => { host.run(stream); };
   device.lost.then(({ message, reason }) => {
     if (reason === 'destroyed' || o.over) return;
     const gpu = host.memory(), cardBytes = gpu.textureBytes + gpu.screenBytes + gpu.bufferBytes, wasmBytes = wasmOf();
@@ -942,12 +943,12 @@ async function rise(level, screen) {
 /** For the tools: everything happens when it is asked for, and nothing by the clock. */
 function driven({ game, host, words, module, level, ref, letters, card }) {
   const settle = async () => { await letters; return game.settle(file); };
-  let soundLog = null, frozen = null;
+  let soundLog = null, frozen = null, world = null;
   const toB64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
   return {
     about: game.about,
     problems,
-    snapshot() { return { gpu: host.memory(), wasmBytes: game?.memory() ?? 0, loadedFiles: [...(game?.loadedFiles ?? [])], loadingFile: game?.loadingFile ?? null, level: ref.level }; },
+    snapshot() { return { made: host.kept?.size ?? 0, gpu: host.memory(), wasmBytes: game?.memory() ?? 0, loadedFiles: [...(game?.loadedFiles ?? [])], loadingFile: game?.loadingFile ?? null, level: ref.level }; },
     /** Plays on for `n` steps at most: { gone, over, judged }. */
     start(play) { if (play.level !== undefined) ref.level = play.level; this.player = new Player(game, play); },
     /** The same from the beginning, in a new game. Safe after a trap or a failed scene start. */
@@ -963,7 +964,12 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       words.clear();
       if (play.fresh) problems.length = 0;
       if (play.level !== undefined) ref.level = play.level;
-      const next = new Game(module, play);
+      // Making the world is most of the work of a beginning. So the next scene with the same seed and level is a twin of it.
+      const how = `${play.seed} ${play.level}`;
+      if (world?.how !== how) { world = null; world = { how, game: new Game(module, { ...play, scene: null }) }; }
+      const next = world.game.twin();
+      next.enter(play.scene);
+      next.speaks(play.voice ?? 'pretend');
       next.flush = flush;
       game = next;
       ref.game = game;
@@ -1094,7 +1100,9 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       if (opts?.studio !== undefined) game.i.call('orc_inspect', game.h, 4 + opts.studio, 0, 0);
       try {
         // The picture itself may be the first to want a file. Then the same moment is drawn again, as it is with that file.
-        let drawn = host.run(game.draw(width, height, 1));
+        const first = game.draw(width, height, 1);
+        await host.prepare(first);
+        let drawn = host.run(first);
         for (let i = 0; i < 8 && await settle(); i++) drawn = host.run(game.draw(width, height, 1));
         if (await host.surfaces?.settle()) drawn = host.run(game.draw(width, height, 1));
         // Do not lay out text, inspect or copy pixels for an intervening picture.
