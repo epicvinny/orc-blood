@@ -80,16 +80,16 @@ export function applyPart(code, name) {
 }
 
 /** Inspects a command stream for render passes, used pipelines, and non-replayable lifecycle commands. */
-export function streamInfo(stream) {
+export function streamInfo(stream, countOnly = false) {
   const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2);
-  const usedPipelines = new Set(), lifecycleOps = [];
+  const usedPipelines = countOnly ? null : new Set(), lifecycleOps = countOnly ? null : [];
   let passes = 0;
   for (let p = 0; p < w.length;) {
     const op = w[p], n = w[p + 1], a = p + 2;
     if (!NAMES[op] || !(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
-    if (LIFECYCLE.has(op)) lifecycleOps.push(NAMES[op]);
+    if (!countOnly && LIFECYCLE.has(op)) lifecycleOps.push(NAMES[op]);
     if (op === 12) passes += 1;
-    if (op === 13) usedPipelines.add(w[a]);
+    if (!countOnly && op === 13) usedPipelines.add(w[a]);
     p = a + n;
   }
   return { passes, usedPipelines, lifecycleOps };
@@ -120,6 +120,16 @@ export function streamBufferDraws(stream, hasSlot0Of) {
     p = a + n;
   }
   return byBuf;
+}
+
+/** Timer numbers belong to the game. Only called for a measured, valid picture. */
+export function passTimes(stamps, labels) {
+  const groups = {};
+  for (let i = 0; i < labels.length; i++) {
+    const id = labels[i];
+    groups[id] = (groups[id] ?? 0) + Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6;
+  }
+  return groups;
 }
 
 /** Sums GPU pass timestamps (nanoseconds) into ms, rejecting inverted, all-zero, or runaway values. */
@@ -353,6 +363,7 @@ export class Host {
             skipDraw = false;
             hasSlot0 = false;
             stands = null;
+            if (timer?.labels) timer.labels[passIndex] = w[a + 1];
             passIndex += 1;
             drawn.passes += 1;
             break;
@@ -410,18 +421,37 @@ export class Host {
     if (drawn.passes && this.surfaces) this.surfaces.tick();
     return drawn;
   }
+  /** Sample a live frame without ever waiting for a readback in the animation loop. */
+  sample(stream, report, fail) {
+    if (this.reading || !this.device.features.has('timestamp-query')) return this.run(stream);
+    const count = streamInfo(stream, true).passes;
+    if (!count || count > 2048) return this.run(stream);
+    const timer = this.ensureTimer(Math.max(128, count));
+    const drawn = this.run(stream, { timestamp: timer });
+    const size = drawn.passes * 16;
+    this.reading = true;
+    timer.readBuffer.mapAsync(GPUMapMode.READ, 0, size).then(() => {
+      try {
+        const result = sumTimestamps(new BigUint64Array(timer.readBuffer.getMappedRange(0, size)), drawn.passes);
+        if (result.valid) report(result.ms);
+      } finally { timer.readBuffer.unmap(); }
+    }).catch(fail).finally(() => { this.reading = false; });
+    return drawn;
+  }
   /** Runs one steady picture with GPU pass timestamp queries and returns validated total GPU milliseconds. */
   async runTimed(stream, opts = null) {
     const meta = streamInfo(stream);
     if (!meta.passes) return { drawn: { passes: 0, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'no render passes' };
     if (meta.passes * 2 > 4096) return { drawn: { passes: meta.passes, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'too many render passes for GPU timestamp queries' };
     const timer = this.ensureTimer(meta.passes);
+    timer.labels = [];
     const drawn = this.run(stream, { ...opts, timestamp: timer });
     const bytes = drawn.passes * 2 * 8;
     await timer.readBuffer.mapAsync(GPUMapMode.READ, 0, bytes);
     try {
       const stamps = new BigUint64Array(timer.readBuffer.getMappedRange(0, bytes)).slice();
-      return { drawn, ...sumTimestamps(stamps, drawn.passes) };
+      const totals = sumTimestamps(stamps, drawn.passes);
+      return { drawn, ...totals, ...(totals.valid && { groups: passTimes(stamps, timer.labels) }) };
     } finally {
       timer.readBuffer.unmap();
     }

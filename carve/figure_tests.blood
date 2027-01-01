@@ -131,6 +131,18 @@ test "lines that can't be are said, by their name" {
     assert std.text.contains(why(beast(), std.f32.NAN), "above 0")
     assert std.text.contains(why([], 0.6), "0 lines")
 }
+priv fn why_held(h: Carry) -> str {
+    try { let c = Figure { lines: beast(), moves: [.Rest("Idle"), .Act("Strike", 0.5, [])], holds: [h.clone()] } ; all_there(rig(c)?, c)? ; "" } catch { Error { detail, .. } => detail }
+}
+test "what a figure says that it carries has to hang on a joint that is there, in moves that are, at a place that is one" {
+    assert why_held(Carry { on: "hips", model: "saddle", at: (0.0, 0.1, 0.0), clips: ["Idle", "Strike"] }) == "" && why_held(Carry { on: "chest" }) == ""
+    assert why_held(Carry { on: "saddle", model: "bag" }).contains("holds bag on a joint saddle")
+    assert why_held(Carry { on: "hips", clips: ["Idel"] }).contains("holds hips in Idel")
+    assert why_held(Carry { on: "hips", model: "bag", turn: (0.0, std.f32.NAN, 0.0) }).contains("no number")
+    let long = "a"
+    for _ in 0..8u64 { long = "$long$long" }
+    for h in [Carry { on: long.clone() }, Carry { on: "hips", model: long.clone() }, Carry { on: "hips", clips: [long.clone()] }] { let said = why_held(h) ; assert said != "" && said.len() < 200 }
+}
 test "a name that is far too long is refused before anything is written with it" {
     let long = "a"
     for _ in 0..12u64 { long = "$long$long" }
@@ -341,6 +353,30 @@ test "who runs gives in the knee and doesn't sit, and a knee never snaps straigh
         assert knee(r, t, duty * 0.45) > least && knee(r, t, duty * 0.45) < most
         assert knee(r, t, duty) > 12.0
     }
+}
+test "who runs steps as far and bends the knee as much as runners do who were measured" {
+    // 28 runners, 1.75 m tall in the mean and so 0.93 m up to the hips: R. Fukuchi, C. Fukuchi and M. Duarte, PeerJ 5:e3298, 2017, table 4
+    let r = whole_rig(person())?
+    let size = r.tall / 0.93
+    for (speed, step, bend) in [(2.5f32, 1.86f32, 93.5f32), (3.5, 2.46, 108.7), (4.5, 2.96, 119.1)] {
+        // somebody of another size runs the same at a speed that goes with the root of it
+        let fast = speed * size.sqrt()
+        let t = tracked(r, "Go", .Trot, fast)?
+        assert (t.seconds * fast / size - step).abs() < 0.06 * step
+        let most = 0.0f32
+        for k in 0..30u64 { most = high(most, knee(r, t, k.to_f32() / 30.0)) }
+        assert (most - bend).abs() < 7.0
+    }
+}
+test "with .High a runner throws his heels further up" {
+    let r = whole_rig(person())?
+    let (low_one, high_one) = (tracked(r, "Go", .Trot, 3.6)?, tracked(r, "Go", .Trot, 3.6, [.High(1.5)])?)
+    let (a, b) = (0.0f32, 0.0f32)
+    for k in 0..30u64 {
+        a = high(a, knee(r, low_one, k.to_f32() / 30.0))
+        b = high(b, knee(r, high_one, k.to_f32() / 30.0))
+    }
+    assert b > a + 5.0
 }
 /// By how many degrees the left knee is bent at a share of the round.
 priv fn knee(r: Rig, t: Track, share: f32) -> f32 {

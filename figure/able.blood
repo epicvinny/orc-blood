@@ -1,0 +1,119 @@
+/// How far people can turn their joints, and how fast. For `orc bones`.
+///
+/// Where the numbers are from, all of them means of healthy adults:
+/// hips, knees, ankles, elbows, forearms: Soucie and others, Range of motion measurements: reference values and a database for comparison studies, Haemophilia 17
+/// (2011), ages 20 to 44, of women and men the larger one. Shoulders, wrists, the back and the neck: American Academy of Orthopaedic Surgeons, Joint Motion: Method
+/// of Measuring and Recording (1965). Speeds: Fleisig and others, Biomechanical Analysis of Weighted-Ball Exercises for Baseball Pitchers, Sports Health 9 (2017),
+/// a full throw: nobody turns these joints faster on purpose.
+namespace figure
+
+/// What is measured at a joint, always away from somebody who lets the arms hang down, thumbs ahead. Above 0 are `Bend`: a back and a neck ahead, an elbow and a knee shut, a thigh
+/// lifted ahead, a hand to its palm, toes down. `Aside`: a back and a neck to the left, a thigh away from the other, a hand to its thumb. `Twist`: to the left, and of limbs
+/// inwards, of a hand palm down. `Lift`: an upper arm, whichever way.
+@derive(Copy, Eq)
+enum Way { Bend, Aside, Twist, Lift }
+@derive(Copy)
+struct Angle { way: Way, much: f32, least: f32, most: f32 }
+/// So many degrees beyond what the mean person reaches nothing is said: two of three are within half of it, and a figure's joints lie where its maker put them.
+const SPARE: f32 = 15.0
+/// An ankle that carries weight is bent much further than one that hangs, up to some 50 degrees in a deep lunge.
+priv const LUNGE: f32 = 50.0
+/// From here on an arm is over the head: it may lean whichever way, and nobody can say how it is twisted.
+priv const OVERHEAD: f32 = 135.0
+
+/// Degrees a second that a joint turns at most. `Hips` is the body itself in the world.
+fn quickest(l: Limb) -> f32 {
+    // each the mean of the throws and twice how much they differ
+    match l { .Hips => 732.0, .Belly => 1279.0, .Chest => 1279.0, .Neck => 1279.0, .Head => 1279.0, _ => 2747.0 }
+}
+/// Which part of the weight of a body each piece has: Winter, Biomechanics and Motor Control of Human Movement, after Dempster. The trunk and the head are shared out by their skin.
+fn heavy(l: Limb) -> f32 {
+    match l { .Hips => 0.497, .Belly => 0.497, .Chest => 0.497, .Neck => 0.081, .Head => 0.081, .Arm => 0.028, .Forearm => 0.016, .Hand => 0.006, .Thigh => 0.100, .Shin => 0.0465, .Foot => 0.0145 }
+}
+
+priv fn degrees(y: f32, x: f32) -> f32 { std.f32.atan2(y, x) * 57.29578 }
+priv const UP: model.Vec3 = model.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+priv const AHEAD: model.Vec3 = model.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+/// How far a front is turned about `y`, its own up, from where the shortest way from upright to `y` would bring it. Above 0 to the left.
+priv fn twisted(y: model.Vec3, front: model.Vec3) -> f32 {
+    let was = model.arc(UP, y).turned(AHEAD)
+    degrees(y.dot(was.cross(front)), was.dot(front))
+}
+/// How far an arm can be lifted towards where it is: `out` to its side and `fore` ahead. Between the four ways that were measured as on an egg.
+priv fn lifts(out: f32, fore: f32) -> f32 {
+    let long = (out * out + fore * fore).sqrt()
+    if long < 0.0001 { return 180.0 }
+    let (a, b) = (out / long / (if out > 0.0 { 180.0 } else { 75.0 }), fore / long / (if fore > 0.0 { 180.0 } else { 60.0 }))
+    1.0 / (a * a + b * b).sqrt()
+}
+/// How the joint of a piece is turned. `on`: the piece above it, `over`: the one above that, for a hand. `rest`: how far its hinge leans aside at rest, which is how it was made.
+fn bends(p: Piece, now: Axes, on: Axes, over: Axes, rest: f32) -> Vec<Angle> {
+    let (own, s) = (now.within(on), p.side)
+    let down = own.y.negated()
+    match p.limb {
+        .Belly => [], .Neck => [], .Hips => []
+        .Chest => [Angle { way: .Bend, much: degrees(own.y.z, own.y.y), least: -30.0, most: 80.0 }, Angle { way: .Aside, much: degrees(own.y.x, own.y.y), least: -35.0, most: 35.0 }, Angle { way: .Twist, much: twisted(own.y, own.z), least: -45.0, most: 45.0 }]
+        .Head => [Angle { way: .Bend, much: degrees(own.y.z, own.y.y), least: -45.0, most: 45.0 }, Angle { way: .Aside, much: degrees(own.y.x, own.y.y), least: -45.0, most: 45.0 }, Angle { way: .Twist, much: twisted(own.y, own.z), least: -60.0, most: 60.0 }]
+        .Arm => {
+            let lift = degrees((down.x * down.x + down.z * down.z).sqrt(), 0.0 - down.y)
+            // The range of its twist was measured with the arm straight out to the side. An arm that is swung ahead from there without being twisted ends up with its elbow inwards;
+            // people take about half of that along, as somebody does who folds the arms.
+            let along = 0.5 * (1.0 + down.y) * std.f32.clamp(degrees(down.z, down.x * s), -90.0, 135.0)
+            if lift > OVERHEAD - SPARE { [] } else { [Angle { way: .Lift, much: lift, least: 0.0, most: lifts(down.x * s, down.z) }, Angle { way: .Twist, much: -s * twisted(own.y, own.z), least: along - 90.0, most: along + 70.0 }] }
+        }
+        .Forearm => [Angle { way: .Bend, much: degrees(down.z, 0.0 - down.y), least: -4.7, most: 150.0 }, Angle { way: .Aside, much: leans(down) - rest, least: 0.0, most: 0.0 }]
+        .Hand => {
+            let along = now.seen(on.y)
+            // the palm looks to the body, and the thumb ahead
+            let (bend, aside) = (degrees(0.0 - s * along.x, along.y), degrees(along.z, along.y))
+            // the thumb as the forearm has it, against the front of the elbow as it is there when the arm is bent
+            let (thumb, front) = (model.arc(now.y, on.y).turned(now.z), model.arc(over.y, on.y).turned(over.z))
+            let turned = -s * degrees(on.y.dot(front.cross(thumb)), front.dot(thumb))
+            [Angle { way: .Bend, much: bend, least: -70.0, most: 80.0 }, Angle { way: .Aside, much: aside, least: -30.0, most: 20.0 }, Angle { way: .Twist, much: turned, least: -90.6, most: 82.0 }]
+        }
+        .Thigh => [Angle { way: .Bend, much: degrees(down.z, 0.0 - down.y), least: -18.1, most: 133.8 }, Angle { way: .Aside, much: leans(down) * s, least: -30.0, most: 45.0 }, Angle { way: .Twist, much: -s * twisted(own.y, own.z), least: -45.0, most: 45.0 }]
+        .Shin => [Angle { way: .Bend, much: degrees(0.0 - down.z, 0.0 - down.y), least: -1.6, most: 141.9 }, Angle { way: .Aside, much: leans(down) - rest, least: 0.0, most: 0.0 }]
+        .Foot => [Angle { way: .Bend, much: degrees(0.0 - own.z.y, own.z.z), least: -LUNGE, most: 62.1 }]
+    }
+}
+/// How far a hinge leans out of the way in which it bends.
+fn leans(down: model.Vec3) -> f32 { degrees(down.x, (down.y * down.y + down.z * down.z).sqrt()) }
+/// How many degrees one is turned from the other, however small.
+fn apart(a: Axes, b: Axes) -> f32 {
+    let (x, y, z) = (a.x.minus(b.x), a.y.minus(b.y), a.z.minus(b.z))
+    let half = std.f32.min((x.dot(x) + y.dot(y) + z.dot(z)).sqrt() / 2.8284271, 1.0)
+    2.0 * degrees(half, (1.0 - half * half).sqrt())
+}
+
+/// The joint in words, and what is wrong with it: `too_far` or the other way.
+fn called_joint(p: Piece) -> str {
+    let side = if p.side > 0.0 { "left " } else if p.side < 0.0 { "right " } else { "" }
+    "the $side${match p.limb { .Hips => "hips", .Belly => "back", .Chest => "back", .Neck => "neck", .Head => "neck", .Arm => "shoulder", .Forearm => "elbow", .Hand => "wrist", .Thigh => "hip", .Shin => "knee", .Foot => "ankle" }}"
+}
+/// The same for a piece of the body that something meets.
+fn called_piece(p: Piece) -> str {
+    let side = if p.side > 0.0 { "left " } else if p.side < 0.0 { "right " } else { "" }
+    "the $side${match p.limb { .Hips => "hips", .Belly => "belly", .Chest => "chest", .Neck => "neck", .Head => "head", .Arm => "upper arm", .Forearm => "forearm", .Hand => "hand", .Thigh => "thigh", .Shin => "shin", .Foot => "foot" }}"
+}
+fn wrong_way(l: Limb, w: Way, beyond: bool) -> str {
+    let pair: (str, str) = match w {
+        .Lift => ("", "is lifted by")
+        .Bend => match l { .Forearm => ("is bent the wrong way by", "is bent by"), .Shin => ("is bent the wrong way by", "is bent by"), .Hand => ("is bent to its back by", "is bent to its palm by"), .Thigh => ("has its leg behind it by", "has its leg lifted ahead by"), .Foot => ("has its toes up by", "has its toes down by"), _ => ("is bent back by", "is bent ahead by") }
+        .Aside => match l { .Forearm => ("is bent sideways by", "is bent sideways by"), .Shin => ("is bent sideways by", "is bent sideways by"), .Hand => ("is bent to its little finger by", "is bent to its thumb by"), .Thigh => ("has its leg across the other by", "has its leg spread by"), _ => ("is bent to its right by", "is bent to its left by") }
+        .Twist => match l { .Hand => ("is turned palm up by", "is turned palm down by"), .Arm => ("is turned outwards by", "is turned inwards by"), .Thigh => ("is turned outwards by", "is turned inwards by"), _ => ("is turned to its right by", "is turned to its left by") }
+    }
+    if beyond { pair.1 } else { pair.0 }
+}
+/// What to do about it, in the words of a shape's own keys where it has them.
+fn mend_of(l: Limb, w: Way) -> str {
+    match l {
+        .Forearm => if w == .Bend { "Put the hand further from the shoulder, or nearer where it is stretched." } else { "Its forearm leaves the way in which an elbow bends: let it point elsewhere with .Elbow." }
+        .Hand => "Turn the hand less, and bring what it holds round with the whole arm: put the hand elsewhere, or let the elbow point elsewhere with .Elbow."
+        .Arm => if w == .Lift { "Put the hand nearer to the side of its own shoulder, or turn the chest along with it." } else { "Let the elbow point nearer to down and out with .Elbow." }
+        .Thigh => "Put the foot nearer to where it stands, or turn the hips along with it."
+        .Shin => "Put the foot further from the hip, or nearer where the leg is stretched."
+        .Foot => "Put the foot nearer under the knee, or turn it less."
+        .Head => "Turn the head less, or the chest more."
+        _ => "Turn the chest less, and the hips more."
+    }
+}

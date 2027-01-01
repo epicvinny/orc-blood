@@ -41,7 +41,7 @@ orc see [PLAY] --film [--sound] [--sound-events FILE] [--at TIME] [--for TIME]
   --from, --to   a free camera there that looks there; without them the player's own eyes. It moves only the camera: what draw()
                  leaves out because the player can't see it is missing here, and the player's own hand hangs in the air
   --no-words     leaves out what the game writes over its picture
-  --level low|medium|high   also with a play; low is the quickest
+  --level low|medium|high|cinema   also with a play; low is the quickest
   --seed N       only without a play, which says its own
   --scene NAME   begin in one of the game's named scenes; only without a play, which says its own
   Pictures go to .orc/see/ in the game's folder. --json tells the camera, what was drawn, the game's numbers and every error.
@@ -119,7 +119,7 @@ export async function see(argv) {
   const play = plain.length ? loadPlay(game, plain[0]) : null;
   if (play && named.seed !== undefined) throw stopped('a play says its own seed', 'Write it into its first lines: seed 7');
   if (play && named.scene !== undefined) throw stopped('a play says its own scene', 'Write it into its first lines: scene NAME');
-  if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium or high', 'For example: --level low');
+  if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium, high or cinema', 'For example: --level low');
   if (named.seed !== undefined && !/^\d+$/.test(named.seed)) throw stopped('a seed is a whole number', 'For example: --seed 7');
   if (play && named.level !== undefined) play.level = LEVELS[named.level];
   if (play?.wrong.length) return { verdict: 'fail', problems: badLines(play), lines: [] };
