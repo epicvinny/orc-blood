@@ -12,10 +12,14 @@ const OURS = fs.readFileSync(path.join(CLI, 'CONTRACT.md'), 'utf8');
 test('only what the contract says of pictures counts, however its lines are broken', () => {
   assert.ok(saysOf(OURS).size >= 6, [...saysOf(OURS).keys()].join(', '));
   assert.deepEqual(apart(OURS, OURS.replaceAll('\n\n', '\r\n\r\n')), []);
+  assert.deepEqual(apart(OURS.replace('### Saves\n', '### Saves\nA new word about saves.\n'), OURS), []);
   assert.deepEqual(apart(OURS, OURS.replace('### Saves\n', '### Saves\nA new word about saves.\n')), []);
-  assert.deepEqual(apart(OURS, OURS.replace('### Pictures\n', '### Pictures\nThere is a fifth kind.\n')), ['Pictures']);
+  const more = OURS.replace('### Pictures\n', '### Pictures\nThere is a fifth kind.\n');
+  assert.deepEqual(apart(more, OURS), ['Pictures']);
+  // a page may know more than an older game asks for
+  assert.deepEqual(apart(OURS, more), []);
   // how a play is timed is no picture, wherever it stands
-  assert.deepEqual(apart(OURS, OURS.replace('### Timing a moving play\n\n', '').replace('`traffic` counts', '`traffic` tells')), []);
+  assert.deepEqual(apart(OURS.replace('### Timing a moving play\n\n', '').replace('`traffic` counts', '`traffic` tells'), OURS), []);
 });
 
 test('an engine that draws differently is refused with what to do, and can be drawn all the same', async () => {
