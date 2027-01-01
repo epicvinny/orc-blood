@@ -79,6 +79,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- When a label moves, the page leaves the styles of unchanged words and boxes alone.
+
 - Drawing into the same texture layer again reuses its view on the card.
 
 - A quality menu now sees the same measured level as the picture behind it.
