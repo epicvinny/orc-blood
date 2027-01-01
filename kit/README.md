@@ -50,6 +50,9 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `actor.blood` | A figure with a skeleton, a person or a fox: what it does in every step | `g.fox.play("Walk")`, `g.fox.step(at, way)`, `p.actor(g.fox)` |
 | `daylight.blood` | Sun, moon, sky, horizon and shade by hour of the day | `p.daylight(g.hour, kit.Day {})`, `kit.daylight(hour, shape)` |
 | `water.blood` | A sea whose waves come from its wind, the same for the rules and for the picture | `g.waves.go(g.water, seconds)` in each step, then `g.waves.at(raft)`: its `level`, `normal` and `flow`; `p.water = .Some(g.water)`; `kit.Water.calm()`, `.breeze()`, `.fresh()`, `.storm()`; `g.water.mix(wanted, 0.002)`. "Water that lifts things" below |
+| `basin.blood`, `river.blood` | The ground that water lies in, so that waves get lower, turn and break at the shore, and rivers that run into it | `fn basin() -> kit.Basin { kit.basin(..).with(kit.river([..], 2.5)) }` in the game and `kit.Waves { basin: .. }` in its state. Then `here.depth`, `here.flow` and `here.kind` |
+| `stir.blood` | Rings, wakes, splashes, and how the water slows and carries somebody who wades | `g.step_in.wade(mut g.waves, foot, 0.16)` in each step, `p.stirs = g.waves.stirs()` in draw, `p.splash(..)`, `here.pace()`, `here.carries()` |
+| `afloat.blood` | Boats, rafts and barrels that the same waves lift, turn and carry off | `kit.afloat(at, kit.boat_hull(5.6, 1.5, 0.55), 190.0)`, `b.step(g.waves, g.water.wind)` in each step, `b.tie(..)` |
 | `weather.blood` | Rain, snow, wind and storms | `kit.WeatherKind`, `kit.Weather`, `kit.weather(seed)`, `sky.set(kind, steps)`, `sky.step()`, `sky.apply(mut p, focus)` |
 | `words.blood` | Text, boxes, bars, key tags, icons, images and pointer hit-testing fixed to corners, never to pixels; `width(size, text)` for a box that fits its words | `p.words.text(.TopLeft, 3.0, 3.0, 5.0, white, "Coins 2")`, `p.words.key(.BottomLeft, 3.0, 3.0, 3.5, "Q")`, `p.words.image(.TopLeft, 3.0, 3.0, 9.0, 9.0, "ui/badge.webp", 1.0)`, `kit.over(i.now, x, y, 11.4, 11.4)`, `p.words.tap(.Bottom, 0.0, 6.0, 40.0, 10.0, ASK, "Ask")` for a button, `p.words.field(..)` for a line to type into |
 | `radar.blood` | Map and hit directions | `kit.Radar`, `radar.project(target, true)`, `kit.damage_angle(at, yaw, source)`, `kit.damage_offset(at, yaw, source, radius)` |
@@ -296,6 +299,57 @@ if hit.bumped && hit.impact_speed > 6.0 { crashed = true }
 ```
 
 For a mesh or heightfield add it last with `car.step_on`. Use `car.wheels()` to lay tracks. Draw a model with its origin at the bottom, at `car.seen_at(p.between)` with `car.seen_turn(p.between)`.
+
+## Shores, rivers and boats
+
+All of this goes with `kit.Water`, the sea that the rules know: see "Water that lifts things" below.
+
+**Shores and rivers:** tell the water what it lies in, and the rules and the picture know it.
+
+```blood
+fn basin() -> kit.Basin {                                           // in `impl kit.Game`; asked for once
+    kit.basin(kit.vec3(-200.0, 0.0, -200.0), 2.0, 201, 201, LEVEL, { x, z => ground(x, z) }).with(brook())
+}
+waves: kit.Waves { basin: Play.basin() }                            // in start
+fn brook() -> kit.River {                                           // cuts from bank to bank, one after the other downstream
+    kit.river([
+        kit.RiverCut { at: kit.vec3(0.0, 12.0, -80.0), wide: 5.0, deep: 0.6 }
+        kit.RiverCut { at: kit.vec3(4.0, 11.2, -60.0), wide: 3.5, deep: 0.8 }
+        kit.RiverCut { at: kit.vec3(3.0, 7.0, -52.0), wide: 3.0, deep: 0.3 }
+    ], 2.5)                                                         // cubic metres of water a second
+}
+```
+
+- `here.depth` is now how much water stands over the ground, `here.kind` is `.Sea`, `.River` or `.Dry`. The waves get lower where it is shallow, and low ones come in to the shore, break and run up the beach. What they reach stays wet.
+- The corner, the metres between two points and how many there are along x and z: 2 m is right for a shore that one walks on. Beyond its edges the ground goes on as it is there, so let the edges lie in deep water or far inland.
+- The same water goes through each cut of a river: it runs fast where it is narrow or shallow, is slow in a pool, and turns white where it falls. Lay the ground under it, `deep` metres below the height of the cut. Where it ends at the level of the sea it takes its waves, without a step.
+- From measured numbers or from a simulation of your own, `kit.river_of(cuts, across, cells)` takes height, depth, current and foam for each point.
+
+**What goes through water:** each foot, swimmer and keel gets a `kit.Wake`.
+
+```blood
+let struck = g.steps.wade(mut g.waves, foot, 0.16)                   // in each step: its lowest point, and metres across
+if struck > 1.2 { g.splashed = foot ; g.splashed_at = g.clock }     // it has just come down in the water, so many metres a second fast
+g.man.steer.speed = 4.4 * here.pace()                                // the deeper, the slower; here.carries() is how the current takes it along
+p.stirs = g.waves.stirs()                                            // in draw
+p.splash(g.seed, g.splashed, since, 1.0)                             // drops and mist, `since` in seconds
+```
+
+- It leaves rings that run out, and many of them make a wake. `g.waves.stir(place, 0.5, 0.08, 0.6)` is one by hand, for a stone that falls in: metres wide, metres high, and how much foam stays for a while. There are 64 at most, each for 4 s. They lift what swims, too.
+
+**What swims:**
+
+```blood
+g.boat = kit.afloat(at, kit.boat_hull(5.6, 1.5, 0.55), 190.0)        // in start: long, wide, high, and kilograms. Or kit.box_hull(size)
+g.boat.tie(post, kit.vec3(0.0, 0.3, -2.6), 2.0)                      // a rope, to a place at its bow; its front is -z
+g.boat.step(g.waves, g.water.wind)                                   // in each step
+p.add(kit.Thing { shape: .Model(0), at: g.boat.seen_at(p.between), turn: g.boat.seen_turn(p.between) })
+p.hollows.push(g.boat.hollow(p.between))                             // no water is drawn inside it
+```
+
+- It lies as deep as its weight of water, pitches and rolls with the waves, drifts with wind and current, and rights itself unless it is pushed over too far. `g.boat.push(place, shove)` is a blow or a weight, in kilograms times metres a second.
+
+**What one sees of it:** `color` is what shows where no ground does, and `absorbs` how clear it is. `mirrors` says how much it mirrors and `land` how much of the sky the land hides in that mirror, `net` how bright the net of sunlight on shallow ground is, and `rain` how hard it rains on it.
 
 ## Ground made of triangles
 
@@ -1003,6 +1057,15 @@ node kit/example/play.mjs              # after it: plays it without a screen, an
 ```
 
 ## Looks
+
+**Local light.** Say `fn indirect() -> bool { true }` in the game's impl and set `p.indirect = .Some(kit.Indirect {})`. On solid surfaces this replaces the usual corner shade with a half-size visibility mask and light from nearby parts of the picture. Set `corners` and `bounce` separately from 0 to 2 (1 as given). Leave out `p.indirect` for the usual picture. It reads depth and normals even on low. It looks along four spokes on low and medium, six on high and eight on cinema. It follows the host level or, with temporal reconstruction, the chosen light level. Set `cinema: true` only to force eight spokes on every level.
+
+Set `mirrors` from 0 to 2 for nearby reflections on smooth solid surfaces. Roughness widens the reflection and above 0.72 only the usual environment remains. Where a ray misses the picture, the field and the existing reflection of the surroundings remain. Leaves and distant crowd forms keep their usual reflection. Glass, sprites and the sea come later and stay out of these reflections.
+
+**Larger groups of lamps.** Set `many_lamps: true` in `kit.Indirect` to raise the selection limit to 512. The strongest keep their highlights and the usual shadow budget. With temporal reconstruction the light level picks 4, 10, 14 or 16 for this group. The rest light solid objects within about 50 metres horizontally and 24 vertically, fading at the edge. Every five metres a cluster keeps two sources and a broad light for the others. Four neighbouring clusters share a point. The same field stays on the card until a lamp, its rank or the camera cell changes. The extra lamps use estimated diffuse colour. They cast no shadows and can light through walls. Give lamps near a wall priority and `casts: true`.
+
+For light from behind the camera give `blocks: [kit.LightBlock { at, size, color: kit.rgb(0x908478) }]` to `kit.Indirect`. World axes, whole sizes in metres. Give the bare colour of each wall, floor or crown. A crown can have `cover: 0.6`. Keep up to 48 near the eye, even those out of sight. A field of probes follows the eye and samples them in six directions, with sunlight, shade and nearby lamps. Each probe keeps the distance to a wall in each direction. A narrow object between the rays can still leak light. These boxes never show or change the rules.
+
 A game fills `kit.Picture` and never paints. What it gets without asking: sunlight with soft shadows (`packages/sun`), automatic half-resolution screen-space ambient occlusion / SSAO (`packages/lens`: darkens corners, folds and the ground under things in ambient and diffuse lamp light, and to a lesser extent direct sunlight; off on low and on the two lowest steps of medium), the sky mirrored in what is smooth, light that may be brighter than white with a tone curve that brings it to the screen, glow around whatever is bright, clouds, worn edges on boxes and cylinders, a little unevenness in every plain colour, smooth edges. So leave out painted shadows and stand-in lights, and don't fill large surfaces with full-strength or pure white colours: `0xE9E4D8` looks better than `0xFFFFFF`.
 
 **Models.** Name them in `about`: `kit.about("Moon Race").model("ship.glb").model("ring.glb")`, files below `assets/`, and draw them with `p.add(kit.Thing { shape: .Model(0), at, turn })`. `color` tints a model, `size` stretches it. A file that is missing or broken stops the game with its name. `orc publish` takes the game only with a line in CREDITS.md for each file, and `orc check` prints the line to write: `- assets/ship.glb: WHO MADE IT, WHERE FROM, LICENCE`.
@@ -1034,6 +1097,26 @@ Choose `.Splat`, `.Footprint`, `.Tread`, `.Scorch`, `.Crack` or `.Puddle`. Set `
 - `m.mapping = .Some(.Foliage(0))` takes the pictures of model 0. Use `m.mapped(at, normal, light, kit.vec3(u, v, 0.0))` for every corner. The top left is (0, 0), the bottom right (1, 1). Both sides take light by the normal you give. Alpha below half makes a hole in the picture and its shadows. The smaller sizes keep close to the same share covered across the whole picture. Leave a margin round each leaf in a sheet. The four data channels are the normal to the right and up (half means level), occlusion (1 open) and roughness.
 - `m.mapping = .Some(.Layers(0, 3.0))` lays four tiles on the shape's x and z axes. Each repeats about every 3 metres here. Put them two by two in each picture, in reading order. Wrap a sixteenth of each tile's side round every edge inside its square. The data channels are slopes to the right and up, height (half at the surface) and roughness. Give `m.mapped` the shares of the first three as its last argument, all non-negative, together at most 1. The last tile gets the rest. Higher spots show through first. Give the corner the colour to see from far away.
 - `light` is linear, as for `painted`. The thing's own colour tints both kinds. Use `rough: 1.0` for the roughness in the picture. Neither takes harm. Keep the mapping unchanged in `update_mesh`. Wind works as before.
+
+**Planted shapes.** Give the graphics card copies of own meshes once, after start and before any scene. Leave them out of `draw`. Each frame the card finds which ones fit in the picture. Even a tree behind the eye can shade the ground.
+
+```blood
+fn clusters() -> bool { true }
+fn planted(g: Self) -> Vec<kit.Cluster> {
+    [kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.vec3(0.0, 0.0, -28.0) },
+        middle: .Some((1, 0.025)), far: .Some((2, 0.09)), shade: 60.0 }]
+}
+```
+
+Here meshes 1 and 2 show the same shape more cheaply. Give each its error in world metres after scaling, in increasing order. It takes over below one pixel at the near side of the bounding sphere. For a tuft use `fade: .Some((12.0, 24.0))` to lower it gradually on its own y axis. Both fade and shade are distances in horizontal metres. For a fixed scene with still occluders only, `occlusion: true` tests the previous picture's depth after the camera has stood still. Leave it off with moving occluders.
+
+Use plain, non-glowing, unharmed own shapes, fixed in size and geometry. A `.Model` with one solid part is also allowed, with no wind, opening or extra levels. Wind and mapped pictures work. Only mapped leaves can open. Main eye and sunlight only, no monitors, mirrors, lamp shadows or per-copy inspection. Up to 800,000 copies and 128 MiB of places on the card (80 bytes per copy per shape and again for casters). Requires compute and indexed indirect draws. Reported instances and triangles cover direct draws only.
+
+With outdoor shadows use `shadow_range: .Near` on blades that cast only in the first square. Other copies of that mesh may still cast further. The cached `.Ridge` map needs fixed ground, so leave its casters in the ordinary draw list.
+
+For a distant upright tree, set `crown` to its local height and give the last mesh a `.Foliage` sheet. Bake 64 views in an eight by eight square in a quarter of a sheet (four species). Put the mesh flat on xy about the centre of the tree in units of one height. Give it coordinates in the top left tile of its quarter. The view index uses the octahedral map of the direction to the eye in local x, z, y order, with up at the centre. Red and green store the normal as for foliage, blue is distance towards the eye in heights times 192 plus 128, alpha is roughness. Give the mesh enough corners for this depth to change its shape. Its shadow still uses the middle mesh.
+
+**One dense solid.** Run `orc model rock.glb --clusters stone.glb` and use the new model as usual, with `clusters()` on. Give it one node, one indexed opaque part with normals and no animation. The tool keeps a common border between groups and bounds how far the surface can move in metres. The card picks the cheapest groups that fit one internal pixel on high, two on medium or three on low. It skips groups outside the main view. In a scene with fixed occluders only, add `fn cluster_depth() -> bool { true }` to test the groups against the preceding depth ranges. Camera motion and a resize skip that test. This costs memory for the index tree and a second buffer of that size. Many distinct corners along seams can leave few points to combine. Several copies drawn together, openings, harm and shadows keep the full mesh. An ordinary host can still read the original geometry in the file.
 
 **Many small round things:** a `p.ball` has 224, 960 or 2,208 triangles on low, medium and high. For a hundred apples put `kit.ball_mesh(10)` into `meshes` and draw it as `.Own(0)`: 80 triangles each.
 
@@ -1186,4 +1269,4 @@ A game opts in with `fn temporal() -> bool { true }` in its Game implementation.
 
 The four rows of `kit.LEVELS` give the scale, budget, and quality choices for each part. `kit.level(n)` clamps an index. Low uses 42–50 percent of each dimension, medium 50–59, high 60–67, cinema 67–80. Tools and fixed levels use the upper end. A live page without a level starts on medium. After thirty usable measurements (six for warm-up) the painter chooses a row. It changes scale within the row after sustained pressure or spare time. `p.measured` tells draw which row it chose, with no change to simulation. The choice of meshes, shadow map allocation and some textures at opening still depend on the starting level.
 
-In draw, `p.display.preset = .Some(2)` selects high, `p.display.scale = .Some(75)` asks for 75 percent (42 through 100). Set any of `shadow`, `light`, `foliage`, `textures`, `water` the same way. Read `p.display.chosen(p.measured ?? level)` when placing things. Use `p.display.adapt = false` for a fixed exposure, `sharpen = false` for an unsharpened picture, `p.bloom = 0.0` for no glow. Set `p.display.focus` in metres only for a title or conversation. Leave it zero during play. Motion blur is off unless `blur` is true and the player permits motion. The painter needs motion vectors and adds that request itself. The labels and words stay at full size. Compare several successive pictures while walking. One still cannot test history.
+In draw, `p.display.preset = .Some(2)` selects high, `p.display.scale = .Some(75)` asks for 75 percent (42 through 100). Set any of `shadow`, `light`, `foliage`, `textures`, `water` the same way. Read `p.display.chosen(p.measured ?? level)` when placing things. Use `p.display.adapt = false` for a fixed exposure, `sharpen = false` for an unsharpened picture, `p.bloom = 0.0` for no glow. Set `p.display.focus` in metres only for a title or conversation. Leave it zero during play. Motion blur is off unless `blur` is true and the player permits motion. The painter needs motion vectors and adds that request itself. The labels and words stay at full size. Before a still or the start of a strip or film, `orc see` draws up to sixteen preceding steps, one cycle of the jitter. It never advances beyond the requested step for history. Check one while walking.

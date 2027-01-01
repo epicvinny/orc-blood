@@ -1,0 +1,242 @@
+/// Rivers and brooks: cuts across the water, one after the other downstream. Between two of them it runs on evenly.
+///
+///     let brook = kit.river([
+///         kit.RiverCut { at: kit.vec3(0.0, 12.0, -80.0), wide: 5.0, deep: 0.6 }                // the middle, at the height of the water
+///         kit.RiverCut { at: kit.vec3(4.0, 11.2, -60.0), wide: 3.5, deep: 0.8 }
+///         kit.RiverCut { at: kit.vec3(3.0, 7.0, -52.0), wide: 3.0, deep: 0.3 }                 // a fall
+///     ], 2.5)                                                                           // cubic metres of water a second
+///     fn basin() -> kit.Basin { kit.basin(..).with(brook) }
+///
+/// The same water goes through every cut, so it runs fast where it is narrow and shallow. Where it runs faster than a wave can go on it, it breaks and is
+/// white, and the slower water below it stands up in waves that stay where they are. Who has measured or reckoned more than that gives each cut's cells
+/// by hand: `kit.river_of(cuts, across, cells)`.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct RiverCut {
+    /// The middle of the water, with its height.
+    pub at: Vec3
+    /// From bank to bank, and how deep it is in the middle, metres.
+    pub wide: f32 = 4.0
+    pub deep: f32 = 0.6
+}
+/// The water at one point of a cut.
+@derive(Copy, Eq, Show)
+pub struct RiverCell {
+    /// Metres over or under the height of the cut, and down to the ground.
+    pub over: f32 = 0.0
+    pub deep: f32 = 0.5
+    /// Metres a second downstream, and to the right of who looks that way.
+    pub along: f32 = 1.0
+    pub aside: f32 = 0.0
+    /// 0 clear, 1 white all over.
+    pub white: f32 = 0.0
+    /// Metres that it goes up and down by itself.
+    pub uneven: f32 = 0.0
+}
+
+/// A cut as it is kept: its middle, which way is downstream there, half its width, and metres from the first one.
+@derive(Copy)
+struct Across { x: f32, y: f32, z: f32, down_x: f32, down_z: f32, half: f32, far: f32 }
+
+pub struct River {
+    cuts: Vec<Across> = []
+    across: u32 = 0
+    /// Cut after cut, each from its left bank to its right.
+    cells: Vec<RiverCell> = []
+    /// For finding a place: squares of the ground, and which stretches between two cuts touch each.
+    from_x: f32 = 0.0
+    from_z: f32 = 0.0
+    wide: u32 = 0
+    long: u32 = 0
+    begins: Vec<u32> = []
+    touched: Vec<u32> = []
+}
+priv const RIVER_SQUARE: f32 = 8.0
+/// Points from bank to bank where nobody says another number.
+priv const RIVER_ACROSS: u32 = 9
+
+/// `flow`: cubic metres of water a second.
+pub fn river(cuts: [RiverCut], flow: f32) -> River {
+    let (cells, much): (Vec<RiverCell>, f32) = ([], if flow.is_finite() { flow.max(0.0) } else { 0.0 })
+    for i in 0..cuts.len() {
+        let c = cuts[i]
+        let (before, after) = (cuts[i.saturating_sub(1)], cuts[std.num.min(i + 1, cuts.len() - 1)])
+        let way = after.at.minus(before.at).level().length().max(0.01)
+        let steep = ((before.at.y - after.at.y) / way).max(0.0)
+        let (wide, deep) = (c.wide.max(0.1), c.deep.max(0.02))
+        // the bed is a hollow, two thirds as large as the box round it
+        let mean = much / (wide * deep * 0.667)
+        for n in 0..RIVER_ACROSS {
+            let t = n.to_f32() / (RIVER_ACROSS - 1).to_f32() * 2.0 - 1.0
+            let down = deep * (1.0 - t * t)
+            // slower over the shallow sides (Manning: as the depth to the power of two thirds)
+            let along = (1.45 * mean * (1.0 - t * t).max(0.0).pow(0.667)).min(9.0)
+            let wild = along / (WATER_G * down.max(0.05)).sqrt()
+            cells.push(RiverCell { deep: down, along, white: (soft(0.95, 1.9, wild) * 0.8 + soft(0.15, 0.6, steep)).min(1.0), uneven: 0.10 * soft(0.5, 1.4, wild) * down.min(1.5).sqrt() })
+        }
+    }
+    river_of(cuts, RIVER_ACROSS, cells)
+}
+/// With `across` cells for each cut, from its left bank to its right. Nothing of it where the numbers don't fit together.
+pub fn river_of(cuts: [RiverCut], across: u32, move cells: Vec<RiverCell>) -> River {
+    let ok = cuts.len() >= 2 && across >= 2 && cells.len() == cuts.len() * across.to_u64() && cuts.all { c => c.at.is_finite() && c.wide.is_finite() && c.deep.is_finite() }
+    if !ok || !(cells.all { c => c.over.is_finite() && c.deep.is_finite() && c.along.is_finite() && c.aside.is_finite() && c.white.is_finite() && c.uneven.is_finite() }) { return River {} }
+    let r = River { across, cells }
+    let far = 0.0f32
+    for i in 0..cuts.len() {
+        let (before, here, after) = (cuts[i.saturating_sub(1)], cuts[i], cuts[std.num.min(i + 1, cuts.len() - 1)])
+        let down = after.at.minus(before.at).level().unit_or(AHEAD)
+        if i > 0 { far += here.at.minus(before.at).level().length() }
+        r.cuts.push(Across { x: here.at.x, y: here.at.y, z: here.at.z, down_x: down.x, down_z: down.z, half: here.wide.max(0.1) * 0.5, far })
+    }
+    r.sort_in()
+    r
+}
+/// Which squares of the ground each stretch touches.
+priv fn River.sort_in(mut r: River) {
+    let (low_x, low_z, high_x, high_z) = (std.f32.MAX, std.f32.MAX, -std.f32.MAX, -std.f32.MAX)
+    for c in r.cuts {
+        low_x = low_x.min(c.x - c.half)
+        low_z = low_z.min(c.z - c.half)
+        high_x = high_x.max(c.x + c.half)
+        high_z = high_z.max(c.z + c.half)
+    }
+    r.from_x = low_x
+    r.from_z = low_z
+    r.wide = ((high_x - low_x) / RIVER_SQUARE).to_u32() + 1
+    r.long = ((high_z - low_z) / RIVER_SQUARE).to_u32() + 1
+    let lists: Vec<Vec<u32>> = []
+    for _ in 0..r.wide * r.long { lists.push([]) }
+    for i in 0..r.cuts.len() - 1 {
+        let (a, b) = (r.cuts[i], r.cuts[i + 1])
+        let (x0, x1) = ((a.x - a.half).min(b.x - b.half), (a.x + a.half).max(b.x + b.half))
+        let (z0, z1) = ((a.z - a.half).min(b.z - b.half), (a.z + a.half).max(b.z + b.half))
+        for v in ((z0 - low_z) / RIVER_SQUARE).to_u32()..=((z1 - low_z) / RIVER_SQUARE).to_u32() {
+            for u in ((x0 - low_x) / RIVER_SQUARE).to_u32()..=((x1 - low_x) / RIVER_SQUARE).to_u32() {
+                if u < r.wide && v < r.long { lists[(v * r.wide + u).to_u64()].push(i.to_u32()) }
+            }
+        }
+    }
+    for l in lists {
+        r.begins.push(r.touched.len().to_u32())
+        for i in l { r.touched.push(i) }
+    }
+    r.begins.push(r.touched.len().to_u32())
+}
+
+/// What a river is at a place: its height at rest, the rest of its cell, which way is downstream, metres from its first cut and from its middle to the right.
+@derive(Copy)
+struct InRiver { level: f32, cell: RiverCell, down_x: f32, down_z: f32, far: f32, side: f32, lean_x: f32, lean_z: f32 }
+
+fn River.at(r: River, x: f32, z: f32) -> Option<InRiver> {
+    if r.cuts.is_empty() { return .None }
+    let (u, v) = ((x - r.from_x) / RIVER_SQUARE, (z - r.from_z) / RIVER_SQUARE)
+    if u < 0.0 || v < 0.0 || u >= r.wide.to_f32() || v >= r.long.to_f32() { return .None }
+    let square = (v.to_u32() * r.wide + u.to_u32()).to_u64()
+    let best: Option<InRiver> = .None
+    for n in r.begins[square]..r.begins[square + 1] {
+        let i = r.touched[n.to_u64()].to_u64()
+        let (a, b) = (r.cuts[i], r.cuts[i + 1])
+        // where between the two cuts, and where between the banks, both found together: the sides of a stretch need not run alike
+        let (k, t) = (0.5f32, 0.0f32)
+        for _ in 0..4u32 {
+            let (ax, az) = (a.x - a.down_z * a.half * t, a.z + a.down_x * a.half * t)
+            let (bx, bz) = (b.x - b.down_z * b.half * t, b.z + b.down_x * b.half * t)
+            let (px, pz) = (ax + (bx - ax) * k - x, az + (bz - az) * k - z)
+            let (kx, kz) = (bx - ax, bz - az)
+            let (tx, tz) = (-a.down_z * a.half * (1.0 - k) - b.down_z * b.half * k, a.down_x * a.half * (1.0 - k) + b.down_x * b.half * k)
+            let size = kx * tz - kz * tx
+            if size.abs() < 0.000001 { break }
+            k -= (px * tz - pz * tx) / size
+            t -= (kx * pz - kz * px) / size
+        }
+        if !(k >= -0.001 && k <= 1.001 && t >= -1.0 && t <= 1.0) { continue }
+        k = k.clamp(0.0, 1.0)
+        let places = (r.across - 1).to_f32()
+        let s = (t * 0.5 + 0.5) * places
+        let j = std.num.min(s.to_u32(), r.across - 2).to_u64()
+        let f = s - j.to_f32()
+        let m = i * r.across.to_u64() + j
+        let o = m + r.across.to_u64()
+        let left = r.cells[m].mix(r.cells[o], k)
+        let right = r.cells[m + 1].mix(r.cells[o + 1], k)
+        let cell = left.mix(right, f)
+        let (up, low) = (a.y + r.cells[m].mix(r.cells[m + 1], f).over, b.y + r.cells[o].mix(r.cells[o + 1], f).over)
+        let level = up + (low - up) * k
+        // where two stretches lie over one another, as in a fall, one stands in the upper
+        if best is .Some(old) && old.level >= level { continue }
+        let down = vec3(a.down_x + (b.down_x - a.down_x) * k, 0.0, a.down_z + (b.down_z - a.down_z) * k).unit_or(AHEAD)
+        let (fall, side) = ((low - up) / (b.far - a.far).max(0.05), (right.over - left.over) / ((a.half + (b.half - a.half) * k) * 2.0 / places).max(0.01))
+        best = .Some(InRiver {
+            level, cell, down_x: down.x, down_z: down.z
+            far: a.far + (b.far - a.far) * k
+            side: t * (a.half + (b.half - a.half) * k)
+            lean_x: fall * down.x - side * down.z
+            lean_z: fall * down.z + side * down.x
+        })
+    }
+    best
+}
+priv fn RiverCell.mix(a: RiverCell, b: RiverCell, k: f32) -> RiverCell {
+    RiverCell {
+        over: a.over + (b.over - a.over) * k
+        deep: a.deep + (b.deep - a.deep) * k
+        along: a.along + (b.along - a.along) * k
+        aside: a.aside + (b.aside - a.aside) * k
+        white: a.white + (b.white - a.white) * k
+        uneven: a.uneven + (b.uneven - a.uneven) * k
+    }
+}
+/// How a river goes up and down by itself: waves that stand where they are while the water runs through them, and some that go with it. Between -1 and 1;
+/// `far` along it and `side` across it in metres. The same as in plain/river.wgsl.
+fn river_heave(far: f32, side: f32, seconds: f32) -> f32 {
+    (far * 1.9 + 1.3 * (side * 0.9).sin() + 0.5 * (seconds * 1.1).sin()).sin() * 0.45 + (far * 3.7 - side * 1.7 + seconds * 2.3).sin() * 0.3 + (far * 0.83 + side * 2.3 - seconds * 1.7).sin() * 0.25
+}
+
+/// The water there at this moment.
+fn InRiver.spot(h: InRiver, seconds: f32) -> WaterSpot {
+    let (u, up) = (h.cell.uneven, river_heave(h.far, h.side, seconds))
+    let (down, side) = ((river_heave(h.far + 0.05, h.side, seconds) - up) * 20.0 * u, (river_heave(h.far, h.side + 0.05, seconds) - up) * 20.0 * u)
+    let (lean_x, lean_z) = (h.lean_x + down * h.down_x - side * h.down_z, h.lean_z + down * h.down_z + side * h.down_x)
+    let flow = vec3(h.cell.along * h.down_x - h.cell.aside * h.down_z, 0.0, h.cell.along * h.down_z + h.cell.aside * h.down_x)
+    // it runs along its surface, down the falls too
+    WaterSpot { level: h.level + u * up, depth: h.cell.deep + u * up, normal: vec3(-lean_x, 1.0, -lean_z).unit(), flow: flow.plus(upwards(flow.x * h.lean_x + flow.z * h.lean_z)), kind: .River }
+}
+priv fn upwards(y: f32) -> Vec3 { vec3(0.0, y, 0.0) }
+
+/// For the painter: points so close together that the ribbon can go up and down with its waves, cut after cut from bank to bank.
+pub fn River.points(r: River, close: f32) -> Vec<RiverPoint> {
+    let out: Vec<RiverPoint> = []
+    if r.cuts.is_empty() { return out }
+    let places = r.across.to_u64()
+    for i in 0..r.cuts.len() {
+        let c = r.cuts[i]
+        // the last cut stands for itself, each other one for the stretch below it
+        let last = i + 1 == r.cuts.len()
+        let n = if last { i } else { i + 1 }
+        let o = r.cuts[n]
+        let many = if last { 1u32 } else { ((o.far - c.far) / close.max(0.1)).ceil().clamp(1.0, 64.0).to_u32() }
+        for step in 0..many {
+            let k = step.to_f32() / many.to_f32()
+            let down = vec3(c.down_x + (o.down_x - c.down_x) * k, 0.0, c.down_z + (o.down_z - c.down_z) * k).unit_or(AHEAD)
+            for j in 0..places {
+                let t = j.to_f32() / (places - 1).to_f32() * 2.0 - 1.0
+                let (a, b) = (r.cells[i * places + j], r.cells[n * places + j])
+                let cell = a.mix(b, k)
+                // a straight line from a point of the one cut to that of the other, as `at` has it
+                let (x0, z0) = (c.x - c.down_z * c.half * t, c.z + c.down_x * c.half * t)
+                let (x1, z1) = (o.x - o.down_z * o.half * t, o.z + o.down_x * o.half * t)
+                let at = vec3(x0 + (x1 - x0) * k, c.y + a.over + (o.y + b.over - c.y - a.over) * k, z0 + (z1 - z0) * k)
+                let inside = r.at(at.x, at.z)
+                let (lean_x, lean_z) = if inside is .Some(h) { (h.lean_x, h.lean_z) } else { (0.0f32, 0.0f32) }
+                out.push(RiverPoint { at, cell, down, far: c.far + (o.far - c.far) * k, side: t * (c.half + (o.half - c.half) * k), lean_x, lean_z })
+            }
+        }
+    }
+    out
+}
+@derive(Copy)
+pub struct RiverPoint { pub at: Vec3, pub cell: RiverCell, pub down: Vec3, pub far: f32, pub side: f32, pub lean_x: f32, pub lean_z: f32 }
+/// How many points stand from bank to bank.
+pub fn River.across(r: River) -> u32 { r.across }

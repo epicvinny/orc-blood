@@ -12,6 +12,18 @@ blood build game --release --emit cdylib --target wasm32-unknown-unknown -o game
 
 Blood drops the `@export`s of a fetched package, so they stand in a small entry file in the game's own package, `game/web.blood`. `orc new` brings it.
 
+## Optional compute and indirect drawing
+
+Games with `Game.clusters()` can also send these little-endian word commands using the same lengths and object numbers as `render.Commands`.
+
+| Code | Words after the length | Where |
+|---|---|---|
+| 32 | object, shader, bindings in order | Make a compute pipeline and one group outside a pass. Entry point `cs`, layout from WGSL. A binding is a whole buffer, or a texture view with bit 31 set on its number. Free this object before the resources it uses. |
+| 33 | object, x, y, z | Run that many workgroups in their own timed compute pass outside render passes. Finish writes before later reads. |
+| 34 | argument buffer, byte offset | Inside a render pass, issue one indexed indirect draw. Read five aligned words (indices, copies, first index, signed base vertex, zero). The buffer needs usage 0x100. |
+
+The software browser runs the same commands. A host missing one must refuse the stream. A native host can use Vulkan draw-indexed-indirect or D3D12 ExecuteIndirect, with storage-to-indirect and storage-to-vertex barriers. Neither multi-draw nor nonzero first instance is needed. The draw count includes indirect calls. `indirect` counts these separately when present. Instance and triangle totals and item rankings count direct submissions only, avoiding synchronous card reads. With `speed --prices --whole`, `computeMs` is the median sum of compute pass timestamps in the accepted controls when present.
+
 ## How the calls work
 
 - `h` is the game: a `std.hot` box, `u64` in Blood and `BigInt` in JavaScript.
@@ -268,6 +280,6 @@ These are ordinary commands. They require no new host operation. A native Vulkan
 
 ### Temporal pictures
 
-The optional boolean `temporal` in the description says that this game can resolve successive jittered pictures. Quality 3 selects cinema. The host still supplies the final screen dimensions. The kit keeps two screen-size linear HDR pictures with reverse depth in alpha, distinct from the optional inner-size raw light history. A first picture or a camera cut has no history weight. The same passes run in software. A single still cannot show convergence or motion stability.
+The optional boolean `temporal` in the description says that this game can resolve successive jittered pictures. Quality 3 selects cinema. The host still supplies the final screen dimensions. The kit keeps two screen-size linear HDR pictures with reverse depth in alpha, distinct from the optional inner-size raw light history. A first picture or a camera cut has no history weight. The same passes run in software. Before a still or the beginning of a strip or film the tool draws up to sixteen preceding steps. It uses the actual inputs of those steps and never steps solely to fill history at the beginning. Speed measurements do not do this.
 
 On a live page with no fixed level, prefer the sum of GPU pass durations in milliseconds as the work argument of `orc_took` for these games. Read timestamps asynchronously, skip unavailable samples and use queue completion time on devices without queries. Never send wall time into a written play. Timer 3 groups the scaler, film and glow in the default painter, timer 4 the requested depth ranges and raw light copy. A native host can keep a ring of timestamp buffers and read older completed frames. The timer totals exclude the time between passes and the desktop compositor.

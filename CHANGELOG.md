@@ -13,17 +13,40 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc bones` draws the recent paths of hands and weapon points, reports the peak angular jerk of each clip in `--json`, and checks a foot on its print with `--plant` and both wrists on a shaft with `--grip`.
 - `orc bones --allow-speed "Spin on hips up to 980 because the dancer turns on ice"` allows a measured turn up to that many degrees a second for this joint and clip. It reports the exception and its reason.
 
+- Light probes look farther ahead and check for walls on the way to each surface. A picture without boxes needs no probe textures.
+- Local light follows the outdoor sun, the camera's subpixel shift and the chosen light level, including cinema.
+- Nearby solid objects now darken the ground between them with `Indirect.corners`.
+- `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
+- The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+
+- That water can have ground and rivers: `fn basin() -> kit.Basin` in the game. Then its waves get lower over shallow ground, break at the shore and run up the beach, a river runs fast where it is narrow and white where it falls, and `g.waves.at(place)` knows the depth and the current.
+- What goes through that water leaves rings and a wake (`kit.Wake`, `p.stirs`), throws up drops (`p.splash`), and is slowed and carried by it. `kit.afloat` is a boat, a raft or a barrel that swims on the same waves, with a hull, a weight and a rope.
 - `orc bones FILE.glb` looks at how a figure that is built like a person moves, 60 moments a second, and says the worst first what people can't do: an elbow or a knee that bends the wrong way, a shoulder, wrist, hip, back or neck turned too far, a joint too fast or that turns over at once, and a hand, a forearm, a weapon or a shield that goes into the own body, or a sword through the shield. Of a blow it says when the point of the weapon is fastest, and whether that is before the figure and within reach, whether the edge leads, or the point in a thrust, whether hips and chest drive the arm, and whether both feet carry it. A strip shows skeleton and volumes from two sides, red where something is wrong. Limits are published ranges of healthy adults.
 - `.Turn("leg.L.foot", 0.0, 90.0, 0.0)` turns heel and knee of that leg with the toes. So a figure can turn round on its feet in an act: turn the hips by as much, and `.Put` the feet where it steps.
 - `holds: [carve.Carry { .. }]` in a figure's `carve.Figure`: what it carries in the game, for `orc bones`. `orc make` writes it into the file; `orc move` refuses it. For files from elsewhere say it behind the command, with `--holds`.
 - `p.float_text(at, size, color, text)`: words at a place in the world without a ground, such as what a blow took. They stay where they are, also when they cover each other.
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
+- Before a temporal shot, the tool draws up to sixteen preceding steps.
+
 - Games can opt into temporal scaling and film with four quality levels, live adjustment and separate controls for the parts of a picture.
 
 - Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
 
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
+- `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
+- Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.
+- Reflections use the shared roughness and leave out leaves and distant crowd forms.
+- `Game.indirect` lets nearby surfaces return light and shade one another, with coarse boxes for what is outside the picture.
 
+- Planted copies with Near shadows cast only in the first outdoor square. The cached ground map never takes them.
+- A planted shape can also be a solid model. Planted copies share the frame's depth ranges and use their roots to recover last frame's wind. A turning crown leaves its motion invalid.
+- `Game.clusters()` lets the card choose groups of a packed mesh and select planted shapes for the main camera and sun. An upright tree can use 64 views with normals and depth. Hosts need commands 32 through 34.
+- A solid group may move by up to two pixels on medium and three on low. High keeps a one pixel limit.
+- With still occluders a game can use `cluster_depth()` to skip hidden groups of a solid model after the camera stands still.
+- On shallow sheets the model tool checks corners and crossing edges between cuts. Independent changes no longer have to add up.
+- On a shallow mesh, groups follow its two long axes. Where all triangles face the same way along the short axis the height range bounds the error across levels.
+- The error of a simplified group uses the thickness of a patch where its projection stays unbroken. Flat surfaces can now use fewer triangles up close.
+- `orc model FILE.glb --clusters NEW.glb` adds cheaper groups with shared borders to one solid mesh.
 - Outdoor shadows keep lamp pages steady while the light flickers. High and Cinema can use the depth before the light to catch fine shadows close to a surface.
 - A game can choose outdoor shadows with `Game.shadows(level)`. The sun keeps its detail through turns, blends the maps at their edges and can keep a separate map of distant ground. See `ShadowRange` in the kit.
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.
@@ -40,6 +63,12 @@ For those who change the engine: whoever changes something that a game notices w
 ### Mended
 
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
+- The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
+- A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
+- Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
+- Wet ground now darkens along the waterline even when the bank faces a bright sky.
+
+- Waves slow down all the way to the shore, including when it lies between two points of the ground.
 
 - A game no longer gives up when the browser has no graphics card for a moment, as after a crash. The page asks again for about five seconds, says which of three things it found (the browser keeps the card to itself, draws without it, or finds none) and what helps, has a button, and tries once more by itself after two minutes. When the browser then draws the game in software only, a line over the game says why it is slow. A game that is already online gets this with its next `orc publish`.
 - Empty-hand walk and run on two legs swing the upper arms further, so they no longer hang when the same-side leg steps ahead. The chest of every two-legged figure rolls a little more against the hips, also when it holds something. A figure that you made before moves as it did until you run `orc make` or `orc move` for it again.

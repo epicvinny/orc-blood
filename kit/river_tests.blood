@@ -1,0 +1,96 @@
+namespace kit
+
+/// Straight down towards +x, 4 m wide, level for 20 m, then a fall of 2 m and a pool, and the sea at 0.
+priv fn brook() -> River {
+    river([
+        RiverCut { at: vec3(0.0, 4.0, 0.0), wide: 4.0, deep: 0.5 }
+        RiverCut { at: vec3(20.0, 3.8, 0.0), wide: 4.0, deep: 0.5 }
+        RiverCut { at: vec3(22.0, 1.8, 0.0), wide: 3.0, deep: 0.2 }
+        RiverCut { at: vec3(30.0, 1.7, 0.0), wide: 8.0, deep: 1.5 }
+        RiverCut { at: vec3(50.0, 0.0, 0.0), wide: 6.0, deep: 1.0 }
+    ], 1.5)
+}
+priv fn valley(move r: River) -> Waves {
+    let w = Waves { basin: basin(vec3(-40.0, 0.0, -40.0), 2.0, 61, 41, 0.0, { x, _ => (40.0 - x) * 0.1 }).with(r) }
+    w.go(Water.breeze(), 9.0)
+    w
+}
+
+test "a river answers between its banks, with its height, its depth and how it runs" {
+    let w = valley(brook())
+    let here = w.at(vec3(10.0, 0.0, 0.0))
+    assert here.kind == .River
+    assert (here.level - 3.9).abs() < 0.1
+    assert (here.depth - 0.5).abs() < 0.1
+    // downstream, and as fast as its flow through that cut makes it
+    assert here.flow.x > 0.8 && here.flow.x < 2.0
+    assert here.flow.z.abs() < 0.01
+    // slower at the side, and beyond it there is none
+    assert w.at(vec3(10.0, 0.0, 1.8)).flow.x < here.flow.x * 0.6
+    assert w.at(vec3(10.0, 0.0, 2.5)).kind != .River
+}
+test "the same water goes through every cut, so a pool is slow and a narrow place fast" {
+    let w = valley(brook())
+    let (run, rapid, pool) = (w.at(vec3(10.0, 0.0, 0.0)), w.at(vec3(22.0, 0.0, 0.0)), w.at(vec3(30.0, 0.0, 0.0)))
+    assert rapid.flow.level().length() > run.flow.level().length() * 2.0
+    assert pool.flow.level().length() < run.flow.level().length() * 0.5
+}
+test "it is white where it falls and breaks, and clear in its pools" {
+    let r = brook()
+    let (run, rapid, pool) = (r.at(10.0, 0.0), r.at(21.5, 0.0), r.at(30.0, 0.0))
+    assert run.is_some() && rapid.is_some() && pool.is_some()
+    if run is .Some(h) { assert h.cell.white < 0.1 }
+    if rapid is .Some(h) { assert h.cell.white > 0.6 }
+    if pool is .Some(h) { assert h.cell.white < 0.05 }
+}
+test "down a fall it runs along its surface" {
+    let here = valley(brook()).at(vec3(21.0, 0.0, 0.0))
+    assert here.flow.y < -1.0
+    assert here.normal.x > 0.5
+}
+test "where it meets the sea there is no step in its surface" {
+    for time in [3.0f32, 8.5, 20.0] {
+        let w = valley(brook())
+        w.go(Water.breeze(), time)
+        let before = w.at(vec3(44.0, 0.0, 0.3)).level
+        for i in 1..140u32 {
+            let here = w.at(vec3(44.0 + i.to_f32() * 0.05, 0.0, 0.3))
+            assert (here.level - before).abs() < 0.05
+            before = here.level
+        }
+        assert w.at(vec3(49.5, 0.0, 0.0)).kind == .Sea
+    }
+}
+test "a bend is found on all its width" {
+    let cuts: Vec<RiverCut> = []
+    for i in 0..=12u32 {
+        let a = i.to_f32() * 0.13
+        cuts.push(RiverCut { at: vec3(20.0 * a.sin(), 10.0 - i.to_f32() * 0.1, 20.0 * a.cos()), wide: 5.0, deep: 0.5 })
+    }
+    let r = river(cuts, 2.0)
+    for i in 1..30u32 {
+        let (a, out) = (i.to_f32() * 0.05, 18.0 + (i % 5).to_f32())
+        let .Some(here) = r.at(out * a.sin(), out * a.cos()) else { assert false ; continue }
+        assert (here.side.abs() - (out - 20.0).abs()).abs() < 0.1
+        assert here.far > 0.0
+    }
+    assert r.at(0.0, 0.0).is_none()
+}
+test "the ribbon that is drawn lies where the rules have the water" {
+    let r = brook()
+    for p in r.points(0.6) {
+        // right at a bank rounding may put it outside
+        if p.side.abs() > 1.4 { continue }
+        let .Some(here) = r.at(p.at.x, p.at.z) else { assert false ; continue }
+        assert (here.level - p.at.y).abs() < 0.01
+        assert (here.far - p.far).abs() < 0.05
+        assert (here.side - p.side).abs() < 0.02
+    }
+}
+test "cells by hand have to fit their cuts, or there is no river" {
+    let cuts = [RiverCut { at: vec3(0.0, 1.0, 0.0) }, RiverCut { at: vec3(5.0, 1.0, 0.0) }]
+    assert river_of(cuts, 3, [RiverCell {}]).at(2.0, 0.0).is_none()
+    assert river_of(cuts, 2, [RiverCell {}, RiverCell {}, RiverCell {}, RiverCell {}]).at(2.0, 0.0).is_some()
+    assert river_of(cuts, 2, [RiverCell {}, RiverCell { deep: std.f32.NAN }, RiverCell {}, RiverCell {}]).at(2.0, 0.0).is_none()
+    assert river([], 3.0).at(0.0, 0.0).is_none()
+}
