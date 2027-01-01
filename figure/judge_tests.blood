@@ -72,6 +72,18 @@ priv fn held_so(parts: [(u64, model.Quat)]) -> Vec<str> fails { Trouble } {
 priv fn wrongs(r: Judged) -> Vec<str> { [ "${f.rule} ${f.joint}" for f in r.faults] }
 priv fn has(all: [str], one: str) -> bool { all.any { x => x == one } }
 
+test "screen time adds the excess of each step, while the worst example keeps its own step" {
+    let r = Review {}
+    for i in 1..=60u64 {
+        r.screen = 0.5
+        r.limit(i, "hips", "tilt", 20.0, 0.0, 10.0, "degrees", "tilts")
+    }
+    r.screen = 0.0
+    r.limit(61, "hips", "tilt", 40.0, 0.0, 10.0, "degrees", "tilts")
+    assert r.faults.len() == 1 && r.faults[0].count == 61 && r.faults[0].step == 61
+    assert (r.faults[0].score - 0.5).abs() < 0.0001
+}
+
 test "in a play the planted hips and the recording can be far apart even when both sets of joints turn little" {
     let b = of(doll(OURS, []))?
     let rest: Vec<model.Affine> = []

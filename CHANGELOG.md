@@ -11,11 +11,20 @@ For those who change the engine: whoever changes something that a game notices w
 - `Game.assemblies()` builds a planted shape near the eye from pieces of its own, a tree from its limbs for instance. Each piece has up to three shapes, its own place, turn and share of the sky, and sways with the whole. Its pieces throw sharp shadows close by, and further off the one shape stands and shades as before.
 
 - `Mesh.leaf(corner, open, thin)` tells how much of the sky a leaf sees past its own plant and how much light goes through it. The depth of such a plant mirrors less sky, its leaves are read a little sharper, and the rim of a round twig no longer counts as the back of a leaf.
+- On a descent the swinging foot follows the ground as soon as it clears the edge. The share of bend in `Legs.give` applies to slopes as well.
+- During a pivot a swinging heel gives the standing shin room to pass. The foot carrying the weight stays put.
+- A reaching arm swings into place without a change of roll throwing the elbow across the body. A swinging heel stays clear of the hip and the knee returns to its recorded bend as a step ends.
+
+- `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 ### Breaks
 
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 
 ### New
+
+- `orc bones --play` and `orc check` rank faults by the time, size of the error and height on screen at each bad step. Earlier games give every figure the same weight until `orc upgrade`.
+
+- `orc check` shows ten movement faults and keeps the full list in `.orc/check/bones.json`. After review, `orc check --accept-bones` sets the count each play may have. Without a kept count it may have none.
 
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
 

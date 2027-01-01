@@ -192,3 +192,18 @@ test "the height under a sole is the top of a solid, whichever way it is turned"
     assert (y - (0.4 - 0.2 * tilt.sin()) / tilt.cos()).abs() < 0.0001
     assert close(up, v3(0.0, tilt.cos(), tilt.sin()))
 }
+
+test "a small change in roll near a half turn cannot send the elbow the other way" {
+    let bone = v3(0.0, -1.0, 0.0)
+    let quarter = model.arc(bone, v3(1.0, 0.0, 0.0))
+    let end = quarter.turned(bone)
+    let one = quarter.times(model.Quat { y: 1.0, w: 0.001 }.normalized())
+    let two = quarter.times(model.Quat { y: 1.0, w: -0.001 }.normalized())
+    for i in 0..11u32 {
+        let k = i.to_f32() / 10.0
+        let a = part_turn(one, end, k).turned(bone)
+        let b = part_turn(two, end, k).turned(bone)
+        assert a.minus(b).length() < 0.0001
+        assert a.minus(model.Quat {}.slerp(quarter, k).turned(bone)).length() < 0.0001
+    }
+}

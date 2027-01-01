@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { exceptions, findings } from '../lib/bones-play.mjs';
+import { checkBones } from '../lib/bones-check.mjs';
 import { Tracks } from '../lib/tracks.mjs';
 
 const cast = { actor: 0, file: 'doll.glb', first: 1, last: 12, steps: 12, person: true, compared: 12,
@@ -11,6 +12,31 @@ const cast = { actor: 0, file: 'doll.glb', first: 1, last: 12, steps: 12, person
 const fault = { step: 12, joint: 'hips', rule: 'run height', much: 0.62, least: 0.88, most: 1.08, unit: 'of standing', what: 'drop', over: 1.3, count: 3 };
 const result = { count: 12, tracks: [{ ...cast, faults: [fault, { ...fault, much: 1.6, over: 1.5 }] }], crowds: 0, cuts: [] };
 const row = { play: 'race', actor: 0, file: 'doll.glb', joint: 'hips', rule: 'run height', side: 'low', limit: 0.61, reason: 'Ducks under a branch' };
+
+test('only an explicit check keeps counts, and fewer faults in one play cannot pay for more in another', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'counts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const file = path.join(dir, 'plays/bones-kept.json');
+  const play = (name, n) => {
+    const r = findings(name, result, new Map());
+    r.faults = Array.from({ length: n }, (_, i) => ({ ...r.faults[0], joint: 'joint' + i, over: 11 - i, score: i / 60 }));
+    return [`plays/${name}.play`, r];
+  };
+  const run = (a, b, keep = false) => checkBones(dir, [play('up', a), play('down', b)], keep);
+  const first = run(11, 3);
+  assert.equal(first.problems.length, 1);
+  assert.equal(first.lines.length, 10);
+  assert.equal(first.bones.top[0].joint, 'joint10');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, first.bones.report))).faults.length, 14);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(run(11, 3, true).problems.length, 0);
+  assert.equal(run(11, 3).problems.length, 0);
+  assert.equal(run(1, 2).problems.length, 0);
+  assert.match(run(1, 4).problems[0].what, /down.play 3 to 4/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { 'plays/up.play': 11, 'plays/down.play': 3 });
+  fs.writeFileSync(file, '{"plays/down.play":-1}');
+  assert.throws(() => run(1, 1), /whole count/);
+});
 
 test('a kept exception has an actor, direction, bound and reason', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poses-'));
