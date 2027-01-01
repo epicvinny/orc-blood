@@ -29,7 +29,7 @@ priv fn Stage.scan_first<G: kit.Game>(mut s: Stage<G>) {
     s.painter.wants_pictured(first.pictured)
     if G.monitors() && !first.screens.is_empty() { s.painter.prepare_screens() }
     if G.decals() && !first.decals.is_empty() && !s.painter.decal_room { s.painter.prepare_decals() }
-    if G.waters() && first.water.is_some() { s.painter.prepare_water() }
+    if G.waters() && first.water.is_some() { s.painter.prepare_water(G.basin(), if first.water is .Some(w) { w.level } else { 0.0 }) }
     if first.pictured { for t in first.things { if look_of(t) == t.stuff.code() { s.painter.needs(t.stuff) } } }
 }
 
@@ -40,6 +40,12 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     if G.shadows(level) != .Usual && G.shadows(level) != .Off { painter.outdoor_light() }
     painter.require_frame(G.frame_targets())
     if G.temporal() { painter.start_image(level) }
+    if G.clusters() {
+        painter.clusters.motion = painter.shared.want.motion
+        painter.clusters.fixed = G.cluster_depth()
+    }
+    let roots: Vec<kit.Cluster> = if G.clusters() { run.game.planted() } else { [] }
+    if G.clusters() && (painter.clusters.fixed || (roots.any { c => c.occlusion })) { painter.require_frame(kit.FrameTargets { pyramid: true }) }
     // A monitor writes depth in the light pass. Only read the main depth when it is final.
     if !G.monitors() && (G.shadows(level) == .Cinema || G.shadows(level) == .High) && painter.has_form() {
         painter.contact = SHADOW_CONTACT_WGSL.clone()
@@ -53,8 +59,9 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
         let shapes = G.meshes(l)
         painter.map_shapes(shapes, about.models().len())
         painter.prepare(shapes)
-        painter.map_pipelines()
     } else { painter.prepare(G.meshes(l)) }
+    if G.clusters() { painter.roots(mut roots, about.models().len()) }
+    if G.mapped_meshes() { painter.map_pipelines() }
     painter.reflections_are(about.reflections())
     painter.skies_are(about.skies())
     let cast: Vec<Cast> = []
@@ -85,9 +92,11 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     let measured: Option<u32> = if G.temporal() && s.painter.image.budget.count >= 30 { .Some(s.painter.image.budget.level) } else { .None }
     let p = s.run.picture(between, measured)
     let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps) }
+    if kit.Game.clusters<G>() { s.painter.cluster_files(s.files.len(), mut places) }
     s.order.shows(places)
     // It would have a hole. What came goes to the card all the same, and the page keeps the picture before.
     if !s.order.lacks.is_empty() { return }
+    if G.clusters() { s.painter.loaded_roots() }
     s.has_drawn = true
     s.drawn_camera = p.camera
     s.drawn_labels = p.labels.clone()
@@ -141,6 +150,7 @@ pub fn spare<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     w.begin_array()
     let figures = kit.Game.figures<G>()
     let places = places_in(s.run.preview(1.0), s.files.len(), figures, kit.Game.crowds<G>(), s.painter.maps)
+    if kit.Game.clusters<G>() { s.painter.cluster_files(s.files.len(), mut places) }
     let used = [s.file_name(n) for n in places]
     for n in 0..s.files.len() + figures.len() {
         let f = s.file_name(n)
@@ -261,7 +271,7 @@ fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8]) {
     let name = s.files[i].clone()
     if !ok { s.painter.says("The model assets/$name didn't come. Put the file there, or take it out of `about`.") ; return }
     match try model.load(bytes, model.LoadOptions {}) {
-        .Ok(m) => { if too_large(m, "The model assets/$name") is .Some(why) { s.painter.says(why) } else { if G.harms() { s.painter.harm_names(m) } ; s.painter.model(i, m) } }
+        .Ok(m) => { if too_large(m, "The model assets/$name") is .Some(why) { s.painter.says(why) } else { if G.harms() { s.painter.harm_names(m) } ; s.painter.model(i, m) ; if G.clusters() { s.painter.read_tree(i, bytes) } } }
         .Err(e) => s.painter.says("The model assets/$name can't be used: ${e.message()}")
     }
 }
@@ -318,13 +328,14 @@ pub fn draw<G: kit.Game + std.Storable>(h: u64, width: u32, height: u32, between
 }
 pub fn commands<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let s = std.hot.box_take<Stage<G>>(h)
-    let n = give(mut out, s.painter.out.bytes())
+    let n = if kit.Game.clusters<G>() { s.painter.clusters.send(mut out, s.painter.out.bytes()) } else { give(mut out, s.painter.out.bytes()) }
     std.hot.box_put(h, move s)
     n
 }
 pub fn clear<G: kit.Game + std.Storable>(h: u64) {
     let s = std.hot.box_take<Stage<G>>(h)
     s.painter.out.clear()
+    if kit.Game.clusters<G>() { s.painter.clusters.clear() }
     std.hot.box_put(h, move s)
 }
 pub fn numbers<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {

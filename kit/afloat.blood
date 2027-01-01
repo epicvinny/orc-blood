@@ -1,0 +1,213 @@
+/// Things that float: a raft, a barrel, a boat on its rope. The water carries them by the same waves that one sees (kit/water.blood).
+///
+///     g.boat = kit.afloat(at, kit.boat_hull(5.6, 1.5, 0.55), 190.0)        // long, wide and high in metres, and kilograms
+///     g.boat.tie(kit.vec3(2.0, 0.8, 5.0), kit.vec3(0.0, 0.3, -2.6), 2.5)   // a rope from a post to its bow
+///     g.boat.step(g.waves, g.water.wind)                                  // in each step, after `g.waves.go`
+///     p.add(kit.Thing { shape: .Model(BOAT), at: g.boat.seen_at(p.between), turn: g.boat.seen_turn(p.between) })
+///
+/// A hull is a few upright columns. Each is pushed up by the water that it displaces (Archimedes), along the slope of the water too, and braked by the water
+/// that it moves through: little ahead, much to the side, as a keel does. So it heaves, pitches and rolls, turns its bow and drifts with wind and current, and
+/// if it is pushed over far enough it lies on its side. Its own front is -z.
+namespace kit
+
+/// One column of a hull: the middle of its bottom from the thing's middle, how large it is seen from above, square metres, and how high.
+@derive(Copy, Eq, Show)
+pub struct Column { pub at: Vec3, pub area: f32, pub high: f32 }
+pub struct Hull {
+    pub columns: Vec<Column> = []
+    /// How hard the water holds it back when it goes ahead and when it goes to its sides. 0.012 is a boat's bow, 0.17 a flat board.
+    pub ahead: f32 = 0.17
+    pub aside: f32 = 0.17
+}
+
+/// A box of this size, its middle in the middle.
+pub fn box_hull(size: Vec3) -> Hull {
+    let s = vec3(size.x.abs().max(0.02), size.y.abs().max(0.02), size.z.abs().max(0.02))
+    let columns: Vec<Column> = []
+    for i in 0..3u32 {
+        for j in 0..3u32 { columns.push(Column { at: vec3(s.x * (i.to_f32() - 1.0) / 3.0, -s.y * 0.5, s.z * (j.to_f32() - 1.0) / 3.0), area: s.x * s.z / 9.0, high: s.y }) }
+    }
+    Hull { columns }
+}
+/// A boat, pointed at bow and stern, whose bottom rises to its sides and to its ends. Its middle is halfway between its keel and its edge amidships.
+pub fn boat_hull(long: f32, wide: f32, high: f32) -> Hull {
+    let columns: Vec<Column> = []
+    let step = long.max(0.1) / 7.0
+    for i in 0..7u32 {
+        let z = (i.to_f32() - 3.0) * step
+        let t = z / (long.max(0.1) * 0.5)
+        // half its width there, how far the keel has risen, and the edge
+        let (half, keel, edge) = (wide * 0.5 * (1.0 - t * t).max(0.05).sqrt(), high * (0.45 * t * t - 0.5), high * (0.5 + 0.5 * t * t))
+        let bilge = keel + high * 0.34 * (1.0 - 0.5 * t * t)
+        for side in [-1.0f32, 1.0] {
+            columns.push(Column { at: vec3(side * half * 0.28, keel, z), area: half * step * 0.34, high: edge - keel })
+            columns.push(Column { at: vec3(side * half * 0.70, bilge, z), area: half * step * 0.46, high: edge - bilge })
+        }
+    }
+    Hull { columns, ahead: 0.012, aside: 0.2 }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rope {
+    /// Where it is made fast, and where on the thing it ends, from its middle and along its own sides.
+    pub post: Vec3
+    pub at: Vec3
+    /// So far it goes without pulling, metres.
+    pub long: f32
+}
+
+pub struct Afloat {
+    /// Its middle, and how it is turned.
+    pub at: Vec3
+    pub turn: Turn = Turn {}
+    pub velocity: Vec3 = Vec3 {}
+    /// The world's axis times radians a second.
+    pub spin: Vec3 = Vec3 {}
+    pub kg: f32
+    pub hull: Hull
+    /// Square metres that the wind can push.
+    pub sail: f32 = 0.6
+    pub rope: Option<Rope> = .None
+    /// Whether any of it is in the water.
+    pub wet: bool = false
+    prev_at: Vec3
+    prev_turn: Turn = Turn {}
+    /// Half the size of the box round its hull, for how hard it is to turn.
+    half: Vec3
+}
+priv const WATER_KG: f32 = 1000.0
+priv const FALLS: f32 = 9.81
+
+pub fn afloat(at: Vec3, move hull: Hull, kg: f32) -> Afloat {
+    let start = if at.is_finite() { at } else { Vec3 {} }
+    hull.columns.retain { c => c.at.is_finite() && c.area.is_finite() && c.high.is_finite() && c.area > 0.0 && c.high > 0.0 }
+    let half = vec3(0.1, 0.1, 0.1)
+    for c in hull.columns {
+        let r = c.area.sqrt() * 0.5
+        half = vec3(half.x.max(c.at.x.abs() + r), half.y.max(c.at.y.abs()).max((c.at.y + c.high).abs()), half.z.max(c.at.z.abs() + r))
+    }
+    Afloat { at: start, prev_at: start, kg: if kg.is_finite() { kg.max(0.1) } else { 1.0 }, hull, half }
+}
+/// Looking along `yaw` from the start.
+pub fn Afloat.facing(move a: Afloat, yaw: f32) -> Afloat {
+    if yaw.is_finite() { a.turn = turn_about(UP, yaw) ; a.prev_turn = a.turn }
+    a
+}
+pub fn Afloat.tie(mut a: Afloat, post: Vec3, at: Vec3, long: f32) {
+    a.rope = if post.is_finite() && at.is_finite() && long.is_finite() { .Some(Rope { post, at, long: long.max(0.0) }) } else { .None }
+}
+/// A blow or a shove at a place of the world, kilograms times metres a second.
+pub fn Afloat.push(mut a: Afloat, at: Vec3, shove: Vec3) {
+    if !(at.is_finite() && shove.is_finite()) { return }
+    a.velocity = a.velocity.plus(shove.times(1.0 / (a.kg * 2.0)))
+    a.spin = a.spin.plus(a.turned_by(at.minus(a.at).cross(shove)))
+}
+
+/// 1/60 s on these waves. `wind`: metres a second, as in `kit.Water.wind`.
+pub fn Afloat.step(mut a: Afloat, waves: Waves, wind: Vec3) {
+    if a.at.is_finite() && a.velocity.is_finite() && a.spin.is_finite() {
+        a.prev_at = a.at
+        a.prev_turn = a.turn
+    } else {
+        // somebody has written nonsense into it: back to where it was, at rest
+        a.at = a.prev_at
+        a.turn = a.prev_turn
+        a.velocity = Vec3 {}
+        a.spin = Vec3 {}
+    }
+    // The water under each column, once: in a sixtieth of a second it hardly changes. Columns that stand close together share one answer and go on
+    // along its slope, for an answer costs more than all the rest here.
+    let under: Vec<WaterSpot> = []
+    let (all, near) = (0.0f32, (a.half.z.max(a.half.x) * 0.32).min(0.8))
+    let (asked, here) = (a.at, waves.at(a.at))
+    for c in a.hull.columns {
+        all += c.area
+        let foot = a.at.plus(a.turn.apply(c.at))
+        if foot.minus(asked).level().length() > near { asked = foot ; here = waves.at(foot) }
+        let (off, n) = (foot.minus(asked), here.normal)
+        under.push(WaterSpot { level: here.level - (n.x * off.x + n.z * off.z) / n.y.max(0.2), ..here })
+    }
+    // a light thing with a large bottom is thrown up quickly, and that needs shorter steps
+    let quick = (WATER_KG * FALLS * all / (a.kg * 2.0)).sqrt() * STEP
+    let parts = (quick / 0.22).ceil().clamp(1.0, 8.0).to_u32()
+    let dt = STEP / parts.to_f32()
+    a.wet = false
+    for _ in 0..parts {
+        let (ahead, right) = (a.turn.apply(AHEAD), a.turn.apply(RIGHT))
+        let (force, twist, dry) = (vec3(0.0, -a.kg * FALLS, 0.0), Vec3 {}, 1.0f32)
+        for i in 0..a.hull.columns.len() {
+            let (c, w) = (a.hull.columns[i], under[i])
+            if w.kind == .Dry { continue }
+            let arm = a.turn.apply(c.at)
+            let foot = a.at.plus(arm)
+            let deep = (w.level - foot.y).clamp(0.0, c.high)
+            if deep <= 0.0 { continue }
+            a.wet = true
+            let share = deep / c.high
+            dry -= share / a.hull.columns.len().to_f32()
+            // what it displaces pushes up, and down the slope of the water
+            let lift = WATER_KG * FALLS * c.area * deep
+            let n = w.normal
+            let up = vec3(lift * n.x / n.y.max(0.3), lift, lift * n.z / n.y.max(0.3))
+            // and the water that it goes through holds it back
+            let gone = a.velocity.plus(a.spin.cross(arm)).minus(w.flow)
+            let (along, across) = (gone.dot(ahead), gone.dot(right))
+            // on the side that it turns to the water
+            let side = WATER_KG * c.area.sqrt() * deep
+            let brake = ahead.times(-along * side * a.hull.ahead * (0.1 + along.abs())).plus(right.times(-across * side * a.hull.aside * (0.1 + across.abs())))
+            // heaving makes waves that carry its force away: as much as lets it swing once or twice
+            let heave = vec3(0.0, -gone.y * (WATER_KG * FALLS * c.area * a.kg / a.hull.columns.len().to_f32()).sqrt() * 0.9 * (deep / 0.08).min(1.0), 0.0)
+            let f = up.plus(brake).plus(heave)
+            force = force.plus(f)
+            twist = twist.plus(arm.cross(f))
+        }
+        // the wind on what stands out of the water
+        let blows = wind.level().minus(a.velocity.level())
+        let gust = blows.times(0.6 * a.sail.max(0.0) * dry.max(0.15) * blows.length().min(60.0))
+        force = force.plus(gust)
+        twist = twist.plus(a.turn.apply(vec3(0.0, a.half.y * 0.5, 0.0)).cross(gust))
+        if a.rope is .Some(r) {
+            let arm = a.turn.apply(r.at)
+            let way = r.post.minus(a.at.plus(arm))
+            let far = way.length()
+            if far > r.long && far > 0.0001 {
+                let along = way.times(1.0 / far)
+                let pull = along.times(((far - r.long) * a.kg * 14.0 - a.velocity.plus(a.spin.cross(arm)).dot(along) * a.kg * 3.0).max(0.0))
+                force = force.plus(pull)
+                twist = twist.plus(arm.cross(pull))
+            }
+        }
+        // the water round it has to be moved, too: as much again as it weighs itself
+        let heavy = if a.wet { a.kg * 2.0 } else { a.kg }
+        a.velocity = a.velocity.plus(force.times(dt / heavy)).at_most(40.0)
+        a.spin = a.spin.plus(a.turned_by(twist).times(dt)).times(1.0 - dt * if a.wet { 0.9 } else { 0.05 }).at_most(12.0)
+        a.at = a.at.plus(a.velocity.times(dt))
+        let q = Turn { x: a.spin.x * dt * 0.5, y: a.spin.y * dt * 0.5, z: a.spin.z * dt * 0.5, w: 1.0 }
+        a.turn = a.turn.then(q.tidy()).tidy()
+    }
+}
+/// How fast a twist sets it turning: a box of water and wood round its hull, heavier to turn about its short sides.
+priv fn Afloat.turned_by(a: Afloat, twist: Vec3) -> Vec3 {
+    let h = a.half
+    let own = a.turn.back().apply(twist)
+    let k = 2.0 * a.kg / 3.0
+    a.turn.apply(vec3(own.x / (k * (h.y * h.y + h.z * h.z)), own.y / (k * (h.x * h.x + h.z * h.z)), own.z / (k * (h.x * h.x + h.y * h.y))))
+}
+
+/// Between the last two steps, for the picture.
+pub fn Afloat.seen_at(a: Afloat, between: f32) -> Vec3 { a.prev_at.mix(a.at, if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }) }
+pub fn Afloat.seen_turn(a: Afloat, between: f32) -> Turn { a.prev_turn.mix(a.turn, if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }) }
+
+/// The inside of a boat, where no water is to be seen, though it lies lower than the water round it: `p.hollows.push(g.boat.hollow(p.between))`.
+@derive(Copy, Eq, Show)
+pub struct Hollow {
+    pub at: Vec3
+    pub turn: Turn = Turn {}
+    /// From bow to stern and from side to side, metres. It is pointed at both ends.
+    pub long: f32
+    pub wide: f32
+}
+/// A little smaller than its hull, so that the planks hide its edge.
+pub fn Afloat.hollow(a: Afloat, between: f32) -> Hollow {
+    Hollow { at: a.seen_at(between), turn: a.seen_turn(between), long: a.half.z * 1.9, wide: a.half.x * 1.8 }
+}

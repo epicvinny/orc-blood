@@ -47,7 +47,8 @@ orc see [PLAY] --film [--sound] [--sound-events FILE] [--at TIME] [--for TIME]
   --seed N       only without a play, which says its own
   --scene NAME   begin in one of the game's named scenes; only without a play, which says its own
   Pictures go to .orc/see/ in the game's folder. --json tells the camera, what was drawn, the game's numbers and every error.
-  It is drawn in software: good for looks and errors, and it says nothing about speed.`;
+  It is drawn in software: good for looks and errors, and it says nothing about speed. With ORC_PICTURES=card in the
+  environment the real graphics card draws it, much quicker on a strong one, and maybe a little differently.`;
 
 const place = (word, name) => {
   const v = (word ?? '').split(',').map(Number);
@@ -160,6 +161,13 @@ function targetOf(game, named, several) {
   return { file, label, bytes: read.bytes, type: kind.type, packed: inside.startsWith('..') || path.isAbsolute(inside) ? null : `assets/${inside.split(path.sep).join('/')}` };
 }
 
+// One cycle of the jitter. Skip straight to its beginning, but from there
+// draw the real steps. A second, nearby shot already has some of them.
+const HISTORY_STEPS = 16;
+export function historyStep(step, until, last) {
+  return step >= Math.max(0, until - HISTORY_STEPS) && step < until && step !== last;
+}
+
 async function look(stage, { game, play, scene = null, seed = 1, eyes, width, height, level = 'medium', count, film, sound = false, soundEvents = undefined, plain, moments, long, out, inspect = false, debugModes = null, comparePath = null, diffOut = null, threshold = 0, target = null, ended }) {
   const taken = [], lines = [], empties = [], hints = [], inspectProblems = [], [eye] = eyes, at = moments[0] ?? null;
   const wantInspect = Boolean(inspect || debugModes);
@@ -176,8 +184,30 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
     judged = r.judged;
     return true;
   };
+  let drawnAt = -1;
+  const temporal = stage.about?.temporal === true;
+  const lastStep = play ? longest(play) : Infinity;
+  const restart = async (view) => {
+    if (!await stage.do('again', play ? onPage(play, scene) : { seed: String(seed), level: LEVELS[level], ...(scene && { scene }) })) return false;
+    if (view && !await stage.do('look', ...view)) return false;
+    [step, over, drawnAt] = [0, false, -1];
+    return true;
+  };
+  const advance = async (until) => {
+    const end = Math.min(lastStep, until);
+    while (!over && step < until) {
+      if (temporal && historyStep(step, end, drawnAt)) {
+        if (!await stage.do('draw', { history: true })) return false;
+        drawnAt = step;
+      }
+      const skip = temporal && step < end ? Math.max(1, end - HISTORY_STEPS - step) : 300;
+      if (!await go(Math.min(300, until - step, skip))) return false;
+    }
+    return true;
+  };
   const take = async () => {
     last = await stage.do('draw', wantInspect || target ? { inspect: true } : undefined);
+    drawnAt = step;
     if (!last) return null;
     // For --match only the settings of light and air are read; a game without them is told so in the answer.
     settings = target ? lookOf(last.inspect?.look, last.inspect?.lamps) : null;
@@ -253,12 +283,27 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
   if (!film && !count) {
     const several = eyes.length > 1 || moments.length > 1, looks = [], told = new Set(), { dir, name, ext } = path.parse(file);
     for (const until of moments.length ? moments : [play ? Infinity : STEPS]) {
-      // In pieces, so that a long play doesn't look like one that hangs.
-      while (step < until && !over) if (!await go(Math.min(300, until - step))) return finish();
+      // Each view needs its own history. At the next stop we are still
+      // looking through the last camera, so start the first one afresh.
+      if (temporal && eyes.length > 1) {
+        if (looks.length ? !await restart(eye) : eye && !await stage.do('look', ...eye)) return finish();
+      }
+      if (!await advance(until)) return finish();
+      // An until order can shorten a play. Now that we know its actual
+      // length, draw the last steps and keep the final expectations.
+      if (temporal && over && step < Math.min(until, lastStep)) {
+        const end = step, expected = judged;
+        if (!await restart(eye) || !await advance(end)) return finish();
+        judged = expected;
+      }
       if (several && step < until && Number.isFinite(until)) hints.push({ where: `--at ${round(until / STEPS)}s`, what: `the play is over after ${(step / STEPS).toFixed(2)}s, and the last picture is of its end`, fix: 'Take an earlier time.' });
       if (looks.at(-1)?.step === step) continue;
       for (const [i, eye] of eyes.entries()) {
-        if (eyes.length > 1 && !await stage.do('look', ...(eye ?? [null, null]))) return finish();
+        if (temporal && i > 0) {
+          const end = step, expected = judged;
+          if (!await restart(eye) || !await advance(end)) return finish();
+          judged = expected;
+        } else if (!temporal && eyes.length > 1 && !await stage.do('look', ...(eye ?? [null, null]))) return finish();
         png = await take();
         if (!png) return finish();
         const to = several ? path.join(dir, `${name}-${(step / STEPS).toFixed(2)}s${eyes.length > 1 ? `-${eye ? `camera${eyes.slice(0, i + 1).filter(Boolean).length}` : 'eyes'}` : ''}${ext}`) : file;
@@ -389,7 +434,7 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
     /** Takes them all. It gives an answer only when something went wrong. Once it is cut off, it writes and says nothing more. */
     const shoot = async () => {
       if (!await go(0)) return finish();      // files come before the first picture too
-      while (step < begin && !over) if (!await go(Math.min(300, begin - step))) return finish();
+      if (!await advance(begin)) return finish();
       if (begin && over) throw stopped(`the play is over after ${(step / STEPS).toFixed(2)}s, and --at is ${(begin / STEPS).toFixed(2)}s`, 'Begin earlier.');
       const began = performance.now();
       for (let n = 0; ; n++) {

@@ -25,6 +25,11 @@ pub trait Game {
     fn harms() -> bool { false }
     /// Whether own shapes use pictures from models (Mesh.mapping).
     fn mapped_meshes() -> bool { false }
+    /// Static copies chosen on the card. Asked once after start, before scene.
+    fn clusters() -> bool { false }
+    fn planted(g: Self) -> Vec<Cluster> { [] }
+    /// Allow packed solids to use the previous depth only in a scene with still occluders.
+    fn cluster_depth() -> bool { false }
     /// Whether shapes of its own change while it runs (`Picture.update_mesh`). As with `figures`, a game that doesn't say so has nothing of it to load. ...
     fn meshes_change() -> bool { false }
     /// ... The same for marks on whatever is there (`Picture.decal`), ...
@@ -33,6 +38,8 @@ pub trait Game {
     fn monitors() -> bool { false }
     /// ... for water that the wind moves (`Picture.water`), ...
     fn waters() -> bool { false }
+    /// The ground that this water lies in and the rivers that run into it. Asked for once. Without it there is open water everywhere. See `kit.Basin`.
+    fn basin() -> Basin { Basin {} }
     /// ... and for colours and drops over the whole picture (`Picture.filter`).
     fn filters() -> bool { false }
     /// Main camera targets for additional passes. Each can be requested independently.
@@ -525,7 +532,7 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32, measured: Option<u32> =
     if G.decals() { r.note(p.mend_decals()) } else if !p.decals.is_empty() { r.note(unsaid("has a mark", "decals")) ; p.decals.clear() }
     if G.monitors() { r.note(p.mend_screens()) } else if !p.screens.is_empty() { r.note(unsaid("has a monitor", "monitors")) ; p.screens.clear() }
     if !G.harms() && (p.things.any { t => t.harm.shows() }) { r.note(unsaid("has a thing with `harm`", "harms")) ; for t in mut p.things { t.harm = Harm {} } }
-    if G.waters() { r.note(p.mend_water()) } else if p.water.is_some() { r.note(unsaid("has `water`", "waters")) ; p.water = .None }
+    if G.waters() { r.note(p.mend_water()) } else if p.water.is_some() { r.note(unsaid("has `water`", "waters")) ; p.water = .None ; p.stirs.clear() ; p.hollows.clear() }
     if G.filters() { r.note(p.mend_filter()) } else if p.filter.is_some() { r.note(unsaid("has a filter", "filters")) ; p.filter = .None }
     r.camera = p.camera
     r.seen = r.steps + 1
