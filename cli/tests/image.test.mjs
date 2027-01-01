@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { historyStep } from '../lib/see.mjs';
 import { LEVELS } from '../web/play.js';
 import { passTimes, streamInfo, sumTimestamps } from '../web/host.js';
 
@@ -20,4 +21,12 @@ test('counting a live sample needs no lists of shaders or buffers', () => {
   assert.equal(streamInfo(stream, true).passes, 1);
   assert.equal(streamInfo(stream).passes, 1);
   assert.equal(streamInfo(stream, true).usedPipelines, null);
+});
+
+test('a shot uses the previous sixteen steps, without drawing a nearby shot twice', () => {
+  const before = (a, b, last = -1) => Array.from({ length: b - a + 1 }, (_, i) => a + i).filter((step) => historyStep(step, b, last));
+  assert.deepEqual(before(0, 0), []);
+  assert.deepEqual(before(0, 2), [0, 1]);
+  assert.deepEqual(before(0, 180), Array.from({ length: 16 }, (_, i) => 164 + i));
+  assert.deepEqual(before(180, 183, 180), [181, 182]);
 });
