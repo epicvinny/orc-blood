@@ -1,0 +1,47 @@
+namespace plain
+
+test "an outdoor lamp atlas stays within its budget and does not change hands with brightness" {
+    for (detail, count, pixels) in [(kit.Shadows.Low, 2u64, 192u32), (.Medium, 4, 256), (.High, 6, 320), (.Cinema, 8, 384)] {
+        let p = outside(detail)
+        assert p.lamp_budget().0 == count && p.lamp_budget().1 == pixels
+        let l = Light { at: kit.UP, reach: 8.0, light: kit.UP, size: 0.0, casts: true }
+        let lights: Vec<Light> = []
+        for i in 0..count + 1 { lights.push(Light { at: kit.vec3(0.0, 2.0, i.to_f32()), ..l }) }
+        let a = p.lamp_slots(lights)
+        assert a[count].is_none() && a[0].is_some()
+        let bright = lights[count]
+        bright.light = kit.UP.times(12.0)
+        lights[count] = lights[0]
+        lights[0] = bright
+        let b = p.lamp_slots(lights)
+        assert b[0].is_none() && b[count] == a[0] && p.lamp_maps.slots.len() == count
+    }
+}
+test "the lamp looks in its reach before asking the six faces" {
+    let b = Block { middle: kit.Vec3 {}, halves: [kit.RIGHT, kit.UP, kit.AHEAD] }
+    assert b.in_reach(kit.vec3(7.0, 0.0, 0.0), 6.0)
+    assert !b.in_reach(kit.vec3(7.5, 0.0, 0.0), 6.0)
+    let p = outside(.High)
+    let q = a_picture()
+    q.lamps.push(kit.Lamp { at: kit.UP, color: kit.rgb(0xFFFFFF), reach: 8.0, casts: true })
+    let first = painted(mut p, q, 640, 360)
+    assert (first.any { c => c.code == 12 && c.words[0] == 0 && c.words[3] == LAMP_MAPS })
+    q.lamps[0].bright = 3.0
+    let bright = painted(mut p, q, 640, 360)
+    assert !(bright.any { c => c.code == 12 && c.words[0] == 0 && c.words[3] == LAMP_MAPS })
+    assert !SHADOW_LAMP_WGSL.contains("dither(") && !SHADOW_LAMP_WGSL.contains("cos(turn)")
+}
+
+test "contact reads only finished depth, with a binding to match" {
+    let p = Painter.new(2, .Cinema)
+    p.outdoor_light()
+    p.contact = SHADOW_CONTACT_WGSL.clone()
+    p.prepare([])
+    let picture = a_picture()
+    let all = painted(mut p, picture, 640, 360)
+    assert (all.any { c => c.code == 12 && c.words[0] == 1 && c.words[2] == LIGHT && c.words[10] == 2 && c.words[11] == DEPTH })
+    assert (all.any { c => c.code == 10 && c.words[0] == SEEN_GROUP && c.words[21] == DEPTH })
+    let text = outdoor_shader("${sun.WGSL}$THING_WGSL", p.shadow_text, p.shadow_lamp, p.contact)
+    assert text.contains("contact_light(p.place, flat_)") && text.contains("fn contact_light(")
+    assert !outdoor_shader(sun.WGSL, p.shadow_text, p.shadow_lamp, p.contact).contains("contact_depth")
+}

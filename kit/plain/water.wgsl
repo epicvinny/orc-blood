@@ -1,0 +1,108 @@
+// The sheet of the sea. Behind water_light.wgsl. After a change: node kit/plain/make-shader.mjs
+
+struct Sheet {
+  @builtin(position) at: vec4f,
+  // where this water would be at rest, and where it is
+  @location(0) rest: vec2f,
+  @location(1) place: vec3f,
+  // the seconds to the shore, how these grow along x and z, and how much of their height the open waves have left here
+  @location(2) shore: vec4f,
+  // where it was in the last picture
+  @location(3) old: vec4f,
+}
+
+// Rows round the camera, the farthest first, so that a near crest is laid over what is behind it.
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) strip: u32) -> Sheet {
+  let row = water.rows[strip + (v & 1u)];
+  let angle = water.sheet.x + water.sheet.y * f32(v >> 1u);
+  let rest = vec2f(cos(angle), sin(angle)) * row.x;
+  let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
+  let part = 1.0 - exp(-max(water.foam.z - under.x, 0.0) * water.foam.w);
+  let lift = lifted(rest, u32(row.z), max(row.y, row.x * water.sheet.y));
+  let moved = lift.by * part;
+  let ring = stirred(rest + moved.xz);
+  let place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z, rest.y + moved.z);
+  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w));
+}
+
+@fragment fn fs(s: Sheet) -> @location(0) vec4f {
+  let far = max(length(s.place), 0.0001);
+  let view = -s.place / far;
+  let world = s.rest + sun.eye.xz;
+  // one pixel covers more water the flatter one looks at it: so many metres across, and along the look
+  let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
+  let along = pixel / max(view.y, 0.012);
+  let right = dpdx(s.rest);
+  let down = dpdy(s.rest);
+
+  // How steep it is. The long waves stand in the maps: the finest one that reaches this far, and towards its end more and more of the next
+  var lean = vec2f(0.0);
+  var pushed = 0.0;
+  var white = 0.0;
+  var left_out = 0.0;
+  var rest_of = 1.0;
+  for (var i = 0u; i < 4u && rest_of > 0.0; i++) {
+    let map = water.maps[i];
+    let from_middle = (s.rest - map.xy) / map.z;
+    let edge = max(abs(from_middle.x), abs(from_middle.y));
+    let much = rest_of * (1.0 - smoothstep(0.36, 0.47, edge));
+    if (much > 0.0) {
+      let m = textureSampleGrad(maps, repeated, from_middle + 0.5, i, right / map.z, down / map.z);
+      lean += m.xy * much;
+      pushed += m.z * much;
+      white += m.w * much;
+      rest_of -= much;
+      if (i > 0u) { left_out += much; }
+    }
+  }
+  lean *= s.shore.w;
+  white *= s.shore.w;
+  if (s.shore.x < 9.0) {
+    let surf = surf_at(s.shore.x, world);
+    lean += s.shore.yz * ((surf_at(s.shore.x + 0.06, world).x - surf.x) / 0.06);
+    white = max(white, surf.y);
+  }
+  // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
+  let gone = water.wind.xy * water.rest.w;
+  let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
+  let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
+  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  // the short waves, each size only while a pixel can show it
+  var skin = vec2f(0.0);
+  var bent = vec2f(0.0);
+  let shares = vec4f(left_out, 1.0, 1.0, 1.0);
+  for (var i = 0u; i < 4u; i++) {
+    let k = water.skins[i];
+    let seen = shares[i] * (1.0 - smoothstep(0.03, 0.08, pixel * k.x));
+    if (seen > 0.0) {
+      let m = textureSampleGrad(skins, repeated, (s.rest + bent) * k.x + k.zw, i, right * k.x, down * k.x).xy;
+      skin += m * seen;
+      // each size is carried to and fro by the one above it. So no crest is a straight line, and the pictures don't repeat side by side
+      bent += m * 0.022 / k.x;
+    }
+  }
+  lean += skin * gust;
+  // rings stand where they are seen, and not where that water would rest
+  let ring = stirred(s.place.xz);
+  lean += ring.xy;
+  white = max(white, ring.w);
+
+  // what is finer than a pixel makes it rough
+  let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
+  // of waves that one can't tell apart, those that face the eye are seen most
+  let toward = -normalize(s.place.xz + vec2f(0.0001, 0.0));
+  lean -= toward * sqrt(lost) * 0.55 * smoothstep(0.35, 0.02, view.y);
+  // farther out than the maps know it there is only its share of all the water
+  let much = saturate(mix(white, sqrt(water.foam.x) * (0.5 + gust * 0.5), rest_of));
+  // how high its ground is there, and how hard waves of this height break on what stands in it, now more, now less
+  let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
+  let wild = saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
+  var web = 0.5;
+  if (much > 0.01 || wild > 0.05) { web = threads(world - water.wind.xy * 0.02 * water.rest.w, along); }
+  let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
+  let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
+  var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild), s.at.xy);
+  // none in a boat
+  light.a *= step(-1.0, ring.w);
+  return light;
+}

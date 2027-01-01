@@ -1,0 +1,173 @@
+namespace kit
+
+priv fn waves_of(w: Water, time: f32) -> Waves {
+    let out = Waves {}
+    out.go(w, time)
+    out
+}
+/// Four times the mean swing: what sailors call the height of the waves.
+priv fn height_of(w: Water) -> f32 {
+    let waves = waves_of(w, 12.0)
+    let sum = 0.0f32
+    for i in 0..4000u32 {
+        let h = waves.at(vec3((i % 64).to_f32() * 23.7, 0.0, (i / 64).to_f32() * 31.3)).level - w.level
+        sum += h * h
+    }
+    4.0 * (sum / 4000.0).sqrt()
+}
+
+test "the waves are as high as such a wind makes them" {
+    // what the spectrum itself says for these winds: 0.17, 0.51, 1.54 and 3.76 m, and the waves below 2 m are not in it
+    let calm = height_of(Water.calm())
+    let breeze = height_of(Water.breeze())
+    let fresh = height_of(Water.fresh())
+    let storm = height_of(Water.storm())
+    assert calm > 0.11 && calm < 0.20
+    assert breeze > 0.44 && breeze < 0.58
+    assert fresh > 1.35 && fresh < 1.75
+    assert storm > 3.3 && storm < 4.3
+}
+test "without a wind the water is a mirror at its level" {
+    let here = waves_of(Water { level: 3.0, wind: Vec3 {} }, 7.0).at(vec3(4.0, 0.0, -9.0))
+    assert here.level == 3.0
+    assert here.normal == UP
+    assert here.flow == (Vec3 {})
+}
+test "one moment is one water, whatever was before" {
+    let straight = waves_of(Water.breeze(), 51.25)
+    let round = waves_of(Water { seed: 9, wind: vec3(-3.0, 0.0, 11.0) }, 3.0)
+    round.go(Water.storm(), 400.0)
+    round.go(Water.breeze(), 51.25)
+    for i in 0..50u32 {
+        let place = vec3(i.to_f32() * 17.3 - 300.0, 0.0, i.to_f32() * -9.1)
+        assert straight.at(place) == round.at(place)
+    }
+}
+test "the answer is the surface that the crests have pushed together" {
+    for water in [Water.breeze(), Water.fresh(), Water.storm()] {
+        let waves = waves_of(water, 33.0)
+        let worst = 0.0f32
+        for i in 0..600u32 {
+            let (x, z) = ((i % 25).to_f32() * 13.1 - 150.0, (i / 25).to_f32() * 11.7 - 140.0)
+            let s = waves.sum(x, z)
+            worst = worst.max((waves.at(vec3(x + s.x, 0.0, z + s.z)).level - s.high).abs())
+        }
+        assert worst < 0.01
+    }
+}
+test "its normal is the slope of its heights" {
+    let waves = waves_of(Water.fresh(), 8.0)
+    for i in 0..60u32 {
+        let at = vec3(i.to_f32() * 7.9, 0.0, i.to_f32() * 3.3)
+        let n = waves.at(at).normal
+        let east = (waves.at(at.plus(vec3(0.05, 0.0, 0.0))).level - waves.at(at.plus(vec3(-0.05, 0.0, 0.0))).level) / 0.1
+        let south = (waves.at(at.plus(vec3(0.0, 0.0, 0.05))).level - waves.at(at.plus(vec3(0.0, 0.0, -0.05))).level) / 0.1
+        assert (n.x / n.y + east).abs() < 0.03
+        assert (n.z / n.y + south).abs() < 0.03
+    }
+}
+test "the water moves as its surface does" {
+    let water = Water.fresh()
+    for i in 0..40u32 {
+        // the same water a moment later, by where it rests
+        let (x, z) = (i.to_f32() * 11.3, i.to_f32() * -5.9)
+        let now = waves_of(water, 20.0)
+        let (a, b) = (now.sum(x, z), waves_of(water, 20.02).sum(x, z))
+        let flow = now.at(vec3(x + a.x, 0.0, z + a.z)).flow
+        assert ((b.high - a.high) / 0.02 - flow.y).abs() < 0.1
+        assert ((b.x - a.x) / 0.02 - flow.x).abs() < 0.1
+        assert ((b.z - a.z) / 0.02 - flow.z).abs() < 0.1
+    }
+}
+test "a wind that grows and turns makes no wave jump" {
+    let (from, to) = (Water.calm(), Water { wind: vec3(-9.0, 0.0, 17.0), fetch: 100000.0, swell: 1.5 })
+    let waves = Waves {}
+    let places: Vec<Vec3> = [vec3(i.to_f32() * 71.0, 0.0, i.to_f32() * -43.0) for i in 0..12u32]
+    let before: Vec<f32> = []
+    let worst = 0.0f32
+    for n in 0..=900u32 {
+        waves.go(from.mix(to, n.to_f32() / 900.0), 100.0 + n.to_f32() * STEP)
+        let now = [waves.at(p).level for p in places]
+        for i in 0..before.len() { worst = worst.max((now[i] - before[i]).abs()) }
+        before = now
+    }
+    // the highest waves of the storm itself rise by 7 cm in a step
+    assert worst < 0.12
+}
+test "a swell runs its own way and is as high as it says" {
+    let h = height_of(Water { wind: Vec3 {}, swell: 2.0, swell_long: 120.0 })
+    assert h > 1.6 && h < 2.4
+}
+/// A beach that falls one in ten towards -z, along x. At z = 0 it meets the water.
+priv fn beach() -> Basin { basin(vec3(-100.0, 0.0, -200.0), 2.0, 101, 131, 0.0, { _, z => 0.1 * z }) }
+test "over shallow ground the waves get lower, and on dry ground there are none" {
+    let waves = Waves { basin: beach() }
+    let (deep, low) = (0.0f32, 0.0f32)
+    for i in 0..300u32 {
+        waves.go(Water { shore: 0.0, ..Water.fresh() }, i.to_f32() * 0.4)
+        deep = deep.max(waves.at(vec3(5.0, 0.0, -180.0)).level.abs())
+        let here = waves.at(vec3(5.0, 0.0, -5.0))
+        low = low.max(here.level.abs())
+        assert here.depth > 0.0
+    }
+    assert low < deep * 0.6
+    let land = waves.at(vec3(1.0, 0.0, 25.0))
+    assert land.kind == .Dry
+    assert (land.depth + 2.5).abs() < 0.001
+}
+test "a wave slows all the way to a shore between two grid points" {
+    let b = basin(vec3(0.0, 0.0, -1.0), 2.0, 3, 2, 0.0, { _, z => 0.1 * z })
+    assert (b.under(2.0, -1.0).shore - 2.0 / (9.81f32 * 0.1).sqrt()).abs() < 0.001
+    assert (b.under(2.0, 1.0).shore + 1.0 / 1.6).abs() < 0.001
+}
+test "the grid knows how long a wave runs to the shore" {
+    let b = beach()
+    // over a slope of one in ten it is the integral of 1 over the root of 9.81 times the depth: twice the root of 10 times the way over 9.81
+    for far in [10.0f32, 40.0, 90.0] {
+        let wanted = 2.0 * (10.0 * far / 9.81).sqrt()
+        assert (b.under(3.0, -far).shore - wanted).abs() < 0.12 * wanted + 0.3
+    }
+    // the way to it grows outwards, and on land it is below 0
+    assert b.under(3.0, -40.0).along_z < -0.05
+    assert b.under(3.0, 12.0).shore < 0.0
+    // beyond its edge the ground goes on as it was there
+    assert b.under(3.0, -900.0).ground == b.under(3.0, -200.0).ground
+}
+test "waves come in to the shore, break and run up the beach" {
+    let waves = Waves { basin: beach() }
+    let (most, least, wet) = (-9.0f32, 9.0f32, 0u32)
+    for i in 0..600u32 {
+        waves.go(Water.breeze(), i.to_f32() * 0.05)
+        // just above the line where the water stands at rest
+        let here = waves.at(vec3(7.0, 0.0, 0.5))
+        most = most.max(here.level)
+        least = least.min(here.level)
+        if here.kind == .Sea { wet += 1 }
+    }
+    assert least >= 0.0
+    assert most > 0.05 && most < 0.3
+    assert wet > 60 && wet < 540
+    // a crest is at one place now and nearer to the land a moment later
+    let (now, later) = (waves_within(beach(), 20.0), waves_within(beach(), 20.6))
+    assert crest_of(later) > crest_of(now) + 0.5 || crest_of(later) < crest_of(now) - 4.0
+}
+priv fn waves_within(move b: Basin, time: f32) -> Waves { let w = Waves { basin: b } ; w.go(Water { wind: vec3(0.0, 0.0, 8.0), high: 0.5, shore: 4.0 }, time) ; w }
+/// Where the highest water of the surf stands, by its z.
+priv fn crest_of(w: Waves) -> f32 {
+    let (best, at) = (-9.0f32, 0.0f32)
+    let s = w.surf()
+    // Follow it right up to the waterline. The last two metres can take a few seconds.
+    for i in 0..=140u32 {
+        let z = -14.0 + i.to_f32() * 0.1
+        let h = s.at(w.basin.under(0.0, z).shore, 0.0, z)
+        if h > best { best = h ; at = z }
+    }
+    at
+}
+test "numbers that are none make flat water and never break a game" {
+    let waves = waves_of(Water { wind: vec3(std.f32.NAN, 0.0, 1.0) }, 4.0)
+    assert waves.at(vec3(1.0, 2.0, 3.0)).level == 0.0
+    waves.go(Water.breeze(), std.f32.INFINITY)
+    assert waves.at(vec3(std.f32.NAN, 0.0, 0.0)).level == 0.0
+    assert waves.at(vec3(5.0, 0.0, 0.0)).level.is_finite()
+}

@@ -49,6 +49,10 @@ Everything in `kit` is plain numbers: no graphics, files or network (`caps: []`)
 | `panel3d.blood` | Buttons on a sign | `kit.Panel3d`, `kit.PanelHit`, `kit.PanelButton`, `kit.panel3d(at, turn, wide, high)`, `panel.button`, `panel.set_label`, `panel.set_enabled`, `panel.hit`, `panel.step`, `panel.draw` |
 | `actor.blood` | A figure with a skeleton, a person or a fox: what it does in every step | `g.fox.play("Walk")`, `g.fox.step(at, way)`, `p.actor(g.fox)` |
 | `daylight.blood` | Sun, moon, sky, horizon and shade by hour of the day | `p.daylight(g.hour, kit.Day {})`, `kit.daylight(hour, shape)` |
+| `water.blood` | A sea whose waves come from its wind, the same for the rules and for the picture | `g.waves.go(g.water, seconds)` in each step, then `g.waves.at(raft)`: its `level`, `normal` and `flow`; `p.water = .Some(g.water)`; `kit.Water.calm()`, `.breeze()`, `.fresh()`, `.storm()`; `g.water.mix(wanted, 0.002)`. "Water that lifts things" below |
+| `basin.blood`, `river.blood` | The ground that water lies in, so that waves get lower, turn and break at the shore, and rivers that run into it | `fn basin() -> kit.Basin { kit.basin(..).with(kit.river([..], 2.5)) }` in the game and `kit.Waves { basin: .. }` in its state. Then `here.depth`, `here.flow` and `here.kind` |
+| `stir.blood` | Rings, wakes, splashes, and how the water slows and carries somebody who wades | `g.step_in.wade(mut g.waves, foot, 0.16)` in each step, `p.stirs = g.waves.stirs()` in draw, `p.splash(..)`, `here.pace()`, `here.carries()` |
+| `afloat.blood` | Boats, rafts and barrels that the same waves lift, turn and carry off | `kit.afloat(at, kit.boat_hull(5.6, 1.5, 0.55), 190.0)`, `b.step(g.waves, g.water.wind)` in each step, `b.tie(..)` |
 | `weather.blood` | Rain, snow, wind and storms | `kit.WeatherKind`, `kit.Weather`, `kit.weather(seed)`, `sky.set(kind, steps)`, `sky.step()`, `sky.apply(mut p, focus)` |
 | `words.blood` | Text, boxes, bars, key tags, icons, images and pointer hit-testing fixed to corners, never to pixels; `width(size, text)` for a box that fits its words | `p.words.text(.TopLeft, 3.0, 3.0, 5.0, white, "Coins 2")`, `p.words.key(.BottomLeft, 3.0, 3.0, 3.5, "Q")`, `p.words.image(.TopLeft, 3.0, 3.0, 9.0, 9.0, "ui/badge.webp", 1.0)`, `kit.over(i.now, x, y, 11.4, 11.4)`, `p.words.tap(.Bottom, 0.0, 6.0, 40.0, 10.0, ASK, "Ask")` for a button, `p.words.field(..)` for a line to type into |
 | `radar.blood` | Map and hit directions | `kit.Radar`, `radar.project(target, true)`, `kit.damage_angle(at, yaw, source)`, `kit.damage_offset(at, yaw, source, radius)` |
@@ -113,6 +117,7 @@ A struct called `Play` that implements `kit.Game`: `about`, `meshes`, `start`, `
 - A capsule has two round ends. `kit.capsule(at, 0.3, 1.8)` stands upright, 0.3 metres in radius and 1.8 metres high including its ends. At a diameter or less it is a ball. A longer capsule draws as three things, all painted by the same `p.of` and `p.old`.
 - **Boxes** up to 3 high are bars and marks and get round ends; dark ones from 5 high are panels, with an edge and depth. Everything else stays as it is.
 - **Icons and images:** `p.words.icon(corner, x, y, size, color, path)` draws a one-colour SVG path on a 100 by 100 field (only `MLHVCSQTAZ`, digits, space, comma, point and minus, up to 1,500 signs). `p.words.image(corner, x, y, w, h, file, dim)` draws a `.webp`, `.jpg` or `.png` below `assets/` fitted into a `w` by `h` box (`dim` 1.0 is full brightness; e.g. 0.35 dims and desaturates an unavailable skill). Every image file needs its line in `CREDITS.md`, and `orc see` waits until images have decoded and tells when an icon or image runs out of the picture.
+- **Words that float:** `p.float_text(at, size, color, text)` puts words without a ground at a place in the world, for example the damage of a blow that rises for half a second. They stay where they are and count among the ten labels.
 - **Labels over places in the world:** `p.label(at, size, color, text)` places words over a 3D point on a fitted dark ground, nearest first, moved up so they never overlap, ten at most, none behind the camera or off-screen.
 - **Bars over places in the world**. `p.bar_at(at, 8.0, 1.2, health / limit, kit.rgb(0xDE623E))` puts a bar at a 3D point. The nearest sixteen make room for labels and each other. Like labels they show through walls, so check `kit.can_see` first if needed.
 - **Pointer over a box (`kit.over` / `kit.over_at`):** in `step`, `kit.over(i.now, x, y, w, h)` checks whether the arrow is on a `.Middle` box of that place and size, and `kit.over_at(i.now, corner, x, y, w, h)` checks `.Middle`, `.Top` or `.Bottom`. Needs `.mouse(.Point).even()` in `about()`, and matches `kit.placed` in landscape windows (`width >= height`, where the shorter side is the height); left/right corners depend on window width and return `false`.
@@ -242,6 +247,19 @@ For a slide down a slope use `gravity.on_plane(normal)`. It takes away the part 
 
 Give ice a tenth of the usual grip with `floor.of(kit.Surface { tag: 1, grip: 0.1 })`. The walker takes ten times as long to get up to speed and to stop. Grip defaults to 1. Negative or non-finite grip counts as 0. In the air only `hero.steer.air_grip` counts.
 
+Somebody with weight speeds up, brakes and turns round each in their own time. Four numbers of `steer` take the place of `grip`, all 0 and off at first:
+
+```blood
+// a person who runs 4 m/s: there after 0.36 s, stops in 0.2 s and 0.4 m, runs the other way after 0.3 s
+hero.steer.speed = 4.0
+hero.steer.push = 11.0
+hero.steer.brake = 20.0
+hero.steer.against = 20.0
+hero.steer.swerve = 5.0
+```
+
+`push` speeds up, in m/s². `brake` counts when nothing is wanted or `speed` has become less. `against` counts from the moment the wish points against the way until the new one is run. `swerve` turns the way he goes to the way he wants without costing speed: with 5 two thirds of a turn are done after a fifth of a second, with 10 after a tenth. With any of them he also keeps his speed in the air while nothing is wanted. `hero.steer.ahead(want, 0.3)` gives how far he will have gone in 0.3 seconds if he goes on wanting this, and how fast he is then, over open, level ground.
+
 The game decides what `tag` and `bounce` mean. Both start at zero. For low rocks that stop feet but let arrows through, give those rocks tag 2 and build a second list once when laying out the level.
 
 ```blood
@@ -281,6 +299,57 @@ if hit.bumped && hit.impact_speed > 6.0 { crashed = true }
 ```
 
 For a mesh or heightfield add it last with `car.step_on`. Use `car.wheels()` to lay tracks. Draw a model with its origin at the bottom, at `car.seen_at(p.between)` with `car.seen_turn(p.between)`.
+
+## Shores, rivers and boats
+
+All of this goes with `kit.Water`, the sea that the rules know: see "Water that lifts things" below.
+
+**Shores and rivers:** tell the water what it lies in, and the rules and the picture know it.
+
+```blood
+fn basin() -> kit.Basin {                                           // in `impl kit.Game`; asked for once
+    kit.basin(kit.vec3(-200.0, 0.0, -200.0), 2.0, 201, 201, LEVEL, { x, z => ground(x, z) }).with(brook())
+}
+waves: kit.Waves { basin: Play.basin() }                            // in start
+fn brook() -> kit.River {                                           // cuts from bank to bank, one after the other downstream
+    kit.river([
+        kit.RiverCut { at: kit.vec3(0.0, 12.0, -80.0), wide: 5.0, deep: 0.6 }
+        kit.RiverCut { at: kit.vec3(4.0, 11.2, -60.0), wide: 3.5, deep: 0.8 }
+        kit.RiverCut { at: kit.vec3(3.0, 7.0, -52.0), wide: 3.0, deep: 0.3 }
+    ], 2.5)                                                         // cubic metres of water a second
+}
+```
+
+- `here.depth` is now how much water stands over the ground, `here.kind` is `.Sea`, `.River` or `.Dry`. The waves get lower where it is shallow, and low ones come in to the shore, break and run up the beach. What they reach stays wet.
+- The corner, the metres between two points and how many there are along x and z: 2 m is right for a shore that one walks on. Beyond its edges the ground goes on as it is there, so let the edges lie in deep water or far inland.
+- The same water goes through each cut of a river: it runs fast where it is narrow or shallow, is slow in a pool, and turns white where it falls. Lay the ground under it, `deep` metres below the height of the cut. Where it ends at the level of the sea it takes its waves, without a step.
+- From measured numbers or from a simulation of your own, `kit.river_of(cuts, across, cells)` takes height, depth, current and foam for each point.
+
+**What goes through water:** each foot, swimmer and keel gets a `kit.Wake`.
+
+```blood
+let struck = g.steps.wade(mut g.waves, foot, 0.16)                   // in each step: its lowest point, and metres across
+if struck > 1.2 { g.splashed = foot ; g.splashed_at = g.clock }     // it has just come down in the water, so many metres a second fast
+g.man.steer.speed = 4.4 * here.pace()                                // the deeper, the slower; here.carries() is how the current takes it along
+p.stirs = g.waves.stirs()                                            // in draw
+p.splash(g.seed, g.splashed, since, 1.0)                             // drops and mist, `since` in seconds
+```
+
+- It leaves rings that run out, and many of them make a wake. `g.waves.stir(place, 0.5, 0.08, 0.6)` is one by hand, for a stone that falls in: metres wide, metres high, and how much foam stays for a while. There are 64 at most, each for 4 s. They lift what swims, too.
+
+**What swims:**
+
+```blood
+g.boat = kit.afloat(at, kit.boat_hull(5.6, 1.5, 0.55), 190.0)        // in start: long, wide, high, and kilograms. Or kit.box_hull(size)
+g.boat.tie(post, kit.vec3(0.0, 0.3, -2.6), 2.0)                      // a rope, to a place at its bow; its front is -z
+g.boat.step(g.waves, g.water.wind)                                   // in each step
+p.add(kit.Thing { shape: .Model(0), at: g.boat.seen_at(p.between), turn: g.boat.seen_turn(p.between) })
+p.hollows.push(g.boat.hollow(p.between))                             // no water is drawn inside it
+```
+
+- It lies as deep as its weight of water, pitches and rolls with the waves, drifts with wind and current, and rights itself unless it is pushed over too far. `g.boat.push(place, shove)` is a blow or a weight, in kilograms times metres a second.
+
+**What one sees of it:** `color` is what shows where no ground does, and `absorbs` how clear it is. `mirrors` says how much it mirrors and `land` how much of the sky the land hides in that mirror, `net` how bright the net of sunlight on shallow ground is, and `rain` how hard it rains on it.
 
 ## Ground made of triangles
 
@@ -845,6 +914,32 @@ p.lamp_on(g.man, "hand.L", kit.Lamp { at: kit.vec3(0.0, -0.2, 0.0), color: kit.r
 - To hold a tool in two hands, attach it with `p.held` and use `g.fox.reach_on("upperarm.L", "hand.L", "hand.R", kit.vec3(0.0, 0.0, -0.3))` in the step. The offset is in metres along the same axes as the thing in the right hand. The other hand follows after clips, looks and reaches in the world. The joint it follows must be outside its own arm. The reach stays until `g.fox.stop_reach("upperarm.L")`. Use the joint names from your file.
 - **Faces and blendshapes (morph targets):** `g.fox.shape("Smile", 1.0)` sets a target by its name (`orc model` lists `shapes:`; `0.0` is rest, `1.0` full, clamped to `-4..4`), and `g.fox.clear_shape("Smile")` hands it back to the clips or rest from the next step on. Set for the first time, it starts at full weight from that step on (for a soft fade-in, pass a growing number each step); later changes glide smoothly between steps, and `jump_to` leaves shapes alone. Up to 64 active shapes at once (`Actor.odd()` stops more or non-finite weights), and the graphics card draws the 8 strongest targets on each mesh.
 
+### Somebody on two legs, with weight
+`play` and `stride` show a clip, and the clip was made for going straight on at one speed. `with_legs` gives an actor feet that find their own steps: a foot that is down stays where it is to the millimetre, and where it comes down next is planned from where he will be then. So starts, stops, bows, turning on the spot, going aside and backwards, stairs and hills need no clip of their own. It takes a figure on two legs with a clip for standing, a walk and a run.
+```blood
+// in `start`: `long`, `left` and the speed of each clip from `orc model`, or as `orc make` tells them
+man: kit.actor("guard.glb", 1.8, place).with_legs(kit.Legs { rest: "Idle", air: "Air", aloft: 0.5, gaits: [
+    kit.Gait { clip: "Walk", speed: 1.8, long: 1.0, down: 0.56 }
+    kit.Gait { clip: "Run", speed: 4.4, long: 0.7, down: 0.30, apart: 0.10, lean: 0.15 }
+] })
+
+// in EVERY `step`, in place of `play`, `stride` and `step`, after the walker: what he was told, and which way he looks
+g.hero.step(want, i.pressed(JUMP), i.holds(JUMP), level.view_of())
+g.man.treads(g.hero, want, if want.length() > 0.1 { want } else { kit.Vec3 {} }, level)
+for f in g.man.footfalls() { s.play(.Step, 0.4 * f.hard, 1.0) }
+```
+- **Give the walker weight first,** see "Ground and cover". Feet follow what the walker does; one that is at full speed within a step gives feet that hop after it.
+- **On a hill** that is no solid, `g.man.treads_on(g.hero, want, way, level, land)` with the same ground as `step_on`. No `ground` and no `slope`.
+- **Somebody who looks elsewhere than he goes,** a guard with his shield up: give `treads` the way he looks. His hips turn towards where he goes as far as his back lets them, his chest stays, and backwards he walks backwards.
+- **How he stands:** `g.man.stance(0.3, 0.3, 0.1)` is 30 cm between his feet, the left one 30 cm ahead, and 10 cm low in his knees. He steps into it. A fourth number moves both feet ahead under him, or back below 0: with the places that the balls of his feet have in the clip that he waits in, no blow that begins there has to shift them.
+- **A blow** is an `act` in the same step, before `treads`: then the clip has all of him, its feet lie on the ground as it is there, and after it he finds his own again. What only arms and chest do, `play_on("chest", "Wave")` lays over his going, and `stay_on("chest", "Guard", 0.6)` holds them as the clip has it at that second.
+- **What carries him,** and nobody knows how far: a step aside, a lunge that ends at somebody's body, a blow that throws him back. `g.man.act("Dodge", g.since) ; g.man.afoot()`, and the clip has all of him but his legs, while his feet step after the walker. It goes with `play_once` and `stay`, too: a guard who waits with his weapon up, on any slope.
+- **When a blow lands** and all stands still for a few steps, call `g.man.halt()` in place of `treads`, and of `step` for an actor without legs. Without either he would tremble in the pictures between two steps.
+- **In the air** `air` shows from its begin, where his feet leave the ground, over its middle, where he is highest, to its end, where he reaches for the ground: by how fast he rises or falls, so one clip does for every height. `leaps` are two more for who leaps out of a run, with the left knee ahead and with the right one. His feet are down in the step in which he lands, and the faster he fell the deeper he goes into his knees.
+- **A camera** that follows `kit.vec3(hero.at.x, man.place().y, hero.at.z)` doesn't hop on a stair: `place` is where his body is, on an even line from step to step.
+- **How he goes** is in the numbers of `Gait`. `down` is the part of a round for which a foot stands: some 0.6 in a walk, 0.25 to 0.35 in a run, below a half both are in the air at times. `rounds` are his rounds a second at that speed, where the clip's own don't suit. `apart` is how far his two feet go beside each other, `behind` how much further behind him than ahead they stand. `lean` and `low` are how far he leans ahead and how much deeper he is in his knees than the clip has him. `follow` and `turn` in `Legs` say how soon body and front follow the walker, `lean` and `give` there how much he answers a push.
+- Each of them costs some 0.03 ms of processor time a picture, so it is for those who are near: the hero and a few others. For a crowd see below.
+
 ### Thousands of walkers
 
 Keep the hero as an actor. For people repeating one walk or idle clip, declare the file as a figure and name the loop. Each pair gets a number starting at zero.
@@ -1044,6 +1139,20 @@ p.leaves_lie(g.seed, trees, kit.Thing { shape: .Model(LITTER), at: kit.Vec3 {} }
 
 **Shadows while one walks:** how far the sharpest shadows reach is chosen by what stands near, in big steps, and in a wood one would see them change. `p.shadow_reach = 14.0` holds it, metres, 4 to 64.
 
+**Long views outdoors.** In the game use
+
+```blood
+fn shadows(level: u32) -> kit.Shadows {
+    if level == 0 { .Low } else if level == 1 { .Medium } else { .High }
+}
+```
+
+- Choose once when opening the game. Leave it out for `.Usual`, the shadows above. `.Off` keeps the lights and skips their maps. `.Cinema` is also a choice for the shadows alone.
+- High and Cinema also look along the first 6.8 cm of a sun ray for contact shadows within 12 metres. They need the depth pass before the light, so this part is off on a low picture and in games with monitors. It only sees the nearest surfaces in the main view.
+- Outdoor lamp shadows use one depth array. Low holds two lamps with 192 pixels per side, Medium four with 256, High six with 320 and Cinema eight with 384. Among the casting lamps chosen for the picture, apparent reach decides which get maps. Keep a flame's place, reach and clearance fixed and vary its brightness. Brightness alone never makes a page dirty.
+- The sun looks straight down its own rays onto squares centred on the camera, independent of where it faces. Their half widths are 9, 36 and 144 metres. `p.shadow_reach` sets the first, the others follow at four and sixteen times that. The first two run on Low (768 pixels across) and Medium (1280). High (1536) and Cinema (2048) have all three. Where squares meet, the painter blends them. On Medium and up, the farther the caster, the softer the edge.
+- A thing with `casts: false` casts nothing. Leave `shadow_range` at `.All` for a tree. Use `.Near` for little things like grass that only the first square needs. Use `.Ridge` for still ground, such as a mesh built from heights. It shades all three squares and beyond, up to about 1.5 km from the centre, from a layer of its own. Keep its shape and place still and the painter keeps this layer across frames. A change of sun, a different set of hills, a new shape or crossing a 128 m cell draws it again. Moving leaves and figures never go on it. A ridge casts no lamp shadow. With `.Usual` the painter ignores `shadow_range`.
+
 **Old stone:** `stuff: .Limestone` with `old: true` (or `p.old()` after `p.of(.Limestone)`) is pale stone that has stood outside for long, with rain streaks, lichen, dirt in its corners and moss on what looks up. Without `old` it is the same stone, kept clean. Old limestone is worked out by the shader and asks for no picture.
 
 **A corner's own colour:** `m.painted(at, normal, kit.rgb(0x4F7233).light())` instead of `m.corner(at, normal)`; it is multiplied with the thing's `color`.
@@ -1070,6 +1179,24 @@ Keep meshes small (65536 corners at most). In one WebAssembly run, building a mo
 - It is off unless a game asks, and changes nothing but the picture. It has shaders of its own. A game whose first picture asks for it opens with them. If a later picture is the first to ask, or the picture of a loaded save, they are made beside the game, which can take several seconds on somebody's first visit: until all are there it goes on in the light it had, and then it changes in one picture. After that it may change from one picture to the next. `orc see` and films always show the light that was asked for. Compare both with `orc see` before you choose.
 
 **Water:** `p.sea = .Some(kit.Sea { level: -1.0 })` is a sea up to the horizon, with waves, foam where something stands in it, the sky and the sun on it. `clear` says how far down one sees the ground, and `foam` (0 to 2, default 1.0) controls shore foam (`0.0` for a calm brook or pond). It is only a picture: whoever falls in is the game's business.
+
+**Water that lifts things:** `kit.Water` is a sea that the rules know as well as the picture does. Its waves come from its wind, and one function says where the surface is, for both.
+
+```blood
+g.water = kit.Water { level: -1.0, wind: kit.vec3(7.0, 0.0, -4.0) }   // metres a second, and where it blows to
+g.waves.go(g.water, g.clock.to_f32() * kit.STEP)                    // once in each step; `waves: kit.Waves` in the game, `kit.Waves {}` in start
+let here = g.waves.at(g.raft.at)                                    // here.level, here.normal, here.flow
+p.water = .Some(g.water)                                            // in draw
+p.time = (g.clock.to_f32() - 1.0 + p.between) * kit.STEP            // the moment between the last two steps that the picture shows
+```
+
+- Say `fn waters() -> bool { true }` in `impl kit.Game`, or the picture has none and the game is told so. A game that doesn't say it carries nothing of it.
+- `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, from 0.15 m to 3.8 m high. `wind` and `fetch`, the metres of open water before it, make the waves; `high`, `chop` and `straight` change them by hand, and `swell` adds old waves from far away. `foam`, `gusts`, `color`, `absorbs`, `glow` and `mirrors` are only for the eye.
+- Let the weather turn slowly: `g.water = g.water.mix(kit.Water.storm(), 0.002)` in each step. No wave jumps: each keeps its length and way and only gets higher or lower.
+- The answer comes only from the settings and the time, to the bit, so a game may ask for any place at any moment. One costs about as much as a ray through a level. `here.flow` is how the water itself moves, up and down too.
+- Waves from 2 m on lift things and the sheet that is drawn. Shorter ones are only seen. Foam lies where the waves break, as much of it as was counted at sea at that wind.
+- `p.time` has to be the moment that the picture shows, as above, or the water is seen a little before or behind what swims in it.
+- From below it isn't drawn, and it needs the eye above its level.
 
 **Main camera targets for new passes.** In `impl kit.Game`, ask for the ones you will read with `fn frame_targets() -> kit.FrameTargets { kit.FrameTargets { pyramid: true, normal_rough: true, motion: true, history: true } }`. Each defaults to false. This alone does not change the colours on screen. See `kit/plain/frame_targets.blood` and the host contract for sizes, channels and the point at which each picture is ready. Keep things and actors in the same order between draws for motion. Give each thing a stable seed. A change of order can look like a jump. The surface is the geometric one before bumps, wetness and decals. Motion leaves out glass, particles, water and distant crowd cards.
 

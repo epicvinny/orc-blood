@@ -11,8 +11,8 @@ priv fn push3(mut b: std.bytes.Bytes, p: V3) { for x in [p.x, p.y, p.z] { b.push
 /// plays once and 0 if nobody said, how many moments, how many joints are held and
 /// for each of those its number, from which share of the clip and to which; and then for each joint 1 if it turns by
 /// degrees plus 2 if it goes elsewhere plus 4 if it turns by four numbers, and those numbers. After all clips how many arms it has, and of each the joints of its upper arm, its
-/// forearm and its hand.
-pub fn moves_in_bytes<F: Shape + std.Copy>(f: F, names: str, tracks: [Track], arms: [u64] = []) -> std.bytes.Bytes {
+/// forearm and its hand. Then how many things it holds, and of each the file, the joint, its place, its turn and its edge in three numbers each, how many clips, and their names.
+pub fn moves_in_bytes<F: Shape + std.Copy>(f: F, names: str, tracks: [Track], arms: [u64] = [], holds: [Carry] = []) -> std.bytes.Bytes {
     let (b, clips) = (std.bytes.Bytes.with_capacity(4096), f.clips())
     b.push_u32_le((clips.len() + tracks.len()).to_u32())
     let joints = std.text.split(names, " ")
@@ -58,5 +58,13 @@ pub fn moves_in_bytes<F: Shape + std.Copy>(f: F, names: str, tracks: [Track], ar
     }
     b.push_u32_le(arms.len().to_u32())
     for a in arms { for j in 0..3u64 { b.push_u32_le((a + j).to_u32()) } }
+    b.push_u32_le(holds.len().to_u32())
+    for h in holds {
+        push_text(mut b, h.model)
+        push_text(mut b, h.on)
+        for p in [h.at, h.turn, h.edge] { push3(mut b, v(p)) }
+        b.push_u32_le(h.clips.len().to_u32())
+        for name in h.clips { push_text(mut b, name) }
+    }
     b
 }

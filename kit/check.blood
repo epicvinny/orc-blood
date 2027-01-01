@@ -139,7 +139,7 @@ priv fn odd_mesh(m: Mesh) -> str {
     ""
 }
 
-/// The parts that a game has to ask for (`Game.meshes_change`, `decals`, `monitors`, `filters`) are looked through by themselves, so that a game
+/// The parts that a game has to ask for (`Game.meshes_change`, `decals`, `monitors`, `waters`, `filters`) are looked through by themselves, so that a game
 /// without them has nothing of it.
 /// Not for games: the kit alone calls it. It stops being `pub` in 0.12.0.
 pub fn Picture.mend_meshes(mut p: Picture) -> str {
@@ -172,6 +172,14 @@ pub fn Picture.mend_decals(mut p: Picture) -> str {
         }
     }
     p.decals.retain { d => !odd_decal(d) }
+    why
+}
+priv fn odd_stir(s: Stir) -> str { if whole3(s.at) && whole(s.when) && whole(s.wide) && whole(s.high) && whole(s.foam) && whole3(s.drift) && s.wide > 0.0 { "" } else { "odd" } }
+fn Picture.mend_water(mut p: Picture) -> str {
+    let why = ""
+    if (p.hollows.any { h => !(whole3(h.at) && whole(h.long) && whole(h.wide) && whole(h.turn.x + h.turn.y + h.turn.z + h.turn.w)) }) { complain(mut why, "The picture's `hollows` have a number that is infinite or none at all (NaN). $WHY") ; p.hollows.clear() }
+    if (p.stirs.any { s => !odd_stir(s).is_empty() }) { complain(mut why, "The picture's `stirs` have a number that is infinite or none at all (NaN). Take them from `Waves.stirs`.") ; p.stirs.retain { s => odd_stir(s).is_empty() } }
+    if p.water is .Some(w) && !w.is_finite() { complain(mut why, "The picture's `water` has a number that is infinite or none at all (NaN). $WHY") ; p.water = .None }
     why
 }
 /// Not for games: the kit alone calls it. It stops being `pub` in 0.12.0.
