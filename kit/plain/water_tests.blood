@@ -48,6 +48,17 @@ test "its numbers fill their buffers to the byte" {
         assert sent.filter { w => w[0] == WATER_RIPPLES }[0][2] == RIPPLES.to_u32() * 64
     }
 }
+test "the waves that one sees are those of the picture's own moment" {
+    let p = ready([])
+    for between in [0.0f32, 0.25, 1.0] {
+        let q = sea_picture(kit.Water {})
+        q.time = 5.5
+        q.between = between
+        let numbers = of(painted(mut p, q, 640, 360), 3).filter { w => w[0] == WATER_NUMBERS }
+        // the seconds stand fourth in them
+        assert numbers[0][6] == (5.5f32).to_bits()
+    }
+}
 test "who looks up, or stands below its level, pays nothing for water" {
     let p = ready([])
     let _ = painted(mut p, sea_picture(kit.Water {}), 640, 360)
