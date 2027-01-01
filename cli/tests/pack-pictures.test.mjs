@@ -21,6 +21,7 @@ test('each compressed size covers whole blocks right down to a single texel', ()
 
 test('a bad source cannot replace the original', async () => {
   await assert.rejects(packPictures(['one.png', '--out', '.']), /exists/);
+  await assert.rejects(packPictures(['one.png', '--out', 'two', '--max', '1600']), /expected --max/);
   await assert.rejects(packPictures(['one.png', '--out', 'two', '--cut', '2']), /check --use/);
 });
 

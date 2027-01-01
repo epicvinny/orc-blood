@@ -14,10 +14,11 @@ import { noLink, options, stopped } from './say.mjs';
 import { BLOOD, installs, runBlood, systemClang } from './tools.mjs';
 import { REPO } from './version.mjs';
 
-export const help = `orc pack INPUT --out FOLDER [--family bc|etc|both] [--use color|normal|data|mask] [--cut 0.5] [--replace 0=FILE] [--json]
+export const help = `orc pack INPUT --out FOLDER [--family bc|etc|both] [--max 1024] [--use color|normal|data|mask] [--cut 0.5] [--replace 0=FILE] [--json]
   A PNG, JPEG or a model with pictures inside. Writes a small PNG or GLB and surfaces/ in a new folder.
   Copy both into assets/. Keep the originals elsewhere. Needs clang 16 or newer.
   --family  Desktop BC, mobile ETC2, or both (default). A card without either keeps the small picture.
+  --max     Limit the largest dimension to 256, 512, 1024, 2048 or 4096 (default).
   --use     For one picture. Colour by default. A mask uses red alone. A model says what its pictures are for.
   --replace Use a different PNG or JPEG for this image number of the model, counting from zero. Repeatable.
   --cut     Keep the share of pixels at or above this alpha in smaller sizes. Automatic for MASK materials.`;
@@ -134,19 +135,21 @@ function preview(raw, sizes, key, use, family) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('orCT', hint), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-function inspect(p) {
+function inspect(p, maximum) {
   const dims = pictureSize(p.bytes);
   if (!dims || dims.some((v) => v < 1 || v > 8192)) throw fail('the picture is missing, broken or over 8192 on a side');
   if (p.bytes.toString('ascii', 37, 41) === 'orCT') throw fail('this is a packed preview. Start with the full-size original');
   if (!Number.isFinite(p.cut ?? 0) || p.cut < 0 || p.cut > 1) throw fail('alpha cutoff outside 0 to 1');
   p.use ??= 'color';
-  p.sizes = sizesOf(...dims, p.use);
+  p.sizes = sizesOf(...dims, p.use).filter((s) => Math.max(s.width, s.height) <= maximum);
 }
 
 export async function packPictures(argv) {
-  const { plain, named } = options(argv, { out: true, family: true, use: true, cut: true, replace: 'many' });
+  const { plain, named } = options(argv, { out: true, family: true, max: true, use: true, cut: true, replace: 'many' });
   const family = ['', 'bc', 'etc', 'both'].indexOf(named.family ?? 'both'), cut = named.cut === undefined ? undefined : Number(named.cut);
   if (plain.length !== 1 || !named.out || family < 1 || !USES.includes(named.use ?? 'color')) throw fail('expected one file, a new --out folder and a known family and use');
+  const maximum = Number(named.max ?? 4096);
+  if (![256, 512, 1024, 2048, 4096].includes(maximum)) throw fail('expected --max 256, 512, 1024, 2048 or 4096');
   const source = plain[0], to = path.resolve(named.out), glb = /\.glb$/i.test(source);
   if (glb && named.use || !glb && named.replace || named.cut && !(cut > 0 && cut <= 1) || named.cut && named.use && named.use !== 'color') throw fail('check --use, --cut and --replace for this kind of file');
   noLink(process.cwd(), to);
@@ -163,7 +166,7 @@ export async function packPictures(argv) {
     if (!list[i]) throw fail(`no such replacement picture: ${value}`);
     list[i].bytes = load(f);
   }
-  list.forEach(inspect);
+  list.forEach((p) => inspect(p, maximum));
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-pack-')), hints = [], packed = [], previews = [];
   let stage;
   try {
@@ -177,7 +180,8 @@ export async function packPictures(argv) {
     const order = list.map((_, i) => i).sort((a, b) => Number(list[a].use !== 'normal') - Number(list[b].use !== 'normal'));
     for (const i of order) {
       const { bytes, use, cut, normal, sizes } = list[i], { width, height } = sizes[0];
-      const paired = normal !== undefined && list[normal].sizes[0].width === width && list[normal].sizes[0].height === height;
+      const n = list[normal]?.sizes[0];
+      const paired = n !== undefined && n.width === width && n.height === height && n.offset === sizes[0].offset;
       if (normal !== undefined && !paired) hints.push({ where: `picture ${i}`, what: 'roughness and normal have different sizes. No variance was added', fix: 'Give both the same size.' });
       if (paired) fs.copyFileSync(work(`variance-${normal}`), work('variance'));
       fs.writeFileSync(work('picture'), Buffer.concat([Buffer.from([USES.indexOf(use), Math.ceil((cut ?? 0) * 255), family, Number(paired)]), bytes]));
@@ -190,7 +194,7 @@ export async function packPictures(argv) {
         if (!(family & (type === 'bc' ? 1 : 2))) continue;
         const data = fs.readFileSync(work(type));
         if (data.length !== length) throw fail(`wrong number of bytes for ${type} picture ${i}`);
-        hash.update(data);
+        hash.update(data.subarray(sizes[0].offset));
         blocks.push({ type, data });
       }
       const key = hash.digest().subarray(0, 16), name = key.toString('hex');
@@ -203,7 +207,7 @@ export async function packPictures(argv) {
         }
       }
       if (width % 4 || height % 4) hints.push({ where: `picture ${i}`, what: 'the card needs whole blocks at the largest size', fix: 'Use powers of two for streaming.' });
-      packed[i] = { name, width, height, use, levels: sizes.length, bytesPerFamily: length, paired };
+      packed[i] = { name, width, height, use, levels: sizes.length, bytesPerFamily: length - sizes[0].offset, paired };
     }
     const file = model ? path.basename(source) : path.parse(source).name + '.png';
     const small = model ? smallModel(model, previews) : previews[0];

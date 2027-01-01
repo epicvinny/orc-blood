@@ -104,3 +104,41 @@ test('in play each upload is bounded and the sampler fades in the new size', asy
   assert.equal(pool.bytes, 0);
   assert.equal(live.size, 0);
 });
+
+test('walls borrow a single ground pair and follow its lifetime, even when the ground is invisible', async () => {
+  const { pool, host, words, reads, live, problems } = scene({ level: 2 });
+  host.objects.set(3, { buffer: {} });
+  const wall = { group: { empty: true } };
+  host.objects.set(8, wall);
+  // The source is not in the camera. Only the wall asks for more pixels.
+  const source = Uint32Array.from([...words, 0]);
+  source.set([3, 0], 2);
+  const other = source.slice();
+  other[0] = 8;
+  other[3] = 1800;
+  other[32] = 1;
+  for (let i = 0; i < 4; i++) other.fill(0, 5 + 7 * i, 11 + 7 * i);
+  pool.ask(other);
+  pool.ask(source);
+  pool.tick();
+  await pool.settle();
+  const first = pool.groups.get(1);
+  assert.equal(first.side, 2048);
+  assert.equal(reads.length, 12);
+  assert.equal(live.size, 3);
+  assert.equal(wall.group.entries[6].resource, first.maps[0].live.view);
+  assert.equal(wall.group.entries[7].resource, first.maps[2].live.view);
+  assert.equal(wall.group.entries[8].resource.maxAnisotropy, 8);
+  assert.equal(problems.length, 0);
+  pool.drop(first);
+  assert.equal(wall.group.empty, true);
+  assert.equal(live.size, 0);
+  // A replacement group with the same number must supply the new views.
+  host.objects.set(1, { group: {} });
+  pool.ask(source);
+  pool.tick();
+  await pool.settle();
+  assert.equal(wall.group.entries[6].resource, pool.groups.get(1).maps[0].live.view);
+  pool.clear();
+  assert.equal(pool.bytes, 0);
+});

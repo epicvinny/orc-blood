@@ -13,12 +13,12 @@ test "a layer follows its material through a change of size, not the other files
     assert p.coating(1, "cuff") != blank
     assert p.coating(0, "bark") != blank
     assert p.wrong.is_empty()
-    let code = coated_text(painted_shader(), 2)
+    let code = coated_text(painted_shader(), 2, false)
     assert code.contains("let finish = dress(")
     assert code.contains("c = finish_light(")
     assert code.contains("let under = finish_base(")
     assert code.contains("const FINISH_DETAIL = 2u;")
-    let ground = coated_text(map_light(false), 0)
+    let ground = coated_text(map_light(false), 0, false)
     assert ground.contains("const TILED_FINISH = true;") && ground.contains("let e = examples(small);")
     assert !code.contains("let e = examples(small);")
 }
@@ -34,4 +34,29 @@ test "a layer needs a known file and there is room for three on one material" {
     q.coatings(move many, ["a.glb"], [])
     let _ = q.coating(0, "iron")
     assert q.wrong.contains("three surface layers")
+}
+
+test "one atlas supplies the four ground weights and tiles in metres on the wall" {
+    let p = Painter.new(2)
+    let layers: Vec<kit.SurfaceLayer> = [
+        kit.SurfaceLayer { file: "bank.glb", kind: .Grain, atlas: true },
+        kit.SurfaceLayer { file: "hut.glb", kind: .Grain, tile: 5, metres: 0.6 }
+    ]
+    p.coatings(move layers, ["hut.glb", "bank.glb"], [])
+    let wall = p.coating(0, "wood")
+    let ground = p.coating(1, "floor")
+    assert p.wrong.is_empty() && p.coats.shared && p.coats.source == ground
+    assert p.coats.readers.contains(wall) && !p.coats.readers.contains(ground)
+    let hut = coated_text(painted_shader(), 2, true)
+    assert hut.contains("fn lay_tile(") && hut.contains("lay_tile(&s, p, within_right")
+    assert !coated_text(painted_shader(), 2, false).contains("fn lay_tile(")
+    let tiles = coated_text(map_light(false), 2, true)
+    assert tiles.contains("i % 3u") && tiles.contains("offset + fract(shifted)") && !tiles.contains("fn lay_tile(")
+}
+
+test "a tile needs a matching atlas" {
+    let p = Painter.new(2)
+    let layers: Vec<kit.SurfaceLayer> = [kit.SurfaceLayer { file: "hut.glb", kind: .Grain, tile: 1 }]
+    p.coatings(move layers, ["hut.glb"], [])
+    assert p.wrong.contains("atlas")
 }

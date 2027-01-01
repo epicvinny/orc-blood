@@ -255,6 +255,7 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     p.out.buffer(FRAME, FRAME_BYTES, render.UNIFORM)
     p.out.group(FRAME_GROUP, FRAME_LAYOUT, [(.Uniform, FRAME)])
     if p.coats.empty == 0 { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler]) }
+    else if p.coats.shared { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler, .Uniform, .Texture, .Texture, .Sampler]) }
     else { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler, .Uniform]) }
     p.out.sampler(REPEAT, true, true, .None, if level == 0 { 2 } else { 8 })
     for (id, color) in [(WHITE, [255u8, 255, 255, 255]), (STRAIGHT, [128u8, 128, 255, 255])] {
@@ -340,7 +341,7 @@ priv fn pack_shape(m: kit.Mesh) -> std.bytes.Bytes {
     b
 }
 fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4], coat: u32 = 0) {
-    if p.coats.empty != 0 { p.coated(id, pictures, coat, SURFACE_LAYOUT, REPEAT) ; return }
+    if p.coats.empty != 0 { p.coated(id, pictures, coat, SURFACE_LAYOUT, REPEAT, WHITE) ; return }
     p.out.group(id, SURFACE_LAYOUT, [(.Texture, pictures[0]), (.Texture, pictures[1]), (.Texture, pictures[2]), (.Texture, pictures[3]), (.Sampler, REPEAT)])
 }
 /// Gives it to the card and says which one it is.
@@ -590,6 +591,10 @@ fn Painter.set_for(mut p: Painter, m: model.Model, material: u64, asker: u64, mu
     p.sets.push(PictureSet { pictures: [WHITE, STRAIGHT, WHITE, WHITE], group: id, coat })
     p.surface_group(id, [WHITE, STRAIGHT, WHITE, WHITE], coat)
     let set = p.sets.len() - 1
+    if p.coats.shared {
+        if p.coats.source == coat { p.coats.atlas = id }
+        if p.coats.readers.contains(coat) { p.attach_sheet(set) }
+    }
     let wanted = pictures_of(m, material)
     for place in 0..4u64 {
         let .Some(i) = wanted[place] else { continue }

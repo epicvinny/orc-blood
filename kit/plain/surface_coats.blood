@@ -6,19 +6,33 @@ struct Coats {
     layers: Vec<kit.SurfaceLayer> = []
     names: Vec<str> = []
     empty: u32 = 0
+    shared: bool = false
+    source: u32 = 0
+    readers: Vec<u32> = []
+    atlas: u32 = 0
 }
 
 fn Painter.coatings(mut p: Painter, move layers: Vec<kit.SurfaceLayer>, models: [str], figures: [str]) {
     if layers.is_empty() { return }
     for name in models { p.coats.names.push(name.clone()) }
     for name in figures { p.coats.names.push(name.clone()) }
+    let needed = false
     for layer in layers {
+        if layer.atlas {
+            if p.coats.shared || layer.tile != 0 || layer.kind != .Grain { p.says("Use one Grain layer as the shared atlas.") ; return }
+            p.coats.shared = true
+        }
+        if layer.tile != 0 {
+            if layer.tile > 9 || !layer.metres.is_finite() || layer.metres < 0.01 { p.says("Choose tile 1 through 9 and at least a centimetre for its width.") ; return }
+            needed = true
+        }
         if !p.coats.names.contains(layer.file) { p.says("No model or figure named ${layer.file} for this surface layer.") ; return }
         if !layer.amount.is_finite() || !layer.height.is_finite() || !layer.rise.is_finite() || !layer.hollows.is_finite() || !layer.slope.is_finite() || !layer.mask.is_finite() || !layer.rough.is_finite() || !layer.relief.is_finite() || !layer.detail.is_finite() || !layer.parallax.is_finite() {
             p.says("Use finite numbers in the surface layers of ${layer.file}.")
             return
         }
     }
+    if needed && !p.coats.shared { p.says("Give the shared tiles a source with atlas set on the ground layer.") ; return }
     p.coats.layers = move layers
     p.coats.empty = p.next
     p.next += 1
@@ -37,32 +51,47 @@ fn finish_code(kind: kit.Finish) -> f32 {
 fn Painter.coating(mut p: Painter, file: u64, material: str) -> u32 {
     if file >= p.coats.names.len() { return p.coats.empty }
     let bytes = std.bytes.Bytes.with_capacity(192)
-    let many = false
+    let (many, owner, reads) = (false, false, false)
     for layer in p.coats.layers {
         if layer.file != p.coats.names[file] || (!layer.material.is_empty() && layer.material != material) { continue }
         if bytes.len() >= 192 { many = true ; break }
+        if layer.atlas || layer.tile != 0 {
+            if !bytes.is_empty() { p.says("Choose a shared tile or atlas in the first layer of a material.") ; return p.coats.empty }
+            owner = layer.atlas
+            reads = layer.tile != 0
+        }
         let rgb = layer.tint.light()
         let _ = put(mut bytes, [finish_code(layer.kind), layer.amount.clamp(0.0, 1.0), layer.rough.clamp(-1.0, 1.0), layer.relief.clamp(0.0, 2.0),
             rgb.x, rgb.y, rgb.z, layer.mask.clamp(0.0, 1.0),
             layer.slope.clamp(-1.0, 1.0), layer.height, layer.rise, layer.hollows.clamp(0.0, 1.0),
-            layer.detail.clamp(0.0, 32.0), layer.parallax.clamp(0.0, 0.04), 0.0, 0.0])
+            layer.detail.clamp(0.0, 32.0), layer.parallax.clamp(0.0, 0.04), layer.tile.to_f32(), if layer.atlas { -1.0 } else { layer.metres }])
     }
     if many { p.says("Use at most three surface layers on one material of ${p.coats.names[file]}.") }
     if bytes.is_empty() { return p.coats.empty }
     while bytes.len() < 192 { bytes.push_u32_le(0) }
     let id = p.next
     p.next += 1
+    if owner {
+        if p.coats.source != 0 { p.says("Choose a single atlas material by name.") }
+        p.coats.source = id
+    }
+    if reads { p.coats.readers.push(id) }
     p.out.buffer(id, 192, render.UNIFORM)
     p.out.write_buffer(id, 0, bytes.view_of())
     id
 }
 
-fn Painter.coated(mut p: Painter, id: u32, textures: [u32; 4], coat: u32, layout: u32, sampler: u32) {
+fn Painter.coated(mut p: Painter, id: u32, textures: [u32; 4], coat: u32, layout: u32, sampler: u32, white: u32) {
     let buffer = if coat == 0 { p.coats.empty } else { coat }
+    if p.coats.shared {
+        p.out.group(id, layout, [(.Texture, textures[0]), (.Texture, textures[1]), (.Texture, textures[2]), (.Texture, textures[3]), (.Sampler, sampler), (.Uniform, buffer),
+            (.Texture, white), (.Texture, white), (.Sampler, sampler)])
+        return
+    }
     p.out.group(id, layout, [(.Texture, textures[0]), (.Texture, textures[1]), (.Texture, textures[2]), (.Texture, textures[3]), (.Sampler, sampler), (.Uniform, buffer)])
 }
 
-fn coated_text(text: str, level: u32) -> str {
+fn coated_text(text: str, level: u32, shared: bool) -> str {
     let detail = if level == 0 { "0u" } else if level == 1 { "1u" } else { "2u" }
     let tiled = if text.contains("fn on_ground(") { "true" } else { "false" }
     let whole = text.replace("// finish base", "// part: close relief => let under = p.uv;\n  let under = finish_base(p, uv_across, uv_down, across, down);\n  // end: close relief")
@@ -73,5 +102,17 @@ fn coated_text(text: str, level: u32) -> str {
         .replace("// finish surface", "// part: material layers => let finish = FinishLight(0.0, 0.0, 0.0, 0.0);\n  let finish = dress(&s, p, more, uv_across, uv_down, across, down, pixel);\n  // end: material layers")
         .replace("let faces_sun = ", "let faces_sun = finish.through > 0.0 || ")
         .replace("// finish light", "// part: material layers =>\n  c = finish_light(c, finish, s, view, shade);\n  // end: material layers")
+    if shared {
+        if tiled == "true" {
+            // The four terrain weights refer to the first four cells of this atlas.
+            whole = whole.replace("let offset = vec2f(f32(i & 1u), f32(i >> 1u));", "let offset = vec2f(f32(i % 3u), f32(i / 3u)) * (1344.0 / 4096.0) + 96.0 / 4096.0;")
+                .replace("(offset + 0.0625 + fract(here * rate) * 0.875) * 0.5", "offset + fract(here * rate) * (1216.0 / 4096.0)")
+                .replace("(offset + 0.0625 + fract(shifted) * 0.875) * 0.5", "offset + fract(shifted) * (1216.0 / 4096.0)")
+                .replace("rate * 0.4375", "rate * (1216.0 / 4096.0)")
+        } else {
+            whole = whole.replace("  let finish = dress(", "  // part: measured tiles =>\n  lay_tile(&s, p, within_right, within_down, pixel);\n  // end: measured tiles\n  let finish = dress(")
+            whole = "$whole\n$SURFACE_METRIC_WGSL"
+        }
+    }
     "$whole\nconst TILED_FINISH = $tiled;\nconst FINISH_DETAIL = $detail;\n$SURFACE_COATS_WGSL"
 }

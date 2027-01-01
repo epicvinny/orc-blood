@@ -15,12 +15,16 @@ fn Painter.sheet(mut p: Painter, set: u64, place: u64, image: [u8]) {
         p.says("The packed picture in material $set has the wrong use or version. Pack the original again.")
         return
     }
+    p.attach_sheet(set)
+    let n = p.sets[set].sheet - 1
+    for k in 0..24u64 { p.sheets[n].hints[place][k] = image[41 + k] }
+}
+
+fn Painter.attach_sheet(mut p: Painter, set: u64) {
     if p.sets[set].sheet == 0 {
         p.sheets.push(Sheet { set })
         p.sets[set].sheet = p.sheets.len()
     }
-    let n = p.sets[set].sheet - 1
-    for k in 0..24u64 { p.sheets[n].hints[place][k] = image[41 + k] }
 }
 
 /// Screen height in units of the focal length. Use the nearest side of a deep object,
@@ -56,7 +60,7 @@ fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
     for s in mut p.sheets {
         let set = p.sets[s.set]
         p.requests.push_u32_le(42)
-        p.requests.push_u32_le(32)
+        p.requests.push_u32_le(if p.coats.shared { 33 } else { 32 })
         p.requests.push_u32_le(set.group)
         p.requests.push_u32_le(layout)
         p.requests.push_u32_le(set.coat)
@@ -64,6 +68,9 @@ fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
         for i in 0..4u64 {
             p.requests.push_u32_le(set.pictures[i])
             p.requests.push_bytes(s.hints[i])
+        }
+        if p.coats.shared {
+            p.requests.push_u32_le(if p.coats.readers.contains(set.coat) { p.coats.atlas } else { 0 })
         }
         s.high = 0.0
     }

@@ -391,7 +391,7 @@ export class Host {
           }
           case 22: this.results.delete(id); break;
           case 42:
-            if (n !== 32) bad('a surface needs 32 words');
+            if (n !== 32 && n !== 33) bad('a surface needs 32 or 33 words');
             if (this.surfaceSettings) (this.surfaces ??= new SurfacePool(this, this.surfaceSettings)).ask(w.subarray(a, p));
             break;
         }

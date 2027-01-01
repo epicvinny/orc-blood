@@ -24,7 +24,7 @@ priv const USUAL: str = "const BRUSH = false;"
 fn Painter.shader(mut p: Painter, id: u32, text: str) {
     let again = p.own_light.again
     if !text.contains(USUAL) { if !again { p.out.shader(id, text) } ; return }
-    if p.coats.empty != 0 && text.contains("// finish surface") { p.both_lights(id, coated_text(text, p.level), again) }
+    if p.coats.empty != 0 && text.contains("// finish surface") { p.both_lights(id, coated_text(text, p.level, p.coats.shared), again) }
     else { p.both_lights(id, text, again) }
 }
 priv fn Painter.both_lights(mut p: Painter, id: u32, text: str, again: bool) {

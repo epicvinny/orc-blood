@@ -27,4 +27,10 @@ pub struct SurfaceLayer {
     pub detail: f32 = 0.0
     /// A small shift of the base UVs at an angle. Red in the surface picture supplies the height.
     pub parallax: f32 = 0.0
+    /// The first layer of one packed ground model can lend its nine tiles to other materials.
+    pub atlas: bool = false
+    /// One through nine in row order. Zero keeps the baked material alone.
+    pub tile: u32 = 0
+    /// Width of a tile, measured along the sides of the model after scaling.
+    pub metres: f32 = 1.0
 }

@@ -62,7 +62,7 @@ export class SurfacePool {
   }
   get level() { return Math.max(0, Math.min(3, this.settings.level())); }
   ask(w) {
-    if (w.length !== 32) throw Error('incomplete surface request');
+    if (w.length !== 32 && w.length !== 33) throw Error('incomplete surface request');
     const [id, layout, uniform, pixels] = w, group = this.host.get(id, 'group');
     let g = this.groups.get(id);
     if (g?.group !== group) {
@@ -75,6 +75,8 @@ export class SurfacePool {
         g.cap = Math.max(128, ...maps.filter((m) => m.levels).map((m) => 256 << m.tail));
       } catch (e) { this.failed(g, e); }
     }
+    g.shared = w.length === 33;
+    g.source = w[32] || 0;
     g.pixels = pixels;
   }
   failed(g, error) {
@@ -85,6 +87,11 @@ export class SurfacePool {
     g.dead = true;
     this.groups.delete(g.id);
     g.group.group = g.base;
+    // No surviving bind group may refer to the old atlas after its release.
+    for (const user of this.groups.values()) if (user.bound === g) {
+      user.bound = null;
+      user.group.group = user.base;
+    }
     if (this.upload?.g === g) this.cancel();
     if (this.pending?.g === g) this.pending.controller.abort();
     for (const m of g.maps) if (m.live) {
@@ -97,18 +104,34 @@ export class SurfacePool {
     this.samplers.clear();
     this.peak = 0;
   }
-  bind(g) {
-    if (g.side === 128) { g.group.group = g.base; return; }
-    const key = 16 * this.level + g.fade;
+  sampler(fade) {
+    const key = 16 * this.level + fade;
     if (!this.samplers.has(key)) this.samplers.set(key, this.host.device.createSampler({
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-      maxAnisotropy: ANISO[this.level], lodMinClamp: g.fade / 8,
+      maxAnisotropy: ANISO[this.level], lodMinClamp: fade / 8,
     }));
+    return this.samplers.get(key);
+  }
+  bind(g) {
+    const source = this.groups.get(g.source);
+    g.bound = source;
+    if ((!source && g.side === 128) || (g.source && !source)) { g.group.group = g.base; return; }
     const entries = g.maps.map((m, binding) => ({ binding, resource: m.live?.view ?? m.original.view }));
-    entries.push({ binding: 4, resource: this.samplers.get(key) });
+    entries.push({ binding: 4, resource: this.sampler(g.fade) });
     if (g.uniform) entries.push({ binding: 5, resource: { buffer: g.uniform } });
+    if (g.shared) {
+      const maps = source?.maps ?? g.maps;
+      if (!maps[0] || !maps[2]) { g.group.group = g.base; return; }
+      entries.push({ binding: 6, resource: maps[0].live?.view ?? maps[0].original.view },
+        { binding: 7, resource: maps[2].live?.view ?? maps[2].original.view },
+        { binding: 8, resource: this.sampler(source?.fade ?? 0) });
+    }
     g.group.group = this.host.device.createBindGroup({ layout: g.layout, entries });
+  }
+  rebind(g) {
+    this.bind(g);
+    for (const user of this.groups.values()) if (user.source === g.id) this.bind(user);
   }
   // A change adds just one larger level. The other levels stay on the card, including on a demotion.
   plan(g, side) {
@@ -190,16 +213,23 @@ export class SurfacePool {
     g.fade = side > g.side && !this.settings.tool ? 8 : 0;
     g.side = side;
     g.idle = 0;
-    this.bind(g);
+    this.rebind(g);
     this.upload = null;
   }
   tick() {
     const level = this.level, room = BUDGET[level] * MB - this.host.textureBytes;
+    // One download and one allocation for every material borrowing the same atlas.
+    for (const g of this.groups.values()) if (g.source) {
+      const source = this.groups.get(g.source);
+      if (!source) continue;
+      source.pixels = Math.max(source.pixels, g.pixels);
+      if (source !== g.bound && !g.failed) this.bind(g);
+    }
     let best = null, priority = -1;
     for (const g of this.groups.values()) {
       if (this.host.objects.get(g.id) !== g.group) { this.drop(g); continue; }
       if (g.failed) continue;
-      if (g.fade) { g.fade--; this.bind(g); continue; }
+      if (g.fade) { g.fade--; this.rebind(g); continue; }
       const cap = Math.min(MAX[level], g.cap);
       const target = wanted(g.pixels, g.side, cap);
       if (target < g.side) g.idle++;
