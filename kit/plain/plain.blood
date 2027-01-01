@@ -148,6 +148,11 @@ struct Painter {
     /// The last shader with the filter in it (filter.blood). Empty for a game that has none.
     finish: str = ""
     beam_room: BeamRoom = BeamRoom {}
+    sky_tables: bool = false
+    sky_detail: u32 = 0
+    sky_active: bool = false
+    fog_grid: FogGrid = FogGrid {}
+    mote_room: MoteRoom = MoteRoom {}
     sign_room: SignRoom = SignRoom {}
     clusters: Clusters = Clusters {}
     decal_room: bool = false
@@ -515,6 +520,7 @@ priv fn Painter.resize(mut p: Painter, wide: u32, high: u32, inner: (u32, u32)) 
     if p.wide > 0 {
         if p.image.on { p.free_image(screen_changed) }
         // groups before what is in them, views before their textures
+        if p.mote_room.fitted { p.free_motes() }
         if !p.image.on { p.out.free(FINISH_GROUP) ; p.out.free(COLORS_GROUP) ; p.out.free(COLORS) }
         for id in [SEEN_GROUP, OPEN_GROUP, INNER_GROUP, DEPTH_GROUP, LIGHT_GROUP] { p.out.free(id) }
         for n in 0..p.glows { p.out.free(GLOW_GROUPS + n) }
@@ -818,6 +824,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let _ = put(mut frame, wind)
     let _ = put(mut frame, drift_of(picture)[0..4])
     let sky = p.painted_group(picture)
+    p.sky_active = G.atmosphere() && picture.atmosphere && sky.is_none()
     let _ = put(mut frame, p.painted_floats(picture, sky))
     let filter = picture.filter
     if G.filters() && filter is .Some(f) && !(f.vignette.is_finite() && f.desaturate.is_finite() && f.tint_mix.is_finite() && f.night_vision.is_finite() && f.raindrops.is_finite()) {
@@ -1010,13 +1017,15 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         if p.old_corners() { o.draw(looks, mut p.out) }
     }
     // the sky as a mirror sees it, or the game's picture of all round, and blurred for what is rough
+    if G.atmosphere() && p.sky_active { p.fill_air(p.air_detail(picture)) }
     p.write_reflection(around_floats)
     p.out.pass(2, [render.ColorTarget { texture: AROUND, clear: black }], .None)
-    p.out.use_pipeline(if sky.is_some() { PAINTED_AROUND } else { PIPELINES + MIRROR })
+    p.out.use_pipeline(if p.sky_active { AIR_AROUND } else if sky.is_some() { PAINTED_AROUND } else { PIPELINES + MIRROR })
     p.out.use_group(0, FRAME_GROUP)
     p.out.use_group(1, p.light.group())
     p.out.use_group(2, around)
     if sky is .Some(g) { p.out.use_group(3, g) }
+    if p.sky_active { p.out.use_group(3, SKY_READ) }
     p.out.draw(3, 1, 0, 0)
     p.out.end_pass()
     for n in 1..around_sizes(level) { p.over(SHRINK, AROUND, n, AROUND_GROUPS + n - 1, black) }
@@ -1055,6 +1064,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if G.waters() && picture.water is .Some(w) { paint_water<G>(mut p, picture, w, aspect) }
     if sign_quads > 0 { p.paint_signs(sign_quads) }
     if beams { p.paint_beams() }
+    if G.fog() && picture.fog.is_some() { p.fog(picture) }
     if !shown_panes.is_empty() {
         // glass after all that is solid and after the water, for one sees them through it
         p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH, read_only: !p.contact.is_empty() }))
@@ -1072,6 +1082,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         }
         p.out.end_pass()
     }
+    if G.emitters() && !picture.emitters.is_empty() { p.paint_motes(picture) }
     if smoke + sparks > 0 {
         p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
         p.out.use_group(0, FRAME_GROUP)
@@ -1244,6 +1255,7 @@ fn frame_bytes(mut b: std.bytes.Bytes, p: kit.Picture, detail: f32, glows: u32, 
 /// The same with the active share of the game's reflection picture in `sky.w`.
 fn frame_bytes_with(mut b: std.bytes.Bytes, p: kit.Picture, detail: f32, glows: u32, lamps: [f32], aspect: f32, wide: f32, high: f32, reflect_mix: f32, jitter: [f32; 2] = [0.0; 2]) -> bool {
     let c = p.camera
+    if p.atmosphere && !(p.cloud_height.is_finite() && p.clouds.is_finite()) { return false }
     // what follows would hide some of these
     if !(p.vivid.is_finite() && p.mist.is_finite() && p.mist_level.is_finite() && p.mist_high.is_finite()) { return false }
     if !(c.at.is_finite() && c.lens.is_finite() && p.sun.is_finite() && p.haze.is_finite() && p.bloom.is_finite() && p.stars.is_finite() && p.time.is_finite()) { return false }
@@ -1377,6 +1389,7 @@ fn thing_bytes_with(mut b: std.bytes.Bytes, t: kit.Thing, eye: kit.Vec3, row: u3
 
 /// Shadows of clouds, or five zeros: a sun without light throws none.
 fn drift_of(p: kit.Picture) -> [f32; 5] {
+    if p.atmosphere { return sky_drift(p) }
     let light = p.sun_color.light()
     if p.cloud_shade is .Some(c) && light.x + light.y + light.z > 0.0 { return c.drift(p.wind.way, p.camera.at, p.sun.unit_or(kit.UP), p.time) ?? [0.0, 0.0, 0.0, 0.0, 0.0] }
     [0.0, 0.0, 0.0, 0.0, 0.0]

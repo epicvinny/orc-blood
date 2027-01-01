@@ -48,6 +48,12 @@ pub trait Game {
     fn frame_targets() -> FrameTargets { FrameTargets {} }
     /// Bounced light on solid things (Picture.indirect).
     fn indirect() -> bool { false }
+    /// Scattering tables and clouds that cast their own shadows.
+    fn atmosphere() -> bool { false }
+    /// Light shafts and banks of mist.
+    fn fog() -> bool { false }
+    /// Sources of sparks, smoke and weather on the card.
+    fn emitters() -> bool { false }
     /// Full-size temporal reconstruction and film. Also opts into level 3, cinema.
     fn temporal() -> bool { false }
     /// A new game. `level` is only for the picture: 0 low, 1 medium, 2 high, 3 cinema with temporal.
@@ -539,6 +545,12 @@ pub fn Run.picture<G: Game>(mut r: Run<G>, between: f32, measured: Option<u32> =
     if !G.indirect() && p.indirect.is_some() { r.note(unsaid("asks for indirect light", "indirect")) ; p.indirect = .None }
     if G.waters() { r.note(p.mend_water()) } else if p.water.is_some() { r.note(unsaid("has `water`", "waters")) ; p.water = .None ; p.stirs.clear() ; p.hollows.clear() }
     if G.filters() { r.note(p.mend_filter()) } else if p.filter.is_some() { r.note(unsaid("has a filter", "filters")) ; p.filter = .None }
+    if p.atmosphere && !G.atmosphere() { r.note(unsaid("uses the atmosphere", "atmosphere")) ; p.atmosphere = false }
+    if p.fog is .Some(f) {
+        let why = if G.fog() { f.problem() } else { unsaid("has fog", "fog") }
+        if !why.is_empty() { r.note(why) ; p.fog = .None }
+    }
+    if G.emitters() { r.note(p.mend_emitters()) } else if !p.emitters.is_empty() { r.note(unsaid("has an emitter", "emitters")) ; p.emitters.clear() }
     r.camera = p.camera
     r.seen = r.steps + 1
     if r.free is .Some(c) { p.camera = c }

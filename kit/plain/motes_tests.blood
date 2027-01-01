@@ -1,0 +1,80 @@
+namespace plain
+
+test "rooted flames share one glow draw and never pay for the soft targets" {
+    let p = ready([])
+    let q = kit.Picture.new()
+    q.emit(kit.Emitter { kind: .Flame, at: kit.UP, count: 5, grow: 2.9 })
+    for time in [0.0f32, 2.1] {
+        q.time = time
+        let commands = painted(mut p, q, 320, 180)
+        let flames = 0u32
+        for c in commands {
+            if c.code == 17 && c.words[0] == 6 && c.words[1] == 5 { flames += 1 }
+        }
+        assert flames == 1 && p.mote_room.glow && !p.mote_room.soft
+        assert p.wrong.is_empty()
+    }
+}
+
+test "a shower can follow the final eye while a hearth stays put" {
+    let p = Painter.new(1)
+    p.prepare([])
+    let q = kit.Picture.new()
+    let at = kit.vec3(1.0, 2.0, -3.0)
+    q.emit(kit.Emitter { kind: .Rain, at, from_eye: true, wrap: true, box: kit.vec3(24.0, 16.0, 24.0) })
+    q.emit(kit.Emitter { kind: .Flame, at })
+    for z in [0.0f32, 32.0] {
+        q.camera.at = kit.vec3(0.0, 0.0, z)
+        let uploads = 0u32
+        for c in painted(mut p, q, 320, 180) {
+            if c.code == 3 && c.words[0] == SOURCES {
+                uploads += 1
+                assert c.words[2].to_u64() == 2 * SOURCE_BYTES
+                assert std.f32.from_bits(c.words[5]) == at.z
+                assert std.f32.from_bits(c.words[33]) == at.z - z
+            }
+        }
+        assert uploads == 1 && p.wrong.is_empty()
+    }
+}
+
+test "a hundred thousand motes need one record and one draw, a dead burst needs neither" {
+    let p = Painter.new(1)
+    p.prepare([])
+    let q = kit.Picture.new()
+    let e = kit.Emitter { kind: .Spark, at: kit.UP, count: 100000, seed: 4294967295 }
+    q.emit(kit.Emitter { age: .Some(3.0), ..e })
+    let first = of(painted(mut p, q, 640, 360), 12).len()
+    assert !p.mote_room.ready
+    q.emit(e)
+    let list = painted(mut p, q, 640, 360)
+    assert of(list, 12).len() == first + 1
+    assert p.mote_room.glow && !p.mote_room.soft
+    let draws = 0u32
+    let uploads = 0u32
+    for c in list {
+        if c.code == 17 && c.words[1] == 100000 { draws += 1 ; assert c.words[0] == 6 && c.words[2] == 0 }
+        if c.code == 3 && c.words[0] == SOURCES {
+            uploads += 1
+            assert c.words[2].to_u64() == SOURCE_BYTES
+            assert std.f32.from_bits(c.words[27]) == 65535.0 && std.f32.from_bits(c.words[28]) == 65535.0
+        }
+    }
+    assert draws == 1 && uploads == 1 && p.wrong.is_empty()
+}
+
+test "only soft motes need the extra targets, heat respects reduced motion" {
+    let p = Painter.new(0)
+    p.prepare([])
+    let q = kit.Picture.new()
+    q.emit(kit.Emitter { kind: .Heat, at: kit.UP })
+    q.calm = true
+    let count = of(painted(mut p, q, 321, 245), 12).len()
+    assert !p.mote_room.ready
+    q.calm = false
+    assert of(painted(mut p, q, 321, 245), 12).len() == count + 2
+    assert p.mote_room.fitted && !p.mote_room.glow
+    q.emitters.clear()
+    p.paint(q, 12, 7)
+    assert !p.mote_room.fitted && p.wrong.is_empty()
+}
