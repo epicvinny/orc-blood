@@ -4048,6 +4048,16 @@ fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
   let stride = length(ray) * span / f32(CLOUD_STEPS);
   let weight = 1.0 - smoothstep(vec4f(0.25), vec4f(0.80), stride * vec4f(3.0, 6.0, 9.0, 18.0));
   let lobes = vec4f(0.49, 0.26, 0.17, 0.08) * weight;
+  // Small tufts on the underside can be sampled directly at the
+  // condensation plane. They pass the eye even at a grazing angle,
+  // where the steps through the volume would miss them.
+  var tuft = 0.0;
+  if (fine) {
+    let foot = centre - ray * (0.5 * span);
+    let fringe = textureSampleLevel(folds, repeat_air, foot * (11.0 / 16.0), 0.0).ba;
+    let close = smoothstep(0.17, 0.51, way.y);
+    tuft = dot(fringe - 0.58, vec2f(0.062, 0.038)) * close;
+  }
   var through_air = 1.0;
   var radiance = vec3f(0.0);
   for (var j = 0; j < CLOUD_STEPS; j++) {
@@ -4064,8 +4074,8 @@ fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
     if (fine) {
       // The floor stays level at the condensation height. Only the
       // crown grows into the dry air above it.
-      shape += 0.30 * billows(q, h, ripple, lobes);
-      density = smoothstep(-0.05, 0.09, shape) * smoothstep(0.0, 0.13, h);
+      shape += 0.30 * billows(q, h, ripple, lobes) + tuft * (1.0 - h);
+      density = smoothstep(-0.034, 0.074, shape) * smoothstep(0.0, 0.13, h);
     }
     if (density <= 0.0) { continue; }
     let ahead = deck(q + slope * (0.22 * (1.0 - h)));
@@ -4088,13 +4098,13 @@ fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
   // Its optical path grows at grazing angles. Keep the same attenuation
   // for what is seen through it, including the disc of the sun.
   let sheet = select(0.98 * smoothstep(0.58, 1.0, amount),
-                     0.24 * amount + 0.74 * smoothstep(0.82, 1.0, amount), fine);
+                     0.46 * amount + 0.52 * smoothstep(0.82, 1.0, amount), fine);
   // The high veil follows the broadest folds. Drifting in the same
   // coordinates keeps a thin overcast moving as slowly as its shadow.
   let thickness = cell_air(centre + 19.0).x - 0.5;
   let band = 1.0 - exp(-sheet * (1.0 + 0.54 * thickness) / max(way.y, 0.36));
   let grey = dot(top, vec3f(0.2126, 0.7152, 0.0722));
-  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * 0.053;
+  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * select(0.053, 0.094, fine);
   // A high veil lies behind the towers. In rain the low sheet also
   // obscures their feet.
   let behind = radiance + through_air * mix(sky, diffuse, band);
