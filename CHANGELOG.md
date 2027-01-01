@@ -11,6 +11,9 @@ For those who change the engine: whoever changes something that a game notices w
 - Polished metal can reflect nearby indirect light boxes outside the picture. The reflection uses the surface map and fades as the metal gets rougher.
 
 - Narrow gaps between boards and overlapping leaves keep more of their contact shade. Cinema still samples every direction in the three nearest rings.
+- `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
+- Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
+- River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
 
 - The blade shader avoids a name reserved by the graphics card.
 
@@ -25,6 +28,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc see PLAY --around` follows an actor from ten sides as sheets or a film. Look closer with `--near`, alone with `--studio`, under the skin with `--bones`, or next to a recording with `--beside`.
 
 - A tool can read all posed actors and what they carry at a step without painting it. See mode 3 of `orc_inspect`.
+- A `twist` or `roll` joint that ends beside a knee no longer keeps the walker from finding the hip.
 
 - `Actor.file_name()` lets the painter check the joints of a figure and what it carries without posing it again.
 

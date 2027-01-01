@@ -3,9 +3,11 @@
 struct Coating {
   color: vec4f,
   detail: vec4f,
+  lean: vec3f,
 }
 
 fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
+  // wrap mesh
   let width = max(p.layer.y, 0.001);
   let at = p.within.xz / width;
   let dx = right.xz / width;
@@ -16,7 +18,7 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
   // By the time a filter could touch the next tile, the corner colours have taken over.
   let distance_ = length(p.place) / width;
   let near = (1.0 - smoothstep(0.026, 0.057, footprint)) * (1.0 - smoothstep(15.0, 36.0, distance_));
-  let flat_ = Coating(vec4f(0.0), vec4f(0.5, 0.5, 1.0, 1.0));
+  let flat_ = Coating(vec4f(0.0), vec4f(0.5, 0.5, 1.0, 1.0), vec3f(0.0));
   if (near <= 0.0 || textureDimensions(color_picture).x < 2u || textureDimensions(surface_picture).x < 2u) { return flat_; }
 
   let first = vec3f(p.uv, p.layer.x);
@@ -52,5 +54,6 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
   let open = mix(1.0, 0.74 + 0.26 * smoothstep(0.0, 0.58, relief.b), near);
   // Keep broad mottling on banks, even after individual grains disappear.
   let shade = 0.68 + 0.42 * bend.x + 0.22 * bend.y;
-  return Coating(vec4f(color * shade, near), vec4f(slope, open, mix(1.0, relief.a, fine)));
+  let lean = 0.75 * (p.side_x * (2.0 * slope.x - 1.0) - p.side_z * (2.0 * slope.y - 1.0));
+  return Coating(vec4f(color * shade, near), vec4f(slope, open, mix(1.0, relief.a, fine)), lean);
 }

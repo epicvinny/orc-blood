@@ -22,7 +22,7 @@ priv const SPRAY_LIGHT: str = r#"let blade = cross(across, down);
   let projected = dot(blade, flat_);
   leaf_share = saturate(projected * projected / max(dot(blade, blade), 1e-30));"#
 
-fn map_light(leaves: bool) -> str {
+fn map_light(leaves: bool, triplanar: bool = false) -> str {
     // A whole spray can share one normal. Its broad reflection must follow the
     // same shoulder as the diffuse light or a lamp turns the whole spray white.
     // At full roughness and normal incidence GGX gives 0.04 / 4 of white paint.
@@ -49,7 +49,11 @@ fn map_light(leaves: bool) -> str {
         .replace(COLOR_READ, "let coat = on_ground(p, within_right, within_down); let paint = coat.color; let data = coat.detail;")
         .replace(NORMAL_READ, "let bump = vec3f(0.0, 0.0, 1.0);")
         .replace("s.albedo = p.color * paint.rgb;", "s.albedo = mix(p.color, paint.rgb * p.tint.rgb, paint.a);")
-        .replace("s.normal = n;", "s.normal = normalize(n + 0.75 * (p.side_x * (2.0 * data.r - 1.0) - p.side_z * (2.0 * data.g - 1.0)));")
+        .replace("s.normal = n;", "s.normal = normalize(n + coat.lean);")
+    if triplanar {
+        let ground = LAYERS_WGSL.replace("// wrap mesh", "if (p.layer.y < 0.0) { return wrapped(p, right, down); }")
+        return "$body$ground$SURFACE_WRAP_WGSL"
+    }
     "$body$LAYERS_WGSL"
 }
 
@@ -83,7 +87,7 @@ fn Painter.map_pipelines(mut p: Painter) {
         if !leaves && !(p.maps.any { m => m is .Some(.Layers(_, _)) }) { continue }
         let shader = if leaves { FOLIAGE_SHADER } else { TILE_SHADER }
         let base = if leaves { FOLIAGE } else { TILES }
-        let body = if leaves { p.blade_text(crown_shader(map_light(true), p.clusters.card, false)) } else { map_light(false) }
+        let body = if leaves { p.blade_text(crown_shader(map_light(true), p.clusters.card, false)) } else { map_light(false, p.triplanar) }
         let frame = p.blade_frame()
         p.shader(shader, "$frame$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL$body")
         for pass in [THING, THING_ALONE] {
