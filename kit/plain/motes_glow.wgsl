@@ -1,5 +1,36 @@
-// Only light is added. Keep the foot still and let the thinner tongues
-// travel up through the flame, instead of varying the whole lamp.
+// A travelling bend lifts the flame. The last fold stretches, turns
+// away from the plume and spends its fuel in the rising air.
+fn burning(q: vec2f, phase: f32) -> vec3f {
+  let h = q.y * 0.5 + 0.5;
+  let t = frame.more.w;
+  let wave = h * 8.4 - t * 6.9 + phase;
+  let bend = 0.98 * sin(wave) + 0.45 * sin(wave * 1.63 + phase) + 0.29 * sin(3.1 * t - phase);
+  let breeze = dot(frame.wind.xy, normalize(frame.right.xyz).xz);
+  let lean = 0.40 * min(frame.wind.z, 1.6) * breeze;
+  let roll = vec2f(0.69 * q.x + phase, h * 4.2 - t * 3.2);
+  let eddy = drift_even(roll) - 0.5;
+  let fine = drift_even(roll * 2.9 + vec2f(eddy, -1.7 * t)) - 0.5;
+  let shape = eddy + 0.47 * fine;
+  let x = q.x - h * (bend + lean + 0.65 * eddy);
+  let waist = 0.084 * sin(14.0 * h - 11.0 * t + phase);
+  let radius = 0.86 - 1.08 * h + waist + (0.38 + 0.52 * h) * shape;
+  let fuel = radius - abs(x);
+  let stem = smoothstep(-0.13, 0.14, fuel) * (1.0 - smoothstep(0.48, 0.80, h + 0.11 * shape));
+
+  // Start each fold inside its parent. Both ends of this cycle are
+  // dark, so restarting it never adds a flash.
+  let age = fract(1.37 * t + phase * 0.159155);
+  let rise = 0.37 + 0.62 * age;
+  let dy = h - rise;
+  let turn = sin(wave + 3.7 * age);
+  let curl = x - age * (0.47 * turn + 3.6 * dy * cos(wave));
+  let tip = 0.36 - 0.23 * age + 0.20 * shape - abs(curl) - 13.0 * dy * dy;
+  let detached = smoothstep(-0.10, 0.105, tip) * smoothstep(0.0, 0.23, age) * (1.0 - smoothstep(0.56, 1.0, age));
+  let tongue = max(stem, detached) * smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.91, 1.0, h));
+  let core = smoothstep(0.02, 0.70, fuel) * (1.0 - h);
+  let heat = mix(vec3f(1.0, 0.35, 0.12), vec3f(1.18, 1.21, 1.14), core);
+  return heat * (0.78 + 1.27 * core + 0.44 * fine) * tongue;
+}
 @fragment fn fs(m: Mote) -> @location(0) vec4f {
   let q = m.corner;
   let clear = free_air(m, m.clip.xy * frame.size.zw);
@@ -7,23 +38,7 @@
   var light = m.light.rgb;
   let k = u32(m.look.x);
   if (k == FLAME) {
-    let t = frame.more.w * 5.1 + m.look.z;
-    let h = q.y * 0.5 + 0.5;
-    // Carry the folds up through the flame. The base keeps its fuel
-    // when an eddy breaks away at the tip.
-    let roll = vec2f(1.6 * q.x + m.look.z, h * 3.6 - t * 0.66);
-    let eddy = drift_even(roll) - 0.5;
-    let fine = drift_even(roll * 2.8 + vec2f(eddy, -0.39 * t)) - 0.5;
-    let sway = 0.20 * sin(7.1 * h - t) + 0.15 * sin(10.0 * h - 1.4 * t);
-    let breeze = dot(frame.wind.xy, normalize(frame.right.xyz).xz);
-    let x = q.x - h * (sway + 0.23 * min(frame.wind.z, 1.6) * breeze + 0.58 * eddy);
-    let radius = 0.72 * (1.0 - h) + 0.055 + (0.22 + 0.42 * h) * (eddy + 0.60 * fine);
-    let fuel = (radius - abs(x)) * 2.2;
-    let top = 1.0 - smoothstep(0.63, 1.0, h + 0.11 * eddy + 0.065 * sin(1.3 * t));
-    let tongue = smoothstep(-0.17, 0.18, fuel) * top * smoothstep(0.0, 0.09, h);
-    let core = smoothstep(0.03, 1.24, fuel) * (1.0 - h);
-    let heat = mix(vec3f(1.0, 0.30, 0.025), vec3f(1.18, 1.26, 0.59), core);
-    light *= heat * (0.75 + 1.65 * core + 0.42 * fine) * tongue;
+    light *= burning(q, m.look.z);
   } else {
     let core = max(1.0 - dot(q, q), 0.0);
     light *= core * core;
