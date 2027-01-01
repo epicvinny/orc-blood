@@ -237,6 +237,13 @@ For a turn meant to be faster than a person can turn, add `--allow-speed "Spin o
 
 `orc make` finds feet that slide and skin that tears. Whether an elbow bends the wrong way, a sword goes through the chest or a blow hits with its flat, `orc bones assets/NAME.glb` says: every clip, 60 moments a second, the worst first, with the second, the joint, by how much, and what to change. It is for whoever is built like a person. Its strip shows skeleton and volumes from the right and from ahead, red where something is wrong; `--clip Strike` shows one clip.
 
+The gold lines show where the hands and the points of weapons have been over the last tenth of a second. Each line joins six short steps. Red marks show faults in the pose itself. Read the times in the report for faults that take more than one pose to see.
+
+- A foot that must stay on a print in the clip itself: `--plant "Step on leg.L.foot from 0.2 to 0.5"`. This measures how far the named joint goes over the ground from where it stood at the first second given. For a gait whose ground goes by, use `orc model`.
+- A grip in two hands: `--grip "Chop on haft from 0 to 1 with hand.L at 0,0,0 and hand.R at 0,-0.3,0"`. Give the places of both wrists from the named joint at rest in metres, in the axes of `--holds`. Both places turn with the joint. If the shaft hangs on the right wrist, name that wrist in place of `haft`, its own place 0,0,0. A hand that misses even at the start counts.
+- Give each interval in seconds. Repeat either option for other contacts. Both allow a hundredth of the figure's height. The report names the joint, the second where it was furthest away and by how much. What a game adds, such as a shove or a reach after the clip, is outside these checks.
+- To compare the smoothness of two takes, `jerks` in `--json` gives the largest change in angular acceleration for each clip of at least a tenth of a second, in degrees per second cubed. Each turn is measured in its parent's axes, thirty times a second. The limit for a fast joint is on speed. Jerk has no pass mark.
+
 What a figure carries is no part of its skin when the game puts it into the hand with `p.held`. So say it beside `moves`, with the same numbers, or nobody looks at the weapon:
 
 ```blood holds

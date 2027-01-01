@@ -128,6 +128,20 @@ test "a joint that is too fast is named, and so is one that turns over at once" 
     assert wrongs(fast) == ["fast head"] && (fast.faults[0].much - 1500.0).abs() < 20.0
     let jump = of(doll(OURS, [moved("Nod", 0.5, [(9, [(0.0, bow(-10.0)), (0.2, bow(-10.0)), (0.2333, bow(-60.0)), (0.5, bow(-60.0))])])]))?.judged([], 0.0, "", [])
     assert wrongs(jump) == ["jump leg.L.upper"]
+    assert jump.jerks.len() == 1 && jump.jerks[0].joint == "leg.L.upper"
+    assert jump.jerks[0].degrees_per_second_cubed > 2600000.0 && jump.jerks[0].degrees_per_second_cubed < 2750000.0
+}
+test "each wrist stays on the moving grip, and only a foot named as planted must keep its print" {
+    let b = of(doll(OURS, [moved("Swing", 0.5, [(3, [(0.0, bow(0.0)), (0.5, bow(-60.0))]), (9, [(0.0, bow(0.0)), (0.5, bow(-25.0))])])]))?
+    let out = b.judged([], 0.0, "", [])
+    out.faults.clear()
+    let pin = Contact { clip: "Swing", joint: "arm.R.hand", on: "arm.R.hand", at: model.Vec3 {}, from: 0.0, to: 0.5 }
+    let foot = Contact { joint: "leg.L.foot", on: "", ..pin.clone() }
+    b.contacts([pin.clone(), Contact { joint: "leg.R.foot", ..foot.clone() }], 0.0, mut out)?
+    assert out.faults.is_empty()
+    b.contacts([Contact { joint: "arm.L.hand", at: p3(-0.48, 0.0, 0.0), ..pin }, foot], 0.0, mut out)?
+    assert has(wrongs(out), "slide leg.L.foot") && has(wrongs(out), "grip arm.L.hand")
+    for f in out.faults { assert f.second > 0.49 && f.much > 0.25 }
 }
 test "a hand in the belly, a shin in the other, and a body beside its feet" {
     assert has(held_so([(3, bow(25.0).times(round(-65.0))), (4, bow(-95.0))])?, "into arm.L.hand") && has(held_so([(3, tip(-25.0))])?, "into arm.L.lower")
@@ -247,5 +261,6 @@ test "what a picture shows is what was judged" {
     let b = of(doll(OURS, [moved("Wave", 0.5, [(4, [(0.0, bow(40.0))])])]))?
     let s = b.shown([armed(DOWN, model.Quat {})], 0.0, "Wave", [0.0, 0.5])
     assert s.len() == 2 && s[0].marks.len() == 1 && s[0].held.len() == 6 && !s[0].body.is_empty() && s[0].bones.len() == 40
+    assert s[0].paths.len() == 36 && s[1].paths.len() == 36
     assert b.shown([], 0.0, "Other", [0.0]).is_empty()
 }

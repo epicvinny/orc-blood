@@ -13,7 +13,9 @@ pub struct Fault { pub clip: str, pub rule: str, pub joint: str, pub second: f32
 @derive(std.Json)
 pub struct Blow { pub clip: str, pub load: str, pub second: f32, pub speed: f32, pub ahead: f32, pub beside: f32, pub high: f32, pub off: f32, pub thrust: bool, pub stretched: f32, pub hips: f32, pub chest: f32, pub lean: f32 }
 @derive(std.Json)
-pub struct Judged { pub person: bool, pub tall: f32, pub faults: Vec<Fault>, pub blows: Vec<Blow>, pub loose: Vec<str>, pub looked: Vec<str>, pub cut_short: Vec<str> }
+pub struct Jerk { pub clip: str, pub joint: str, pub second: f32, pub degrees_per_second_cubed: f32 }
+@derive(std.Json)
+pub struct Judged { pub person: bool, pub jerks: Vec<Jerk> = [], pub tall: f32, pub faults: Vec<Fault>, pub blows: Vec<Blow>, pub loose: Vec<str>, pub looked: Vec<str>, pub cut_short: Vec<str> }
 
 /// From where on something is said. As shares of its height: `INTO` a weapon or a shield goes into it, `PRESSED` a hand or a shin, for flesh gives way; `FALLS` its weight is beside its feet.
 priv const INTO: f32 = 0.010
@@ -309,17 +311,74 @@ priv fn Judge.moments(j: Judge, b: Body, clip: u64, worn: [bool], mut worst: Vec
     }
     out
 }
-/// How fast each joint turns, and where one jumps.
-priv fn Judge.speeds(j: Judge, m: Moments, mut worst: Vec<(Found, f32, f32, f32)>) {
+/// A foot that stays on its print, or a wrist that stays on a grip. With `on`, `at` is in the same axes and metres as what the kit carries there.
+pub struct Contact { pub clip: str, pub joint: str, pub on: str, pub at: model.Vec3, pub from: f32, pub to: f32 }
+
+/// One check per hand, so a hand that never took hold is found as well as one that let go.
+pub fn Body.contacts(b: Body, pins: [Contact], metres: f32, mut out: Judged) fails { Trouble } {
+    if pins.is_empty() { return }
+    let .Some(j) = b.judge([], metres) else { fail Trouble { what: "It has no hands and feet to look at.", fix: "Name the hands and feet." } }
+    let (mix, pose, places): (model.Mixer, model.Pose, Vec<model.Affine>) = (model.Mixer.new(), b.model.rest_pose(), [])
+    let size = if metres > 0.0 { j.tall / metres } else { 1.0f32 }
+    let limit = j.tall * 0.01
+    for pin in pins {
+        let .Some(c) = b.model.find_clip(pin.clip) else { fail Trouble { what: "No clip ${pin.clip}.", fix: "Choose a clip in the file." } }
+        let (hand, on, grip) = (b.joint(pin.joint).node, b.joint(pin.on).node, pin.on != "")
+        if hand == NOWHERE || grip && on == NOWHERE || !out.looked.contains(pin.clip) {
+            fail Trouble { what: "No such contact for ${pin.joint} in ${pin.clip}.", fix: "Choose joints of the figure and a clip being judged." }
+        }
+        if !(pin.from >= 0.0 && pin.from < pin.to && pin.to <= std.num.min(LONGEST, b.model.clips[c].length).to_f32() + 0.0001) {
+            fail Trouble { what: "The contact at ${pin.from} to ${pin.to} s is outside ${pin.clip}.", fix: "Keep it within the clip and its first 20 seconds." }
+        }
+        let offset = j.who.stands.told(model.Vec3 { x: -pin.at.x, y: pin.at.y, z: -pin.at.z }).times(size)
+        let (start, most, when) = (model.Vec3 {}, 0.0f32, pin.from)
+        let steps = ((pin.to - pin.from) * EACH.to_f32()).ceil().to_u64()
+        for k in 0..=steps {
+            let t = std.f32.min(pin.to, pin.from + k.to_f32() / EACH.to_f32())
+            b.pose_at(c, t.to_f64(), mut mix, mut pose, mut places)
+            let at = spot_of(places[hand])
+            if k == 0 { start = at }
+            let away = if grip { at.minus(b.turned_at(places, on).point(offset)).length() } else {
+                let d = at.minus(start)
+                (d.x * d.x + d.z * d.z).sqrt()
+            }
+            if away > most { most = away ; when = t }
+        }
+        if most <= limit { continue }
+        let what = if grip { "${pin.joint} is ${j.long(most)} off its grip on ${pin.on}" } else { "${pin.joint} slides ${j.long(most)} while it stands" }
+        let fix = if grip { "Keep both hands on the same shaft with .Hold." } else { "Keep the foot on its print with .Put until it lifts." }
+        out.faults.push(Fault { clip: pin.clip.clone(), rule: if grip { "grip" } else { "slide" }, joint: pin.joint.clone(), second: when, from: pin.from, to: pin.to, much: most, most: limit, over: most / limit, what, fix })
+    }
+    out.faults.sort_by { (p: Fault, q: Fault) -> std.Ordering => if p.over > q.over { .Less } else if p.over < q.over { .Greater } else { .Equal } }
+}
+
+/// The vector of a turn, in the parent's axes. Equal turns in opposite directions have the same speed but make a sharp stop.
+priv fn change_of(a: Axes, b: Axes) -> model.Vec3 {
+    let axis = a.x.cross(b.x).plus(a.y.cross(b.y)).plus(a.z.cross(b.z))
+    if axis.length() < 0.000001 { model.Vec3 {} } else { axis.normalized().times(apart(a, b)) }
+}
+/// How fast each joint turns, where one jumps, and the greatest change of angular acceleration in a clip.
+/// The limits in able.blood are for speed. Jerk is for comparing takes at this same rate.
+priv fn Judge.speeds(j: Judge, b: Body, name: str, m: Moments, mut worst: Vec<(Found, f32, f32, f32)>, mut jerks: Vec<Jerk>) {
+    let (peak, when, which) = (0.0f32, 0.0f32, 0u64)
     let steps = m.times.len() - 1
     for i in 0..j.who.pieces.len() {
         let p = j.who.pieces[i]
         // the clips have thirty moments a second, and go straight from one to the next: between two of them nothing is faster
         let turned: Vec<f32> = []
+        let (last, rise) = (model.Vec3 {}, model.Vec3 {})
         for k in 0..steps / 2 {
             let one = m.all[k * 2]
             let two = m.all[k * 2 + 2]
-            turned.push(if p.up == i { apart(one[i].axes, two[i].axes) } else { apart(one[i].axes.within(one[p.up].axes), two[i].axes.within(two[p.up].axes)) })
+            let from = if p.up == i { one[i].axes } else { one[i].axes.within(one[p.up].axes) }
+            let to = if p.up == i { two[i].axes } else { two[i].axes.within(two[p.up].axes) }
+            turned.push(apart(from, to))
+            let turn = change_of(from, to)
+            let more = turn.minus(last)
+            let jerk = more.minus(rise).length() * 27000.0
+            if k >= 2 && jerk > peak { peak = jerk ; when = m.times[k * 2 - 1] ; which = i }
+            last = turn
+            rise = more
         }
         for k in 0..turned.len() {
             let (at, t) = (m.all[k * 2 + 1][i].at, m.times[k * 2 + 1])
@@ -328,6 +387,7 @@ priv fn Judge.speeds(j: Judge, m: Moments, mut worst: Vec<(Found, f32, f32, f32)
             else if turned[k] * 30.0 > quickest(p.limb) { keep(mut worst, Found { rule: .Fast, of: i, other: NOWHERE, much: turned[k] * 30.0, least: 0.0, most: quickest(p.limb), at }, t) }
         }
     }
+    if steps >= 6 { jerks.push(Jerk { clip: name.clone(), joint: b.model.nodes[j.who.pieces[which].node].name.clone(), second: when, degrees_per_second_cubed: peak }) }
 }
 /// Whether it stands on its feet wherever both are down and it is still. Who sits or lies stands on something else.
 priv fn Judge.stands_well(j: Judge, m: Moments, mut worst: Vec<(Found, f32, f32, f32)>) {
@@ -424,7 +484,7 @@ pub fn Body.judged(b: Body, loads: [Load], metres: f32, only: str, rounds: [str]
         let m = j.moments(b, c, worn, mut worst)
         if b.model.clips[c].length > LONGEST { out.cut_short.push(name.clone()) }
         out.looked.push(name.clone())
-        j.speeds(m, mut worst)
+        j.speeds(b, name, m, mut worst, mut out.jerks)
         j.stands_well(m, mut worst)
         if !(rounds.any { r => r == name }) { for w in 0..j.borne.len() {
             if !worn[j.borne[w].load] || !j.borne[w].cuts { continue }
@@ -474,7 +534,8 @@ priv fn Judge.told(j: Judge, b: Body, loads: [Load], clip: str, f: Found, second
 
 /// What it looks at, at one moment of a clip, in the axes of somebody who stands before it: x its left, y up from the ground, z ahead, from the middle of its hips at rest.
 /// `bones`: two ends each. `body`, `held`: three corners each, of the pieces as they are reckoned with and of what is carried. `marks`: where something is over its limit.
-pub struct Posed { pub bones: Vec<model.Vec3>, pub body: Vec<model.Vec3>, pub held: Vec<model.Vec3>, pub marks: Vec<model.Vec3> }
+/// `paths`: six pairs each for the hands and weapon points in the last tenth of a second.
+pub struct Posed { pub bones: Vec<model.Vec3>, pub body: Vec<model.Vec3>, pub held: Vec<model.Vec3>, pub marks: Vec<model.Vec3>, pub paths: Vec<model.Vec3> }
 pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]) -> Vec<Posed> {
     let out: Vec<Posed> = []
     let (.Some(j), .Some(c)) = (b.judge(loads, metres), b.model.find_clip(clip)) else { return out }
@@ -485,7 +546,7 @@ pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]
     for t in seconds {
         b.pose_at(c, std.f32.clamp(t, 0.0, b.model.clips[c].length.to_f32()).to_f64(), mut mix, mut pose, mut places)
         let now = j.who.stands_in(b, places)
-        let one = Posed { bones: [], body: [], held: [], marks: [] }
+        let one = Posed { bones: [], body: [], held: [], marks: [], paths: [] }
         for i in 0..now.len() {
             let p = j.who.pieces[i]
             // a limb hangs on the chest or the hips, and every piece of the trunk on the one below it
@@ -496,6 +557,19 @@ pub fn Body.shown(b: Body, loads: [Load], metres: f32, clip: str, seconds: [f32]
         }
         for w in j.borne { if worn[w.load] { let by = b.turned_at(places, w.node) ; for q in w.skin { one.held.push(j.who.stands.seen(by.point(q).minus(from))) } } }
         for f in j.look(b, places, now, worn) { one.marks.push(j.who.stands.seen(f.at.minus(from))) }
+        // Drawing straight from one picture to the next cuts across a fast turn. Take the same small steps as the judge.
+        let ends: Vec<(u64, model.Vec3)> = [(p.node, model.Vec3 {}) for p in j.who.pieces if p.limb == .Hand]
+        for w in j.borne { if worn[w.load] && w.cuts { ends.push((w.node, w.tip)) } }
+        let paths: Vec<Vec<model.Vec3>> = [[] for _ in ends]
+        for step in 0..7u64 {
+            let at = std.f32.clamp(t - (6 - step).to_f32() / EACH.to_f32(), 0.0, b.model.clips[c].length.to_f32())
+            b.pose_at(c, at.to_f64(), mut mix, mut pose, mut places)
+            for i in 0..ends.len() {
+                let (node, offset) = ends[i]
+                paths[i].push(j.who.stands.seen(b.turned_at(places, node).point(offset).minus(from)))
+            }
+        }
+        for path in paths { for k in 0..6u64 { one.paths.push(path[k]) ; one.paths.push(path[k + 1]) } }
         out.push(one)
     }
     out
