@@ -1,5 +1,6 @@
 /// Fixed planting. The processor writes each transform once, even when the same shape
-/// appears in several sizes. Two bins per mesh keep the sun independent of the eye.
+/// appears in several sizes. Keep the sun independent of the eye. Outdoor
+/// shadows may also have copies that cast in the first square alone.
 namespace plain
 
 priv const CULL_INPUT: u32 = 810
@@ -13,7 +14,7 @@ priv const CULL_MARK: u32 = 817
 priv const CULL_TRAVEL: u32 = 818
 
 @derive(Copy)
-struct Bin { mesh: u32, first: u32, args: u32, shadow: bool }
+struct Bin { mesh: u32, first: u32, args: u32, shadow: bool, near: bool }
 
 struct Clusters {
     motion: bool = false
@@ -96,6 +97,9 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes
         if p.clusters.card.is_empty() { p.clusters.card = CLUSTER_CARD_WGSL.clone() }
     }
     let shade = if t.casts { c.shade } else { 0.0 }
+    // Never cache wind or a camera-dependent cut in the distant ground map.
+    if shade > 0.0 && t.shadow_range == .Ridge { return false }
+    let near = if t.shadow_range == .Near && p.shadows != .Usual { (p.counts.len() - BUILT_IN.to_u64()) * 2 } else { 0u64 }
     let centre = t.at
     let radius = 0.0f32
     let wind = wind_reach(kit.Wind { strong: 4.0 }, t.sway)
@@ -113,14 +117,14 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes
         let span = (h[0].dot(h[0]) + h[1].dot(h[1]) + h[2].dot(h[2])).sqrt()
         radius = radius.max(box.middle.minus(centre).length() + span + if p.blows[i] { wind } else { 0.0 })
         seats[mesh.to_u64() * 2] += 1
-        if shade > 0.0 { seats[mesh.to_u64() * 2 + 1] += 1 }
+        if shade > 0.0 { seats[mesh.to_u64() * 2 + 1 + near] += 1 }
     }
     if c.crown > 0.0 {
         let mid = t.at.plus(kit.UP.times(c.crown * t.size.y.abs() * 0.5))
         radius = radius.max(mid.minus(centre).length() + c.crown * t.size.x.abs().max(t.size.y.abs()) * 1.2)
     }
     if !put(mut b, [centre.x, centre.y, centre.z, radius, start, end, shade, if c.occlusion { 1.0 } else { 0.0 }]) { return false }
-    for n in [first * 2, middle * 2, last * 2, 0] { b.push_u32_le(n) }
+    for n in [first * 2, middle * 2, last * 2, near.to_u32()] { b.push_u32_le(n) }
     p.clusters.occlude = p.clusters.occlude || c.occlusion
     put(mut b, [e, f, c.crown, 0.0])
 }
@@ -131,11 +135,13 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
         return
     }
     if all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return }
-    let seats = Vec.filled((p.counts.len() - BUILT_IN.to_u64()) * 2, 0u32)
+    let slots = (p.counts.len() - BUILT_IN.to_u64()) * 2
+    let split = p.shadows != .Usual && (all.any { c => c.thing.casts && c.thing.shadow_range == .Near })
+    let seats = Vec.filled(if split { slots * 2 } else { slots }, 0u32)
     let b = std.bytes.Bytes.with_capacity(144 * all.len())
     for i in 0..all.len() {
         if !p.plant_one(all[i], mut b, mut seats) {
-            p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Only mapped foliage can open.")
+            p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Only mapped foliage can open. Use All or Near for shadows.")
             return
         }
     }
@@ -144,11 +150,11 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     let first = 0u32
     for i in 0..seats.len() {
         offsets.push_u32_le(first)
-        let m = BUILT_IN + (i / 2).to_u32()
+        let m = BUILT_IN + (i % slots / 2).to_u32()
         reset.push_u32_le(p.counts[m.to_u64()])
         for _ in 0..4 { reset.push_u32_le(0) }
         if seats[i] == 0 { continue }
-        p.clusters.bins.push(Bin { mesh: m, first, args: i.to_u32() * 20, shadow: i % 2 == 1 })
+        p.clusters.bins.push(Bin { mesh: m, first, args: i.to_u32() * 20, shadow: i % 2 == 1, near: i >= slots })
         first += seats[i]
     }
     let size = first.to_u64() * THING_BYTES.to_u64()
@@ -209,7 +215,7 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
     if plants { p.extra(33, [CULL_RUN, (p.clusters.count + 63) / 64, 1, 1]) }
 }
 
-fn Painter.draw_clusters(mut p: Painter, pass: u32) {
+fn Painter.draw_clusters(mut p: Painter, pass: u32, closest: bool = true) {
     p.draw_trees(pass)
     if p.clusters.count == 0 { return }
     if pass == FORM && p.clusters.motion { p.out.use_group(0, CULL_TRAVEL) }
@@ -217,7 +223,7 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32) {
     let last = 0u32
     for i in 0..p.clusters.bins.len() {
         let bin = p.clusters.bins[i]
-        if bin.shadow != (pass == SHADE) { continue }
+        if bin.shadow != (pass == SHADE) || (bin.near && !closest) { continue }
         let m = bin.mesh.to_u64()
         let leaves = m < p.maps.len() && p.maps[m] is .Some(.Foliage(_))
         let tiled = m < p.maps.len() && p.maps[m] is .Some(.Layers(_, _)) && pass == THING

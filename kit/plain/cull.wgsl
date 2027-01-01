@@ -8,7 +8,7 @@ struct Plant {
   ball: vec4f,
   // First and last metre of fading, last metre of shadow, one for a static occlusion test.
   reach: vec4f,
-  // First, middle, last mesh and the two errors in metres (last mesh in pick.z).
+  // First, middle, last mesh and the offset for near-only casters.
   pick: vec4u,
   error: vec4f,
 }
@@ -61,7 +61,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   }
   if (error.z > 0.0 && mesh == choice.z) {
     // The sun still sees the branches. A view-facing card would cast a thin line at noon.
-    if (casts) { emit(choice.y + 1u, item); }
+    if (casts) { emit(choice.y + 1u + choice.w, item); }
     if (!seen) { return; }
     let height = error.z * length(vec3f(item.x.y, item.y.y, item.z.y));
     let width = error.z * length(vec3f(item.x.x, item.y.x, item.z.x));
@@ -85,5 +85,5 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
   if (seen) { emit(mesh, item); }
-  if (casts) { emit(mesh + 1u, item); }
+  if (casts) { emit(mesh + 1u + choice.w, item); }
 }

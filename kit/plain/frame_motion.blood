@@ -45,28 +45,37 @@ fn Painter.travel_output(p: Painter, text: str, delta: str) -> str {
 
 /// The indices of the culled run need not be the original sorted indices.
 /// Track by position in the game's list, never by position on the card.
-fn Painter.last_places(mut p: Painter, picture: kit.Picture, frame: [u8], whose: [u64]) {
+fn Painter.last_places(mut p: Painter, picture: kit.Picture, frame: [u8], whose: [u64], packed: [u8]) {
     let valid = p.shared.valid && !p.shared.before.is_empty()
     if valid { p.out.write_buffer(OLD_FRAME, 0, p.shared.before) } else { p.out.write_buffer(OLD_FRAME, 0, frame) }
     p.shared.before = [x for x in frame]
     let places = std.bytes.Bytes.with_capacity(whose.len() * 64)
-    let one = std.bytes.Bytes.with_capacity(80)
-    for i in whose {
-        if valid && i < p.shared.things.len() && i < picture.things.len() {
-            let t = p.shared.things[i]
-            if t.shape == picture.things[i].shape && t.seed == picture.things[i].seed {
-                one.clear()
-                if thing_bytes(mut one, t, p.shared.eye.at) {
-                    places.push_bytes(one.view_of()[0..48])
-                    let _ = put(mut places, [(t.sway.clamp(0.0, 100.0) * 1000.0).to_u32().to_f32() * 0.001, 0.0, 0.0, 0.0])
-                    continue
-                }
+    // The instance buffer has already paid to tidy the rotation, build the
+    // matrix and quantise the wind. Save those exact bits once per thing.
+    let offsets = Vec.filled(picture.things.len(), 0u64)
+    let current = std.bytes.Bytes.with_capacity(picture.things.len() * 64)
+    for n in 0..whose.len() {
+        let i = whose[n]
+        if n * 80 < packed.len() && offsets[i] == 0 {
+            let a = n * 80
+            offsets[i] = current.len() + 1
+            current.push_bytes(packed[a..a + 48])
+            current.push_bytes(packed[a + 64..a + 80])
+        }
+        if valid && i < p.shared.things.len() && p.shared.offsets[i] != 0 {
+            let (shape, seed) = p.shared.things[i]
+            if shape == picture.things[i].shape && seed == picture.things[i].seed {
+                let a = p.shared.offsets[i] - 1
+                places.push_bytes(p.shared.places[a..a + 64])
+                continue
             }
         }
         let _ = put(mut places, [0.0; 12])
-        let _ = put(mut places, [-1.0, 0.0, 0.0, 0.0])
+        let _ = put(mut places, [0.0, 0.0, 0.0, -1.0])
     }
-    p.shared.things = picture.things.clone()
+    p.shared.places = std.bytes.Bytes.into_vec(move current)
+    p.shared.offsets = move offsets
+    p.shared.things = [(t.shape, t.seed) for t in picture.things]
     if p.shared.room == 0 || places.len() > p.shared.room {
         if p.shared.room > 0 { p.out.free(MOVE_GROUP) ; p.out.free(OLD_THINGS) }
         p.shared.room = std.num.max(places.len() * 2, 64)

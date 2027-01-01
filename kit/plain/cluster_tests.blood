@@ -1,5 +1,25 @@
 namespace plain
 
+test "two copies of the same mesh may cast over different distances" {
+    let p = ready([kit.box_mesh()])
+    p.shadows = .High
+    let root = kit.Thing { shape: .Own(0), at: kit.AHEAD }
+    p.out.clear()
+    p.plant([kit.Cluster { thing: root }, kit.Cluster { thing: kit.Thing { shadow_range: .Near, ..root } }])
+    assert p.wrong.is_empty()
+    assert p.clusters.bins.len() == 3
+    let writes = of(read(p.out.bytes()), 3)
+    assert writes[0][3 + 31] == 0 && writes[0][3 + 36 + 31] == 2
+    p.draw_clusters(SHADE, false)
+    assert p.clusters.extra.len() == 1
+    p.clusters.clear()
+    p.draw_clusters(SHADE, true)
+    assert p.clusters.extra.len() == 2 && p.clusters.bins[2].first == 3
+    let q = ready([kit.box_mesh()])
+    q.plant([kit.Cluster { thing: kit.Thing { shadow_range: .Ridge, ..root } }])
+    assert !q.wrong.is_empty() && q.clusters.count == 0
+}
+
 test "planted shapes share one copy for all views and keep shadow places separate" {
     let p = ready([kit.box_mesh(), kit.plane_mesh()])
     let tree = kit.Thing { shape: .Own(0), at: kit.AHEAD }

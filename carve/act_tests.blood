@@ -82,6 +82,21 @@ test "what an act can't do is said with its names" {
     assert why_not([Key { at: 0.5, does: [.Hold("arm.L", "arm.R.hand", (0.1, 0.0, 0.0)), .Hold("arm.R", "arm.L.hand", (-0.1, 0.0, 0.0))] }]) != ""
 }
 
+test "who turns round on the feet has heels and knees on the other side as well" {
+    let r = whole(person())?
+    let (left, right) = (v(r.bones[index(r, "leg.L.foot")].at).add(at3(0.02, 0.0, 0.20)), v(r.bones[index(r, "leg.R.foot")].at).add(at3(-0.03, 0.0, -0.16)))
+    let ahead = acted(r, "Ahead", 1.0, [Key { at: 1.0, does: [.Body(0.0, -0.15, 0.03), .Put("leg.L", (left.x, left.y, left.z)), .Put("leg.R", (right.x, right.y, right.z)), .Lean("leg.R", -25.0)] }])?
+    // all of it turned by the same 150 degrees about the upright axis
+    let by = turn(0.0, 150.0 * 0.017453292, 0.0)
+    let (b, l, q) = (by.of(at3(0.0, -0.15, 0.03)), by.of(left), by.of(right))
+    let round = acted(r, "Round", 1.0, [Key { at: 1.0, does: [.Turn("hips", 0.0, 150.0, 0.0), .Body(b.x, b.y, b.z), .Put("leg.L", (l.x, l.y, l.z)), .Turn("leg.L.foot", 0.0, 150.0, 0.0), .Put("leg.R", (q.x, q.y, q.z)), .Turn("leg.R.foot", 0.0, 150.0, 0.0), .Lean("leg.R", -25.0)] }])?
+    let (one, two) = (put_together(r, ahead, ahead.moments - 1), put_together(r, round, round.moments - 1))
+    for name in ["leg.L.lower", "leg.L.heel", "leg.L.foot", "leg.R.lower", "leg.R.heel", "leg.R.foot"] {
+        let j = index(r, name)
+        assert by.of(one[j].p).distance(two[j].p) < 0.0005
+        assert by.after(one[j].q).of(at3(0.3, 0.2, 1.0)).distance(two[j].q.of(at3(0.3, 0.2, 1.0))) < 0.002
+    }
+}
 test "who lies on the back has the knees above the ground" {
     let r = whole(person())?
     let t = acted(r, "Fall", 1.0, [
@@ -746,4 +761,11 @@ test "numbers in what is told have three digits, and the speed that is named goe
         let named = std.num.parse_f32(parts[1]) ?? 0.0
         assert why_all([.Go("Go", gait, named)]).len() == 0
     }
+}
+test "feet go .High in a gait only, and only so far" {
+    assert why_not_with(.High(2.0)) == ""
+    assert std.text.contains(why_not_with(.High(9.0)), "0.3 to 4")
+    assert std.text.contains(why_not([Key { at: 0.5, does: [.High(2.0)] }]), "only a gait does")
+    let said = why_all([.RestWith("Idle", [.High(2.0)])])
+    assert said.len() == 1 && std.text.contains(said[0], "for feet that go")
 }

@@ -12,7 +12,7 @@ import { build, findGame, onPage } from './project.mjs';
 import { options, stopped, tell } from './say.mjs';
 import { Stage } from './stage.mjs';
 
-export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high] [--scene NAME] [--size 1920x1080] [--least 60] [--prices [--whole]] [--json]
+export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high|cinema] [--scene NAME] [--size 1920x1080] [--least 60] [--prices [--whole]] [--json]
   --size takes 64 to 5120 pixels across and 64 to 4096 down, at most as many pixels as 4096 by 4096.
   How fast the game is on this computer, with its real graphics card and without a window: pictures a second as fast as it
   can, milliseconds of the game's own work on each, and how much of the processor it takes at 60 pictures a second.
@@ -22,7 +22,7 @@ export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high] [
   --scene NAME   begin in one of the game's named scenes; only without a play, which says its own
   --least 60     fails when a moment has fewer pictures a second. Without it nothing is too slow
   --prices       measures GPU cost of each marked shader part and top drawn items on one frozen steady picture (default: 1s, or play midpoint)
-  --whole        with --prices, time only the whole picture, then sample the game's step and draw for one second
+  --whole        with --prices, time only the whole picture, then sample step and draw (1s, or up to 4s with GPU times for a play)
   Uses this computer's real graphics card fully: ask the person first, and never run it on a stranger's game.
   Close other games, films and builds first. Where orc can ask (on a Mac) it waits until the card is idle, and what was
   measured beside other work doesn't count: it is tried again, nine times at most.`;
@@ -60,7 +60,7 @@ export async function speed(argv) {
   if (!size || size.some((n) => n < 64) || size[0] > 5120 || size[1] > 4096 || size[0] * size[1] > 4096 * 4096) {
     throw stopped('--size is written as 1920x1080, from 64 to 5120 across and 64 to 4096 down, at most 16777216 pixels', 'For example: --size 1280x720');
   }
-  if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium or high', 'For example: --level low');
+  if (named.level !== undefined && !(named.level in LEVELS)) throw stopped('a level is low, medium, high or cinema', 'For example: --level low');
   const least = named.least === undefined ? null : Number(named.least);
   if (least !== null && !(least > 0 && least <= 1000)) throw stopped('--least is a number of pictures a second', 'For example: --least 60');
   if (named.prices && least !== null) throw stopped('--least doesn\'t go with --prices', 'Leave --least away when asking for --prices.');

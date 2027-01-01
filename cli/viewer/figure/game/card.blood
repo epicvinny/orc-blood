@@ -9,7 +9,7 @@ pub fn orc_card(known: u32, feet: [u32], file: [u8], mut out: [u8]) -> u32 {
     if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, text) }
     text.len().to_u32()
 }
-priv fn trouble(what: str, fix: str) -> str {
+fn trouble(what: str, fix: str) -> str {
     let w = std.json.Writer.new()
     w.begin_object()
     w.key("what") ; w.str(what)
@@ -151,6 +151,6 @@ priv fn put_material(x: model.Material, mut b: std.bytes.Bytes) {
     }
 }
 priv fn corner(all: [f32], at: u64) -> model.Vec3 { model.Vec3 { x: all[at], y: all[at + 1], z: all[at + 2] } }
-priv fn put_n(mut b: std.bytes.Bytes, v: u64) { b.push_u32_le(v.to_u32()) }
-priv fn put_f(mut b: std.bytes.Bytes, v: f32) { b.push_u32_le(v.to_bits()) }
+fn put_n(mut b: std.bytes.Bytes, v: u64) { b.push_u32_le(v.to_u32()) }
+fn put_f(mut b: std.bytes.Bytes, v: f32) { b.push_u32_le(v.to_bits()) }
 priv fn put_str(mut b: std.bytes.Bytes, s: str) { put_n(mut b, s.len()) ; b.push_str(s) }

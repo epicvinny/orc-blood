@@ -2,7 +2,7 @@
 
 export const STATS_CADENCE = 250;
 export const STATS_WINDOW = 30;
-const LEVEL_NAMES = ['low', 'medium', 'high'];
+const LEVEL_NAMES = ['low', 'medium', 'high', 'cinema'];
 const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : 0);
 const mb1 = (n) => ((n || 0) / 1e6).toFixed(1);
 
@@ -15,10 +15,10 @@ export function readWeights(text) {
   } catch { return null; }
 }
 
-/** Ranks loaded `.glb` files at `level` (0 low, 1 medium, 2 high) from precomputed `#orc-weights`. */
+/** Ranks loaded `.glb` files at `level` (0 low, 1 medium, 2 high, 3 cinema at the high texture limit) from precomputed `#orc-weights`. */
 export function rankLoadedModels(weights, loadedFiles, level = 1, limit = 5) {
   if (!weights || !Array.isArray(loadedFiles) || !loadedFiles.length) return [];
-  const idx = level === 0 || level === 2 ? level : 1;
+  const idx = level === 3 ? 2 : level === 0 || level === 2 ? level : 1;
   const seen = new Set(), out = [];
   for (const rel of loadedFiles) {
     if (typeof rel !== 'string' || seen.has(rel)) continue;

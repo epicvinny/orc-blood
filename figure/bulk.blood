@@ -1,0 +1,141 @@
+/// How thick a body is: of each of its pieces the room that it takes round its own length, out of its skin at rest. So a weapon or a hand that goes into it is
+/// found without asking every triangle. And dots on the skin of whatever is held against it.
+namespace figure
+
+/// A piece of a body as if from the lathe, but of any outline: how far its skin is from its middle line, for so many heights and ways round. All in the piece's own
+/// axes, from its joint. `along_z`: its length runs ahead, as a foot's does; else up and down.
+struct Bulk { along_z: bool, mid: model.Vec3, low: f32, step: f32, rows: u64, far: Vec<f32> }
+priv const ROUND: u64 = 24
+/// Heights in which a piece is looked at, at most. What is longer has them further apart.
+priv const ROWS: u64 = 48
+
+/// Its height along the middle line, and the two ways across.
+priv fn Bulk.lies(k: Bulk, p: model.Vec3) -> (f32, f32, f32) { let d = p.minus(k.mid) ; if k.along_z { (d.z, d.x, d.y) } else { (d.y, d.z, d.x) } }
+priv fn round_of(a: f32, b: f32) -> f32 { let t = std.f32.atan2(b, a) / std.f32.TAU ; (t - t.floor()) * ROUND.to_f32() }
+/// `dots`: its skin, no two further from each other than `fine`.
+fn bulk(dots: [model.Vec3], along_z: bool, fine: f32) -> Option<Bulk> {
+    if dots.len() < 8 { return .None }
+    let (box, sum) = (model.Box3 {}, model.Vec3 {})
+    for p in dots { box.add(p) ; sum = sum.plus(p) }
+    let out = Bulk { along_z, mid: sum.over(dots.len().to_f32()), low: 0.0, step: 1.0, rows: 1, far: [] }
+    let (lo, hi) = (out.lies(box.lo).0, out.lies(box.hi).0)
+    if !(hi - lo > 0.000001 && (hi - lo).is_finite()) { return .None }
+    out.low = lo
+    out.rows = std.num.clamp(((hi - lo) / (1.5 * fine)).to_u64(), 3, ROWS)
+    out.step = (hi - lo) / (out.rows - 1).to_f32()
+    let many: Vec<f32> = []
+    for _ in 0..out.rows * ROUND { out.far.push(0.0) ; many.push(0.0) }
+    for p in dots {
+        let (h, a, b) = out.lies(p)
+        let (row, way) = (((h - out.low) / out.step + 0.5).to_u64(), round_of(a, b).to_u64() % ROUND)
+        let at = std.num.min(row, out.rows - 1) * ROUND + way
+        out.far[at] += (a * a + b * b).sqrt()
+        many[at] += 1.0
+    }
+    // the mean and not the furthest: a rivet or a ridge would make all that is round it as thick as itself
+    for at in 0..many.len() { out.far[at] = if many[at] > 0.0 { out.far[at] / many[at] } else { -1.0 } }
+    out.fill()
+    .Some(out)
+}
+/// Where no dot fell, the skin runs straight from the one beside it to the next: a crest from front to back is no disc. A height without any is as the nearest one.
+priv fn Bulk.fill(mut k: Bulk) {
+    let known: Vec<bool> = []
+    for row in 0..k.rows {
+        let was: Vec<f32> = [k.far[row * ROUND + w] for w in 0..ROUND]
+        known.push(was.any { x => x >= 0.0 })
+        if !known[row] { continue }
+        for w in 0..ROUND {
+            if was[w] >= 0.0 { continue }
+            let (back, on) = (1u64, 1u64)
+            while was[(w + ROUND - back) % ROUND] < 0.0 { back += 1 }
+            while was[(w + on) % ROUND] < 0.0 { on += 1 }
+            let (one, other) = (was[(w + ROUND - back) % ROUND], was[(w + on) % ROUND])
+            let (a, b) = (back.to_f32() / ROUND.to_f32() * std.f32.TAU, on.to_f32() / ROUND.to_f32() * std.f32.TAU)
+            let wide = one * a.sin() + other * b.sin()
+            k.far[row * ROUND + w] = if a + b >= 0.5 * std.f32.TAU || wide < 0.000001 { 0.0 } else { one * other * (a + b).sin() / wide }
+        }
+    }
+    for row in 0..k.rows {
+        if known[row] { continue }
+        let (best, least) = (0u64, k.rows * 2)
+        for other in 0..k.rows { let d = if other > row { other - row } else { row - other } ; if known[other] && d < least { least = d ; best = other } }
+        for w in 0..ROUND { k.far[row * ROUND + w] = k.far[best * ROUND + w] }
+    }
+}
+/// How deep a place lies in it: as far as it is to the nearest skin round it. Below 0 outside, and then only roughly. Past its two ends nothing of it is: there its
+/// neighbours are, or the air.
+fn Bulk.depth(k: Bulk, p: model.Vec3) -> f32 {
+    let (h, a, b) = k.lies(p)
+    let (row, last) = ((h - k.low) / k.step, (k.rows - 1).to_f32())
+    if row < 0.0 { return row * k.step }
+    if row > last { return (last - row) * k.step }
+    let r = std.num.min(row.to_u64(), k.rows - 2)
+    let (t, way) = (row - r.to_f32(), (round_of(a, b) + ROUND.to_f32() - 0.5).to_u64())
+    let (one, other) = (k.edge(r, way, t), k.edge(r, way + 1, t))
+    let out = beyond(one, other, a, b)
+    if out >= 0.0 { return 0.0 - out }
+    let near: f32 = 1.0e30
+    for w in 0..ROUND { near = std.f32.min(near, aside_of(k.edge(r, w, t), k.edge(r, w + 1, t), a, b)) }
+    near
+}
+/// A point of the outline between two heights: the two ways across, and how far from the middle.
+priv fn Bulk.edge(k: Bulk, row: u64, way: u64, t: f32) -> (f32, f32, f32) {
+    let (turn, r) = (((way % ROUND).to_f32() + 0.5) / ROUND.to_f32() * std.f32.TAU, k.at(row, way) * (1.0 - t) + k.at(row + 1, way) * t)
+    (r * turn.cos(), r * turn.sin(), r)
+}
+/// How far a place is on the outer side of the line between two points that go round the middle; below 0 on the inner side.
+priv fn beyond(one: (f32, f32, f32), other: (f32, f32, f32), a: f32, b: f32) -> f32 {
+    let (x, y) = (other.0 - one.0, other.1 - one.1)
+    let long = (x * x + y * y).sqrt()
+    if long < 1.0e-9 { return (a * a + b * b).sqrt() - one.2 }
+    ((a - one.0) * y - (b - one.1) * x) / long
+}
+/// How far a place is from the stretch between two points.
+priv fn aside_of(one: (f32, f32, f32), other: (f32, f32, f32), a: f32, b: f32) -> f32 {
+    let (x, y, u, v) = (other.0 - one.0, other.1 - one.1, a - one.0, b - one.1)
+    let long = x * x + y * y
+    let s = if long < 1.0e-18 { 0.0 } else { std.f32.clamp((u * x + v * y) / long, 0.0, 1.0) }
+    let (c, d) = (u - s * x, v - s * y)
+    (c * c + d * d).sqrt()
+}
+priv fn Bulk.at(k: Bulk, row: u64, way: u64) -> f32 { k.far[row * ROUND + way % ROUND] }
+/// Its outline as triangles, for a picture: three corners each.
+fn Bulk.skin(k: Bulk) -> Vec<model.Vec3> {
+    let out: Vec<model.Vec3> = []
+    for row in 0..k.rows - 1 { for w in 0..ROUND {
+        let (a, b, c, d) = (k.corner(row, w), k.corner(row, w + 1), k.corner(row + 1, w), k.corner(row + 1, w + 1))
+        for p in [a, b, d, a, d, c] { out.push(p) }
+    } }
+    for (row, turned) in [(0u64, true), (k.rows - 1, false)] { for w in 1..ROUND - 1 {
+        let (a, b, c) = (k.corner(row, 0), k.corner(row, w), k.corner(row, w + 1))
+        for p in [a, if turned { c } else { b }, if turned { b } else { c }] { out.push(p) }
+    } }
+    out
+}
+priv fn Bulk.corner(k: Bulk, row: u64, way: u64) -> model.Vec3 {
+    let (turn, r, h) = ((way.to_f32() + 0.5) / ROUND.to_f32() * std.f32.TAU, k.at(row, way), k.low + row.to_f32() * k.step)
+    let (a, b) = (r * turn.cos(), r * turn.sin())
+    k.mid.plus(if k.along_z { model.Vec3 { x: a, y: b, z: h } } else { model.Vec3 { x: b, y: h, z: a } })
+}
+
+/// A dot on a surface and who it belongs to, a number that the caller gave its corners.
+@derive(Copy)
+struct Dot { p: model.Vec3, of: u64 }
+/// Dots on triangles, no two beside each other much further apart than `fine`. `corners` and `of`: one for each corner, `first` the number of this mesh's first one.
+fn strew(corners: [model.Vec3], of: [u64], first: u64, indices: [u32], fine: f32, mut out: Vec<Dot>) {
+    for t in 0..indices.len() / 3 {
+        let (i, j, k) = (first + indices[t * 3].to_u64(), first + indices[t * 3 + 1].to_u64(), first + indices[t * 3 + 2].to_u64())
+        let (a, b, c) = (corners[i], corners[j], corners[k])
+        let long = std.f32.max(b.minus(a).length(), std.f32.max(c.minus(a).length(), c.minus(b).length()))
+        // a triangle that is small already gives one dot; one that is huge, and no model of a body has one, not more than some hundred
+        let n = std.num.clamp((long / fine).ceil().to_u64(), 1, 24)
+        if n == 1 { out.push(Dot { p: a, of: of[i] }) ; continue }
+        for u in 0..=n { for v in 0..=n - u {
+            let (s, r) = (u.to_f32() / n.to_f32(), v.to_f32() / n.to_f32())
+            let q = 1.0 - s - r
+            out.push(Dot { p: a.times(q).plus(b.times(s)).plus(c.times(r)), of: of[if q >= s && q >= r { i } else if s >= r { j } else { k }] })
+        } }
+    }
+}
+/// Of very many an even share.
+fn thinned(all: [model.Vec3], most: u64) -> Vec<model.Vec3> { if all.len() <= most { [p for p in all] } else { [all[i * all.len() / most] for i in 0..most] } }
