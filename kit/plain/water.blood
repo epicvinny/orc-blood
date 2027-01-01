@@ -355,7 +355,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     let maps_at = water_work(p.water.level)
     p.water.learn(w, maps_at.white_side)
     let tall = p.water.waves.tall()
-    let view: Option<(f32, f32, f32)> = if high > 0.0 { water_view(c, aspect, high, 0.3 + tall) } else { .None }
+    let view: Option<(f32, f32, f32)> = if high > 0.0 && G.sea_visible(c, aspect) { water_view(c, aspect, high, 0.3 + tall) } else { .None }
     let rivers = p.rivers_seen(c, aspect)
     // A swimmer can be above the sea but under a river. Use the local
     // wave at the eye, including the actual drawn time between steps.

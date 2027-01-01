@@ -1395,6 +1395,7 @@ p.time = (g.clock.to_f32() - 1.0 + p.between) * kit.STEP            // the momen
 ```
 
 - Say `fn waters() -> bool { true }` in `impl kit.Game`, or the picture has none and the game is told so. A game that doesn't say it carries nothing of it.
+- If the shape of the land rules out the sea in some views, `fn sea_visible(camera: kit.Camera, aspect: f32) -> bool` can return `false` there. This skips the open sheet, wet shore and wave maps. Rivers, wakes and `Waves.at` keep working. Allow for the corners of the picture, the highest tides and the whole surf. When in doubt return `true`, the default.
 - `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, from 0.15 m to 3.8 m high. `wind` and `fetch`, the metres of open water before it, make the waves; `high`, `chop` and `straight` change them by hand, and `swell` adds old waves from far away. `foam`, `gusts`, `color`, `absorbs`, `glow` and `mirrors` are only for the eye.
 - Let the weather turn slowly: `g.water = g.water.mix(kit.Water.storm(), 0.002)` in each step. No wave jumps: each keeps its length and way and only gets higher or lower.
 - The answer comes only from the settings and the time, to the bit, so a game may ask for any place at any moment. One costs about as much as a ray through a level. `here.flow` is how the water itself moves, up and down too.
