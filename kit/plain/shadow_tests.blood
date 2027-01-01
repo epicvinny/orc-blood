@@ -36,12 +36,16 @@ test "outer sun squares follow the eye without drawing stale maps past a step" {
     q.time += 0.006
     q.camera.at.x += 0.15
     let moved = painted(mut p, q, 640, 360)
-    assert in_sun(moved) == [0]
+    assert in_sun(moved) == [0, 1]
     let again = last_squares(moved)
     assert saved[22] != again[22] && saved[38] != again[38]
     q.time += 0.006
     assert in_sun(painted(mut p, q, 640, 360)) == [0]
     q.time += 0.006
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 2]
+    q.time += 0.006
+    assert in_sun(painted(mut p, q, 640, 360)) == [0, 1]
+    q.time += 0.017
     assert in_sun(painted(mut p, q, 640, 360)) == [0, 1, 2]
     q.time += 0.005
     q.camera.at.x += 7.0

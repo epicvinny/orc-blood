@@ -8,6 +8,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- With `hold_shadows`, the two outer sun maps can now update on separate frames within the same 16 ms limit.
 - In large plantings with view-facing crowns, the camera can now skip whole copies behind solid ground and walls while keeping their shadows.
 - Planted shapes can use a coarser shadow mesh when its error fits within half a texel of that sun map.
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
