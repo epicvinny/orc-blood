@@ -37,6 +37,12 @@ fn tree_size(bytes: [u8], vertices: u64) -> (u64, u32) {
     (size, nodes.to_u32())
 }
 
+/// A small tree can contain thousands of indices per node. Share the
+/// copies across the card even if one workgroup could choose every node.
+fn tree_groups(nodes: u32) -> u32 {
+    std.num.max(std.num.min(nodes, 1024), (nodes + 63) / 64)
+}
+
 fn Painter.read_tree(mut p: Painter, file: u64, bytes: [u8]) {
     if file >= p.models.len() || p.models[file].len() != 1 { return }
     let mesh = p.models[file][0]
@@ -62,7 +68,7 @@ fn Painter.read_tree(mut p: Painter, file: u64, bytes: [u8]) {
         p.out.group(base + 7, MOVE_LAYOUT, [(.Uniform, FRAME), (.Storage, base + 6), (.Uniform, OLD_FRAME)])
     }
     if !p.clusters.fixed { p.extra(32, [base + 5, base, FRAME, base + 1, base + 2, base + 3, base + 4]) }
-    p.clusters.models.push(DenseMesh { mesh, base, groups: (count + 63) / 64 })
+    p.clusters.models.push(DenseMesh { mesh, base, groups: tree_groups(count) })
 }
 
 fn Painter.pick_trees(mut p: Painter, mut shown: Vec<Draw>, bytes: [u8], old: [u8]) {
