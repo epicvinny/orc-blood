@@ -113,16 +113,20 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let bubbles = mix(first_web, second_web, second);
   let streak = mix(textureSample(stream, repeated, (first_at + fold) / vec2f(9.3, 2.71) + first_tile).w,
                    textureSample(stream, repeated, (second_at + fold) / vec2f(9.3, 2.71) + second_tile).w, second);
+  // Entrained air is densest along the steep face and in the
+  // recirculating pocket beside a stone. It thins after the lip.
+  let pocket = smoothstep(0.74, 1.0, r.runs.z) * (1.0 - smoothstep(0.1, 2.1, speed));
+  let head = max(breaking, pocket);
   let churn = max(r.runs.z, 0.87 * breaking);
   // At the foot of the drop the crest itself breaks. Let narrow
   // fingers of air ride the faster folds between the rocks.
   let cap = smoothstep(0.33, 0.72, crests.z + 0.31 * m.z) * (1.0 - breaking);
-  let froth = max(max(churn, r.trail * 0.79), current * (0.31 + 0.51 * cap));
-  let white = max(saturate(froth * (0.52 + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
+  let froth = max(max(churn, r.trail * 0.79), current * (0.35 + 0.57 * cap));
+  let white = max(saturate(froth * (0.52 + 0.132 * head + 0.32 * bar.x + 0.29 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
   // Narrow seams with a crown of fine bubbles. Most of the pool is
   // open even below a drop. Keep the submerged air between the seams.
   let edges = 0.29 * streak + 0.11 * m.w + 0.32 * bubbles.r + 0.14 * bubbles.b + 0.14 * fine.w;
-  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current, 0.47, smoothstep(0.08, 0.62, along)));
+  let web = saturate(mix(0.47 + 2.13 * (edges - 0.53) + 0.065 * cap * current + 0.046 * head, 0.47, smoothstep(0.08, 0.62, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
   var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, m.z, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
