@@ -1,0 +1,50 @@
+/// Bits: there and back, and what is cut off.
+namespace net
+
+test "numbers come back as they were" {
+    let b = Bits.new()
+    b.put(5, 3) ; b.flag(true) ; b.put(std.u32.MAX, 32) ; b.put(0, 0) ; b.put(1023, 10) ; b.flag(false)
+    let edges: [u32; 12] = [0, 1, 16, 17, 272, 273, 16656, 16657, 65535, 1000000, 2147483648, 4294967295]
+    for x in edges { b.small(x) }
+    let signed: [i32; 9] = [0, 1, -1, 8, -9, 136, -8329, 2147483647, std.i32.MIN]
+    for x in signed { b.near(x) }
+    let r = read_bits(b.bytes())
+    assert r.take(3) == 5 && r.flag() && r.take(32) == std.u32.MAX && r.take(10) == 1023 && !r.flag()
+    for x in edges { assert r.small() == x }
+    for x in signed { assert r.near() == x }
+    assert r.whole()
+}
+test "small numbers take few bits" {
+    let sizes: [(u32, u64); 6] = [(0, 1), (1, 6), (16, 6), (17, 11), (273, 18), (70000, 36)]
+    for (x, long) in sizes { let b = Bits.new() ; b.small(x) ; assert b.len() == long }
+}
+test "what is cut off is never whole, and gives zeros" {
+    let b = Bits.new()
+    for k in 0..40u32 { b.put(k * 77 + 1, 13) }
+    let all = b.bytes().to_vec()
+    for long in 0..all.len() {
+        let r = read_bits(all[0..long])
+        for _ in 0..40u32 { let _ = r.take(13) }
+        assert !r.whole()
+        assert r.take(7) == 0
+    }
+}
+test "nothing may stand behind the end" {
+    let b = Bits.new()
+    b.put(1, 3)
+    let bytes = b.bytes().to_vec()
+    let clean = read_bits(bytes) ; let _ = clean.take(3)
+    assert clean.whole()
+    bytes[0] |= 128
+    let marked = read_bits(bytes) ; let _ = marked.take(3)
+    assert !marked.whole()
+    bytes[0] = 1 ; bytes.push(0)
+    let longer = read_bits(bytes) ; let _ = longer.take(3)
+    assert !longer.whole()
+}
+test "once it has its room, writing takes none" {
+    let b = Bits.new()
+    let before = std.perf.heap_allocs()
+    for _ in 0..50u32 { b.clear() ; for k in 0..300u32 { b.small(k) } ; let _ = b.bytes() }
+    assert std.perf.heap_allocs() == before
+}

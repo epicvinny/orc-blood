@@ -1,0 +1,79 @@
+/// What a game tells `net` about itself, and the memory for "where was he when I struck".
+namespace net
+
+/// The rules of a game for many, as the server and every page hold them. The server calls `act` for each player's orders and `turn` once in a step; a page calls `act` for its
+/// own player alone and puts all others where it hears they are.
+///
+/// Bodies have numbers from 0 on. The first ones are the players, one for each seat; what comes behind (creatures, arrows) is moved by `turn`.
+pub trait World {
+    /// Name and version of the rules: `"yard 3"`. Who has others isn't let in, or both sides would guess differently all the time.
+    fn rules() -> str
+    /// How many bodies there can be, players and all others, 4096 at most.
+    fn bodies() -> u32
+    /// How many of them, from 0 on, can be players. Without it all.
+    fn seats() -> u32 { 4096 }
+    /// An empty world. `decides`: on the server, or in a page that plays alone. Only there `turn` is ever called.
+    fn begin(seed: u64, decides: bool) -> Self
+    /// A body comes in, as it is at the beginning. On a page it is moved to its place right after that.
+    fn enter(mut w: Self, who: u32)
+    fn leave(mut w: Self, who: u32)
+    /// Whose line is lost: out of reach of everybody until the player is back, and then again as it was.
+    fn rest(mut w: Self, who: u32, away: bool)
+    fn here(w: Self, who: u32) -> bool
+    fn at(w: Self, who: u32) -> kit.Vec3
+    /// One step of one body by its order. It may read the others and change only this one. What it does to others it writes into a list, and `turn` carries that out.
+    fn act(mut w: Self, who: u32, o: Order)
+    /// The step of everything else, after all have acted.
+    fn turn(mut w: Self)
+    /// On a page, before each `act` and after an old one was made again: the lists that `turn` would have emptied.
+    fn forget(mut w: Self)
+    /// What others see of a body.
+    fn seen(mut w: Self, who: u32, mut f: Fields)
+    /// All that the next step of a body depends on.
+    fn own(mut w: Self, who: u32, mut e: Exact)
+}
+
+/// Where everybody was in the last steps, for the one question of a blow: was he there when the striker saw him? Keep in `T` what the blow asks for, and no more.
+pub struct Past<T> { priv of: Vec<T>, priv bodies: u64, priv now: u64 = 0 }
+/// So many steps back can be asked for: 117 ms. Whoever has a slower line than that has to aim ahead for the rest.
+pub const MOST_BACK: u32 = 7
+pub fn past<T: std.Copy>(bodies: u32, move blank: T) -> Past<T> { Past { of: Vec.filled<T>(bodies.to_u64() * 8, blank), bodies: bodies.to_u64() } }
+/// Once in a step, before the bodies are kept.
+pub fn Past.turn<T: std.Copy>(mut p: Past<T>) { p.now = (p.now + 1) & 7 }
+pub fn Past.keep<T: std.Copy>(mut p: Past<T>, who: u32, x: T) { p.of[p.now * p.bodies + who.to_u64()] = x }
+/// Somebody new has no past: everywhere the same.
+pub fn Past.fill<T: std.Copy>(mut p: Past<T>, who: u32, x: T) { for k in 0..8u64 { p.of[k * p.bodies + who.to_u64()] = x } }
+/// As it was `back` steps before the last one that was kept.
+pub fn Past.at<T: std.Copy>(p: Past<T>, who: u32, back: u32) -> T { p.of[((p.now + 8 - std.num.min(back, MOST_BACK).to_u64()) & 7) * p.bodies + who.to_u64()] }
+
+/// A number for a text, the same on every computer: for the name of the rules.
+@overflow(wrap)
+fn sum_of_text(text: str) -> u32 {
+    let h: u32 = 2166136261
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u32()) * 16777619 }
+    h
+}
+/// 16 bits that differ when a body's own state does, but for one time in 65,536. Then the next step tells it.
+@overflow(wrap)
+fn Exact.sum(e: Exact) -> u32 { e.sum_of(e.n) }
+@overflow(wrap)
+fn Exact.sum_of(e: Exact, words: u64) -> u32 {
+    let h: u64 = 14695981039346656037
+    for k in 0..words { h = (h ^ e.v[k].to_u64()) * 1099511628211 }
+    ((h ^ (h >> 32)) >> 7).to_u32() & 65535
+}
+/// The whole number whose last 16 bits these are, and that is nearest to `near`.
+@overflow(wrap)
+fn unwrapped(low: u32, near: u32) -> u32 { near + (low.to_u16() - near.to_u16()).to_i16().to_i32().to_u32() }
+
+/// For a game's tests: puts all that `own` tells of a body into another world, as the line would. Then both have to be the same, and have to stay so step by step.
+pub fn carries<W: World + std.Storable>(mut from: W, mut to: W, who: u32) {
+    let e = Exact {}
+    from.own(who, mut e)
+    let b = Bits.new()
+    b.exact(e, Exact {}, e.n)
+    let r = Reader.new()
+    r.load(b.bytes())
+    let there = r.exact(Exact {}, e.n).back()
+    to.own(who, mut there)
+}
