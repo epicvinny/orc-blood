@@ -23,6 +23,21 @@ test "a clip that is asked for in every step goes on, and another fades in" {
     assert a.seen(1.0).clips.len() == 2 && a.seen(1.0).clips[1].at > 0.2
 }
 
+test "another model in the distance keeps the step and the fade" {
+    let a = actor("fox.glb", 0.7, HOME)
+    for _ in 0..20 { a.play("Walk") ; a.step(HOME, AHEAD) }
+    a.play("Run")
+    a.step(HOME.plus(RIGHT), RIGHT)
+    let far = a.shown_as("far.glb")
+    assert a.seen(0.5).file == "fox.glb"
+    assert far.seen(0.5).file == "far.glb"
+    assert far.seen(0.5).clips.len() == 2
+    assert far.shown_as("fox.glb") == a
+    far.play("Run")
+    far.step(HOME, AHEAD)
+    assert far.shown_as("fox.glb") != a
+}
+
 test "one time means: held to the end while it is asked for, and anew after a pause" {
     let a = actor("fox.glb", 0.7, HOME)
     for _ in 0..30 { a.play_once("Jump") ; a.step(HOME, AHEAD) }
