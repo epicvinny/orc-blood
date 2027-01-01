@@ -300,12 +300,14 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let radius = min(94.0, 1.45 * frame.size.y / (2.0 * length(frame.up.xyz) * far));
   var light = vec3f(0.0);
   var covered = 0.0;
+  var sides = vec3f(0.0);
   let view = normalize(place);
   let thickness = mix(0.32, 0.055, leaf);
   for (var i = 0u; i < ways; i++) {
     let a = (f32(i) + 0.19) * (6.2831853 / f32(ways));
     let axis = vec2f(cos(a), sin(a));
     var mask = 0u;
+    var contact = 0.0;
     for (var j = 1u; j <= steps; j++) {
       let s = f32(j) / f32(steps);
       let p = pixel + vec2i(round(axis * (1.0 + s * s * s * radius)));
@@ -331,14 +333,24 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       mask |= bands;
       let weight = f32(fresh) * (1.0 - smoothstep(0.03, 3.24, r2));
       covered += weight;
+      let other = textureLoad(form, p, 0);
+      let raised = smoothstep(0.025, 0.12, dot(delta, n));
+      contact = max(contact, raised * (1.0 - other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
       if (local.amount.x > 0.0) {
-        let facing = saturate(-dot(towards, unpack_normal(textureLoad(form, p, 0).zw)));
+        let facing = saturate(-dot(towards, unpack_normal(other.zw)));
         let colour = textureSampleLevel(lit, soft_, (vec2f(p) + 0.5) * frame.size.zw, 0.0).rgb;
         light += min(colour, vec3f(1.2)) * (weight * facing);
       }
     }
+    sides += vec3f(axis, 1.0) * contact;
   }
-  return vec4f(light, covered) / (16.0 * f32(ways));
+  // Opposing silhouettes close the gap between feet or stones. On an open side
+  // the direction sum is large, so the same samples leave the ground in the light.
+  let closed = max(0.0, sides.z - length(sides.xy)) / f32(ways);
+  let floor_weight = smoothstep(0.52, 0.92, n.y) * (1.0 - leaf);
+  let shade = 0.46 * floor_weight * smoothstep(0.015, 0.36, closed);
+  let share = 1.0 / (16.0 * f32(ways));
+  return vec4f(light * share, saturate(covered * share + shade));
 }
 
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {

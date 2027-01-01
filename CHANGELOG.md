@@ -10,6 +10,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Nearby solid objects now darken the ground between them with `Indirect.corners`.
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 - `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
 - Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.

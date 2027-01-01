@@ -97,3 +97,18 @@ test "light sampling follows the level, including a separate cinema request" {
     assert light_work(2, false).ways == 6
     assert light_work(3, false).ways == 8 && light_work(2, true).ways == 8
 }
+
+test "contact shade alone needs no boxes, reflection field or second draw of the ground" {
+    let p = Painter.new(0)
+    p.needs_bounce()
+    p.prepare([])
+    let q = a_picture()
+    let ordinary = painted(mut p, q, 640, 360)
+    q.indirect = .Some(kit.Indirect { bounce: 0.0, mirrors: 0.0, corners: 1.0 })
+    let shade = painted(mut p, q, 640, 360)
+    assert of(shade, 12).len() == of(ordinary, 12).len() + 2
+    assert !(shade.any { c => c.code == 13 && c.words[0] == BOUNCE_PASS })
+    assert (shade.any { c => c.code == 13 && c.words[0] == BOUNCE_PASS + 1 })
+    assert (shade.any { c => c.code == 13 && c.words[0] == BOUNCE_PASS + 2 })
+    assert p.wrong.is_empty()
+}
