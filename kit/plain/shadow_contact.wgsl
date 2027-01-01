@@ -27,6 +27,12 @@ fn contact_light(rel: vec3f, normal: vec3f) -> f32 {
   // end: contact shadows
 }
 
+fn raised_neighbour(delta: vec3f, normal: vec3f) -> f32 {
+  let r2 = dot(delta, delta);
+  let raised = dot(normal, delta) * inverseSqrt(max(r2, 1e-6));
+  return smoothstep(0.14, 0.55, raised) * (1.0 - smoothstep(0.0025, 0.0144, r2));
+}
+
 // A short horizon in the receiver's tangent plane. Read the nearest surface,
 // never a blur of both sides of an outline. Distances below are in metres.
 fn ground_cover(rel: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
@@ -34,24 +40,23 @@ fn ground_cover(rel: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
   let distance = dot(rel, frame.ahead.xyz);
   if (distance >= 15.0 || normal.y <= 0.15 || frame.wet.z > 1.5 || frame.see.w < 0.0) { return 0.0; }
   // Fixed offsets avoid a jump each time the projected radius crosses a pixel.
-  let eye_ray = rel / distance;
   let size = vec2i(textureDimensions(contact_depth));
   let at = vec2i(pixel);
-  let across = frame.right.xyz * (2.0 * frame.size.z);
-  let down = -frame.up.xyz * (2.0 * frame.size.w);
-  var cover = 0.0;
-  for (var i = 0; i < 4; i++) {
-    let sign_ = select(1.0, -1.0, i >= 2);
-    let offset = select(vec2f(2.0, 0.0), vec2f(0.0, 2.0), (i & 1) != 0) * sign_;
-    let tap = at + vec2i(offset);
-    if (any(tap < vec2i(0)) || any(tap >= size)) { continue; }
-    let depth = textureLoad(contact_depth, tap, 0);
-    let z = frame.matrix[3].z / max(depth, 1e-7);
-    let delta = eye_ray * (z - distance) + (offset.x * across + offset.y * down) * z;
-    let r2 = dot(delta, delta);
-    let raised = dot(normal, delta) * inverseSqrt(max(r2, 1e-6));
-    cover += smoothstep(0.14, 0.55, raised) * (1.0 - smoothstep(0.0025, 0.0144, r2));
-  }
-  return saturate(cover * 0.38) * smoothstep(0.15, 0.70, normal.y) * (1.0 - smoothstep(8.0, 15.0, distance));
+  let step = vec2i(3, 0);
+  if (any(at < step.xx) || any(at >= size - step.xx)) { return 0.0; }
+  // Issue the four independent reads together, with one bounds test.
+  let depths = vec4f(textureLoad(contact_depth, at + step, 0),
+                     textureLoad(contact_depth, at - step, 0),
+                     textureLoad(contact_depth, at + step.yx, 0),
+                     textureLoad(contact_depth, at - step.yx, 0));
+  let z = frame.matrix[3].z / max(depths, vec4f(1e-7));
+  let along = z / distance - 1.0;
+  let across = frame.right.xyz * (2.0 * f32(step.x) * frame.size.z);
+  let down = -frame.up.xyz * (2.0 * f32(step.x) * frame.size.w);
+  let cover = raised_neighbour(rel * along.x + across * z.x, normal)
+            + raised_neighbour(rel * along.y - across * z.y, normal)
+            + raised_neighbour(rel * along.z + down * z.z, normal)
+            + raised_neighbour(rel * along.w - down * z.w, normal);
+  return saturate(cover * 0.53) * smoothstep(0.15, 0.70, normal.y) * (1.0 - smoothstep(8.0, 15.0, distance));
   // end: ground contact
 }

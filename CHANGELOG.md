@@ -99,6 +99,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The sun skips work behind a ridge and on fully lit patches. Contact uses a slightly wider footprint and a single bounds check.
 - Outdoor High and Cinema keep contact at the feet of objects even in shade. Depth gaps over twelve centimetres do not count.
 
 - High branches now leave more sky light on the ground than a caster touching it, using the same depth samples as the soft edge.

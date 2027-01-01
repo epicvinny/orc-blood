@@ -25,7 +25,10 @@ fn outdoor_sample(k: Cascade, rel: vec3f, normal: vec3f, looks: i32) -> vec2f {
   let light = textureSampleCompareLevel(shadows, shadow_sampler, uv, layer, depth);
   if (looks < 2) { return vec2f(light, 0.0); }
   let side = f32(textureDimensions(shadows).x);
-  let gap = shadow_gap(uv, side, layer, depth, k.size.y);
+  // If all four bilinear weights see sun the weighted gap is already zero.
+  // Still filter the ring, so a thin neighbouring silhouette fades in.
+  var gap = 0.0;
+  if (light < 1.0) { gap = shadow_gap(uv, side, layer, depth, k.size.y); }
   // Angular radius of the sun. Bound the footprint near fine silhouettes.
   let radius = clamp(gap * 0.00465 / k.size.x, 0.55, 3.5);
   let step = radius / side;
@@ -70,7 +73,18 @@ fn sky_left(s: Surface) -> f32 {
 }
 
 fn sun_shadow_by(rel: vec3f, normal: vec3f, at: vec2f, samples: i32) -> f32 {
+  sky_blocked = 0.0;
   if (sun.maps.x == 0.0) { return 1.0; }
+  // A nearby object cannot throw a second silhouette inside mountain shade.
+  var open = 1.0;
+  let hill = sun.cascades[4];
+  if (hill.size.y > 0.0) {
+    let weight = shadow_share(hill, rel);
+    if (weight > 0.0) {
+      open = mix(1.0, outdoor_sample(hill, rel, normal, 1).x, weight);
+      if (open == 0.0) { return 0.0; }
+    }
+  }
   var left = 1.0;
   var shade = 0.0;
   var cover = 0.0;
@@ -85,19 +99,8 @@ fn sun_shadow_by(rel: vec3f, normal: vec3f, at: vec2f, samples: i32) -> f32 {
     left *= 1.0 - share;
     if (left == 0.0) { break; }
   }
-  var lit = shade + left;
   let day = smoothstep(0.20, 1.65, dot(sun.sun_light.rgb, vec3f(0.3, 0.5, 0.2)));
   let facing = smoothstep(0.0, 0.35, dot(normal, sun.to_sun.xyz));
-  sky_blocked = cover * day * facing * (0.55 + 0.45 * saturate(normal.y));
-  let hill = sun.cascades[4];
-  if (hill.size.y > 0.0) {
-    let weight = shadow_share(hill, rel);
-    if (weight > 0.0) {
-      // A nearby object cannot throw a second silhouette inside mountain shade.
-      let open = mix(1.0, outdoor_sample(hill, rel, normal, 1).x, weight);
-      sky_blocked *= open;
-      lit = min(lit, open);
-    }
-  }
-  return lit;
+  sky_blocked = cover * day * facing * (0.55 + 0.45 * saturate(normal.y)) * open;
+  return min(shade + left, open);
 }

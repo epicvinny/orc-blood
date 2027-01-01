@@ -102,7 +102,9 @@ test "outdoor shade covers the sky separately from clouds, lamps and far hills" 
     assert text.contains("sky_blocked = cover * day * facing")
     assert text.contains("cover += left * share * (1.0 - hit.x)")
     assert text.contains("smoothstep(2.0, 7.0, hit.y)")
-    assert text.contains("sky_blocked *= open;")
+    assert text.contains("saturate(normal.y)) * open;")
+    assert text.contains("if (open == 0.0) { return 0.0; }")
+    assert text.contains("if (light < 1.0) { gap = shadow_gap(")
     assert !THING_WGSL.contains("sky_left(")
     assert !outdoor_shader(sun.WGSL, SHADOW_WGSL).contains("from_everywhere(")
 }
