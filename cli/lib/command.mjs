@@ -21,6 +21,7 @@ const COMMANDS = {
   pack: ['make small pictures and their compressed sizes', async () => { const m = await import('./pack-pictures.mjs'); return { run: m.packPictures, help: m.help }; }],
   make: ['make a model out of a shape in models/', async () => { const m = await import('./make.mjs'); return { run: m.make, help: m.help }; }],
   move: ['put movements from models/ onto a .glb with a skeleton', async () => { const m = await import('./onto.mjs'); return { run: m.moveOnto, help: m.help }; }],
+  retarget: ['put captured movements on the joints of another figure', async () => { const m = await import('./retarget.mjs'); return { run: m.retarget, help: m.help }; }],
   model: ['is this .glb fit for a game?', async () => { const m = await import('./model.mjs'); return { run: m.model, help: m.help }; }],
   bones: ['does a figure move as people can, and keep its weapon out of itself?', async () => { const m = await import('./bones.mjs'); return { run: m.bones, help: m.help }; }],
   upgrade: ['bring a newer engine into a game', async () => { const m = await import('./upgrade.mjs'); return { run: m.upgrade, help: m.help }; }],

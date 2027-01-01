@@ -1,0 +1,30 @@
+namespace figure
+
+test "a cut starts where the previous body was, without having to draw that picture" {
+    let b = of(heron(crooked()))?
+    let (f, ref) = (Figure.new(b), Figure.new(b))
+    let cut = Cut { from: "lift", before: 0.4833333, at: 0.5, to: "bow", start: 0.25, after: 0.2666667, ago: 0.0, seconds: 0.15 }
+    for age in [0.0f32, 0.15, 0.0, 0.18] {
+        cut.ago = age
+        let next = 0.25 + age.to_f64()
+        f.act(b, Act { cues: [Cue { clip: "bow", at: next, once: true }], cuts: [cut.clone()] })
+        if age == 0.0 { ref.act(b, Act { cues: [Cue { clip: "lift", at: 0.5 }] }) }
+        else { ref.act(b, Act { cues: [Cue { clip: "bow", at: next, once: true }] }) }
+        for k in 0..6u64 {
+            for i in 0..12u64 { assert (f.place(j(k)).m[i] - ref.place(j(k)).m[i]).abs() < 0.0001 }
+        }
+    }
+    assert f.changes.len() == 1
+    cut.from = "missing"
+    assert b.lacks(Act { cues: [], cuts: [cut.clone()] }, "bird").is_some()
+}
+
+test "two cuts at one instant leave the first pose intact" {
+    let b = of(heron(crooked()))?
+    let (f, g) = (Figure.new(b), Figure.new(b))
+    let x = Cut { from: "sway", before: 0.3833333, at: 0.4, to: "lift", start: 0.1, after: 0.1166667, ago: 0.0, seconds: 0.16 }
+    let y = Cut { from: "lift", before: 0.0833333, at: 0.1, to: "bow", start: 0.5, after: 0.5166667, ago: 0.0, seconds: 0.16 }
+    f.act(b, Act { cues: [Cue { clip: "bow", at: 0.5 }], cuts: [x, y] })
+    g.act(b, Act { cues: [Cue { clip: "sway", at: 0.4 }] })
+    for k in 0..6u64 { assert close(spot(f.place(j(k))), spot(g.place(j(k)))) }
+}

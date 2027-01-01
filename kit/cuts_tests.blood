@@ -1,0 +1,25 @@
+namespace kit
+
+test "a cut keeps one body and the speed of the moment it came from" {
+    let a = actor("fox.glb", 1.0, Vec3 {})
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Run", 0.5, true, 1.5)
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Walk", 0.4, false, 0.75)
+    let s = a.seen(0.0)
+    assert s.clips.len() == 1 && s.clips[0].clip == "Walk"
+    assert s.cuts.len() == 1 && s.cuts[0].from == "Run" && s.cuts[0].ago == 0.0
+    assert (s.cuts[0].before - 0.475).abs() < 0.00001
+    assert (s.clips[0].at - 0.3875).abs() < 0.00001
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Walk", 1.0, true)
+    assert a.seen(1.0).cuts.len() == 2
+    let kept = a.seen(1.0).cuts
+    for _ in 0..8 { a.halt() ; assert a.seen(0.25).cuts == kept }
+    for i in 0..14 { a.step(Vec3 {}, AHEAD) ; a.cut_to("Walk", 1.0 + i.to_f64() / 60.0, false) }
+    assert a.seen(0.0).cuts.is_empty()
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Run", 0.0, false)
+    a.jump_to(UP)
+    assert a.seen(1.0).cuts.is_empty()
+}

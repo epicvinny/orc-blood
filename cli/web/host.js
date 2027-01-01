@@ -86,15 +86,24 @@ export function applyPart(code, name) {
 }
 
 /** Inspects a command stream for render passes, used pipelines, and non-replayable lifecycle commands. */
-export function streamInfo(stream, countOnly = false) {
+export function streamInfo(stream, countOnly = false, traffic = null) {
   const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2);
   const usedPipelines = countOnly ? null : new Set(), lifecycleOps = countOnly ? null : [];
   let passes = 0;
+  if (traffic) traffic.bufferBytes = traffic.textureWrites = traffic.mipWrites = traffic.textures = 0;
   for (let p = 0; p < w.length;) {
     const op = w[p], n = w[p + 1], a = p + 2;
     if (!NAMES[op] || !(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
     if (!countOnly && LIFECYCLE.has(op)) lifecycleOps.push(NAMES[op]);
     if (op === 12 || op === 33) passes += 1;
+    if (traffic) {
+      if (op === 3) traffic.bufferBytes += (w[a + 2] + 3) & ~3;
+      if (op === 4) traffic.textures += 1;
+      if (op === 6 || op === 21) {
+        traffic.textureWrites += 1;
+        if (w[a + 1]) traffic.mipWrites += 1;
+      }
+    }
     if (!countOnly && op === 13) usedPipelines.add(w[a]);
     p = a + n;
   }
@@ -129,11 +138,17 @@ export function streamBufferDraws(stream, hasSlot0Of) {
 }
 
 /** Timer numbers belong to the game. Only called for a measured, valid picture. */
-export function passTimes(stamps, labels) {
+export function passTimes(stamps, labels, peak = null) {
   const groups = {};
   for (let i = 0; i < labels.length; i++) {
     const id = labels[i];
-    groups[id] = (groups[id] ?? 0) + Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6;
+    const ms = Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6;
+    groups[id] = (groups[id] ?? 0) + ms;
+    if (peak && (!i || ms > peak.ms)) {
+      peak.pass = i + 1;
+      peak.timer = id;
+      peak.ms = ms;
+    }
   }
   return groups;
 }
@@ -505,7 +520,8 @@ export class Host {
   /** Give each picture in flight a slot until its read finishes. Reusing a mapped buffer loses both pictures.
    * The time from first pass to last includes gaps. The sum used for shader prices doesn't. */
   async runTimed(stream, opts = null, slot = this) {
-    const meta = streamInfo(stream, true);
+    const traffic = slot === this ? null : {};
+    const meta = streamInfo(stream, true, traffic);
     if (!meta.passes) return { drawn: { passes: 0, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'no render passes' };
     if (meta.passes * 2 > 4096) return { drawn: { passes: meta.passes, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'too many render passes for GPU timestamp queries' };
     const timer = this.ensureTimer(meta.passes, slot);
@@ -522,9 +538,11 @@ export class Host {
         if (last <= first || last - first > 60_000_000_000n) return { drawn, valid: false, reason: 'invalid time from first pass to last' };
         result.span = Number(last - first) / 1e6;
         result.end = last;
+        result.traffic = traffic;
+        result.peak = {};
       }
       if (result.valid && timer.compute.length) result.computeMs = timer.compute.reduce((ms, i) => ms + Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6, 0);
-      return { drawn, ...result, ...(result.valid && { groups: passTimes(stamps, timer.labels) }) };
+      return { drawn, ...result, ...(result.valid && { groups: passTimes(stamps, timer.labels, result.peak) }) };
     } finally {
       timer.readBuffer.unmap();
     }

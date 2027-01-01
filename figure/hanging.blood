@@ -1,0 +1,179 @@
+/// A hanging branch is posed last. It can follow a planted limb, but never move that limb.
+namespace figure
+
+@derive(Copy)
+pub struct Link {
+    priv joint: u64
+    pub next: Option<Joint>
+    /// Length in metres, including the figure's scale.
+    pub long: f32
+    priv along_joint: model.Vec3
+    priv leaf: bool = false
+}
+
+/// A fork ends a chain. At the end take the reach of the skin below the joint.
+/// A bare socket has no skin, so give it the length of the preceding link.
+pub fn Figure.link(f: Figure, b: Body, joint: Joint, previous: f32 = 0.0) -> Option<Link> {
+    let i = joint.node
+    if i >= f.places.len() || f.mark != b.mark { return .None }
+    let child: Option<Joint> = .None
+    let leaf = true
+    for k in i + 1..b.model.nodes.len() {
+        if b.model.nodes[k].parent is .Some(p) && p == i {
+            leaf = false
+            if child.is_some() { child = .None ; break }
+            child = .Some(Joint { node: k })
+        }
+    }
+    let .Some(back) = b.back[i] else { return .None }
+    if child is .Some(j) {
+        let v = b.model.nodes[j.node].rest.move_by
+        let length = along(f.places[i], v).length() * f.sized()
+        if length > 0.00001 { return .Some(Link { joint: i, next: child, long: length, along_joint: v }) }
+    }
+    let down = along(back, model.Vec3 { y: -1.0 }).normalized()
+    let reach: f32 = 0.0
+    for skin in b.model.skins {
+        for k in 0..skin.joints.len() {
+            if skin.joints[k] != i || skin.reach[k].is_empty() { continue }
+            let box = skin.reach[k]
+            let tip = model.Vec3 { x: if down.x < 0.0 { box.lo.x } else { box.hi.x }, y: if down.y < 0.0 { box.lo.y } else { box.hi.y }, z: if down.z < 0.0 { box.lo.z } else { box.hi.z } }
+            reach = reach.max(tip.dot(down))
+        }
+    }
+    let length = reach * along(f.places[i], down).length() * f.sized()
+    .Some(Link { joint: i, next: child, long: if length > 0.001 { length } else { previous.max(0.1) }, along_joint: down, leaf })
+}
+
+/// Two centres and a radius, in the figure's axes before it stands in the world.
+@derive(Copy)
+pub struct Capsule { pub a: model.Vec3, pub b: model.Vec3, pub radius: f32 }
+
+pub fn Figure.capsule(f: Figure, a: Joint, b: Joint, radius: f32) -> Option<Capsule> {
+    if a.node >= f.places.len() || b.node >= f.places.len() || !(f.sized() > 0.0) { return .None }
+    .Some(Capsule { a: spot_of(f.places[a.node]), b: spot_of(f.places[b.node]), radius: radius / f.sized() })
+}
+
+/// A wide flap must stay outside even if its middle could fit between two limbs.
+/// Drop the width axis. Seen from the pin, the outside tangent to the projected
+/// capsule is the farther of the two tangents to its round ends.
+priv fn clearance(pin: model.Vec3, down: model.Vec3, out: model.Vec3, stops: [Capsule], reach: f32 = 1.0, free: f32 = -1.55) -> f32 {
+    let angle = free
+    for s in stops {
+        // Only the part within reach can push a link. Clip the projected
+        // segment to a disc, even when both of its ends lie outside.
+        let a = s.a.minus(pin)
+        let d = s.b.minus(s.a)
+        let (u, v) = (a.dot(out), a.dot(down))
+        let (du, dv) = (d.dot(out), d.dot(down))
+        let square = (du * du + dv * dv).max(0.0000001)
+        let mid = -(u * du + v * dv) / square
+        let near = mid.clamp(0.0, 1.0)
+        let (nx, ny) = (u + near * du, v + near * dv)
+        let gap = nx * nx + ny * ny
+        let touch = reach + s.radius
+        let limit = touch + s.radius
+        if gap >= limit * limit { continue }
+        let weight = if gap <= touch * touch { 1.0f32 } else { (limit * limit - gap) / (limit * limit - touch * touch) }
+        let offset = ((limit * limit - gap) / square + (mid - near) * (mid - near)).sqrt()
+        for t in [(mid - offset).max(0.0), (mid + offset).min(1.0)] {
+            let (x, y) = (u + t * du, v + t * dv)
+            if y <= 0.0 && x <= 0.0 { continue }
+            let far = (x * x + y * y).sqrt()
+            if far < 0.000001 { continue }
+            // A raised limb can carry the flap higher than its pin. Forgetting
+            // it at that instant lets the cloth fall right through the limb.
+            let to = std.f32.atan2(x, y) + std.f32.asin((s.radius / far).min(1.0))
+            angle = angle.max(free + (to - free) * weight)
+        }
+    }
+    angle
+}
+
+/// Lift the tip just to the ground. Keep the length, even on a figure lying flat.
+priv fn above_floor(way: model.Vec3, up: model.Vec3, free: f32, out: model.Vec3) -> model.Vec3 {
+    let height = way.dot(up)
+    if height >= -free { return way }
+    let flat = way.slide(up)
+    let side = if is_way(flat) { flat.normalized() } else { out.slide(up).normalized() }
+    side.times((1.0 - free * free).max(0.0).sqrt()).minus(up.times(free))
+}
+
+/// At a loose fastening the edge can ride up as a limb folds. The support
+/// of a capsule along the flap normal is the higher end plus its radius.
+priv fn ride(pin: model.Vec3, normal: model.Vec3, stops: [Capsule]) -> f32 {
+    let depth: f32 = 0.0
+    for s in stops {
+        let high = s.a.minus(pin).dot(normal).max(s.b.minus(pin).dot(normal))
+        depth = depth.max(high + s.radius)
+    }
+    depth
+}
+
+/// Pull in world axes with a share of the clip. A stop takes precedence over
+/// the recorded motion. A pin inside a stop can only turn as far as most.
+pub fn Figure.hang(mut f: Figure, b: Body, link: Link, pull: model.Vec3, most: f32, keep: f32,
+    outside: model.Vec3 = model.Vec3 {}, stops: [Capsule] = [], floor: Option<f32> = .None, slide: f32 = 0.0) {
+    let i = link.joint
+    if i >= f.places.len() || f.mark != b.mark || !is_way(pull) { return }
+    let node = b.model.nodes[i]
+    let rest = node.rest.to_affine()
+    if node.parent is .Some(p) { rest = f.places[p].times(rest) }
+    let straight = along(rest, link.along_joint).normalized()
+    let now = along(f.places[i], link.along_joint).normalized()
+    let back = f.turned().inverse()
+    let aim = back.turned(pull).normalized()
+    let pin = spot_of(f.places[i])
+    if keep > 0.0 { aim = swing(aim, now, FRONT).slerp(model.Quat {}, 1.0 - keep.min(1.0)).turned(aim) }
+    let out = FRONT
+    if is_way(outside) && b.back[i] is .Some(bind) {
+        out = along(rest, along(bind, outside)).slide(straight).normalized()
+        if is_way(out) {
+            let side = straight.cross(out)
+            // When upside down fold to the outside, never take a shortcut through the body.
+            let slope = std.f32.atan2(aim.dot(out), aim.dot(straight).max(0.08))
+            let reach = link.long / f.sized().max(0.000001)
+            let angle = clearance(pin, straight, out, stops, reach, slope).min(most)
+            if slide > 0.0 && angle > 0.0 {
+                let normal = out.times(angle.cos()).minus(straight.times(angle.sin()))
+                let shift = (ride(pin, normal, stops) / angle.sin().max(0.2)).min(slide / f.sized().max(0.000001))
+                if shift > 0.00001 {
+                    let by = straight.times(-shift)
+                    let all = b.model.branch(i)
+                    let move_by = model.Trs { move_by: by }.to_affine()
+                    for n in i..all.len() { if all[n] { f.places[n] = move_by.times(f.places[n]) } }
+                    pin = pin.plus(by)
+                }
+            }
+            let across = aim.dot(side).clamp(-0.38, 0.38)
+            aim = straight.times(angle.cos()).plus(out.times(angle.sin())).plus(side.times(across)).normalized()
+        }
+    }
+    if floor is .Some(y) {
+        let up = back.turned(model.Vec3 { y: 1.0 })
+        let free = (pin.dot(up) * f.sized() + f.at.y - y) / link.long
+        if free < 1.0 { aim = above_floor(aim, up, free.clamp(-1.0, 1.0), out) }
+    }
+    let turn = within(swing(straight, aim, FRONT), most.clamp(0.0, std.f32.PI))
+    let change = swing(now, turn.turned(straight), FRONT)
+    if link.leaf { f.places[i] = about_place(change, pin, pin).times(f.places[i]) }
+    else { f.turns_branch(b, i, change) }
+}
+
+test "a wide flap clears the round end of a slanting capsule and lies on the ground" {
+    let down = model.Vec3 { y: -1.0 }
+    let stop = Capsule { a: model.Vec3 { z: -0.15 }, b: model.Vec3 { y: -0.5, x: 0.1 }, radius: 0.25 }
+    let angle = clearance(model.Vec3 {}, down, FRONT, [stop])
+    assert (angle - std.f32.PI / 6.0).abs() < 0.001
+    let pin = model.Vec3 {}
+    let distant = Capsule { a: model.Vec3 { y: -0.65 }, b: model.Vec3 { y: -0.6, z: 0.5 }, radius: 0.09 }
+    assert clearance(pin, down, FRONT, [distant], 0.25, 0.2) == 0.2
+    let across = Capsule { a: model.Vec3 { y: -0.21, z: -1.0 }, b: model.Vec3 { y: -0.21, z: 1.0 }, radius: 0.06 }
+    assert clearance(pin, down, FRONT, [across], 0.25, 0.2) > 0.9
+    let lifted = Capsule { a: stop.a, b: model.Vec3 { y: 0.16, z: 0.2 }, radius: 0.1 }
+    assert clearance(model.Vec3 {}, down, FRONT, [lifted]) > 2.0
+    assert (ride(model.Vec3 {}, down.negated(), [lifted]) - 0.26).abs() < 0.001
+    let way = above_floor(down, down.negated(), 0.2, FRONT)
+    assert (way.y + 0.2).abs() < 0.001 && way.z > 0.97
+    assert (way.length() - 1.0).abs() < 0.001
+}

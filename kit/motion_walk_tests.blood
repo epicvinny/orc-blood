@@ -1,0 +1,68 @@
+namespace kit
+
+test "a turn at a run brings the outside foot down and leaves the walker alone" {
+    for side in [-1.0f32, 1.0] {
+        for angle in [1.5707964f32, 2.3561945, 3.1415927] {
+            for run in [42u32, 52, 62, 72] {
+                let (p, old) = (pair(), pair())
+                let legs = strides()
+                legs.pivots = true
+                p.a = actor("man.glb", 1.8, Vec3 {}).with_legs(legs)
+                p.goes(AHEAD, AHEAD, run)
+                old.goes(AHEAD, AHEAD, run)
+                let way = AHEAD.turned(angle * side)
+                let (down, feet) = (false, p.legs())
+                for _ in 0..26u64 {
+                    p.step(way, way, false)
+                    old.step(way, way, false)
+                    assert p.w.at == old.w.at
+                    let next = p.legs()
+                    if feet.left.beat < 1.0 && next.left.beat < 1.0 {
+                        assert feet.left.at.far_from(next.left.at) < 0.001
+                        if side < 0.0 || angle > 3.0 { down = true }
+                    }
+                    if feet.right.beat < 1.0 && next.right.beat < 1.0 {
+                        assert feet.right.at.far_from(next.right.at) < 0.001
+                        if side > 0.0 || angle > 3.0 { down = true }
+                    }
+                    feet = next
+                }
+                assert down
+            }
+        }
+    }
+}
+
+test "a recording keeps travelling across its seam even when it is shorter than the look ahead" {
+    let (s, m) = (MotionSet.new(), MotionPlayer.new())
+    let frames = straight(AHEAD.times(2.0))
+    assert s.add(4, 0, frames[0..5], true)
+    let q = motion_query(frames, 11)
+    for i in 0..60u64 {
+        let .Some(p) = m.step(s, q, 0, false) else { assert false ; return }
+        assert p.jump == (i == 0)
+        assert p.frame < 4 && p.at() >= 0.0 && p.at() < 4.0 / 30.0
+        assert (p.rate - 1.0).abs() < 0.0001
+    }
+    for j in 0..4u64 { q.path[j].at = q.path[j].at.turned(1.5).times(4.0) }
+    let .Some(p) = m.step(s, q, 0, true) else { assert false ; return }
+    assert p.rate == 1.15 && (p.twist - std.f32.PI / 6.0).abs() < 0.00001
+    q.path[2].at = AHEAD.times(0.05)
+    assert m.step(s, q, 0, true) is .Some(slow) && slow.rate == 0.85
+}
+test "the planner supplies a path without changing the walker or either foot" {
+    let (s, m) = (MotionSet.new(), MotionWalk.new())
+    assert s.add(1, 0, straight(AHEAD.times(4.0)), true)
+    assert s.add(2, 0, straight(Vec3 {}), true)
+    let p = pair()
+    let .Some(first) = m.choose(p.a, s, p.w, Vec3 {}, 0) else { assert false ; return }
+    assert first.clip == 2
+    for i in 0..45u64 {
+        p.step(AHEAD, AHEAD, false)
+        let (before, feet) = (p.w.at, p.legs())
+        let .Some(pick) = m.choose(p.a, s, p.w, AHEAD, 0) else { assert false ; return }
+        assert pick.searched == (i % 6 == 0)
+        if i > 36 { assert pick.clip == 1 }
+        assert before == p.w.at && feet.left.at == p.legs().left.at && feet.right.at == p.legs().right.at
+    }
+}

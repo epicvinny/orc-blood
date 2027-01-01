@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import { STEPS } from '../web/game.js';
+import { WALK_INTERVAL } from '../web/walk.js';
 import { LEVELS, longest, steps as readSteps } from '../web/play.js';
 import { inLine } from './line.mjs';
 import { badLines, loadPlay } from './play.mjs';
@@ -25,6 +26,7 @@ orc speed PLAY --walk [--at TIME] [--level low|medium|high|cinema] [--size 1920x
   --prices       measures GPU cost of each marked shader part and top drawn items on one frozen steady picture (default: 1s, or play midpoint)
   --whole        with --prices, time only the whole picture, then sample step and draw (1s, or up to 4s with GPU times for a play)
   --walk         play once in real time from --at (default: start) to the end or one minute, whichever comes first.
+                 Spaces starts by a ${WALK_INTERVAL} ms timer for the 120 Hz test. For maximum throughput leave out --walk.
                  Tells how many picture intervals fall under 8.3 and 12 ms, the slowest hundredth, thousandth and worst.
                  Needs timestamp-query. --json pairs each interval with its card time. No window: screen misses are estimates.
   Uses this computer's real graphics card fully: ask the person first, and never run it on a stranger's game.
@@ -147,14 +149,14 @@ export async function measure(stage, { play, asked, least, seed, level, scene = 
     const { pictures, under8_3, under12, over20, p99, p999, worst, missed120 } = result;
     const lines = [
       `${card.name}, ${size}, level ${level}, steps ${here} to ${here + run.steps}${counts ? '' : ' (card busy, does not count)'}`,
-      `${pictures} intervals, ${under8_3} under 8.3 ms (${(under8_3 * 100 / pictures).toFixed(2)}%), ${under12} under 12 ms, ${over20} over 20 ms`,
+      `${pictures} intervals (${WALK_INTERVAL} ms timer), ${under8_3} under 8.3 ms (${(under8_3 * 100 / pictures).toFixed(2)}%), ${under12} under 12 ms, ${over20} over 20 ms`,
       `1 in 100 takes ${p99} ms, 1 in 1000 takes ${p999} ms, worst ${worst.ms} ms at step ${worst.step} (${worst.at} s)`,
       `card from first pass to last: ${spans.under8_3} under 8.3 ms, 1 in 100 takes ${spans.p99} ms, worst ${spans.max} ms`,
       `between card completions: ${completions.under8_3} under 8.3 ms, 1 in 100 takes ${completions.p99} ms, worst ${completions.max} ms`,
       `${missed120} estimated empty refreshes at 120 Hz from card completion times, before compositing`,
     ];
     const unchecked = ['actual screen presentation and other computers', ...(before === null ? ['whether other programs used the card'] : [])];
-    return { verdict: problems.length ? 'fail' : counts ? 'pass' : 'void', card: card.name, size, level, scene, from, steps: run.steps, ...result, spans, completions, frames: run.frames, problems, unchecked, lines };
+    return { verdict: problems.length ? 'fail' : counts ? 'pass' : 'void', card: card.name, size, level, scene, from, steps: run.steps, intervalTimer: WALK_INTERVAL, ...result, spans, completions, frames: run.frames, problems, unchecked, lines };
   }
   if (play) {
     // how long it is, by playing it once: better now than after a minute of measuring

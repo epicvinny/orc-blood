@@ -19,6 +19,8 @@ pub trait Game {
     /// The files of its figures, .glb with a skeleton, below `assets/`: `["fox.glb"]`. A function of its own and not a part of `about`, because the
     /// compiler then leaves all that draws figures out of a game that has none.
     fn figures() -> Vec<str> { [] }
+    /// Pairs of files from figures(): the figure and a separate file of moves for the same joints.
+    fn moves() -> Vec<(str, str)> { [] }
     /// Up to four (file from figures, repeating clip) pairs for Picture.crowd.
     fn crowds() -> Vec<(str, str)> { [] }
     /// Whether its things may look burnt, wet or frozen (`kit.Harm`). As with `figures`, a game that doesn't say so has nothing of it to load.

@@ -120,6 +120,7 @@ struct Painter {
     own: u32 = 0
     /// By mesh number, only for a game that asks for pictures on its own shapes.
     maps: Vec<Option<kit.MeshMap>> = []
+    blades: bool = false
     /// What the game calls its own shapes, for the tools.
     own_names: Vec<str> = []
     /// A picture may be skipped while files load. Only the painter knows which versions it sent.
@@ -205,6 +206,7 @@ struct Painter {
     shadow_lamp: str = ""
     contact: str = ""
     ridge: Option<Ridge> = .None
+    outer: Option<OuterSun> = .None
     /// What the corners and folds see of the sky. Not on the low level.
     seen: Option<lens.Occlusion> = .None
     /// Pictures for things without any (surfaces.blood).
@@ -231,7 +233,7 @@ fn Painter.new(level: u32, shadows: kit.Shadows = .Usual) -> Painter {
 }
 
 /// The pictures of one material by their numbers, and the group that shows them.
-struct PictureSet { pictures: [u32; 4], group: u32, painted: bool = false, sheet: u64 = 0, coat: u32 = 0 }
+struct PictureSet { pictures: [u32; 4], group: u32, planted: u32 = 0, painted: bool = false, sheet: u64 = 0, coat: u32 = 0 }
 
 priv const PAINTED_SHADER: u32 = 120
 priv const PAINTED: u32 = 121
@@ -267,7 +269,7 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     if p.image.on { p.image_pipelines() }
     p.out.layout(FINISH_LAYOUT, [.Texture, .Texture, .Sampler])
     p.out.sampler(SMOOTH, true, false, .None, 1)
-    p.out.buffer(FRAME, FRAME_BYTES, render.UNIFORM)
+    p.out.buffer(FRAME, p.frame_room(), render.UNIFORM)
     p.out.group(FRAME_GROUP, FRAME_LAYOUT, [(.Uniform, FRAME)])
     if p.coats.empty == 0 { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler]) }
     else if p.coats.shared { p.out.layout(SURFACE_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler, .Uniform, .Texture, .Texture, .Sampler]) }
@@ -359,9 +361,9 @@ priv fn pack_shape(m: kit.Mesh) -> std.bytes.Bytes {
     }
     b
 }
-fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4], coat: u32 = 0) {
-    if p.coats.empty != 0 { p.coated(id, pictures, coat, SURFACE_LAYOUT, REPEAT, WHITE) ; return }
-    p.out.group(id, SURFACE_LAYOUT, [(.Texture, pictures[0]), (.Texture, pictures[1]), (.Texture, pictures[2]), (.Texture, pictures[3]), (.Sampler, REPEAT)])
+fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4], coat: u32 = 0, sampler: u32 = REPEAT) {
+    if p.coats.empty != 0 { p.coated(id, pictures, coat, SURFACE_LAYOUT, sampler, WHITE) ; return }
+    p.out.group(id, SURFACE_LAYOUT, [(.Texture, pictures[0]), (.Texture, pictures[1]), (.Texture, pictures[2]), (.Texture, pictures[3]), (.Sampler, sampler)])
 }
 /// Gives it to the card and says which one it is.
 priv fn Painter.mesh(mut p: Painter, corners: [u8], indices: [u32]) -> u32 {
@@ -625,7 +627,7 @@ fn Painter.set_for(mut p: Painter, m: model.Model, material: u64, asker: u64, mu
     let wanted = pictures_of(m, material)
     for place in 0..4u64 {
         let .Some(i) = wanted[place] else { continue }
-        p.sheet(set, place, m.images[i].bytes)
+        p.sheet(set, place, m.images[i].bytes, m.materials[material].alpha is .Mask { .. })
         let way = if place == 1 { 1u64 } else if place == 2 { 2 } else { 0 }
         if tickets[i * 3 + way] is .None {
             let ticket = p.tickets.len()
@@ -715,6 +717,7 @@ priv fn Painter.put_picture(mut p: Painter, head: texture.Info, result: [u8], mo
     // A cutout may have thrown a solid shadow while its colour picture was still on the way.
     if (s.slots.any { w => w.1 == 0 || w.1 == 2 }) {
         p.ridge = .None
+        p.outer = .None
         for i in 0..p.lamp_maps.slots.len() { p.lamp_maps.slots[i].drawn = [0; 6] }
     }
     p.replace_picture(s.slots, s.large, head.width, if again { s.tiny } else { 0 })
@@ -770,7 +773,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let level = p.level
     if width == 0 || height == 0 { return }
     if G.meshes_change() { p.apply_mesh_updates(picture.mesh_updates) }
-    let frame = std.bytes.Bytes.with_capacity(FRAME_BYTES)
+    let frame = std.bytes.Bytes.with_capacity(p.frame_room())
     for i in 0..picture.lamps.len() {
         let l = picture.lamps[i]
         if !(l.at.is_finite() && l.reach.is_finite() && l.bright.is_finite() && l.clear.is_finite()) { p.says("Lamp number $i of the picture has a place, reach, brightness or `clear` that is infinite or none at all (NaN). Something was divided by 0.") }
@@ -841,6 +844,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     } else {
         for _ in 0..12 { frame.push_u32_le(0) }
     }
+    p.write_pushers(mut frame, picture)
     p.wants_pictured(picture.pictured)
     if picture.pictured { for t in picture.things { if look_of(t) == t.stuff.code() { p.needs(t.stuff) } } }
 
@@ -942,6 +946,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let throws = p.light.step(day(picture), r3(picture.camera.at), r3(picture.camera.ahead), picture.time, 0, 0, mut p.out)
     // a sun without light throws no shadow, and the shaders don't look for one then
     let dark = { let l = picture.sun_color.light() ; l.x <= 0.0 && l.y <= 0.0 && l.z <= 0.0 }
+    if dark { p.outer = .None }
     // each look draws only what it can see. The lamps' shadows, and all that was asked of the picture before, go by the full list
     let seen = seen_among(camera, blocks)
     p.thing_count = count_things(seen, whose, picture.things.len())
@@ -993,7 +998,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         if !shades[i].is_empty() { p.out.vertices(1, THINGS, 0) }
         p.draw_things(shades[i], SHADE)
         if throws[i].map != RIDGE {
-            if G.clusters() { p.draw_clusters(SHADE, throws[i].map == 0) }
+            if G.clusters() { p.draw_clusters(SHADE, throws[i].map) }
             others.shade(View.Map(throws[i].from, picture.camera.at), mut p)
         }
         p.out.end_pass()

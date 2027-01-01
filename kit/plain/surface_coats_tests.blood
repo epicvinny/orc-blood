@@ -7,20 +7,21 @@ test "a layer follows its material through a change of size, not the other files
     assert p.out.bytes().is_empty()
     let layers: Vec<kit.SurfaceLayer> = [kit.SurfaceLayer { file: "oak.glb", kind: .Moss }, kit.SurfaceLayer { file: "coat.glb", kind: .Cloth, material: "cuff" }]
     p.coatings(move layers, ["oak.glb"], ["coat.glb"])
+    assert !p.coats.tiles_only
     let blank = p.coats.empty
     assert blank != 0 && p.wrong.is_empty()
     assert p.coating(1, "button") == blank
     assert p.coating(1, "cuff") != blank
     assert p.coating(0, "bark") != blank
     assert p.wrong.is_empty()
-    let code = coated_text(painted_shader(), 2, false)
+    let code = coated_text(painted_shader(), 2, false, false)
     assert code.contains("let finish = dress(")
     assert code.contains("c = finish_light(")
     assert code.contains("let under = finish_base(")
     assert code.contains("const FINISH_DETAIL = 2u;")
-    let ground = coated_text(map_light(false), 0, false)
-    assert ground.contains("const TILED_FINISH = true;") && ground.contains("let e = examples(small);")
-    assert !code.contains("let e = examples(small);")
+    let ground = coated_text(map_light(false), 0, false, false)
+    assert ground.contains("const TILED_FINISH = true;") && ground.contains("let shifted = here * (rate * scale) + bend;")
+    assert !code.contains("let shifted = here * (rate * scale) + bend;")
 }
 
 test "a layer needs a known file and there is room for three on one material" {
@@ -47,12 +48,24 @@ test "one atlas supplies the four ground weights and tiles in metres on the wall
     let ground = p.coating(1, "floor")
     assert p.wrong.is_empty() && p.coats.shared && p.coats.source == ground
     assert p.coats.readers.contains(wall) && !p.coats.readers.contains(ground)
-    let hut = coated_text(painted_shader(), 2, true)
+    assert p.coats.tiles_only
+    let bare = coated_text(painted_shader(), 2, true, true)
+    assert bare.contains("lay_tile(&s, p, within_right") && !bare.contains("let finish = dress(") && !bare.contains("let under = finish_base(")
+    let hut = coated_text(painted_shader(), 2, true, false)
     assert hut.contains("fn lay_tile(") && hut.contains("lay_tile(&s, p, within_right")
     assert hut.contains("// end: measured tiles\n  // part: material layers => let finish")
-    assert !coated_text(painted_shader(), 2, false).contains("fn lay_tile(")
-    let tiles = coated_text(map_light(false), 2, true)
+    assert !coated_text(painted_shader(), 2, false, false).contains("fn lay_tile(")
+    let tiles = coated_text(map_light(false), 2, true, false)
     assert tiles.contains("i % 3u") && tiles.contains("offset + fract(shifted)") && !tiles.contains("fn lay_tile(")
+}
+
+test "fine ground slopes leave the height used to mix neighbouring materials alone" {
+    for shared in [true, false] {
+        let code = coated_text(map_light(false), 3, shared, true)
+        assert code.contains("clamp(detail[i].rg + (slopes.rg - 0.5)")
+        assert code.contains("detail[i] = vec4f(lean, detail[i].b,")
+        assert code.contains("raised[i] = shares[i] + 0.52 * (detail[i].b - 0.5);")
+    }
 }
 
 test "a tile needs a matching atlas" {

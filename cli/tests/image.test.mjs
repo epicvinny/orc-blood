@@ -11,7 +11,8 @@ test('the fourth quality leaves the earlier numbers unchanged', () => {
 
 test('each group counts every pass once even if its passes are apart', () => {
   const stamps = BigUint64Array.of(1n, 100001n, 200000n, 300000n, 400000n, 600000n);
-  const groups = passTimes(stamps, [3, 1, 3]);
+  const peak = {}, groups = passTimes(stamps, [3, 1, 3], peak);
+  assert.deepEqual(peak, { pass: 3, timer: 3, ms: 0.2 });
   assert.equal(groups[1], 0.1);
   assert.ok(Math.abs(groups[3] - 0.3) < 1e-6);
   assert.equal(sumTimestamps(stamps, 3).ms, 0.4);
@@ -22,6 +23,14 @@ test('counting a live sample needs no lists of shaders or buffers', () => {
   assert.equal(streamInfo(stream, true).passes, 1);
   assert.equal(streamInfo(stream).passes, 1);
   assert.equal(streamInfo(stream, true).usedPipelines, null);
+  const traffic = {};
+  streamInfo(new Uint8Array(Uint32Array.of(
+    3, 4, 1, 0, 2, 0, 4, 7, 2, 2, 2, 1, 2, 1, 4,
+    6, 8, 2, 1, 0, 1, 1, 4, 4, 0, 21, 8, 2, 0, 0, 2, 2, 8, 9, 0,
+  ).buffer), true, traffic);
+  assert.deepEqual(traffic, { bufferBytes: 4, textures: 1, textureWrites: 2, mipWrites: 1 });
+  streamInfo(stream, true, traffic);
+  assert.deepEqual(traffic, { bufferBytes: 0, textures: 0, textureWrites: 0, mipWrites: 0 });
 });
 
 test('a shot uses the previous sixteen steps, without drawing a nearby shot twice', () => {

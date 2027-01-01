@@ -1,0 +1,120 @@
+/// Only the painter sees the file. Keep the motion for two lengths of
+/// pendulum and let the painter blend them by the length of each link.
+namespace kit
+
+@derive(Eq)
+pub struct Soft {
+    pub joint: str
+    pub damping: f32 = 0.65
+    pub air: f32 = 1.0
+    pub most: f32 = 1.4
+    pub keep: f32 = 0.0
+    /// For a wide flap, the way out from under it in the resting file.
+    pub out: Vec3 = Vec3 {}
+    /// Metres the fastening may ride up when a capsule lifts the flap.
+    pub slide: f32 = 0.0
+}
+
+@derive(Eq)
+pub struct Avoid { pub from: str, pub to: str, pub radius: f32 }
+
+@derive(Eq)
+pub struct Chain {
+    pub soft: Soft
+    priv short: Pendulum = Pendulum {}
+    priv long: Pendulum = Pendulum {}
+}
+
+@derive(Copy, Eq)
+struct Pendulum {
+    was: Vec3 = Vec3 {}
+    now: Vec3 = Vec3 {}
+    speed: Vec3 = Vec3 {}
+}
+
+@derive(Eq)
+struct Hanging {
+    chains: Vec<Chain> = []
+    avoid: Vec<Avoid> = []
+    speed: Vec3 = Vec3 {}
+    time: f64 = 0.0
+    held: bool = false
+}
+
+/// Each name starts a chain down to the next fork or the end of the branch.
+pub fn Actor.with_soft(move a: Actor, move chains: Vec<Soft>, move avoid: Vec<Avoid> = []) -> Actor {
+    for c in chains { note(mut a.joints, c.joint) }
+    for s in avoid { note(mut a.joints, s.from) ; note(mut a.joints, s.to) }
+    a.hanging = Hanging { chains: [Chain { soft: c.clone() } for c in chains], avoid: move avoid }
+    a
+}
+
+/// Clear the momentum at a camera cut, also when the actor stays where it is.
+pub fn Actor.settle(mut a: Actor) {
+    a.hanging.speed = Vec3 {}
+    a.hanging.time = 0.0
+    a.hanging.held = false
+    for c in mut a.hanging.chains { c.short = Pendulum {} ; c.long = Pendulum {} }
+}
+
+fn Hanging.odd(h: Hanging) -> str {
+    for s in h.avoid {
+        if s.from.is_empty() || s.to.is_empty() || !(s.radius.is_finite() && s.radius > 0.0) { return "needs two joint names and a positive finite radius in Avoid" }
+    }
+    for i in 0..h.chains.len() {
+        let c = h.chains[i].soft
+        if !c.out.is_finite() { return "needs a finite way out in with_soft" }
+        if !(c.slide >= 0.0 && c.slide.is_finite()) { return "needs a non-negative finite slide in with_soft" }
+        if c.joint.is_empty() { return "needs a joint name in with_soft" }
+        for j in 0..i { if h.chains[j].soft.joint == c.joint { return "asks twice for the hanging joint \"${c.joint}\"" } }
+        if !(c.damping >= 0.0 && c.damping <= 2.0 && c.air >= 0.0 && c.air <= 10.0 && c.keep >= 0.0 && c.keep <= 1.0 && c.most >= 0.0 && c.most <= std.f32.PI) {
+            return "needs damping in 0..2, air in 0..10, keep in 0..1 and most in 0..pi for \"${c.joint}\""
+        }
+    }
+    ""
+}
+
+priv fn Pendulum.step(mut p: Pendulum, force: Vec3, rate: f32, damping: f32) {
+    // Semi-implicit Euler. Damp the new velocity, even for a sudden stop.
+    p.was = p.now
+    p.speed = p.speed.plus(force.minus(p.now).times(rate * rate * STEP)).times(1.0 / (1.0 + 2.0 * damping * rate * STEP))
+    p.now = p.now.plus(p.speed.times(STEP)).at_most(2.0)
+}
+
+fn Actor.swinging(mut a: Actor, put: bool) {
+    if put { a.settle() ; return }
+    let h = std.mem.replace(mut a.hanging, Hanging {})
+    h.time += STEP.to_f64()
+    h.held = false
+    // Horizontal drag and lag about the upright axis (in y).
+    let v = a.at.minus(a.was_at).level().times(60.0).at_most(32.0)
+    v.y = turn_between(a.was_yaw, a.yaw) * 12.0
+    let lag = h.speed.minus(v).times(1.5).at_most(1.4)
+    h.speed = v
+    for c in mut h.chains {
+        let drive = lag.minus(v.times(0.11 * c.soft.air))
+        let force = drive.level().plus(RIGHT.turned(a.yaw).times(drive.y))
+        // sqrt(g / length), for 10 cm and 35 cm.
+        c.short.step(force, 9.905, c.soft.damping)
+        c.long.step(force, 5.294, c.soft.damping)
+    }
+    a.hanging = move h
+}
+
+pub fn Actor.chains(a: Actor) -> [Chain] from { a } { a.hanging.chains.view_of() }
+pub fn Actor.avoids(a: Actor) -> [Avoid] from { a } { a.hanging.avoid.view_of() }
+
+/// A pull in world axes. Gusts run on this actor's steps so a pause holds them too.
+pub fn Actor.pull(a: Actor, c: Chain, long: f32, between: f32, wind: Wind) -> Vec3 {
+    let k = if a.hanging.held { 1.0f32 } else { between.clamp(0.0, 1.0) }
+    let fast = c.short.was.mix(c.short.now, k)
+    let slow = c.long.was.mix(c.long.now, k)
+    let offset = fast.mix(slow, ((long - 0.1) * 4.0).clamp(0.0, 1.0))
+    let drag = offset
+    if wind.strong > 0.0 {
+        let t = (a.hanging.time.to_f32() - STEP * (1.0 - k)).max(0.0)
+        let strength = wind.at(a.was_at.mix(a.at, k), t) * (t * 5.0).min(1.0)
+        drag = drag.plus(wind.way.level().unit().times(strength * c.soft.air * 0.18))
+    }
+    drag.minus(UP)
+}

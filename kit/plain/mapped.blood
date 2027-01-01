@@ -13,6 +13,12 @@ fn mapped_file(shape: kit.Shape, maps: [Option<kit.MeshMap>], models: u64, mut p
     }
 }
 fn Painter.map_shapes(mut p: Painter, own: [kit.Mesh], files: u64) {
+    for i in 0..own.len() {
+        if own[i].edges.is_empty() { continue }
+        if !(own[i].mapping is .Some(.Foliage(_))) {
+            p.says("Shape $i has blade edges. Give it a Foliage mapping or leave its corners unmarked.")
+        } else { p.blades = true }
+    }
     if !(own.any { m => m.mapping.is_some() }) { return }
     p.maps = Vec.filled(BUILT_IN.to_u64(), Option<kit.MeshMap>.None)
     for i in 0..own.len() {
@@ -37,6 +43,7 @@ fn Painter.lend_pictures(mut p: Painter, file: u64, mesh: u64, m: model.Model) {
             }
         }
         p.sets_of[i] = p.sets_of[mesh]
+        if map is .Foliage(_) && (p.clusters.bins.any { b => b.mesh.to_u64() == i }) { p.plant_filter(i) }
     }
 }
 fn Painter.check_maps(mut p: Painter, file: u64) {
@@ -68,6 +75,20 @@ fn Painter.pack_mapped(mut p: Painter, m: kit.Mesh, slot: u64) -> std.bytes.Byte
     }
     if !same { p.says("Shape $i changed its mapping. Keep the one in meshes when calling update_mesh.") ; return b }
     let width = if m.mapping is .Some(.Layers(_, w)) { w } else { 0.0 }
+    let scale = 0.0f32
+    if m.first_tile is .Some(mean) {
+        if width == 0.0 || mean.r == 0 || mean.g == 0 || mean.b == 0 {
+            p.says("Shape $i needs Layers and a first_tile colour above zero in each channel.")
+            return b
+        }
+        // Keep a single stride. Three eight-bit gains fit exactly in one float.
+        let c = mean.light()
+        scale = (tile_gain(c.x) + (tile_gain(c.y) << 8) + (tile_gain(c.z) << 16)).to_f32()
+    }
+    if !m.edges.is_empty() && (!p.blades || width != 0.0 || m.edges.len() > m.corners.len()) {
+        p.says("Shape $i needs a Foliage mesh with blade edges at the start. Mark only its own corners.")
+        return b
+    }
     if m.mapping is .Some(.Layers(_, _)) && (!width.is_finite() || width < 0.001) { p.says("A tile of shape $i needs a finite width of at least 0.001 m.") ; return b }
     if m.coordinates.len() != m.corners.len() || m.paints.len() != m.corners.len() {
         p.says("Shape $i needs a place in its pictures at every corner. Use Mesh.mapped throughout.")
@@ -81,10 +102,20 @@ fn Painter.pack_mapped(mut p: Painter, m: kit.Mesh, slot: u64) -> std.bytes.Byte
         }
         let mark = if k < m.winds.len() { wind_mark(m.winds[k]) } else { 0.0 }
         for v in m.corners[k] { b.push_u32_le(v.to_bits()) }
-        for v in [at.x, at.y, color.x.clamp(0.0, 16.0), color.y.clamp(0.0, 16.0), color.z.clamp(0.0, 16.0), -1.0, mark, at.z, width, 0.0] { b.push_u32_le(v.to_bits()) }
+        let extra = kit.vec3(at.z, width, scale)
+        if k < m.edges.len() && m.edges[k] is .Some(edge) {
+            if !edge.is_finite() || edge.y != 0.0 {
+                p.says("Shape $i, corner $k needs a finite offset in the x and z plane for blade_edge.")
+                return std.bytes.Bytes.new()
+            }
+            extra = kit.vec3(edge.x, edge.z, 1.0)
+        }
+        for v in [at.x, at.y, color.x.clamp(0.0, 16.0), color.y.clamp(0.0, 16.0), color.z.clamp(0.0, 16.0), -1.0, mark, extra.x, extra.y, extra.z] { b.push_u32_le(v.to_bits()) }
     }
     b
 }
+
+priv fn tile_gain(x: f32) -> u32 { (8.0 / x + 0.5).min(255.0).to_u32() }
 
 /// The cut is at 128 in every pass. Find the nearest share a smaller picture can keep without splitting
 /// equal values. Limit the gain so a few very thin stalks cannot turn into a solid square in the last sizes.

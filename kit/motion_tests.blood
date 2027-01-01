@@ -1,0 +1,84 @@
+namespace kit
+
+fn straight(velocity: Vec3, yaw: f32 = 0.0) -> Vec<MotionFrame> {
+    let out: Vec<MotionFrame> = []
+    for i in 0..46u64 {
+        let root = velocity.times(i.to_f32() / 30.0)
+        out.push(MotionFrame { root, yaw, left: root.minus(RIGHT.times(0.1).turned(yaw)), right: root.plus(RIGHT.times(0.1).turned(yaw)), hips: root.plus(UP) })
+    }
+    out
+}
+test "motion samples look both ways in the axes of this root and stop at the ends" {
+    let frames = straight(RIGHT.times(3.0), -std.f32.PI / 2.0)
+    let q = motion_query(frames, 10)
+    for i in 0..4u64 {
+        assert q.path[i].at.far_from(AHEAD.times([-0.6f32, 0.6, 1.2, 1.8][i])) < 0.0001
+        assert q.path[i].front == AHEAD
+    }
+    assert q.pose.left.far_from(RIGHT.times(-0.1)) < 0.0001
+    assert q.pose.hips_speed.far_from(AHEAD.times(3.0)) < 0.0001
+    assert motion_query(frames, 0).path[0].at == (Vec3 {})
+    assert motion_query(frames, 45).path[3].at == (Vec3 {})
+    frames[11].left = frames[9].left
+    assert motion_query(frames, 10).pose.left_speed == (Vec3 {})
+}
+test "a changed wish searches at once and a tie goes on, even between frames" {
+    let (s, p) = (MotionSet {}, MotionPlayer {})
+    let (run, wait) = (straight(AHEAD.times(4.0)), straight(Vec3 {}))
+    assert s.add(1, 0, run)
+    assert s.add(2, 0, wait)
+    assert s.add(3, 1, wait)
+    assert s.len() == 138
+    for i in 0..9u64 {
+        let .Some(r) = p.step(s, motion_query(wait, 5), 0, false) else { assert false ; return }
+        assert r.searched == (i == 0 || i == 6)
+        assert r.jump == (i == 0)
+        assert r.clip == 2 && r.frame == i / 2 && r.part == (i % 2).to_f32() * 0.5
+    }
+    let .Some(r) = p.step(s, motion_query(run, 15), 0, true) else { assert false ; return }
+    assert r.jump && r.clip == 1 && r.part == 0.0
+    assert r.frame >= 6 && r.frame <= 27
+    assert p.step(s, motion_query(wait, 1), 1, false) is .Some(g) && g.clip == 3
+    assert p.step(s, motion_query(wait, 1), 2, false).is_none()
+}
+test "the weights can ask for the same foot first instead of the same way" {
+    let s = MotionSet {}
+    let first = straight(Vec3 {})
+    let second = straight(AHEAD)
+    for f in mut second { f.left.y += 0.4 }
+    assert s.add(0, 0, first)
+    assert s.add(1, 0, second)
+    let q = motion_query(first, 10)
+    q.pose.left.y = 0.4
+    assert s.nearest(q, 0, s.len(), MotionWeights {}) < first.len()
+    assert s.nearest(q, 0, s.len(), MotionWeights { travel: 0.0, speed: 0.0, hips: 0.0 }) >= first.len()
+    assert s.scales[8].y > 24.9 && s.scales[8].y < 25.1
+}
+test "a stretch never hides an exact match at a turn or near the end" {
+    let s = MotionSet {}
+    let frames = straight(AHEAD)
+    for i in 0..frames.len() {
+        let u = i.to_f32() * 0.18
+        frames[i].root.x = u.cos()
+        frames[i].yaw = u.sin()
+    }
+    assert s.add(0, 1, frames)
+    assert s.add(1, 0, straight(RIGHT))
+    assert s.add(2, 0, frames)
+    assert s.add(3, 0, frames)
+    for i in 0..45u64 {
+        let q = motion_query(frames, i)
+        assert s.nearest(q, 0, s.len(), MotionWeights {}) == 92 + i
+        assert s.nearest(q, 1, s.len(), MotionWeights {}) == i
+        assert s.nearest(q, 0, 138 + i, MotionWeights {}) == 138 + i
+    }
+}
+test "a missing or bad recording leaves the others alone" {
+    let s = MotionSet {}
+    let frames = straight(AHEAD)
+    assert s.add(0, 0, frames)
+    frames[21].right.z = std.f32.NAN
+    assert !s.add(0, 0, frames)
+    assert !s.add(0, 0, [])
+    assert s.len() == 46
+}

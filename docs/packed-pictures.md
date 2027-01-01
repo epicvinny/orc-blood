@@ -17,6 +17,8 @@ The preview is an ordinary RGBA8 PNG, at most 128 pixels along the longer side. 
 
 Each level halves both sides, rounding down with a minimum of one, until both reach one. Inputs over 4096 (up to 8192) start at the first level that fits. For a file key K, family F (`bc` or `etc`) and decimal level I starting at zero, the file is `surfaces/K.F.I.bin` below assets. Each file holds that level only, except the first one no more than 256 pixels across on its longer side. That one holds the rest too, largest to smallest. No header, padding between levels or row alignment. Rows of four-by-four blocks run left to right from the top. Incomplete blocks repeat the edge pixel. One block is 16 bytes, or 8 for masks. Colour blocks are sampled as sRGB. Other channels are linear. Normals store x and y in red and green, mapped from signed units to 0..1. Recover positive z after filtering.
 
+The optional `--gzip` compresses a level file only if that makes it smaller. The key still names the original blocks. A file of the expected length is always raw. A shorter file must be gzip (1f 8b) and decompress to exactly those block bytes. This saves download and storage space. It adds work as a level arrives and leaves its size on the card unchanged. The byte totals for packed levels in the command result are for the original blocks.
+
 Use power-of-two dimensions for streaming. A card that needs whole blocks at level zero can use only sizes with both sides divisible by four as the top of a new texture. On disk, all sizes have whole physical blocks even at 1 by 1.
 
 ## Shared tiles

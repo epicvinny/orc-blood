@@ -184,6 +184,17 @@ pub struct Sea {
     pub foam: f32 = 1.0
 }
 
+/// Bringing a thing from one joint to another. At 0 it has this place and turn on this joint.
+/// At 1 it has those of the thing on the receiving joint. Halfway, `via` takes it out
+/// of the straight path by so many metres in the figure's axes, as around a shoulder.
+pub struct Handover {
+    pub joint: str
+    pub at: Vec3
+    pub turn: Turn
+    pub part: f32
+    pub via: Vec3 = Vec3 {}
+}
+
 /// Something that a figure holds, in the hand or on the head.
 pub struct Held {
     /// Who holds it, as it stands in the picture.
@@ -193,6 +204,7 @@ pub struct Held {
     pub thing: Thing
     /// It hangs down from the joint and doesn't turn with it.
     pub hangs: bool = false
+    pub from: Option<Handover> = .None
 }
 
 /// A lamp that goes with a figure's joint. Its place is by the figure's axes, upright, as for what hangs. With `hangs: false` it turns with
@@ -317,7 +329,18 @@ pub fn Picture.update_mesh(mut p: Picture, index: u32, mesh: Mesh, version: u64 
     p.mesh_updates.push(MeshUpdate { index, version, mesh: mesh.clone() })
 }
 
+/// In open air, follow a light reading from the game instead of the colours on screen.
+/// A room brings back the usual automatic meter over the first metre inside its walls.
+@derive(Copy, Eq)
+pub struct DayMeter {
+    /// Stops above the picture's exposure, from 0 to 2.5.
+    pub stops: f32
+    pub room: Option<Solid> = .None
+}
+
 pub struct Picture {
+    /// Scale the distances of planted copies with grow. Zero hides that layer.
+    pub grow_range: f32 = 1.0
     /// Automatic quality in a live view. A play or a fixed level has none.
     pub measured: Option<u32> = .None
     pub display: Display = Display {}
@@ -370,6 +393,8 @@ pub struct Picture {
     pub nebula_color: Color = Color { r: 120, g: 70, b: 190 }
     /// Of the whole picture: 2 is twice as bright.
     pub exposure: f32 = 1.0
+    /// For the temporal picture with display.adapt on.
+    pub day_meter: Option<DayMeter> = .None
     /// How far bright things spill over what is around them. 0 not at all.
     pub bloom: f32 = 1.0
     /// Darker darks and fuller colours, as in a film: 0 none of it, 1 all. Shade gets darker and bluer with it, dark skin and dark
@@ -391,9 +416,14 @@ pub struct Picture {
     pub pictured: bool = true
     /// Moves everything that has `sway`, and its shadow.
     pub wind: Wind = Wind {}
+    /// At most two feet in the grass. World position and radius in metres, for Mesh.blade_edge.
+    pub pushers: Vec<(Vec3, f32)> = []
     /// How far the sharpest shadows reach, metres. 0: by what stands near, in big steps. Somebody who walks through a wood would see them
     /// change; so a game like that says a number, 14 for example.
     pub shadow_reach: f32 = 0.0
+    /// On high and cinema, let the two outer sun maps follow the scene up to 16 ms late.
+    /// Leave off for fast distant casters. The first square is always current.
+    pub hold_shadows: bool = false
     /// The game's own sky, where `about` names a picture with `.sky(..)`: turned, exchanged, faded out.
     pub painted: Painted = Painted {}
     /// Light as a painter lays it: a warm side, a cool side and a soft edge between them. It saves the graphics card
@@ -437,7 +467,8 @@ pub fn Picture.actor(mut p: Picture, a: Actor) { p.actors.push(a.clone()) }
 /// Something in a figure's hand: `p.held(g.fox, "hand.R", kit.Thing { shape: .Model(0), at: kit.vec3(0.0, -0.1, 0.0) })`. Its `at` is in metres from
 /// the joint, its size its own, whatever units the figure's file has. It shows only once the figure's file is there.
 /// It turns as the hand does: for a sword or a hat. A lantern or a bucket hangs: `p.hangs`.
-pub fn Picture.held(mut p: Picture, by: Actor, joint: str, thing: Thing) { p.held.push(Held { by: by.clone(), joint: joint.clone(), thing }) }
+/// With `from` it passes between joints of the same figure, still a single thing.
+pub fn Picture.held(mut p: Picture, by: Actor, joint: str, thing: Thing, from: Option<Handover> = .None) { p.held.push(Held { by: by.clone(), joint: joint.clone(), thing, from: from.clone() }) }
 /// The same for a lantern or a bucket: it stays upright below the hand, however the arm swings, and turns only as the figure does. `p.held` is for a sword or a hat.
 pub fn Picture.hangs(mut p: Picture, by: Actor, joint: str, thing: Thing) { p.held.push(Held { by: by.clone(), joint: joint.clone(), thing, hangs: true }) }
 /// The light of a lantern in a hand, which only the picture knows the place of: `p.lamp_on(g.man, "hand.L", kit.Lamp { at: kit.vec3(0.0, -0.2, 0.0),

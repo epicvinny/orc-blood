@@ -9,6 +9,9 @@ pub struct Cluster {
     pub far: Option<(u32, f32)> = .None
     /// Fade out by lowering the local y scale between these distances on the ground.
     pub fade: Option<(f32, f32)> = .None
+    /// A distant layer rises between these distances before it fades.
+    /// Picture.grow_range scales both pairs on copies with this setting.
+    pub grow: Option<(f32, f32)> = .None
     /// Beyond this distance on the ground it casts no sun shadow.
     pub shade: f32 = 100.0
     /// Occlusion from the preceding picture. Only for a view of still solids.

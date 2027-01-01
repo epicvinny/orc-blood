@@ -63,7 +63,11 @@ pub struct Legs {
     pub turn: f32 = 9.5
     /// How much he leans into speeding up, braking and bows, and how deep he goes into his knees then, and when he lands. 1 as people do, 0 not at all.
     pub lean: f32 = 1.0
+    /// How much of the forward push to add to the clip. Leaves the bend and the hill alone.
+    pub push: f32 = 1.0
     pub give: f32 = 1.0
+    /// On a sudden change of course at a run, take the weight on the outside foot.
+    pub pivots: bool = false
     /// The clips for being off the ground, each `aloft` seconds long, from his feet's leaving it to their reaching for it again: `air` for who goes straight up or steps off
     /// an edge, `leaps` for who leaps as he runs, with the left knee ahead and with the right one. Which moment is seen goes by how fast he rises or falls, the middle where he
     /// does neither, so one clip does for every height. Without them he keeps his legs as they were.
@@ -122,6 +126,8 @@ struct Strider {
     round: f32 = 0.0, was_round: f32 = 0.0
     /// The feet are on their way; else both stand. `restless`: he is to stand otherwise than he does, and steps until he does.
     goes: bool = false, restless: bool = false
+    outside: u64 = 0, pivot: u32 = 0
+    reach: Option<(bool, f32, f32)> = .None
     /// The second at which the clip for standing is.
     stood: f64 = 0.0, was_stood: f64 = 0.0
     /// Of the body: how fast it goes, how hard it is pushed, how fast it turns, and how fast it goes up. And how fast the ground under the walker does.
@@ -143,6 +149,7 @@ struct Strider {
     /// Where the walker was and how fast he went, and where his wish and his front pointed: how fast both turn.
     walker: Vec3 = Vec3 {}, went: Vec3 = Vec3 {}, wished: f32 = 0.0, faced: f32 = 0.0, bends: f32 = 0.0, turns: f32 = 0.0
     /// It leans this way, in radians, and is so many metres low in its knees. And how fast both change.
+    extra: f32 = 0.0
     lean: Vec3 = Vec3 {}, was_lean: Vec3 = Vec3 {}, sways: Vec3 = Vec3 {}
     low: f32 = 0.0, was_low: f32 = 0.0, sinks: f32 = 0.0
     /// So much of that is how he stands and goes, and no weight that his knees take.
@@ -270,7 +277,7 @@ fn Legs.odd(l: Legs) -> str {
         if !(g.down > 0.1 && g.down < 0.9 && g.apart.is_finite() && g.behind.is_finite() && g.lean.is_finite() && g.low.is_finite() && g.bob.is_finite() && g.turn >= 0.0 && g.turn <= 60.0) { return "has the gait \"${g.clip}\" whose `down` isn't between 0.1 and 0.9, or whose `apart`, `behind`, `lean`, `low`, `bob` or `turn` can't be" }
         last = g.speed
     }
-    if !(l.apart.is_finite() && l.ahead.is_finite() && l.low.is_finite() && l.further.is_finite() && l.out.is_finite() && l.follow > 0.0 && l.follow <= 60.0 && l.turn > 0.0 && l.turn <= 60.0 && l.lean.is_finite() && l.give.is_finite() && l.aloft.is_finite()) { return "has legs whose `follow` or `turn` isn't between 0 and 60, or with a number that is none" }
+    if !(l.apart.is_finite() && l.ahead.is_finite() && l.low.is_finite() && l.further.is_finite() && l.out.is_finite() && l.follow > 0.0 && l.follow <= 60.0 && l.turn > 0.0 && l.turn <= 60.0 && l.lean.is_finite() && l.push.is_finite() && l.give.is_finite() && l.aloft.is_finite()) { return "has legs whose `follow` or `turn` isn't between 0 and 60, or with a number that is none" }
     ""
 }
 
@@ -278,7 +285,7 @@ fn Legs.odd(l: Legs) -> str {
 
 /// A body that goes after something that is `now` there and goes on so fast. Never past it and back again for one that goes evenly, and then a little behind, unless it
 /// `keeps` all of its speed. Where that one was shoved aside, the body comes after it all the same.
-priv fn trails(at: Vec3, speed: Vec3, now: Vec3, goes: Vec3, pull: f32, keeps: f32) -> (Vec3, Vec3) {
+fn trails(at: Vec3, speed: Vec3, now: Vec3, goes: Vec3, pull: f32, keeps: f32) -> (Vec3, Vec3) {
     let was = now.minus(goes.times(STEP))
     let behind = goes.times(-2.0 * (1.0 - keeps) / pull)
     let (off, more) = (at.minus(was).minus(behind), speed.minus(goes))
@@ -287,7 +294,7 @@ priv fn trails(at: Vec3, speed: Vec3, now: Vec3, goes: Vec3, pull: f32, keeps: f
     (now.plus(behind).plus(off.plus(k.times(STEP)).times(e)), goes.plus(more.minus(k.times(pull * STEP)).times(e)))
 }
 /// The same for a turn: `to` goes on turning by `turns` radians a second.
-priv fn swings(yaw: f32, spin: f32, to: f32, turns: f32, pull: f32) -> (f32, f32) {
+fn swings(yaw: f32, spin: f32, to: f32, turns: f32, pull: f32) -> (f32, f32) {
     let off = turn_between(to, yaw)
     // nearly round: it goes on the way that it turns already
     if off.abs() > 2.4 && off * spin > 0.0 && spin.abs() > 0.8 { off -= (if off > 0.0 { std.f32.TAU } else { -std.f32.TAU }) }
@@ -383,6 +390,12 @@ priv fn Strider.place_for<G: Ground>(s: Strider, f: Foot, steer: Steer, hero: Ve
     let back = then.leans.unit_or(Vec3 {})
     let over = p.minus(then.lands).dot(back) - (HOLDS_BACK + REACHES * part_of(then.goes.dot(back), 0.0, 2.5)) * size
     if over > 0.0 { p = p.minus(back.times(over * part_of(then.leans.length(), 5.0, 12.0))) }
+    // A long first or last step is measured from the body at contact. Keep the
+    // room for the other foot and all the same limits on reach, walls and ground.
+    if s.reach is .Some((left_first, ahead, behind)) {
+        let far = if (f.side > 0.0) == left_first { ahead } else { -behind }
+        p = p.plus(front.times(far - p.minus(then.lands).dot(front)))
+    }
     p = then.lands.plus(p.minus(then.lands).level().at_most(REACHES * size))
     p.y = body.y
     // no further round than it can be against the body that comes down with it
@@ -514,12 +527,25 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
     let (fast, g, hips) = (steer.velocity.level().length(), s.legs.paces(s.pace, size), yaw + s.twist)
     let runs = part_of(0.5 - g.down, 0.0, 0.15)
     let rounds = g.rounds * (1.0 + (HURRIES * s.brakes).min(0.6))
+    // The outside foot may be in flight. Bring it down sooner, still following its arc.
+    // Never put a foot down by changing its place or the phase of the other foot in one step.
+    if s.pivot > 0 && s.feet[s.outside].beat >= 1.0 {
+        let part = s.feet[s.outside].part(s.round)
+        let left = s.pivot.to_f32().max(6.0) * STEP
+        rounds = rounds.max(((1.0 - part) / left).min(2.7))
+    }
+    // A long last stride needs time to open before the front foot lands.
+    if s.reach is .Some((left_first, _, _)) && want.length() < 0.05 && s.pace > 1.8 * size {
+        let foot = if left_first { s.feet[0] } else { s.feet[1] }
+        if foot.beat >= 1.5 { rounds *= 0.72 }
+    }
     let flying = s.feet[0].beat >= 1.0 || s.feet[1].beat >= 1.0
     let going = want.length() > 0.05 || fast > 0.3 || s.pace > 0.45
     if going || flying || s.uneasy(hero, way + s.twist_to, size) {
         if !s.goes {
             // both stand: one of them lifts now
             let k = s.first(body, hips, if want.length() > 0.05 { want.unit() } else { Vec3 {} }, size)
+            if s.reach is .Some((left_first, _, _)) && want.length() > 0.05 { k = if left_first { 0 } else { 1 } }
             s.round = whole_turns(g.down - (if k == 1 { 0.5f32 } else { 0.0f32 }) + 0.0001)
             s.was_round = s.round
             s.goes = true
@@ -566,7 +592,18 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
             let strain = s.strain(f.at, f.yaw, body.plus(s.speed.times(STEP)), size)
             let strained = part > 0.06 && (twist.abs() > 0.8 && f.beat > 0.5 || strain > 1.0)
             // who walks has one of them on the ground, but nobody is held back by one that is far behind him
-            if left > 0.12 && (part >= g.down || strained && (other || g.down < 0.45 || strain > 1.04)) {
+            // Push off the back foot until the front one can take the weight.
+            let holds = s.pivot > 0 && i == s.outside
+            let bears = holds && strain < 1.0 && twist.abs() < TWISTED
+            if s.reach is .Some((left_first, _, _)) && twist.abs() < TWISTED {
+                let beat = s.feet[1 - i].beat
+                let pushes = (i == 0) != left_first && (beat >= 1.0 || beat < 0.18)
+                let stops = (i == 0) == left_first && want.length() < 0.05 && s.pace < 1.0 * size
+                // At toe-off the heel can rise. Use the same limit as for a walker
+                // with the other foot still in the air, at this step's position.
+                if pushes || stops { bears = s.strain(f.at, f.yaw, body, size) < 1.04 }
+            }
+            if !bears && left > 0.12 && (part >= g.down || strained && (other || g.down < 0.45 || strain > 1.04)) {
                 let to = s.place_for(f, steer, hero, body, yaw, want, way, left, size, solids, land)
                 // one that stands well already stays where it is, as long as his leg reaches it
                 if strained || going && s.pace > 1.0 || to.at.minus(f.at).level().length() > STEADY * size || turn_between(f.yaw, to.yaw).abs() > 0.2 || (f.out - to.out).abs() > SAME_WAY {
@@ -651,9 +688,9 @@ priv fn Strider.leans(mut s: Strider, yaw: f32, size: f32) {
     let (ahead, left, g) = (way_of(yaw, 0.0), left_of(yaw), s.legs.paces(s.pace, size))
     let (along, aside, hard) = (s.push.dot(ahead), s.push.dot(left), s.push.length())
     // people throw themselves ahead and hardly ever lean back; into a bow the more the faster they go
-    let much = if along > 0.0 { 1.10 * along / (along + 9.0) } else { 0.08 * along / (9.0 - along) }
+    let much = if along > 0.0 { s.legs.push * 1.10 * along / (along + 9.0) } else { 0.08 * along / (9.0 - along) }
     let into = 0.80 * aside / (aside.abs() + 9.0) * part_of(s.pace, 3.4, 5.6)
-    let to = ahead.times(much).plus(left.times(into)).times(s.legs.lean)
+    let to = ahead.times(much + s.extra).plus(left.times(into)).times(s.legs.lean)
     let hill = s.hill()
     if s.pace > 0.01 { to = to.plus(s.speed.times((g.lean + HILL_LEANS * hill * s.legs.lean) / s.pace)) }
     let (x, vx) = settles(s.lean.x, s.sways.x, to.x, 9.0)
@@ -694,6 +731,22 @@ pub fn Actor.stance(mut a: Actor, apart: f32, ahead: f32, low: f32, further: f32
     s.legs.apart = apart
     s.legs.ahead = ahead
     s.legs.low = low
+    a.strider = .Some(move s)
+}
+/// For a long first or last step, which foot goes ahead and how far the balls of
+/// the feet land before and behind the body, in metres. Ask before each treads.
+/// A planted foot stays put. The usual limits of reach and the ground still hold.
+pub fn Actor.step_out(mut a: Actor, left: bool, ahead: f32, behind: f32) {
+    let .Some(s) = std.mem.replace(mut a.strider, .None) else { return }
+    if ahead.is_finite() && behind.is_finite() { s.reach = .Some((left, ahead.max(0.0), behind.max(0.0))) }
+    a.strider = .Some(move s)
+}
+/// Before treads, how far to lean forward beyond the recording, in radians. Set it back to
+/// zero when no longer needed. The body takes and gives up this weight with the same spring
+/// as it takes a hill. The share of the push already in the clip is independent of either.
+pub fn Actor.lean_by(mut a: Actor, radians: f32) {
+    let .Some(s) = std.mem.replace(mut a.strider, .None) else { return }
+    s.extra = if radians.is_finite() { radians.clamp(-1.0, 1.0) } else { 0.0 }
     a.strider = .Some(move s)
 }
 /// After `act`, `play_once` or `stay` in the same step: the clip has all of him but his legs, and his feet go on finding their own steps. For whatever carries him so far as
@@ -750,6 +803,7 @@ priv fn Actor.treads_near<G: Ground>(mut a: Actor, w: Walker, want: Vec3, way: V
     s.was_stood = s.stood
     s.stood += STEP.to_f64()
     if !put { s.goes_after(mut a, w, wish, to, size, solids, land) }
+    s.reach = .None
     s.bound = .None
     a.strider = .Some(move s)
     a.goes_on(put, 0.0)
@@ -775,6 +829,16 @@ priv fn Strider.goes_after<G: Ground>(mut s: Strider, mut a: Actor, w: Walker, w
     // how fast his wish and his front turn; a jump of either is no turning
     let (wished, turned) = (if want.length() > 0.05 { yaw_of(want) } else { s.wished }, turn_between(s.faced, to))
     let bent = turn_between(s.wished, wished)
+    if s.pivot > 0 { s.pivot -= 1 }
+    if s.legs.pivots && w.on_ground() && s.pace > 2.5 * size && bent.abs() > 1.30 && want.length() > 0.25 {
+        // For a reversal there is no preferred side. Keep the foot that already carries him.
+        s.outside = if bent.abs() > 3.05 {
+            if s.feet[0].beat < 1.0 { 0 } else if s.feet[1].beat < 1.0 { 1 }
+            else if s.feet[0].beat >= s.feet[1].beat { 0 } else { 1 }
+        } else if bent < 0.0 { 0 } else { 1 }
+        s.pivot = 12
+    }
+    if !w.on_ground() || want.length() < 0.05 { s.pivot = 0 }
     s.bends += ((if bent.abs() < 0.15 { bent / STEP } else { 0.0 }) - s.bends) * 0.15
     s.turns += ((if turned.abs() < 0.15 { turned / STEP } else { 0.0 }) - s.turns) * 0.15
     s.wished = wished
@@ -913,6 +977,10 @@ priv fn Strider.ahead_of(s: Strider, body: Vec3) -> u64 {
 /// ground as he is himself.
 priv fn Strider.reaches_down<G: Ground>(mut s: Strider, w: Walker, body: Vec3, yaw: f32, left: f32, size: f32, solids: [Solid], land: G) {
     let (g, run, begins) = (s.legs.paces(s.pace, size), s.pace > 1.0, s.holds <= 0.0)
+    // When both feet come down together on a hill, one leg has farther to reach.
+    // On the run the other foot is already on its way to the next step.
+    // Leave the last fifth until contact, when the knees can give under him.
+    if !run { s.lifts = s.lifts.min(0.20 + 0.80 * soft(0.0, LANDS, left)) }
     let (under, high) = (body.plus(s.speed.times(left)), s.falls * left + 0.5 * w.steer.gravity * left * left)
     for i in 0..2u64 {
         let (f, first) = (s.feet[i], i == s.leads)
@@ -934,7 +1002,7 @@ priv fn Strider.reaches_down<G: Ground>(mut s: Strider, w: Walker, body: Vec3, y
 // --- for whoever paints it ---
 
 /// A foot at one moment. `at`: the ground under its ball, `yaw` how the body is turned that it stands for, `beat` from 0 when it comes down to 1 when it lifts and to
-/// 2 through the air, `flat` how much of the clip's rolling is left out, `sinks` so many metres his hips go down for it at most while it is in the air.
+/// 2 through the air, `flat` how much of the clip's rolling is left out, `sinks` how far his hips drop for it at most until it reaches for the ground again.
 @derive(Copy)
 pub struct SeenFoot { pub at: Vec3, pub yaw: f32, pub up: Vec3, pub beat: f32, pub flat: f32, pub sinks: f32 }
 /// `shows`: how much of all that he does is on feet of his own. `gaits`: the clips that say how the feet go, with their shares, together 1. `much`: how much the feet are where they are told here, and not where the clips have them.

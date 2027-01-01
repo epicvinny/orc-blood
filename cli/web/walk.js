@@ -2,7 +2,10 @@
 // between steps and a late picture never skips an order. Don't measure loading the first view.
 import { STEPS } from './game.js';
 
+export const WALK_INTERVAL = 6;
+
 export async function walk({ game, player, host, words, settle, width, height }, steps) {
+  await words.prepare(game.firstWords(), width, height);
   const slots = [{}, {}, {}], rows = [];
   const soon = () => new Promise((done) => requestAnimationFrame(done));
   const start = game.steps, until = start + steps;
@@ -15,6 +18,9 @@ export async function walk({ game, player, host, words, settle, width, height },
       const asked = performance.now();
       await soon();
       const now = performance.now();
+      // With vsync off, a batch of GPU replies can start several frames back to back.
+      // Start the spacing timer alongside the draw. A late result adds no further sleep.
+      const due = new Promise((done) => setTimeout(done, WALK_INTERVAL));
       if (n === 32) from = last = now;
       if (n > 32) owed = Math.min(6, owed + (now - last) * STEPS / 1000);
       last = now;
@@ -36,6 +42,8 @@ export async function walk({ game, player, host, words, settle, width, height },
         row.gpu = t.span;
         row.end = t.end;
         row.groups = t.groups;
+        row.peak = t.peak;
+        row.traffic = t.traffic;
         row.passes = t.drawn.passes;
         row.draws = t.drawn.draws;
       }, (e) => { error = e; });
@@ -44,9 +52,13 @@ export async function walk({ game, player, host, words, settle, width, height },
       row.own = sent - begun;
       if (n >= 32) rows.push(row);
       if (n >= 2) await slots[(n + 1) % slots.length].ready;
-      row.wait = performance.now() - sent;
+      const free = performance.now();
+      row.wait = free - sent;
+      row.delay = 0;
       if (error) throw error;
       if (over || game.steps === until) break;
+      await due;
+      row.delay = performance.now() - free;
     }
     await host.done();
     await Promise.all(slots.map((s) => s.ready));
