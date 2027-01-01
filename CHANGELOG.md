@@ -26,6 +26,8 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc bones --play` and `orc check` rank faults by the time, size of the error and height on screen at each bad step. Earlier games give every figure the same weight until `orc upgrade`.
 
 - `orc check` shows ten movement faults and keeps the full list in `.orc/check/bones.json`. After review, `orc check --accept-bones` sets the count each play may have. Without a kept count it may have none.
+- `orc speed --start` opens the live page twice. It times the first picture and first smooth second. Use `--json` for individual files, memory, worker and pipeline times.
+- The live page prepares its first render pipelines in parallel while files arrive. It still takes every file in order before play.
 
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
 
@@ -39,6 +41,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
 - Games can skip the sea and its wave maps behind solid ground with `Game.sea_visible`. Rivers keep flowing there.
+- Currents part into steep ripples, strings of foam and sheltered pools. Foam forms where the flow converges and thins over the following seconds.
 - The wet edge follows individual stones on a beach. Only nearby surfaces are shaded for light returning from below.
 
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
@@ -224,6 +227,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The play judge releases a foot when the recorded sole lifts, the heel rises, a new step starts or the clip changes. A long action can no longer drag an old footprint through the next one.
 - Rivets, edges and other curves smaller than a pixel sparkled in the sun. They now get as dull as all their sides together would look.
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 

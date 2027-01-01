@@ -12,9 +12,11 @@ import { measurePrices } from './prices.mjs';
 import { build, findGame, onPage } from './project.mjs';
 import { options, stopped, tell } from './say.mjs';
 import { Stage } from './stage.mjs';
+import { start } from './start.mjs';
 
 export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high|cinema] [--scene NAME] [--size 1920x1080] [--least 60] [--prices [--whole]] [--json]
 orc speed PLAY --walk [--at TIME] [--level low|medium|high|cinema] [--size 1920x1080] [--json]
+orc speed --start [--scene NAME] [--level low|medium|high|cinema] [--size 1920x1080] [--json]
   --size takes 64 to 5120 pixels across and 64 to 4096 down, at most as many pixels as 4096 by 4096.
   How fast the game is on this computer, with its real graphics card and without a window: pictures a second as fast as it
   can, milliseconds of the game's own work on each, and how much of the processor it takes at 60 pictures a second.
@@ -23,6 +25,10 @@ orc speed PLAY --walk [--at TIME] [--level low|medium|high|cinema] [--size 1920x
   screen can; what is over 60 here is what is left for a slower computer, or for more in the picture.
   --scene NAME   begin in one of the game's named scenes; only without a play, which says its own
   --least 60     fails when a moment has fewer pictures a second. Without it nothing is too slow
+  --start        open the live page with stats twice, first in a new browser, then again in that tab.
+                 Shows the first picture and the first second with no gap above 25 ms in four seconds.
+                 --json gives overlapping file, wasm and graphics calls in ms from navigation and sizes in bytes.
+                 Synchronous pipeline times measure submission. Async ready times include the driver's queue.
   --prices       measures GPU cost of each marked shader part and top drawn items on one frozen steady picture (default: 1s, or play midpoint)
   --whole        with --prices, time only the whole picture, then sample step and draw (1s, or up to 4s with GPU times for a play)
   --walk         play once in real time from --at (default: start) to the end or one minute, whichever comes first.
@@ -88,7 +94,10 @@ async function idle(tries) {
 }
 
 export async function speed(argv) {
-  const { named, plain } = options(argv, { at: 'many', level: true, size: true, least: true, seed: true, scene: true, prices: false, whole: false, walk: false });
+  const { named, plain } = options(argv, { at: 'many', level: true, size: true, least: true, seed: true, scene: true, prices: false, whole: false, walk: false, start: false });
+  if (named.start && (plain.length || named.walk || named.prices || named.whole || named.at || named.least !== undefined)) {
+    throw stopped('--start measures the live page without a play, --walk, --prices, --whole, --at or --least', 'For example: orc speed --start --level high');
+  }
   if (named.walk && (plain.length !== 1 || named.prices || named.whole || named.least !== undefined || named.at?.length > 1)) {
     throw stopped('--walk needs one play, at most one --at and no --prices, --whole or --least', 'For example: orc speed win --walk --at 1s');
   }
@@ -116,6 +125,7 @@ export async function speed(argv) {
     const { bytes, module, problems } = await build(game);
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so there is nothing to measure.'] };
     const [width, height] = size, seed = play?.seed ?? BigInt(named.seed ?? 1), level = play ? Object.keys(LEVELS)[play.level] : named.level ?? 'medium', scene = play?.scene ?? named.scene ?? null;
+    if (named.start) return start(game, bytes, { width, height, level, scene, seed: named.seed });
     const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, card: true, prices: !!(named.prices || named.walk) });
     try {
       if (named.prices) return await measurePrices(stage, { play, playName: plain[0] ?? null, asked, seed, level, scene, size: `${width}x${height}`, quiet: idle, pause: wait, whole: !!named.whole });
