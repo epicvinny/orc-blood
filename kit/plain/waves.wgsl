@@ -41,6 +41,8 @@ struct Water {
   stones: vec4f,
   // shade at the bank, foam at the beach, foam in the river and its small ripples
   banks: vec4f,
+  // tint of the river's bed above the reach of the sea
+  gravel: vec4f,
   // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
   lost: array<vec4f, 4>,
   // for each row: metres from the camera, metres to the next, how many waves it can follow
