@@ -49,6 +49,8 @@ fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo:
 /// One picture. The matrices are in model space, so motion of the whole actor can be counted separately.
 pub struct Sample {
     pub screen: f32 = 1.0
+    /// Solid index plus one and its pose. Without a solid use only the movement of the ground in this step.
+    pub support: u64 = 0, pub platform: Option<model.Affine> = .None, pub carried: model.Vec3 = model.Vec3 {}
     pub step: u64, pub root: model.Vec3, pub world: model.Affine, pub size: f32, pub yaw: f32
     pub cue: u64, pub second: f32, pub length: f32, pub still: bool
     pub feet: Vec<Support>, pub plant: f32, pub air: f32

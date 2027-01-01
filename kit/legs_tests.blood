@@ -40,6 +40,28 @@ fn pair_on(move land: Vec<Solid>) -> Pair {
     p
 }
 fn pair() -> Pair { pair_on(plate()) }
+test "the support of an actor follows the full list, including a turn and a tilt" {
+    let w = walker(Vec3 {})
+    w.stands_on = .Some(1)
+    w.rides = vec3(0.1, 0.0, 0.0)
+    let base = block(vec3(1.0, -0.5, 0.0), vec3(4.0, 1.0, 4.0)).facing(1.1)
+    base.turn = turn_about(RIGHT, 0.2)
+    let a = actor("man.glb", 1.8, Vec3 {})
+    a.treads(w, Vec3 {}, AHEAD, [ball(AHEAD, 0.1), base])
+    let f = a.support_frame()
+    assert f.index == 2 && f.at == base.middle && f.rides == Vec3 {}
+    assert f.turn.apply(AHEAD).minus(base.turn.apply(AHEAD).turned(base.yaw)).length() < 0.0001
+    a.treads(w, Vec3 {}, AHEAD, [])
+    assert a.support_frame().rides == w.rides && a.support_frame().index == 0
+    a.halt()
+    assert a.support_frame().rides == Vec3 {}
+    a.supported_by(w, [base, base])
+    a.step(AHEAD, AHEAD)
+    assert a.support_frame().index == 0
+    a.supported_by(w, [base, base])
+    a.jump_to(AHEAD)
+    assert a.support_frame().index == 0
+}
 fn Pair.step(mut p: Pair, want: Vec3, way: Vec3, jumps: bool) {
     p.w.step(want, jumps, true, p.land)
     p.a.treads(p.w, want, way, p.land)
