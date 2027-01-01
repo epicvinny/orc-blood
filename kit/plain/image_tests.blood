@@ -4,10 +4,16 @@ test "temporal jitter is bounded and restarts on a cut" {
     let image = Image { choice: kit.level(2) }
     image.sample(true, (256, 144))
     assert image.shift[0] == 0.0 && image.shift[1] == 0.0
+    assert image.weight() == 0.0
+    image.sample(false, (256, 144))
+    assert image.weight() == 0.5
     for _ in 0..33u32 {
         image.sample(false, (256, 144))
         assert image.shift[0].abs() * 256.0 <= 0.5 && image.shift[1].abs() * 144.0 <= 0.5
     }
+    assert image.weight() == kit.level(2).history
+    image.sample(true, (256, 144))
+    assert image.samples == 1 && image.weight() == 0.0
     let m = from_afar().matrix(1.0)
     let n = shifted(m, [0.01, 0.02])
     assert n[10] == m[10] && n[14] == m[14]
@@ -24,6 +30,17 @@ test "temporal resolves the smaller picture to the same screen and swaps with hi
         p.choose_image(q.display)
         let a = painted(mut p, q, 5120, 1440)
         assert frame_has(a, MOTION)
+        // Sky is distinguishable from a surface refusing the previous picture.
+        let sky = false
+        for pass in of(a, 12) {
+            for i in 0..pass[0].to_u64() {
+                let at = 2 + 8 * i
+                if pass[at] == MOTION && pass[at + 3] == 1 {
+                    sky = std.f32.from_bits(pass[at + 6]) == -1.0 && pass[at + 7] == 0
+                }
+            }
+        }
+        assert sky
         assert p.wide == 5120 && p.high == 1440
         assert (p.inner.0.to_f32() - 51.2 * kit.level(n).scale.to_f32()).abs() < 1.01
         assert p.image.next == 1
@@ -34,6 +51,9 @@ test "temporal resolves the smaller picture to the same screen and swaps with hi
         p.choose_image(q.display)
         let c = painted(mut p, q, 5120, 1440)
         assert frame_has(c, MOTION)
+        assert !frame_has(c, LAST_LIGHT) && !frame_has(c, LAST_LIGHT + 1)
+        assert !frame_has(c, EYE_LIGHT) && !frame_has(c, EYE_LIGHT + 1)
+        assert of(c, 11).is_empty()
         assert p.inner == (5120u32, 1440u32)
     }
 }
@@ -48,4 +68,28 @@ test "one upload cannot change scale, sustained pressure can" {
     assert b.share == 50
     for _ in 0..200u32 { b.record(6.0) }
     assert b.share > 50 && b.share <= 59
+}
+
+test "changing a row keeps all targets and changing level keeps screen storage and pipelines" {
+    let p = Painter.new(2)
+    p.start_image(3)
+    p.prepare([])
+    let q = a_picture()
+    p.choose_image(q.display)
+    let first = painted(mut p, q, 5120, 1440)
+    assert frame_has(first, LAST_LIGHT) && frame_has(first, LAST_LIGHT + 1)
+    for n in [0u32, 3, 1, 2, 3] {
+        q.display.light = .Some(n)
+        q.display.water = .Some(n)
+        p.choose_image(q.display)
+        let row = painted(mut p, q, 5120, 1440)
+        assert of(row, 4).is_empty() && of(row, 11).is_empty()
+        q.display.preset = .Some(n)
+        p.choose_image(q.display)
+        let level = painted(mut p, q, 5120, 1440)
+        assert !frame_has(level, LAST_LIGHT) && !frame_has(level, LAST_LIGHT + 1)
+        assert of(level, 11).is_empty()
+    }
+    let changed = painted(mut p, q, 1920, 1080)
+    assert frame_has(changed, LAST_LIGHT) && frame_has(changed, LAST_LIGHT + 1)
 }

@@ -495,8 +495,9 @@ fn Ease.size(e: Ease, wide: u32, high: u32) -> (u32, u32) {
 /// What depends on the size of the picture.
 priv fn Painter.resize(mut p: Painter, wide: u32, high: u32, inner: (u32, u32)) {
     let level = p.level
+    let screen_changed = p.wide != wide || p.high != high
     if p.wide > 0 {
-        if p.image.on { p.free_image() }
+        if p.image.on { p.free_image(screen_changed) }
         // groups before what is in them, views before their textures
         if !p.image.on { p.out.free(FINISH_GROUP) ; p.out.free(COLORS_GROUP) ; p.out.free(COLORS) }
         for id in [SEEN_GROUP, OPEN_GROUP, INNER_GROUP, DEPTH_GROUP, LIGHT_GROUP] { p.out.free(id) }
@@ -534,7 +535,7 @@ priv fn Painter.resize(mut p: Painter, wide: u32, high: u32, inner: (u32, u32)) 
     p.seen_groups()
     p.out.group(DEPTH_GROUP, DEPTH_LAYOUT, [(.DepthTexture, DEPTH)])
     p.out.group(LIGHT_GROUP, ONE_LAYOUT, [(.Texture, LIGHT), (.Sampler, SMOOTH)])
-    if p.image.on { p.fit_image() ; return }
+    if p.image.on { p.fit_image(screen_changed) ; return }
     p.out.group(COLORS_GROUP, ONE_LAYOUT, [(.Texture, COLORS), (.Sampler, SMOOTH)])
     p.out.group(FINISH_GROUP, FINISH_LAYOUT, [(.Texture, LIGHT), (.Texture, GLOW_VIEWS), (.Sampler, SMOOTH)])
 }
