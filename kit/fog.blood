@@ -17,6 +17,8 @@ pub struct Fog {
     pub lamps: f32 = 1.0
     /// Up to eight near the eye. Use Picture.mist for a whole landscape.
     pub banks: Vec<FogBank> = []
+    /// A soft opening in the banks around a moving point. Dust remains.
+    pub clear: Option<See> = .None
 }
 
 fn Fog.problem(f: Fog) -> str {
@@ -24,6 +26,9 @@ fn Fog.problem(f: Fog) -> str {
         return "Give fog a positive reach and finite, non-negative dust and light."
     }
     if f.banks.len() > 8 { return "Use the eight fog banks closest to the camera." }
+    if f.clear is .Some(c) && !(c.at.is_finite() && c.wide.is_finite() && c.wide > 0.0) {
+        return "Give the opening in the mist a finite centre and a positive width."
+    }
     for bank in f.banks {
         let r = bank.radii
         if !(bank.at.is_finite() && r.is_finite() && bank.density.is_finite()) || r.x <= 0.0 || r.y <= 0.0 || r.z <= 0.0 || bank.density < 0.0 {

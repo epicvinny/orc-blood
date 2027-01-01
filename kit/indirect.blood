@@ -20,4 +20,6 @@ pub struct LightBlock {
     pub size: Vec3
     pub color: Color
     pub cover: f32 = 1.0
+    /// Wet the upward-facing stone at the top of one box. 0 dry to 1 soaked. Uses Indirect.mirrors.
+    pub damp: f32 = 0.0
 }

@@ -11,6 +11,12 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - `orc pack --gzip` optionally stores smaller level files while keeping the same blocks on the card.
+- Rooted flames spread over their fuel. Their tips curl away in the wind and fade without extra particles.
+- `kit.Fog.clear` lets a moving point part banks of mist without using a bank or clearing dust from the whole view.
+- The high veil lets through a little less blue sky between the clouds. Near folds on the underside move with the base.
+- Fine folds fade into the cloud base where a shallow view would show stripes.
+- At high and cinema the scattering sky shows rounded cloud tops above a level base, with the thin veil behind them. The same wind still carries their shadows.
+- One `kit.LightBlock` can have a `damp` top. It softens reflections on a small floor using the same indirect light passes.
 
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
@@ -114,6 +120,13 @@ For those who change the engine: whoever changes something that a game notices w
 - Nearby ground grain takes one extra pair of samples per contributing material. A game using only shared tiles skips the coating and parallax calculations.
 
 - A capture waits for the remaining picture sizes even if the last draw finished an upload.
+- The sun skips work behind a ridge and on fully lit patches. Contact uses a slightly wider footprint and a single bounds check.
+- Outdoor High and Cinema keep contact at the feet of objects even in shade. Depth gaps over twelve centimetres do not count.
+
+- High branches now leave more sky light on the ground than a caster touching it, using the same depth samples as the soft edge.
+
+- On a clear day, nearby outdoor shadows now dim sky light on matt surfaces. A distant ridge still leaves the sky open.
+- Rough leaves and layered ground keep their colour near a lamp. The broad reflection now follows the limit on diffuse light. Smooth highlights are unchanged.
 - When a bar appears or disappears, the page keeps the unchanged labels and boxes that follow it in place.
 
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
