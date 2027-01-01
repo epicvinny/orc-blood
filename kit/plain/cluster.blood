@@ -3,20 +3,21 @@
 /// shadows may also have copies that cast in the first square alone.
 namespace plain
 
-priv const CULL_INPUT: u32 = 810
-priv const CULL_OFFSETS: u32 = 811
-priv const CULL_OUTPUT: u32 = 812
-priv const CULL_ARGS: u32 = 813
-priv const CULL_VIEW: u32 = 814
-priv const CULL_SHADER: u32 = 815
-priv const CULL_RUN: u32 = 816
-priv const CULL_MARK: u32 = 817
-priv const CULL_TRAVEL: u32 = 818
+priv const CULL_INPUT: u32 = 0
+priv const CULL_OFFSETS: u32 = 1
+priv const CULL_OUTPUT: u32 = 2
+priv const CULL_ARGS: u32 = 3
+priv const CULL_VIEW: u32 = 4
+priv const CULL_SHADER: u32 = 5
+priv const CULL_RUN: u32 = 6
+priv const CULL_MARK: u32 = 7
+priv const CULL_TRAVEL: u32 = 8
 
 @derive(Copy)
 struct Bin { mesh: u32, first: u32, args: u32, shadow: bool, near: bool }
 
 struct Clusters {
+    base: u32 = 0
     motion: bool = false
     fixed: bool = false
     count: u32 = 0
@@ -130,8 +131,14 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, mut b: std.bytes.Bytes
 }
 
 fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
+    if all.is_empty() && !p.clusters.fixed { return }
+    // A lamp can claim its shadow groups long after planting. Take fresh
+    // numbers here, just as for a model that arrives during play.
+    let base = p.next
+    p.clusters.base = base
+    p.next += CULL_TRAVEL + 1
     if all.is_empty() {
-        if p.clusters.fixed { p.out.buffer(CULL_VIEW, 96, render.UNIFORM) }
+        p.out.buffer(base + CULL_VIEW, 96, render.UNIFORM)
         return
     }
     if all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return }
@@ -161,18 +168,18 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     if size > 134217728 { p.says("Planted copies need over 128 MiB of visible places. Give fewer shapes or turn off distant shadows.") ; return }
     p.clusters.reset = reset.into_vec()
     p.clusters.count = all.len().to_u32()
-    p.out.shader(CULL_SHADER, "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL")
-    p.out.buffer(CULL_INPUT, b.len(), render.STORAGE)
-    p.out.write_buffer(CULL_INPUT, 0, b.view_of())
-    p.out.buffer(CULL_OFFSETS, offsets.len(), render.STORAGE)
-    p.out.write_buffer(CULL_OFFSETS, 0, offsets.view_of())
-    p.out.buffer(CULL_OUTPUT, size, render.STORAGE | render.VERTEX)
-    p.out.buffer(CULL_ARGS, seats.len() * 20, render.STORAGE | 0x100)
-    p.out.buffer(CULL_VIEW, 96, render.UNIFORM)
+    p.out.shader(base + CULL_SHADER, "$FRAME_WGSL$CULL_DEPTH_WGSL$CULL_WGSL")
+    p.out.buffer(base + CULL_INPUT, b.len(), render.STORAGE)
+    p.out.write_buffer(base + CULL_INPUT, 0, b.view_of())
+    p.out.buffer(base + CULL_OFFSETS, offsets.len(), render.STORAGE)
+    p.out.write_buffer(base + CULL_OFFSETS, 0, offsets.view_of())
+    p.out.buffer(base + CULL_OUTPUT, size, render.STORAGE | render.VERTEX)
+    p.out.buffer(base + CULL_ARGS, seats.len() * 20, render.STORAGE | 0x100)
+    p.out.buffer(base + CULL_VIEW, 96, render.UNIFORM)
     if p.clusters.motion {
         // One vec4 marks rooted rows. An ordinary list has at least four.
-        p.out.buffer(CULL_MARK, 16, render.STORAGE)
-        p.out.group(CULL_TRAVEL, MOVE_LAYOUT, [(.Uniform, FRAME), (.Storage, CULL_MARK), (.Uniform, OLD_FRAME)])
+        p.out.buffer(base + CULL_MARK, 16, render.STORAGE)
+        p.out.group(base + CULL_TRAVEL, MOVE_LAYOUT, [(.Uniform, FRAME), (.Storage, base + CULL_MARK), (.Uniform, OLD_FRAME)])
     }
 }
 
@@ -182,20 +189,21 @@ fn Painter.drop_depth(mut p: Painter) {
             if tree.bound { p.out.free(tree.base + 5) ; tree.bound = false }
         }
     }
-    if p.clusters.ready { p.out.free(CULL_RUN) }
+    if p.clusters.ready { p.out.free(p.clusters.base + CULL_RUN) }
     p.clusters.ready = false
     p.clusters.last.clear()
 }
 
 fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
+    let base = p.clusters.base
     let plants = p.clusters.count > 0
     if !plants && !p.clusters.fixed { return }
     if plants && !p.clusters.ready {
         let image = if p.clusters.occlude { PYRAMID } else { WHITE }
-        p.extra(32, [CULL_RUN, CULL_SHADER, FRAME, CULL_INPUT, CULL_OFFSETS, CULL_OUTPUT, CULL_ARGS, CULL_VIEW, 0x80000000 | image])
+        p.extra(32, [base + CULL_RUN, base + CULL_SHADER, FRAME, base + CULL_INPUT, base + CULL_OFFSETS, base + CULL_OUTPUT, base + CULL_ARGS, base + CULL_VIEW, 0x80000000 | image])
         p.clusters.ready = true
     }
-    if plants { p.out.write_buffer(CULL_ARGS, 0, p.clusters.reset.view_of()) }
+    if plants { p.out.write_buffer(base + CULL_ARGS, 0, p.clusters.reset.view_of()) }
     let cam = picture.camera
     let sight = sight_of(cam.matrix(aspect), cam.at)
     let data = std.bytes.Bytes.new()
@@ -211,14 +219,15 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
     }
     let pixels = p.inner.1.to_f32() * 0.5 / (cam.lens * 0.5).tan()
     let _ = put(mut data, [pixels, 0.5, if same { 1.0 } else { 0.0 }, 0.0])
-    p.out.write_buffer(CULL_VIEW, 0, data.view_of())
-    if plants { p.extra(33, [CULL_RUN, (p.clusters.count + 63) / 64, 1, 1]) }
+    p.out.write_buffer(base + CULL_VIEW, 0, data.view_of())
+    if plants { p.extra(33, [base + CULL_RUN, (p.clusters.count + 63) / 64, 1, 1]) }
 }
 
 fn Painter.draw_clusters(mut p: Painter, pass: u32, closest: bool = true) {
     p.draw_trees(pass)
     if p.clusters.count == 0 { return }
-    if pass == FORM && p.clusters.motion { p.out.use_group(0, CULL_TRAVEL) }
+    let base = p.clusters.base
+    if pass == FORM && p.clusters.motion { p.out.use_group(0, base + CULL_TRAVEL) }
     if pass == THING { p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP }) }
     let last = 0u32
     for i in 0..p.clusters.bins.len() {
@@ -227,18 +236,18 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32, closest: bool = true) {
         let m = bin.mesh.to_u64()
         let leaves = m < p.maps.len() && p.maps[m] is .Some(.Foliage(_))
         let tiled = m < p.maps.len() && p.maps[m] is .Some(.Layers(_, _)) && pass == THING
-        let base = if leaves { FOLIAGE } else if tiled { TILES } else if pass != SHADE && p.both[m] { BOTH } else { PIPELINES }
-        let painted = pass == THING && base == PIPELINES && p.has_normal(p.sets_of[m])
-        let pipeline = p.lit_by(if painted { PAINTED } else { base + pass })
+        let kind = if leaves { FOLIAGE } else if tiled { TILES } else if pass != SHADE && p.both[m] { BOTH } else { PIPELINES }
+        let painted = pass == THING && kind == PIPELINES && p.has_normal(p.sets_of[m])
+        let pipeline = p.lit_by(if painted { PAINTED } else { kind + pass })
         if pipeline != last { p.out.use_pipeline(pipeline) ; last = pipeline }
         if leaves || pass == THING {
             let group = if p.sets_of[m] is .Some(k) { p.sets[k].group } else { NO_PICTURES }
             p.out.use_group(if pass == FORM { 1 } else { 2 }, group)
         }
         p.out.vertices(0, MESHES + bin.mesh * 2, 0)
-        p.out.vertices(1, CULL_OUTPUT, bin.first * THING_BYTES)
+        p.out.vertices(1, base + CULL_OUTPUT, bin.first * THING_BYTES)
         p.out.indices(MESHES + bin.mesh * 2 + 1, 0)
-        p.extra(34, [CULL_ARGS, bin.args])
+        p.extra(34, [base + CULL_ARGS, bin.args])
     }
     if pass == FORM && p.clusters.motion { p.out.use_group(0, MOVE_GROUP) }
 }

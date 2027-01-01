@@ -918,11 +918,17 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         let inspected_actors = others.inspect_actors(picture.actors, picture.between, camera)
         p.inspect_json = p.build_inspect_json(picture, aspect, all_lights, light_order, lit_by.len(), slots, blocks, whose, whose_mesh, seen, inspected_actors)
     }
+    if G.clusters() { p.cull(picture, aspect) }
     let shown = if p.shared.want.motion {
         let list = compact_runs(draws, seen, bytes.view_of(), first, mut more, mut whose)
-        p.last_places(picture, frame.view_of(), whose, bytes.view_of())
+        let old = p.last_places(picture, frame.view_of(), whose, bytes.view_of())
+        if G.clusters() { p.pick_trees(mut list, bytes.view_of(), old.view_of()) }
         list
-    } else { only_seen(draws, seen, bytes.view_of(), first, mut more) }
+    } else {
+        let list = only_seen(draws, seen, bytes.view_of(), first, mut more)
+        if G.clusters() { p.pick_trees(mut list, bytes.view_of(), []) }
+        list
+    }
     let shown_panes = glass_in_order(panes, seen, blocks, whose, picture.camera, others.panes(camera, picture.camera, picture.things.len()))
     let floor = if mirrors { View.Camera(mirror_sight(picture, aspect)) } else { View.Lamp }
     let in_floor: Vec<Draw> = if mirrors { only_seen(draws, seen_among(floor, blocks), bytes.view_of(), first, mut more) } else { [] }
@@ -944,7 +950,6 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.buffer(THINGS, (p.room * THING_BYTES).to_u64(), render.VERTEX)
     }
     if first > 0 { p.out.write_buffer(THINGS, 0, bytes.view_of()) }
-    if G.clusters() { p.cull(picture, aspect) ; p.pick_trees(mut shown, bytes.view_of()) }
     for i in 0..shades.len() {
         p.light.begin(throws[i], mut p.out)
         p.out.use_group(0, FRAME_GROUP)

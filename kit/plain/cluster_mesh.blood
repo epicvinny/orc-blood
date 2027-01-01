@@ -56,28 +56,37 @@ fn Painter.read_tree(mut p: Painter, file: u64, bytes: [u8]) {
     p.out.buffer(base + 2, THING_BYTES.to_u64(), render.UNIFORM | render.VERTEX)
     p.out.buffer(base + 3, size, render.INDEX | render.STORAGE)
     p.out.buffer(base + 4, 20, render.STORAGE | 0x100)
+    if p.clusters.motion {
+        p.next += 2
+        p.out.buffer(base + 6, 64, render.STORAGE)
+        p.out.group(base + 7, MOVE_LAYOUT, [(.Uniform, FRAME), (.Storage, base + 6), (.Uniform, OLD_FRAME)])
+    }
     if !p.clusters.fixed { p.extra(32, [base + 5, base, FRAME, base + 1, base + 2, base + 3, base + 4]) }
     p.clusters.models.push(DenseMesh { mesh, base, groups: (count + 63) / 64 })
 }
 
-fn Painter.pick_trees(mut p: Painter, mut shown: Vec<Draw>, bytes: [u8]) {
+fn Painter.pick_trees(mut p: Painter, mut shown: Vec<Draw>, bytes: [u8], old: [u8]) {
     if p.clusters.models.is_empty() { return }
     let direct: Vec<Draw> = []
     for tree in mut p.clusters.models { tree.active = false }
     for d in shown {
         let k = p.clusters.models.view_of().find_index { t => t.mesh == d.mesh }
-        // A compact draw starts at instance zero. Keep a moving model's
-        // original row when the velocity pass needs some other index.
-        if (!p.clusters.motion || d.first == 0) && d.count == 1 && !d.opens && !d.harmed && k is .Some(i) {
+        if d.count == 1 && !d.opens && !d.harmed && k is .Some(i) {
             let tree = p.clusters.models[i]
             // A resize replaces the depth view. Bind it only after the first resize.
             if p.clusters.fixed && !tree.bound {
                 let b = tree.base
-                p.extra(32, [b + 5, b, FRAME, b + 1, b + 2, b + 3, b + 4, CULL_VIEW, 0x80000000 | PYRAMID])
+                p.extra(32, [b + 5, b, FRAME, b + 1, b + 2, b + 3, b + 4, p.clusters.base + CULL_VIEW, 0x80000000 | PYRAMID])
                 p.clusters.models[i].bound = true
             }
             let offset = d.first.to_u64() * THING_BYTES.to_u64()
             p.out.write_buffer(tree.base + 2, 0, bytes[offset..offset + THING_BYTES.to_u64()])
+            // Portable indirect draws start at zero. Give the velocity
+            // pass just the matching previous transform, including cuts.
+            if p.clusters.motion {
+                let prior = d.first.to_u64() * 64
+                p.out.write_buffer(tree.base + 6, 0, old[prior..prior + 64])
+            }
             p.out.write_buffer(tree.base + 4, 0, [0u8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
             p.extra(33, [tree.base + 5, tree.groups, 1, 1])
             p.clusters.models[i].active = true
@@ -88,6 +97,7 @@ fn Painter.pick_trees(mut p: Painter, mut shown: Vec<Draw>, bytes: [u8]) {
 
 fn Painter.draw_trees(mut p: Painter, pass: u32) {
     if pass == SHADE { return }
+    let changed = false
     for i in 0..p.clusters.models.len() {
         let tree = p.clusters.models[i]
         if !tree.active { continue }
@@ -95,6 +105,7 @@ fn Painter.draw_trees(mut p: Painter, pass: u32) {
         let base = if p.both[m] { BOTH } else { PIPELINES }
         let painted = pass == THING && base == PIPELINES && p.has_normal(p.sets_of[m])
         p.out.use_pipeline(p.lit_by(if painted { PAINTED } else { base + pass }))
+        if pass == FORM && p.clusters.motion { p.out.use_group(0, tree.base + 7) ; changed = true }
         if pass == THING {
             p.out.use_group(2, if p.sets_of[m] is .Some(k) { p.sets[k].group } else { NO_PICTURES })
             p.out.use_group(3, if p.ease.corners { SEEN_GROUP } else { OPEN_GROUP })
@@ -104,4 +115,5 @@ fn Painter.draw_trees(mut p: Painter, pass: u32) {
         p.out.indices(tree.base + 3, 0)
         p.extra(34, [tree.base + 4, 0])
     }
+    if changed { p.out.use_group(0, MOVE_GROUP) }
 }

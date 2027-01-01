@@ -45,6 +45,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
+- A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
 - A game no longer gives up when the browser has no graphics card for a moment, as after a crash. The page asks again for about five seconds, says which of three things it found (the browser keeps the card to itself, draws without it, or finds none) and what helps, has a button, and tries once more by itself after two minutes. When the browser then draws the game in software only, a line over the game says why it is slow. A game that is already online gets this with its next `orc publish`.
 - Empty-hand walk and run on two legs swing the upper arms further, so they no longer hang when the same-side leg steps ahead. The chest of every two-legged figure rolls a little more against the hips, also when it holds something. A figure that you made before moves as it did until you run `orc make` or `orc move` for it again.
 - Who runs on two legs (`.Trot` in `orc make`) does it as 28 measured runners did at 2.5 to 4.5 m/s: the steps get longer with the speed, the foot stands shorter, the heel goes up behind and comes ahead low, and the knee bends by 94 to 119 degrees. Before, the feet hardly left the ground. A figure that you made before runs as it did until you run `orc make` or `orc move` for it again.
