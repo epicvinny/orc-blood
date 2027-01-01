@@ -369,11 +369,23 @@ test "with .High a runner throws his heels further up" {
 test "however high a runner throws his heels, no knee folds further than people's" {
     let r = whole_rig(person())?
     for speed in [3.6f32, 5.6] {
-        let (t, most) = (tracked(r, "Go", .Trot, speed, [.High(4.0)])?, 0.0f32)
-        for k in 0..60u64 { most = high(most, knee(r, t, k.to_f32() / 60.0)) }
+        let (t, most, turned) = (tracked(r, "Go", .Trot, speed, [.High(4.0)])?, 0.0f32, 0.0f32)
+        for k in 0..60u64 {
+            most = high(most, knee(r, t, k.to_f32() / 60.0))
+            turned = high(turned, std.f32.acos(held(thigh(r, t, k).dot(thigh(r, t, k + 1)), -1.0, 1.0)) * 57.29578)
+        }
         assert most > 125.0
         assert most < 142.0
+        // nor does the leg turn over as the heel passes the seat: that would be more than a right angle at once
+        assert turned < 45.0
     }
+}
+/// Which way the left thigh points at a sixtieth of the round.
+priv fn thigh(r: Rig, t: Track, k: u64) -> V3 {
+    let now = put_together(r, t, (k.to_f32() / 60.0 * (t.moments - 1).to_f32()).round().to_u64())
+    let first: u64 = 0
+    for l in r.rows { if l.does == .Leg && l.side > 0.0 { first = l.first } }
+    now[first + 1].p.sub(now[first].p).unit()
 }
 /// By how many degrees the left knee is bent at a share of the round.
 priv fn knee(r: Rig, t: Track, share: f32) -> f32 {

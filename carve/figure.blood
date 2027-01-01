@@ -558,10 +558,12 @@ priv fn stands(r: Rig, w: Way, t: f32, stride: f32, sink: f32, pace: f32) -> (Ve
                 if w.kick > 0.0 {
                     // however high a runner throws his feet, no knee folds further than with the heel at the seat
                     let (away, long) = (heel.sub(top), row.line[1].distance(row.line[0]) + row.line[2].distance(row.line[1]))
-                    let (near, from, least) = (away.length(), 0.50 * long, 0.36 * long)
-                    if near < from && near > 0.0001 * h {
-                        let wants = from - (from - least) * (1.0 - (-(from - near) / (from - least)).exp())
-                        end = end.add(away.mul((wants - near) / near))
+                    // It passes so much lower under the hip, and not further round it. This bowl keeps the distance from every side, and nothing jumps at its rim.
+                    let (least, eases) = (0.36 * long, 0.14 * long)
+                    let bowl = high(least - (away.x * away.x + away.z * away.z) / (2.0 * least), 0.0)
+                    let under = -away.y - bowl
+                    if under < eases {
+                        end.y -= eases * ((under - eases) / eases).exp() - under
                         let (k2, h2, m2) = bent(row.line.view_of(), top, end, s.more, s.flat)
                         knee = k2 ; heel = h2 ; more = m2
                     }
