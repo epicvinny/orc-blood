@@ -1,4 +1,4 @@
-// The start page of every game: ?seed=7, ?level=low|medium|high. With ?tool it does nothing by itself, and `orc see`
+// The start page of every game: ?seed=7, ?level=low|medium|high|cinema. With ?tool it does nothing by itself, and `orc see`
 // steps and draws the game through `window.orc`.
 import { Game, Instance, STEPS, makeSound, pointed, soundWhere } from './game.js';
 import { controls } from './controls.js';
@@ -125,7 +125,7 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
   const ask = tool && !params.has('card') ? { forceFallbackAdapter: true } : { powerPreference: 'high-performance' };
   const wantPrices = tool && params.has('prices');
   // older.js is only loaded where there is nothing better, so that nobody else loads a line of it. The page in one file goes without, for there everybody would load it.
-  const got = await findCard(navigator.gpu, ask, { older: () => (globalThis.orcInside ? null : import('./older.js').catch(() => null)), extra: wantPrices ? 'timestamp-query' : null, pauses: tool ? [] : PAUSES, on: () => running }).catch((e) => { if (tool) throw e; note({ kind: 'card', text: e.message }); return null; });
+  const got = await findCard(navigator.gpu, ask, { older: () => (globalThis.orcInside ? null : import('./older.js').catch(() => null)), extra: wantPrices || (!tool && !params.has('level')) ? 'timestamp-query' : null, pauses: tool ? [] : PAUSES, on: () => running }).catch((e) => { if (tool) throw e; note({ kind: 'card', text: e.message }); return null; });
   if (!got) throw tool ? no(cannotDraw({ ua, touch, none: false })) : withoutCard();
   const { adapter, device, older } = got;
   const code = await brought('game.wasm', 'game.wasm');
@@ -184,7 +184,7 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
       if (o.live) o.live(screen); else if (rising) o.lost = true; else stop(screen.title, screen.text, screen.link);
     }
   });
-  return Object.assign(o, { game, host, module, level, ref, onCardMemory, keeper, card: { fallback: !!(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter), name: [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' '), timestamps: device.features.has('timestamp-query') }, letters: own(game.about.font), words: new Words(document.querySelector('#words'), { url: imageUrl, note }) });
+  return Object.assign(o, { game, host, module, level, ref, onCardMemory, keeper, card: { fallback: !!(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter), name: [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' '), timestamps: device.features.has('timestamp-query'), ...(wantPrices && { features: [...adapter.features].sort() }) }, letters: own(game.about.font), words: new Words(document.querySelector('#words'), { url: imageUrl, note }) });
 }
 /** What comes over the line before the game begins. Many hosts pack files on the way and then don't say how long they are,
  *  so `orc publish` and `orc open` write the sizes into the page. Without them every file counts the same. */
@@ -472,7 +472,16 @@ function live(o, cover, again = false) {
   // picture goes. A page that had the mouse once is only left by Escape, and waits for the next click.
   let had = false, loose = false, near = false;
   const refused = () => { loose = !had; }, begins = (button) => settings.actions.some((a) => a.name === 'begin' && a.keys.includes(`Mouse${button}`));
-  listen(document, 'pointerlockchange', () => { if (document.pointerLockElement === canvas) { had = true; loose = false; } else leaveMouse(); });
+  // While the pointer is locked some browsers consume Escape themselves.
+  let locked = false;
+  listen(document, 'pointerlockchange', () => {
+    if (document.pointerLockElement === canvas) { locked = true; had = true; loose = false; }
+    else {
+      if (locked && !settings.open && document.hasFocus() && settings.actions.some((a) => a.keys.includes('Escape'))) taps.add('Escape');
+      locked = false;
+      leaveMouse();
+    }
+  });
   listen(document, 'pointerlockerror', refused);
   listen(document.documentElement, 'mouseleave', () => { near = false; });      // the way outside is no turn
   listen(canvas, 'contextmenu', (e) => e.preventDefault());
@@ -649,6 +658,8 @@ function live(o, cover, again = false) {
   // Whoever names a level gets that one, fixed. Else the game may choose by how long its pictures really take.
   const tells = game.i.has('orc_took') && !Object.hasOwn(LEVELS, params.get('level') ?? '');
   let work = 0, waiting = false, paused = false, pauses = 0;
+  let clock = tells && game.about.temporal && host.device.features.has('timestamp-query');
+  let sample = 0, gpuMs = null;
   listen(document, 'visibilitychange', () => { paused = true; pauses += 1; work = 0; });
   const weights = readWeights(document.querySelector('#orc-weights')?.textContent ?? '');
   const stats = new Stats({ level: ref?.level ?? level, weights });
@@ -676,7 +687,11 @@ function live(o, cover, again = false) {
       host.device.queue.onSubmittedWorkDone().then(() => { if (before === pauses) work = performance.now() - from; }, () => {}).then(done);
     }
     const valid = between > 0 && between < PAUSE && !paused && !document.hidden;
-    if (valid) { window.orcTook = { between, work }; if (tells) game.took(between, work); }
+    if (valid) {
+      window.orcTook = { between, work, ...(clock && { gpuMs }) };
+      if (tells && (!clock || gpuMs !== null)) game.took(between, clock ? gpuMs : work);
+    }
+    gpuMs = null;
     if (!document.hidden) paused = false;
     return valid;
   };
@@ -690,7 +705,13 @@ function live(o, cover, again = false) {
     if (settings.calm !== calm) game.calm(calm = settings.calm);
     const [width, height] = fit(), stream = game.draw(width, height, between);
     if (!game.lacks() && (canvas.width !== width || canvas.height !== height)) { canvas.width = width; canvas.height = height; }
-    const drawn = host.run(stream);
+    const epoch = pauses;
+    const drawn = clock && (++sample <= 60 || sample % 4 === 0)
+      ? host.sample(stream, (ms) => { if (epoch === pauses) gpuMs = ms; }, (e) => {
+        clock = false;
+        note({ kind: 'card', text: 'GPU timing stopped. Using queue completion time. ' + e.message });
+      })
+      : host.run(stream);
     words.show(game.words(), view.width, view.height);
     words.hands.look();
     if (words.hands.moved) room();
@@ -911,6 +932,8 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
      *  60 waits between two pictures as a screen does. Gives the milliseconds between pictures, and of the game's own work on each. */
     async pace(seconds, rate, timeGame = false) {
       const gameTimes = timeGame ? [] : null;
+      // Read one frame at a time for a timed play. Keep the normal queue for the rate test.
+      const trace = timeGame && this.player && host.device.features.has('timestamp-query') ? [] : null;
       const width = canvas.width = innerWidth, height = canvas.height = innerHeight, between = [], own = [], waits = [];
       const soon = () => new Promise((done) => { requestAnimationFrame(done); });
       const from = performance.now();
@@ -928,15 +951,19 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         if (why) throw Error(why);
         const commands = game.draw(width, height, 1);
         if (gameTimes && !over) gameTimes.push(performance.now() - begun);
-        host.run(commands);
+        if (trace && !over) {
+          const t = await host.runTimed(commands);
+          trace.push(t.valid ? { ms: t.ms, groups: t.groups } : null);
+        } else host.run(commands);
         words.show(game.words(), width, height);
         own.push(performance.now() - begun);
         // two pictures may be on their way to the card, as in a browser that somebody plays in; the third waits
         waits.push(host.done());
         if (waits.length > 2) await waits.shift();
+        if (trace && over) break;
       }
       await host.done();
-      return { pictures: own.length, seconds: (performance.now() - from) / 1000, between, own, steps, over, ...(gameTimes && { gameTimes }) };
+      return { pictures: own.length, seconds: (performance.now() - from) / 1000, between, own, steps, over, ...(gameTimes && { gameTimes }), ...(trace && { trace }) };
     },
     listen(on) { soundLog = on ? new SoundLog(game.sounds, STEPS) : null; },
     soundEvents() { return { stepRate: STEPS, events: soundLog?.events ?? [] }; },
@@ -1119,7 +1146,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         if (timed) {
           const r = await host.runTimed(frozen.stream, opts);
           lastDrawn = r.drawn;
-          samples.push({ valid: r.valid, ms: r.ms, reason: r.reason ?? null });
+          samples.push({ valid: r.valid, ms: r.ms, reason: r.reason ?? null, groups: r.groups });
         } else {
           lastDrawn = host.run(frozen.stream, opts);
         }

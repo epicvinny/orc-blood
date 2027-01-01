@@ -10,6 +10,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Choose cinema with the usual level option. The live page can give a game card times. The whole picture measurement reports time per group and the slowest sampled picture.
+
 - The main camera can supply depth ranges, surface normals and roughness, motion of solid things and figures, and the last linear picture to other passes. Ask with `frame_targets`.
 
 - Own meshes can share pictures with a model for two-sided foliage or four ground layers blended by height. See `mapped_meshes` in the kit.

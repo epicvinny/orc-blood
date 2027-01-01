@@ -3,7 +3,7 @@
 //
 //     # what this shows
 //     seed 7                                       the game's seed, 1 without it
-//     level medium                                 low, medium (without it) or high
+//     level medium                                 low, medium (without it), high or cinema
 //     scene crowd                                  optional named scene, none without it
 //     hold thrust+left 60                          these actions for 60 steps; 1.5s is the same as 90
 //     hold thrust 60 look 90 0                     and the mouse turns 90 degrees right in that time, 0 up
@@ -21,7 +21,7 @@ import { GameError, STEPS } from './game.js';
 import { VOICES, plain } from './voice.js';
 
 const OPS = { '=': (a, b) => a === b, '!=': (a, b) => a !== b, '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b };
-export const LEVELS = { low: 0, medium: 1, high: 2 };
+export const LEVELS = { low: 0, medium: 1, high: 2, cinema: 3 };
 const LONGEST = STEPS * 60 * 60;
 
 export const steps = (word) => {
@@ -67,7 +67,7 @@ export function readPlay(text) {
         play.seed = BigInt(w[1]);
         return;
       case 'level':
-        if (!(w[1] in LEVELS) || w.length > 2) return no('a level is low, medium or high', 'For example: level low');
+        if (!(w[1] in LEVELS) || w.length > 2) return no('a level is low, medium, high or cinema', 'For example: level low');
         if (play.orders.length) return no('the level comes too late', 'Put it above the first step.');
         play.level = LEVELS[w[1]];
         return;
