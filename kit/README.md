@@ -1004,6 +1004,10 @@ After each step of the walker call `player.step(set, query, group, changed, weig
 
 In `kit.MotionQuery`, all axes are those of the root now. Give the places and unit fronts on level ground 0.2 seconds ago and 0.2, 0.4 and 0.6 seconds ahead. Give both feet and their speeds, and the speed of the hips, in metres and metres a second. A planted foot has zero speed. `kit.MotionWeights {}` prices travel, facing, feet, speed of the feet and hips by their spread. The past has half weight and a change costs one extra by default. A tie keeps going, then favours the first sample in file order. Only the game decides where and when.
 
+After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` shows just this body clip at this second (f64), with the usual limbs, gaze and ground. Use `(pick.frame.to_f64() + (if pick.half { 0.5f64 } else { 0.0f64 })) / 30.0` for `at`. Pass `pick.jump` for a change of time inside a clip. A different clip always makes a cut. Keep calling it every step, including when the resting clip is wanted. Skip it for a step and the ordinary clips show again. On a pause use `halt` alone. For a hit at a fixed time the rules still decide which step it lands on.
+
+At a cut the old recording stops playing. Each joint keeps its offset and speed and loses both smoothly over 0.1 to 0.2 seconds (default 0.16). `rate` gives how fast the clip goes, normally 1.0, or 0.0 for a held pose. It tells the painter where to measure speed, while you still give `at`. This needs no previous picture, including at a change of model.
+
 ### Thousands of walkers
 
 Keep the hero as an actor. For people repeating one walk or idle clip, declare the file as a figure and name the loop. Each pair gets a number starting at zero.

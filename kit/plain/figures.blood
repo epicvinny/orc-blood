@@ -324,6 +324,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
             pole: if r.pole is .Some(d) { .Some(m3(axes.apply(d))) } else { .None }
         } for r in s.reaches]
         cues: cues_of(s.clips)
+        cuts: [figure.Cut { from: d.from.clone(), at: d.at, before: d.before, to: d.to.clone(), start: d.start, after: d.after, ago: d.ago, seconds: d.seconds } for d in s.cuts]
         over: [figure.Over { from: l.joint.clone(), cues: cues_of(l.clips), shows: l.shows, fade: s.fade.to_f64() } for l in s.limbs]
         gazes: [figure.Gaze { joint: l.joint.clone(), tip: l.tip.clone(), most: if l.tip.is_some() { std.f32.PI } else { 1.2 }, to: m3(l.to), much: l.much } for l in s.looks]
         morphs: [figure.Morph { name: m.name.clone(), weight: m.weight } for m in s.morphs]
@@ -334,7 +335,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
 }
 /// Stands as others do in this moment, if it only plays one clip. The first of them works the pose out.
 priv fn Guest.shares(mut g: Guest, s: kit.Seen) -> bool {
-    if s.clips.len() != 1 || !s.limbs.is_empty() || !s.looks.is_empty() || !s.reaches.is_empty() || !s.floors.is_empty() || !s.slopes.is_empty() || !s.morphs.is_empty() || s.legs.is_some() || g.body.model.morph_count > 0 { return false }
+    if !s.cuts.is_empty() || s.clips.len() != 1 || !s.limbs.is_empty() || !s.looks.is_empty() || !s.reaches.is_empty() || !s.floors.is_empty() || !s.slopes.is_empty() || !s.morphs.is_empty() || s.legs.is_some() || g.body.model.morph_count > 0 { return false }
     let q = s.clips[0]
     let .Some(clip) = g.body.model.find_clip(q.clip) else { return false }
     let long = g.body.model.clips[clip].length

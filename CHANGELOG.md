@@ -9,6 +9,7 @@ For those who change the engine: whoever changes something that a game notices w
 ## Unreleased
 
 - A `kit.MotionPlayer` can find the next pose in a shared set of recordings by the path, feet and hips.
+- `Actor.cut_to` carries the offset and speed of each joint into a new clip, even if no picture was drawn at the cut.
 
 - Open sea triangles share sunlight. Shadow edges, the shore and rivers keep samples at each pixel.
 - Sea triangles share raised corners across four rows. Slowly varying gusts and roughness travel with the sheet. Storms keep their full crest density.

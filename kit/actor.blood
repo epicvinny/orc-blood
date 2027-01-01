@@ -76,6 +76,7 @@ pub struct Actor {
     priv morphs: Vec<Morph> = []
     priv too_many_morphs: bool = false
     priv strider: Option<Strider> = .None
+    priv playing: Option<Playing> = .None
 }
 
 /// `file`: one of those in the game's `figures`. `tall`: metres from its feet to its top at rest, whatever the file's units are; 0 leaves it as large, and
@@ -244,6 +245,7 @@ priv fn around(way: Vec3) -> (f32, f32, f32) {
 
 /// Somewhere else at once: after a fall, at the start of a round. The way of the very next step it takes at once too; if that has none, it turns to the next one as ever.
 pub fn Actor.jump_to(mut a: Actor, place: Vec3) {
+    a.playing = .None
     a.at = place
     a.was_at = place
     a.fresh = true
@@ -272,6 +274,12 @@ pub fn Actor.step(mut a: Actor, place: Vec3, way: Vec3) {
 /// In place of `step` or `treads` in a step in which it stands still as it is, such as the moment in which a blow meets it. Without either of them the pictures between
 /// two steps would go to and fro.
 pub fn Actor.halt(mut a: Actor) {
+    if std.mem.replace(mut a.playing, .None) is .Some(p) {
+        if !p.held { for c in mut p.cuts { c.ago += STEP } }
+        p.was = p.at
+        p.held = true
+        a.playing = .Some(move p)
+    }
     a.body.wish = .None
     a.was_at = a.at
     a.was_yaw = a.yaw
@@ -285,6 +293,10 @@ pub fn Actor.halt(mut a: Actor) {
 priv fn Voices.halts(mut v: Voices) { for i in 0..v.all.len() { v.all[i].was_at = v.all[i].at ; v.all[i].was_share = v.all[i].share ; v.all[i].was_feet = v.all[i].feet } }
 /// The rest of a step, when it is where it belongs. `put`: it was put there, and comes from nowhere. `ground`: metres that it covered.
 fn Actor.goes_on(mut a: Actor, put: bool, ground: f64) {
+    if std.mem.replace(mut a.playing, .None) is .Some(p) && p.ready && !put {
+        p.ready = false
+        a.playing = .Some(move p)
+    }
     a.step_grips(put)
     a.fresh = false
     let share: f32 = if a.fade > 0.0 { STEP / a.fade } else { 1.0 }
@@ -467,7 +479,7 @@ pub struct SeenLimb { pub joint: str, pub clips: Vec<SeenClip>, pub shows: f32 }
 pub struct SeenLook { pub joint: str, pub tip: Option<str> = .None, pub to: Vec3, pub much: f32 }
 pub struct SeenMorph { pub name: str, pub weight: f32 }
 /// What an actor does at one moment between two steps.
-pub struct Seen { pub file: str, pub tall: f32, pub at: Vec3, pub yaw: f32, pub clips: Vec<SeenClip>, pub limbs: Vec<SeenLimb>, pub looks: Vec<SeenLook>, pub reaches: Vec<SeenReach> = [], pub floors: Vec<Solid> = [], pub slopes: Vec<Slope> = [], pub morphs: Vec<SeenMorph> = [], pub legs: Option<SeenLegs> = .None, pub fade: f32 }
+pub struct Seen { pub cuts: Vec<ClipCut> = [], pub file: str, pub tall: f32, pub at: Vec3, pub yaw: f32, pub clips: Vec<SeenClip>, pub limbs: Vec<SeenLimb>, pub looks: Vec<SeenLook>, pub reaches: Vec<SeenReach> = [], pub floors: Vec<Solid> = [], pub slopes: Vec<Slope> = [], pub morphs: Vec<SeenMorph> = [], pub legs: Option<SeenLegs> = .None, pub fade: f32 }
 /// All the names it was asked for so far: `figure.Body.lacks_names` and `lacks_morphs` tell of the first that the file doesn't have.
 pub fn Actor.clip_names(a: Actor) -> [str] from { a } { a.clips.view_of() }
 pub fn Actor.joint_names(a: Actor) -> [str] from { a } { a.joints.view_of() }
@@ -477,10 +489,24 @@ pub fn Actor.morph_names(a: Actor) -> Vec<str> {
     out
 }
 
+/// After step or treads, give the one body clip and its second. Set jump on a cut inside the same clip.
+/// A new clip always makes a cut. Leave this out for a step to return to the usual body clips.
+pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.0, seconds: f32 = 0.16) {
+    note(mut a.clips, clip)
+    let speed = paced(rate).to_f64()
+    let time = if at.is_finite() { at.max(0.0) } else { 0.0 }
+    let long = if seconds.is_finite() { seconds.clamp(0.1, 0.2) } else { 0.16 }
+    let p = std.mem.replace(mut a.playing, .None)
+    if p is .Some(now) {
+        now.keep(clip, time, jump, speed, long)
+        a.playing = .Some(move now)
+    } else { a.playing = .Some(Playing { clip: clip.clone(), at: time, was: time, rate: speed }) }
+}
 pub fn Actor.seen(a: Actor, between: f32) -> Seen {
     let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
+    let (clips, cuts) = if a.playing is .Some(p) && p.ready { p.seen(k) } else { (a.body.seen(k, 1.0, a.strider), Vec.new<ClipCut>()) }
     Seen {
-        file: a.file.clone(), tall: a.tall, at: a.was_at.mix(a.at, k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips: a.body.seen(k, 1.0, a.strider), fade: a.fade
+        file: a.file.clone(), tall: a.tall, at: a.was_at.mix(a.at, k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips, cuts, fade: a.fade
         limbs: [SeenLimb { joint: l.joint.clone(), clips: l.voices.seen(k, 0.0, .None), shows: mid(l.was_shows, l.shows, k) } for l in a.limbs]
         looks: [SeenLook { joint: l.joint.clone(), tip: l.tip.clone(), to: l.was.mix(l.now, k), much: mid(l.was_much, l.much, k) } for l in a.looks]
         reaches: [SeenReach { root: r.root.clone(), tip: r.tip.clone(), on: r.on.clone(), pole: r.pole, to: r.was.mix(r.now, k), much: mid(r.was_much, r.much, k) } for r in a.grips if !r.tip.is_empty()]
