@@ -3,9 +3,10 @@
 // skinning and wind, and take the first hit before lighting, with all the original material inputs.
 const FRAME = 2, THINGS = 7, DEPTH = 50, LIGHT = 51, AROUND = 96;
 const HISTORY = 98001, IMAGE_SETUP = 98100;
+const BOUNCE_PASS = 98420, NEAR_PASS = 98431;
 const { GPUTextureUsage: T, GPUBufferUsage: B } = globalThis;
 const fail = (why) => { throw Error('Cannot trace this picture. ' + why); };
-const LIMIT = 'Only submitted opaque meshes and cutouts and their matching shadow instances participate. Secondary hits use a smaller colour map, flat normals and vertex material. The sky and later passes stay with the kit.';
+const LIMIT = 'Only submitted opaque meshes and cutouts and their matching shadow instances participate. Secondary hits use a smaller colour map, flat normals and vertex material. Paths replace local bounce and mirrors and see only the main lamp list. The sky and later passes stay with the kit.';
 
 export function photographer(host, samples) {
   if (!Number.isInteger(samples) || samples < 1 || samples > 4096) fail('Use ?truth=64 for 64 samples.');
@@ -156,6 +157,30 @@ function collect(host, { pass: w, shadow, things }, indices, groups, card) {
   fail('The kit light pass is incomplete.');
 }
 
+// The paths already supply bounce and reflections. Only the game needs its approximation,
+// including when we restore its history. Keep later draws into the same colour target.
+function withoutBounce(bytes) {
+  const w = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
+  let start = 0, used = 0, skip = false;
+  for (let i = 0; i < w.length;) {
+    if (w[i] === 12) start = used;
+    if (w[i] === 13) {
+      const pipeline = w[i + 2];
+      if ((pipeline >= BOUNCE_PASS && pipeline <= BOUNCE_PASS + 2) || pipeline === NEAR_PASS) skip = true;
+    }
+    const length = w[i + 1] + 2;
+    if (w[i] === 19 && skip) {
+      used = start;
+      skip = false;
+    } else {
+      if (i !== used) w.copyWithin(used, i, i + length);
+      used += length;
+    }
+    i += length;
+  }
+  return bytes.subarray(0, used * 4);
+}
+
 // Keep the lens and the current subpixel shift, but do not mix a moving picture into a still.
 // The kit saves raw history separately. The photo must never replace it, even for one frame.
 export function photoPasses(frame) {
@@ -187,19 +212,19 @@ export function photoPasses(frame) {
   }
   if (screen == null || end < screen && setup != null) fail('The kit finish has changed.');
   if (setup == null) {
-    if (end === w.length) return { tail: stream };
+    if (end === w.length) return { tail: withoutBounce(stream) };
     // Without temporal scaling the history pass precedes the display transform.
     let next = end;
     while (next < w.length && w[next] !== 19) next += 2 + w[next + 1];
     const tail = new Uint32Array(w.length - (next + 2 - end));
     tail.set(w.subarray(0, end));
     tail.set(w.subarray(next + 2), end);
-    return { tail: new Uint8Array(tail.buffer) };
+    return { tail: withoutBounce(new Uint8Array(tail.buffer)) };
   }
   const still = w.slice(0, end);
   still[setup + 6] = 0;  // history weight
   still[setup + 10] = 0; // motion blur
-  return { tail: new Uint8Array(still.buffer), restore: stream.subarray(0, screen * 4) };
+  return { tail: withoutBounce(new Uint8Array(still.buffer)), restore: stream.subarray(0, screen * 4) };
 }
 
 export function casters(draws, things, shadow, card = new Map()) {

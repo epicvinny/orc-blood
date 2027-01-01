@@ -49,6 +49,21 @@ test('a still keeps the lens and restores the moving picture without feeding it 
   assert.throws(() => photoPasses(stream(...image, ...keep, ...screen)), /finish/);
 });
 
+test('only the moving picture gets the local light passes, including its restored history', () => {
+  const pass = (target, pipeline) => [12, 11, 1, 5, target, 0, 0, 1, 0, 0, 0, 0, 0, 13, 1, pipeline, 17, 4, 3, 1, 0, 0, 19, 0];
+  const stream = (...words) => new Uint8Array(new Uint32Array(words).buffer);
+  const water = pass(51, 80035), screen = pass(0, 234), resolve = pass(98101, 200);
+  const setup = [3, 15, 98100, 0, 48, ...Array(12).fill(0)];
+  for (const light of [98421, 98431]) {
+    const local = [...pass(98400, 98420), ...pass(98406, light), ...pass(51, 98422)];
+    const plain = photoPasses(stream(...local, ...water, ...screen));
+    assert.deepEqual(plain.tail, stream(...water, ...screen));
+    const temporal = photoPasses(stream(...local, ...water, ...setup, ...resolve, ...screen));
+    assert.deepEqual(temporal.tail, stream(...water, ...setup, ...resolve, ...screen));
+    assert.deepEqual(temporal.restore, stream(...local, ...water, ...setup, ...resolve));
+  }
+});
+
 test('a still at a new size reuses the water group made by the first draw', () => {
   const free = [2, 1, 80008], group = [10, 4, 80008, 80007, 1, 80000];
   const pass = [12, 11, 1, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 14, 2, 2, 80008, 17, 4, 3, 1, 0, 0, 19, 0];
@@ -94,7 +109,9 @@ test('a still traces the same paths twice and leaves game numbers alone', () => 
     const cwd = kitGame(at, 'still', (_, game) => {
       const file = path.join(game, 'game/game.blood');
       const source = fs.readFileSync(file, 'utf8');
-      fs.writeFileSync(file, source.replace('impl kit.Game for Play {', '$&\n    fn temporal() -> bool { true }'));
+      fs.writeFileSync(file, source
+        .replace('impl kit.Game for Play {', '$&\n    fn temporal() -> bool { true }\n    fn indirect() -> bool { true }')
+        .replace('fn draw(g: Self, mut p: kit.Picture) {', '$&\n        p.indirect = .Some(kit.Indirect {})'));
     });
     function see(...args) {
       const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '../orc.mjs'), 'see', '--no-words',

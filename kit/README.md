@@ -1094,6 +1094,8 @@ The first surface is the plain painter's own, with the same pose, wind, cutouts 
 
 For planted copies and clustered models the photo reads the lists that the card selected for that frame. `drawn.truth.indirectTriangles` counts the triangles in those indirect draws before adding shadow casters. The lists stay on the card during play.
 
+In a game with local light, paths take the place of the bounce and mirror passes. They sample the main lamps. Extra lamps in the spatial grid and offscreen proxy boxes do not participate.
+
 In a game with temporal scaling, a photo uses the current view down to its fraction of a pixel. It gathers light without the earlier frames or motion blur. Fine edges may therefore differ from a moving view. Play resumes with the game's own light history.
 
 **Rays for another painter.** `plain.ray_tree(faces)` takes a slice of `plain.RayTriangle { a, b, c, id }` with three points in metres and a u32 of your own. It returns `.None` for empty input, non-finite points or centres, or more than 2,796,202 faces. Keep the result for as long as the mesh stays put. In a host with storage buffers, bind `nodes` and `triangles` at group 0, bindings 0 and 1, read only, with their exact byte lengths. They take 32 bytes per box (twice the number of groups of four faces, less one) and 48 per triangle. Append your shader to `plain.RAYS_WGSL`. `ray_hit(origin, unit_direction, near, far)` returns `found`, distance `t` in [near, far), `id` and weights `uv` of b and c. Both sides count. A miss has t equal to far.
