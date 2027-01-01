@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>orc pose</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #12151b; color: #d6dce6; font: 13px/1.35 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
+  body { display: grid; grid-template-columns: 1fr; } body.open { grid-template-columns: 212px 1fr; }
+  aside { display: none; min-height: 0; border-right: 1px solid #ffffff14; } .open aside { display: grid; grid-template-rows: auto 1fr; }
+  #find { margin: 8px; padding: 5px 9px; background: #1b2029; color: inherit; border: 1px solid #ffffff1f; border-radius: 5px; font: inherit; } #find:focus { outline: 1px solid #ffd166; }
+  #list { overflow-y: auto; padding: 0 6px 10px; scrollbar-width: thin; scrollbar-color: #39414f transparent; }
+  summary { cursor: pointer; padding: 5px 4px; color: #8a93a3; list-style-position: inside; } summary i, #list button i { float: right; font-style: normal; opacity: .5; margin-left: 8px; } details.like { opacity: .55; }
+  #list button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 4px; padding: 3px 8px 3px 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #list button:hover { background: #222834; } #list button[aria-current] { background: #ffd166; color: #15181e; }
+  [hidden] { display: none !important; }
+  #all { display: grid; grid-template-rows: auto auto 1fr auto auto auto; height: 100%; min-width: 0; min-height: 0; }
+  header { display: flex; gap: 14px; align-items: baseline; padding: 7px 12px; white-space: nowrap; overflow: hidden; }
+  header b { font-size: 15px; } #words { color: #aeb6c4; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-variant-numeric: tabular-nums; flex: 1; }
+  #says { color: #7d8797; } #says.works { color: #ffd166; } #says.bad { color: #ff6b6b; }
+  #wrong { padding: 5px 12px; background: #3a1d22; color: #ffb4a8; } #wrong:empty, #why:empty, #notes:empty, #there:empty { display: none; }
+  #bar { display: flex; gap: 10px; align-items: center; padding: 0 12px 6px; min-height: 0; } #there { display: flex; gap: 5px; flex-wrap: wrap; } #notes { color: #ffd166; } #why { color: #ffb4a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #stage { position: relative; min-height: 0; } #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; } #over { pointer-events: none; }
+  #lanes { width: 100%; height: 230px; display: block; cursor: ew-resize; touch-action: none; }
+  #keys { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 6px 10px 8px; align-items: center; }
+  button { background: #222834; color: #c9d1de; border: 1px solid #ffffff14; border-radius: 5px; font: inherit; padding: 4px 9px; cursor: pointer; } button:hover { background: #2c3443; }
+  button[aria-pressed="true"] { background: #ffd166; color: #15181e; border-color: #ffd166; } kbd { opacity: .55; font: inherit; margin-left: 5px; } .gap { width: 10px; } #there button { padding: 2px 8px; }
+  #no { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 20px; font-size: 16px; }
+</style>
+<aside><input id="find" placeholder="find a play or a movement" autocomplete="off" spellcheck="false"><div id="list"></div></aside>
+<div id="all">
+  <header><b id="title">orc pose</b><span id="words"></span><span id="says"></span></header>
+  <div id="bar"><div id="there"></div><div id="notes"></div><div id="why"></div></div>
+  <div id="stage"><canvas id="picture"></canvas><canvas id="over"></canvas></div>
+  <div id="wrong"></div>
+  <canvas id="lanes"></canvas>
+  <div id="keys"></div>
+</div>
+<script type="module" src="page.js"></script>
+</html>

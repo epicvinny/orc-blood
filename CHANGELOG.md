@@ -8,12 +8,36 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
-- Polished metal can reflect nearby indirect light boxes outside the picture. The reflection uses the surface map and fades as the metal gets rougher.
+### Breaks
 
-- Narrow gaps between boards and overlapping leaves keep more of their contact shade. Cinema still samples every direction in the three nearest rings.
+- A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
+
+### New
+
+- `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
+
+- The ten views of `orc see PLAY --around` leave out words, bars and signs. Give `--words` to see them again.
+
+- The play judge has a regression test for the directions in which fingers close on either hand and a toe bends.
+
+- Pose inspection also follows the people in a crowd who have a live skeleton. It leaves the baked meshes and flat cards alone.
+
+- `orc bones --play NAME` checks every actor after posing. For each deliberate exception give a bound and a reason in `plays/bones.json`. See the figures chapter of the kit guide.
+
+- The figure viewer can measure a track of final poses against the joints, the ground, the carried meshes and the original recording. It reports coverage where a skeleton has no fingers or other links.
+- Games can skip the sea and its wave maps behind solid ground with `Game.sea_visible`. Rivers keep flowing there.
+- The wet edge follows individual stones on a beach. Only nearby surfaces are shaded for light returning from below.
+
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
 - Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
-- River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
+- River foam gathers under a ledge and follows the current beyond a rapid. Raised waves catch patches of sky between reflected banks and the bed keeps its own tint in shallow water.
+- Polished metal can reflect nearby indirect light boxes outside the picture. The reflection uses the surface map and fades as the metal gets rougher.
+- Narrow gaps between boards and overlapping leaves keep more of their contact shade. Cinema still samples every direction in the three nearest rings.
+- Glow uses four samples per step back up the pyramid, keeping the same soft spread even on odd sizes.
+
+- A live temporal game at `?level=cinema` follows the card's timestamps within the cinema row. Show the automatic percentage with `Picture.measured_scale` or see the actual one in `?stats`. Explicit scales and tools keep their fixed sizes.
+
+- Temporal pictures use a cubic history filter, keep fine lines across short changes in coverage and sample surfaces at the size shown. No game changes needed.
 
 - The blade shader avoids a name reserved by the graphics card.
 
@@ -46,6 +70,16 @@ For those who change the engine: whoever changes something that a game notices w
 
 - A game is built once on a computer: the same files in another folder, and a change that was taken back, are there at once. Several commands that need the same build wait for one. `ORC_BUILDS` names one folder for several `ORC_HOME`s.
 - `orc see`, `play`, `sense`, `sound`, `marks`, `model` and `bones` build without the linker's last optimizing: some 3 seconds after a changed line in a large game instead of 20, and the same game to the bit. `orc check`, `open`, `speed` and `publish` use the full build as before.
+- `orc check` doesn't do again what passed before with the very same files, in this folder or another one: it says "as before" beside it. `--anew` does everything. It also says how long each part took.
+- Plays share their world: several with the same seed and level, and both games of one play, begin as copies of one. `orc play a b c` runs them side by side. Named scenes in `orc check` share the world, the shaders and the pipelines too, which makes a check of a large game several times faster.
+- A step, or loading, is called endless by the processor's time that it used itself and not by the clock. So nothing fails because the computer is busy.
+- The browser of the tools keeps what the driver made of a game's shaders, in `ORC_BUILDS` or `ORC_HOME`, and has all pipelines of a picture made side by side. The second `orc see` of a large game begins in a third of the time. A page that is slow on a busy computer gets more time before it is called stuck.
+- `orc pose` shows a figure of a play, a mark or a clip from ten sides in one picture, in a bare studio, with the height of its hips, its knees, its trunk, its speed and its feet as curves below it. Without a time it takes the moment that looks worst. `--beside` puts another version of the game, a clip or a recording in step with it, `--over` lays it on top, and `--open` is a page to go through it at any speed.
+- `orc pose` shows a figure of a play, a mark or a clip from ten sides in one picture, in a bare studio, with the height of its hips, its knees, its trunk, its speed and its feet as curves below it. Without a time it takes the moment that looks worst. `--beside` puts another version of the game, a clip or a recording in step with it, and `--over` lays it on top.
+- `orc pose --open` is a page with every play, mark, figure and movement of the game to choose from, each seen from all sides at any speed. It stays open while you work: what changes in the folder is taken anew at the same step, and the version before can be laid beside the new one.
+- When a play falls in the middle of a step, `orc play` and `orc check` name the line in the source, its text, the functions on the way there, and what each was called with: `game/bag.blood:41: an index past the end of a list .. in game.Bag.take: b.slots[i]`, `(b: 12 long, i: 12)`. That takes two small builds, and only then.
+- A page no longer draws a game whose engine draws differently, as after a change of one and not of the other. It says which passages of the contract differ, and which `orc` to use. `ORC_OTHER_ENGINE=1` draws all the same.
+- `orc trace PLAY` says why a figure stands as it does: how high its hips are after each part of its making, which part took how much, and what that part went by. `Game.reasons` lets a game tell its choices, with `Reasons.walk` for the moment of a recording and what it beat.
 - On a page of `orc open` or `orc serve` with `?stats`, F8 keeps the last seconds of play: every input since the game began, what came over the line, a picture, and with a second F8 a word about it. A game that falls there is kept by itself. `orc marks` lists them and says whether the game still does the same. `orc see mark-3`, `orc play mark-3` and every other command that takes a play takes one. `--as-played` uses the build that was played.
 - `Actor.step_out` gives the first or last step a leading foot and a reach. The back foot presses off its toes, then the front one carries the stop without sliding.
 - `kit.Legs.push` sets the share of a forward push to add to a recording. `Actor.lean_by` adjusts the lean under a load without changing the feet.
@@ -178,6 +212,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Rivets, edges and other curves smaller than a pixel sparkled in the sun. They now get as dull as all their sides together would look.
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 
 - Mapped ground and leaves that face up keep more of the sky when a nearby branch hides the sun. The branch still blocks the direct light.

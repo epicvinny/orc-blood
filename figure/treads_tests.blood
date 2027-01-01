@@ -242,3 +242,28 @@ test "a body without two legs side by side has no feet to plan" {
     assert b.walks(b.feet(), v3(1.0, 0.0, 0.0)).is_none()
     assert b.walks(Feet {}, AHEAD).is_none()
 }
+test "each step of its making is told to whoever asks, and asking changes nothing" {
+    let (.Some(h), .Some(quiet)) = (him(of(sticks())?), him(of(sticks())?)) else { assert false ; return }
+    // one who is low and leans, with a deep step under one foot
+    let plan = Treads { low: 0.10, lean: v3(0.0, 0.0, 0.2), ..both(stands(v3(0.1, -0.22, 0.1)), stands(v3(-0.1, 0.0, 0.1))) }
+    h.f.tells()
+    h.treads(plan)
+    quiet.treads(plan)
+    let told = h.f.told()
+    let names: Vec<str> = [s.name.clone() for s in told]
+    assert names == ["clips", "low in the knees", "leans", "down for a short leg", "left foot", "right foot"]
+    let hips: Vec<f32> = [s.places[HIPS].m[7] for s in told]
+    assert (hips[0] - hips[1] - 0.10).abs() < 0.0001
+    assert hips[2] - hips[3] > 0.05
+    // what it says is what it did
+    for (what, x) in told[3].says { if what == "down" { assert (x - (hips[2] - hips[3])).abs() < 0.0001 } }
+    for j in 0..quiet.f.places().len() {
+        for k in 0..12u64 {
+            assert h.f.places()[j].m[k] == quiet.f.places()[j].m[k]
+            assert told[5].places[j].m[k] == quiet.f.places()[j].m[k]
+        }
+    }
+    // it was taken, and nobody asked again
+    h.treads(plan)
+    assert h.f.told().is_empty()
+}

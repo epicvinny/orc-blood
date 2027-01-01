@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { after, test } from 'node:test';
 import { inLine } from '../lib/line.mjs';
 import { build } from '../lib/project.mjs';
-import { runPlay } from '../lib/run.mjs';
+import { runPlay, runPlays } from '../lib/run.mjs';
 import { readPlay } from '../web/play.js';
 import { game, says } from './kit.mjs';
 
@@ -81,7 +81,9 @@ test('several at once: each mistake with its line, what it is and what to do', a
   assert.equal(code, 1);
   assert.deepEqual(json.plays.map((p) => p.verdict), Array(6).fill('fail'));
   assert.ok(says(json, /wrong\.play:2$/, /x = 7: it is 1\.875 after 30 steps/));
-  assert.ok(says(json, /crash\.play:3$/, /orc_step: an index past the end of a list \(step 5, with crash held\)/));
+  // what falls is named by its line in the source
+  const fell = says(json, /^game\/game\.blood:\d+$/, /^an index past the end of a list \(step 5, with crash held\), in game\.Game\.step: .*g\.wants\[7\]/);
+  assert.match(fell.play, /crash\.play:3$/);
   assert.ok(says(json, /peek\.play:\d$/, /isn't the same every time.* x is 0 in one run/));
   assert.ok(says(json, /assets\/not\/there\.png/, /not there/));
   assert.ok(says(json, /typo\.play:1$/, /no action called rihgt/).fix.includes('right, left'));
@@ -164,6 +166,20 @@ test('a step that never ends is stopped', async () => {
   } finally { h.end(); }
 });
 
+test('several plays share their world and their thread, and give the same as each alone', async () => {
+  const h = game(({ swap }) => swap('game/game.blood', 'if held & CRASH != 0 { g.over = g.wants[7].len().to_u32() }', 'if held & CRASH != 0 { while g.steps > 0 { g.got = g.got ^ g.steps } }'));
+  try {
+    const { module } = await build(h.at), texts = ['hold right 30\nexpect x > 0\nexpect x = 7\n', 'wait 3\ntap crash\nexpect x = 0\n', 'seed 9\nhold right 20\nexpect files = 1\n', 'hold left 30\nexpect x < 0\n', 'hold right 30\nexpect x > 0\nexpect x = 7\n'];
+    const plays = texts.map((t, i) => ({ ...readPlay(t), name: `play ${i}` })), plain = (r) => ({ verdict: r.verdict, steps: r.steps, numbers: r.numbers, judged: r.judged, what: r.problems.map((p) => p.what) }), patience = 2;
+    const alone = [];
+    for (const p of plays) alone.push(plain(await runPlay(h.at, module, p, { patience })));
+    // all in one thread, and the second of them never ends
+    for (const wide of [1, 3]) assert.deepEqual((await runPlays(h.at, module, plays, { wide, patience, apart: true })).map(plain), alone, `${wide} at once`);
+    assert.deepEqual(alone.map((r) => r.verdict), ['fail', 'fail', 'pass', 'pass', 'fail']);
+    assert.match(alone[1].what[0], /step 4 did not end within 2 seconds/);
+  } finally { h.end(); }
+});
+
 test('loading that takes long has a limit of its own and is not called a loop', async () => {
   // Its file never comes to an end, and a step may take only one second here.
   const h = game(({ swap }) => swap('game/web.blood', 'if ok != 0 && bytes.len() > 0 { g.got += 1 }', 'while ok != 0 && bytes.len() > 0 { g.got = g.got ^ bytes.len().to_u32() }'));
@@ -172,7 +188,7 @@ test('loading that takes long has a limit of its own and is not called a loop', 
     assert.equal(r.verdict, 'fail');
     assert.equal(r.problems.length, 1);
     assert.match(r.problems[0].what, /files were not loaded within 3 seconds: it was at assets\/colours\.txt, and had asked for 1 so far/);
-    assert.match(r.problems[0].fix, /computer may be busy/);
+    assert.match(r.problems[0].fix, /only its own time .* smaller/);
     assert.doesNotMatch(r.problems[0].what + r.problems[0].fix, /step|loop/);
   } finally { h.end(); }
 });

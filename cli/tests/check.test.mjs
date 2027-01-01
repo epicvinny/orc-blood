@@ -1,6 +1,7 @@
 // orc check with the test game, whole and broken in each way it knows. Needs the tools and the browser.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { judge, laterHint, plainNumbers } from '../lib/check.mjs';
@@ -19,8 +20,31 @@ test('a whole game passes, plays that passed are played again, and it says what 
     assert.deepEqual(json.checks.map((c) => c.name).filter((n) => n !== 'unit tests'), ['rules', 'types', 'build', 'picture', 'plays/win.play']);
     assert.ok(json.unchecked.some((u) => /speed/.test(u)));
     assert.ok(json.unchecked.some((u) => /can be lost/.test(u)));
+    assert.ok(json.unchecked.some((u) => /without orc_inspect/.test(u)));
     assert.match((await g.orc('check', '--quick')).text, /Not checked:\n {2}- files, shaders, sounds, unit tests and 1 kept plays: left out by --quick/);
   } finally { g.end(); }
+});
+
+test('what passed with the very same files is not done again, in no folder, and --anew does it all', async () => {
+  // a name that no game ever had before, and the same in both: another module
+  const own = `${process.pid} ${Date.now()}`, both = [0, 1].map(() => game(({ swap }) => swap('game/game.blood', '{"name": "Test square"', `{"name": "${own}"`))), [a, b] = both;
+  const known = (json) => json.checks.filter((c) => c.known).map((c) => c.name).filter((n) => n !== 'unit tests');
+  try {
+    for (const g of both) assert.equal((await g.orc('play', 'win')).code, 0);
+    const first = (await a.orc('check', '--json')).json, second = (await b.orc('check', '--json')).json;
+    for (const r of [first, second]) assert.equal(r.verdict, 'pass', JSON.stringify(r.problems));
+    assert.deepEqual([known(first), known(second)], [[], ['types', 'build', 'picture', 'plays/win.play']]);
+    assert.deepEqual(second.checks.map((c) => c.what), first.checks.map((c) => c.what), 'it says the same');
+    assert.match((await b.orc('check')).text, /types: .* \(as before\)[^]*passed before with the very same files: --anew does them again/);
+    assert.deepEqual(known((await b.orc('check', '--anew', '--json')).json), []);
+    // a file of the game: what read it is done again
+    fs.writeFileSync(b.file('assets/colours.txt'), 'quite other colours');
+    assert.deepEqual(known((await b.orc('check', '--json')).json), ['types', 'build']);
+    // another play beside it: the first one is known, and nobody has to draw anything
+    fs.writeFileSync(b.file('plays/more.play'), 'hold right 20\nexpect x > 0\n');
+    assert.equal((await b.orc('play', 'more')).code, 0);
+    assert.deepEqual(known((await b.orc('check', '--json')).json), ['types', 'build', 'picture', 'plays/win.play']);
+  } finally { for (const g of both) g.end(); }
 });
 
 test('what worked before and is broken now is found', async () => {

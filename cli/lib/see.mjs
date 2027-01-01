@@ -19,9 +19,11 @@ import { webm } from './webm.mjs';
 import { formatMemoryLine, heaviestModels, weighModels } from './weight.mjs';
 
 export const help = `orc see [PLAY] [--at TIME] [--from X,Y,Z --to X,Y,Z [--lens DEGREES]] [--size 1280x720] [--no-words] [--truth [--samples N]] [--out FILE] [--inspect] [--debug lights,bounds,solids|all] [--compare BASELINE.png [--diff-out DIFF.png] [--threshold N]] [--match TARGET.jpg] [--json]
-orc see PLAY --around [--at TIME] [--near JOINT] [--actor N] [--studio] [--bones] [--beside CLIP]
+orc see PLAY --around [--at TIME] [--near JOINT] [--actor N] [--studio] [--bones] [--beside CLIP] [--words]
   Ten views on one sheet. The camera follows actor zero unless told otherwise. --size is for one view.
-  --studio removes the scenery and words. The floor marks the actor origin. --bones draws over the figure.
+  Words, signs and bars are off unless you give --words. --studio leaves out the scenery.
+  The studio floor marks the actor origin. --bones draws over the figure.
+  --near JOINT marks a view blocked when the middle of the picture is closer than the joint and its skin.
   --beside draws the named recording on a plain skeleton at its cue time, or the main cue time when not playing.
   Repeat --at or use --strip N for numbered sheets. --film --for 1s makes a silent film of the ten views.
 orc see [PLAY] --strip 12 [--at TIME] [--for TIME]   so many pictures on one sheet, from the beginning to the end
@@ -87,8 +89,8 @@ export function cameras({ from = [], to = [], lens = [] }) {
 }
 
 export async function see(argv) {
-  const { named, plain } = options(argv, { around: false, actor: true, studio: false, bones: false, near: true, beside: true, at: 'many', from: 'many', to: 'many', lens: 'many', size: true, out: true, strip: true, film: false, sound: false, 'sound-events': true, for: true, seed: true, level: true, scene: true, 'no-words': false, inspect: false, debug: true, compare: true, 'diff-out': true, threshold: true, match: true, truth: false, samples: true, 'as-played': false });
-  if (!named.around) for (const k of ['actor', 'studio', 'bones', 'near', 'beside']) if (named[k] !== undefined) throw stopped(`--${k} needs --around`, 'Use orc see PLAY --around.');
+  const { named, plain } = options(argv, { around: false, actor: true, studio: false, bones: false, near: true, beside: true, words: false, at: 'many', from: 'many', to: 'many', lens: 'many', size: true, out: true, strip: true, film: false, sound: false, 'sound-events': true, for: true, seed: true, level: true, scene: true, 'no-words': false, inspect: false, debug: true, compare: true, 'diff-out': true, threshold: true, match: true, truth: false, samples: true, 'as-played': false });
+  if (!named.around) for (const k of ['actor', 'studio', 'bones', 'near', 'beside', 'words']) if (named[k] !== undefined) throw stopped(`--${k} needs --around`, 'Use orc see PLAY --around.');
   if (named.around) named.size ??= '320x360';
   if (named.samples !== undefined && !named.truth) throw stopped('--samples needs --truth', 'Write: orc see --truth --samples 8');
   const samples = named.truth ? Number(named.samples ?? 4) : 0;

@@ -3,6 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { FOLDER } from './builds.mjs';
+import { claim, clear } from './line.mjs';
+import { removeFile } from './move.mjs';
 import { stopped } from './say.mjs';
 import { ENGINES, ENGINE_SYSTEMS, HOME, PARTS, SYSTEMS, engineFolderOf, enginePins, engineProgramOf, folderOf, pins, programOf, systemName, wrong, wrongEngine } from './tools.mjs';
 
@@ -67,6 +70,46 @@ export function webkitEnv(folder, env = process.env, home = HOME) {
 
 /** Whether pictures come from the real graphics card: much quicker on a strong one, but another card or driver may draw them a little differently. */
 export const onCard = () => process.env.ORC_PICTURES === 'card';
+
+/** So many browsers may run at the same moment with shaders that were kept. One more begins without. */
+const SHELVES = 8;
+/** A folder in which Chrome keeps what the driver made of a game's shaders, for this browser alone as long as it runs. A large game waits some twenty seconds for its shaders at each
+ *  start, and half of that is the same work every time. Null where none is free or nobody may write. */
+function shelf(kind) {
+  const all = path.join(FOLDER, 'pictures'), version = path.basename(folderOf('browser')).replace(/^.*?(?=\d)/, '');
+  try {
+    fs.mkdirSync(all, { recursive: true });
+    for (let i = 1; i <= SHELVES; i++) {
+      const at = path.join(all, `${kind}-${version}-${i}`), mark = `${at}.works`, me = `${process.pid} pictures`;
+      if (!claim(mark, me)) { clear(mark); if (!claim(mark, me)) continue; }
+      const leave = () => { try { removeFile(mark); } catch { /* the next one sees that nobody lives there */ } };
+      process.once('exit', leave);
+      return { at, leave: () => { process.off('exit', leave); leave(); } };
+    }
+  } catch { /* then without */ }
+  return null;
+}
+/** Chrome keeps shaders for each address by itself. So a page is always at this one, wherever its server listens. */
+const HOMEPAGE = 'http://orc.localhost';
+/** The same as `launch`, for one page of a server on `port`, with the shaders of the last times. `home` of what it gives is the page's address. */
+export async function launchPage({ ownEnd = false, card = false, port, viewport }) {
+  const own = shelf(card || onCard() ? 'card' : 'plain'), plainly = async () => Object.assign(await launch({ ownEnd, card }), { home: `http://127.0.0.1:${port}` });
+  if (!own) return plainly();
+  let context;
+  try {
+    const { chromium } = await import(pathToFileURL(path.join(folderOf('playwright'), 'index.mjs')).href);
+    context = await chromium.launchPersistentContext(own.at, { executablePath: programOf('browser'), headless: true, args: [...(card || onCard() ? CARD : FLAGS), `--host-resolver-rules=MAP orc.localhost 127.0.0.1:${port}`, '--gpu-disk-cache-size-kb=262144'], viewport, deviceScaleFactor: 1, ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) });
+  } catch { own.leave(); return plainly(); }      // and if nothing starts at all, that one says why
+  const browser = context.browser(), blank = context.pages();
+  return {
+    home: HOMEPAGE,
+    newPage: async ({ viewport: size } = {}) => { const page = blank.shift() ?? await context.newPage(); if (size) await page.setViewportSize(size); return page; },
+    on: (event, work) => (browser ?? context).on(event === 'disconnected' && !browser ? 'close' : event, work),
+    isConnected: () => browser?.isConnected() ?? true,
+    newBrowserCDPSession: () => browser.newBrowserCDPSession(),
+    close: async () => { try { await context.close(); } finally { own.leave(); } },
+  };
+}
 
 /** `card`: draw with the real graphics card, for measuring. `ownEnd`: whoever calls it ends the browser itself after Ctrl+C or a kill, and has something to save before. */
 export async function launch({ ownEnd = false, card = false } = {}) {

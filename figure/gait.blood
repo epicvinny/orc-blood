@@ -1,0 +1,178 @@
+/// A step is from one landing to the next foot. A stride comes back to the same foot.
+namespace figure
+
+@derive(std.Json)
+pub struct StrideReading {
+    pub step: u64, pub speed: f32, pub metres: f32, pub steps_per_second: f32
+    pub flying: f32, pub height: f32, pub bob: f32, pub spread: f32
+}
+
+@derive(Copy)
+struct Print {
+    down: bool = false, at: model.Vec3 = model.Vec3 {}, mark: model.Vec3 = model.Vec3 {}
+    since: u64 = 0, knee: f32 = 0.0, middle: u64 = 0
+}
+
+struct GaitHistory {
+    speed: f32 = 0.0, still: u64 = 0, changing: u64 = 0, transition: str = "start"
+    left: Print = Print {}, right: Print = Print {}
+    length: f32 = 0.0, flying: u64 = 0, sum: f32 = 0.0, high: f32 = 0.0, low: f32 = 2.0
+    span: f32 = 0.0, raw: f32 = 0.0, last: u64 = 0, other: u64 = 0
+}
+
+fn level_distance(d: model.Vec3) -> f32 { (d.x * d.x + d.z * d.z).sqrt() }
+
+/// Even-paced walking and running. Columns are metres per stride and steps per second
+/// at 1 to 6 m/s. The two fastest rows extend the trend, so leave them more room.
+fn typical(speed: f32) -> (f32, f32) {
+    let span: [f32; 6] = [1.236, 1.289, 2.014, 2.268, 2.75, 3.12]
+    let beat: [f32; 6] = [1.752, 2.945, 3.00, 3.38, 3.64, 3.85]
+    let x = speed.clamp(1.0, 6.0) - 1.0
+    let i = x.min(4.0).to_u64()
+    let f = x - i.to_f32()
+    (span[i] * (1.0 - f) + span[i + 1] * f, beat[i] * (1.0 - f) + beat[i + 1] * f)
+}
+
+priv fn GaitHistory.landed(mut g: GaitHistory, s: Sample, mut r: Review) {
+    if g.last > 0 && s.step > g.last + 8 && s.step <= g.last + 128 {
+        let count = (s.step - g.last).to_f32()
+        let rate = 120.0 / count
+        let pace = 60.0 * g.length / count
+        let air = g.flying.to_f32() / count
+        let height = g.sum / count
+        let spread = if g.raw > 0.12 { g.span / g.raw } else { 0.0f32 }
+        r.strides.push(StrideReading { step: s.step, speed: pace, metres: g.length, steps_per_second: rate, flying: air, height, bob: g.high - g.low, spread })
+        if pace >= 0.8 && pace <= 6.5 {
+            let (span, beat) = typical(pace)
+            let slack: f32 = if pace > 4.5 { 0.30 } else { 0.22 }
+            r.limit(s.step, "feet", "stride", g.length, span * (1.0 - slack), span * (1.0 + slack), "m", "takes a different stride at $pace m/s")
+            r.limit(s.step, "feet", "cadence", rate, beat * (1.0 - slack), beat * (1.0 + slack), "steps/s", "steps at a different rate at $pace m/s")
+            r.limit(s.step, "hips", "stride height", height, 0.94, 0.99, "of standing", "rides outside the usual height over a whole stride")
+            r.limit(s.step, "hips", "bob", g.high - g.low, 0.01, 0.15, "m", "rises and falls unevenly over a stride")
+            if pace >= 2.5 { r.limit(s.step, "feet", "flight", air, 0.15, 0.45, "of stride", "spends a different time in the air from the usual 30 per cent") }
+            if g.raw > 0.12 { r.limit(s.step, "feet", "off clip stride", spread, 0.75, 1.25, "times", "spreads the feet differently from the recording") }
+            let share = if g.other > g.last { (g.other - g.last).to_f32() / count } else { 0.0f32 }
+            r.limit(s.step, "feet", "uneven steps", share, 0.40, 0.60, "of stride", "takes unequal steps at an even pace")
+            if g.left.middle > 0 && g.right.middle > 0 {
+                r.limit(s.step, "knees", "uneven bend", (g.left.knee - g.right.knee).abs(), 0.0, 15.0, "degrees", "bends one knee more in the middle of the step")
+            }
+        }
+    }
+    g.last = s.step
+    g.sum = 0.0 ; g.low = 2.0 ; g.high = 0.0 ; g.length = 0.0
+    g.raw = 0.0 ; g.span = 0.0 ; g.flying = 0
+    g.left.middle = 0 ; g.right.middle = 0
+}
+
+priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: Print, even: bool, run: bool, mut r: Review) -> (Print, f32, u64) {
+    let foot = j.who.piece(.Foot, side) ?? 0
+    let shin = j.who.pieces[foot].up
+    let thigh = j.who.pieces[shin].up
+    let key = b.model.nodes[j.who.pieces[foot].node].name
+    let knee = b.model.nodes[j.who.pieces[shin].node].name
+    let ankle = now[foot]
+    let (low, toe): (f32, f32) = (1.0e9, 1.0e9)
+    let far = 0.0f32
+    let mark = model.Vec3 {}
+    for dot in j.soles[foot] {
+        let at = s.world.point(ankle.at.plus(ankle.axes.told(dot)))
+        let h = s.height(at, side)
+        if h < low { low = h ; mark = dot }
+        if dot.z > far { far = dot.z ; toe = h }
+    }
+    let tracked = s.feet.len() == 2 && s.plant > 0.5
+    let phase = if tracked { s.feet[if side > 0.0 { 0u64 } else { 1u64 }].beat } else { -1.0f32 }
+    // While the body is in the air the targets may be frozen at take-off or already
+    // anticipating the landing. Neither is a mark on which a foot still stands.
+    let down = s.air < 0.2 && if tracked { phase >= 0.0 && phase < 1.0 } else { low <= 0.025 }
+    let out = Print { down, ..was }
+    let k = s.height(s.world.point(now[shin].at), side)
+    if s.air < 0.2 && k < r.knee { r.knee = k ; r.knee_step = s.step }
+    if s.air < 0.2 && (s.feet.is_empty() || tracked) {
+        r.limit(s.step, knee, "clearance", k, 0.20 * r.standing, 1.0e9, "m", "comes too close to the ground")
+    }
+    if s.air < 0.2 && low < 1.0e8 {
+        r.limit(s.step, key, "sole", low, -0.025, 1.0e9, "m", "sinks into the ground")
+        r.limit(s.step, key, "toes", toe, -0.015, 1.0e9, "m", "puts the toes through the ground")
+        if down && s.air < 0.2 {
+            if !was.down { out.mark = mark ; out.since = s.step }
+            let at = s.world.point(ankle.at.plus(ankle.axes.told(out.mark)))
+            if !was.down { out.at = at }
+            if tracked && phase >= 0.15 && phase <= 0.85 {
+                r.limit(s.step, key, "float", low, -1.0e9, 0.04, "m", "floats while carrying weight")
+            }
+            if was.down && (!tracked || phase <= 0.8) && s.height(at, side) <= 0.045 {
+                r.limit(s.step, key, "slide", level_distance(at.minus(out.at)), 0.0, 0.045, "m", "slides from the point of contact")
+            }
+        }
+    }
+    if down && even && (tracked && phase >= 0.35 && phase <= 0.65 || !tracked && s.step == out.since + 5) {
+        let a = now[thigh].at.minus(now[shin].at)
+        let c = now[shin].at.minus(now[foot].at)
+        let bent = std.f32.atan2(a.cross(c).length(), a.dot(c)) * 57.29578
+        out.middle = s.step ; out.knee = bent
+        if run { r.limit(s.step, knee, "running knee", bent, 40.0, 50.0, "degrees", "bends outside the usual range at mid-stance in a run") }
+        else { r.limit(s.step, knee, "walking knee", bent, 15.0, 30.0, "degrees", "bends outside the usual range at mid-stance in a walk") }
+    }
+    (out, low, j.who.pieces[foot].node)
+}
+
+fn Judge.gait(j: Judge, b: Body, s: Sample, before: Sample, now: [Now], moving: f32, mut g: GaitHistory, mut r: Review) {
+    let distance = level_distance(s.root.minus(before.root))
+    let speed = distance * 60.0
+    let delta = s.yaw - before.yaw
+    let turn = std.f32.atan2(delta.sin(), delta.cos()).abs()
+    let go = speed > 0.3
+    let on = s.air < 0.2 && (s.feet.is_empty() || s.plant > 0.5)
+    if turn > 0.045 || (speed - g.speed).abs() > 0.12 {
+        g.changing = s.step + 6
+        g.transition = if turn > 0.045 { "turn" } else if speed < g.speed { "stop" } else { "start" }
+    }
+    let even = go && on && s.step > g.changing
+    let run = speed >= 2.5
+    let hip = (now[0].at.y - j.low) * s.size
+    let height = hip / r.standing
+    if r.steps == 0 || height < r.lowest { r.lowest = height ; r.low_step = s.step }
+    if on && (go || g.changing >= s.step) {
+        let kind = if !even { g.transition.clone() } else if run { "run" } else { "walk" }
+        r.limit(s.step, "hips", "$kind height", height, if even { 0.88 } else { 0.86 }, 1.08, "of standing", "are at an unusual height in a $kind")
+        let at = j.who.pieces[0].node
+        r.limit(s.step, "hips", "rise", ((s.final_pose[at].m[7] - before.final_pose[at].m[7]) * s.size).abs(), 0.0, 0.045, "m/step", "move sharply up or down")
+    }
+    g.speed = speed
+    let (left, l, a) = j.contact(b, s, now, 1.0, g.left, even, run, mut r)
+    let (right, h, c) = j.contact(b, s, now, -1.0, g.right, even, run, mut r)
+    if !even {
+        g.last = 0
+    } else {
+        if left.down && !g.left.down { g.landed(s, mut r) }
+        if right.down && !g.right.down { g.other = s.step }
+        g.length += distance ; g.sum += height ; g.low = g.low.min(hip) ; g.high = g.high.max(hip)
+        if l.min(h) > 0.025 && l.min(h) < 1.0e8 { g.flying += 1 }
+        if s.length > 0.0 {
+            g.span = g.span.max(level_distance(spot_of(s.final_pose[a]).minus(spot_of(s.final_pose[c]))))
+            g.raw = g.raw.max(level_distance(spot_of(s.recording[a]).minus(spot_of(s.recording[c]))))
+        }
+    }
+    g.left = left ; g.right = right
+    if !go && moving < 0.5 { g.still += 1 } else { g.still = 0 }
+    r.limit(s.step, "body", "still", g.still.to_f32() / 60.0, 0.0, 1.0, "s", "stands without even a small movement")
+    if !on { return }
+    if speed < 0.45 {
+        let (out, feet) = j.beside(now)
+        if feet > 0 { r.limit(s.step, "hips", "balance", out * s.size, -1.0e9, 0.05, "m", "puts weight outside the feet while slow") }
+    }
+    let chest = now[j.who.chest]
+    let trunk = chest.at.minus(now[0].at)
+    let angle = std.f32.atan2(level_distance(trunk), trunk.y) * 57.29578
+    r.limit(s.step, "chest", "lean", angle, 0.0, if run { 35.0 } else { 25.0 }, "degrees", "leans far from upright")
+    for side in [1.0f32, -1.0f32] {
+        let arm = j.who.piece(.Arm, side) ?? 0
+        let elbow = j.who.piece(.Forearm, side) ?? 0
+        let key = b.model.nodes[j.who.pieces[arm].node].name
+        let gap = chest.axes.seen(now[j.who.head].at.minus(now[arm].at)).y / j.tall
+        r.limit(s.step, key, "shrug", gap, 0.055, 1.0, "of height", "comes up to the ear")
+        let out = chest.axes.seen(now[elbow].at.minus(chest.at)).x * side / j.tall
+        r.limit(s.step, key, "spread", out, 0.075, 0.16, "of height", if out > 0.16 { "holds the elbow wide" } else { "presses the elbow into the body" })
+    }
+}

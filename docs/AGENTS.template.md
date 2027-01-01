@@ -12,7 +12,7 @@ Run everything through `orc` — never invoke `blood` directly in parallel (two 
 
 ```sh
 orc doctor [--install]                   # check or install Blood 0.0.26, clang, wasm-ld, browser
-orc check [--quick | --tests] [--json]   # full check, --quick (types and rules, in seconds) or --tests (those and the unit tests, for tuning)
+orc check [--quick | --tests] [--json]   # full check, --quick (types and rules, in seconds) or --tests (those and the unit tests, for tuning); what passed with the very same files says "as before", --anew does it again
 orc see [play] [--strip 12] [--at 7.6s]  # shot, strip, or --film, from that time on -> .orc/see/; --no-words, --json
 orc see --from 0,20,30 --to 0,0,0        # free camera shot (never changes game numbers)
 orc see win --at 3s --at 16s --from eyes --from 26,16,22 --to 0,1,-6   # several moments and cameras: ONE run, one browser start; review a scene like this
@@ -23,6 +23,10 @@ orc sense walk --do "look round" --do "go birch" --do "open cellar door"  # goes
 orc play win [--watch ship.x,sound.pass] # run plays/win.play, check expects, watch numbers and how often a sound began
 orc play --auto [--write FILE] [--json]  # drive the game via auto(); optionally record a play
 orc marks [NAME] [--as-played]           # what somebody kept with F8 while they played (orc open, with ?stats behind the address): a picture, a word about it, and all that they pressed. orc see NAME and orc play NAME take it as a play
+orc pose win --at 2s                     # the figure of that moment from ten sides in one picture in a bare studio, hips, knees and feet as curves below it, in seconds; --from 1s --to 3s for a stretch
+orc pose win --beside ../before          # the same moments of another version of the game in a row below (or FILE.glb:CLIP, FILE.bvh, a clip of the game), --over on top of it
+orc pose --open [--port 4175]            # a page for a person, with every play, figure and movement to choose from, from all sides at any speed; what changes in the folder is taken anew by itself
+orc trace win --from 1s --to 3s          # why does a figure stand like this: how much each part of its making (recording, blend, push, short leg, feet) lowered its hips, step by step, in seconds and without a picture
 orc make NAME [--draft]                  # models/NAME.blood, a shape as formulas -> assets/NAME.glb, and orc model on it; never on a stranger's game; engine/docs/models.md
 orc move NAME --onto FILE.glb            # models/NAME.blood onto an existing FILE.glb, rigged or still -> assets/NAME.glb, never overwrites FILE.glb; never on a stranger's game
 orc retarget PLAN.json --onto FILE.glb --out MOVES.glb  # fit BVH and glTF captures to a figure
