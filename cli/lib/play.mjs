@@ -51,7 +51,7 @@ export function keep(game, list) {
 }
 
 export function loadPlay(game, file) {
-  const from = [path.resolve(file), path.join(game, file), path.join(game, 'plays', file), path.join(game, 'plays', `${file}.play`), path.join(marksOf(game), file), path.join(marksOf(game), `${file}.play`)].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+  const from = [path.resolve(file), path.resolve(`${file}.play`), path.join(game, file), path.join(game, 'plays', file), path.join(game, 'plays', `${file}.play`), path.join(marksOf(game), file), path.join(marksOf(game), `${file}.play`)].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
   if (!from) throw stopped(`there is no play ${file}`, `Plays are in plays/: ${fs.existsSync(path.join(game, 'plays')) ? fs.readdirSync(path.join(game, 'plays')).filter((f) => f.endsWith('.play')).join(', ') || 'none yet' : 'none yet'}.`);
   const text = fs.readFileSync(from, 'utf8'), name = short(game, from);
   const play = { ...readPlay(text), name, text }, mark = markOf(from);
@@ -90,7 +90,7 @@ export async function play(argv) {
   return inLine(game, 'orc play', async () => {
     const { own, ...bad } = before(game, named.write);
     if (!own) return bad;
-    const { module, problems } = named['as-played'] ? asPlayed(plays[0].mark) : await build(game);
+    const { module, problems } = named['as-played'] ? asPlayed(plays[0].mark) : await build(game, { quick: true });
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so nothing was played.'] };
     if (named.auto) return byItself(game, module, { watch, every, most: named.for ? time(named.for, 'for') : 5 * 60 * STEPS, seed: BigInt(named.seed ?? 1), level: LEVELS[named.level ?? 'medium'], scene: named.scene ?? null, write: named.write, own });
     const all = [], lines = [], wrong = [], list = kept(game);
