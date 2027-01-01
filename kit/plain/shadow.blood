@@ -73,24 +73,56 @@ fn shadow_radius(q: kit.Picture) -> f32 {
     if q.shadow_reach > 0.0 { q.shadow_reach.clamp(4.0, 64.0) } else { 9.0 }
 }
 
+@derive(Copy)
+struct OuterSun {
+    eye: kit.Vec3, sun: kit.Vec3, wind: kit.Wind, reach: f32, time: f32, plants: u32,
+    last: f32, age: u32 = 0
+}
+
+// Reuse whole squares. The old snapped centre stays in the world,
+// but its transform is always expressed relative to today's eye.
+priv fn Painter.held_sun(mut p: Painter, q: kit.Picture, count: u64) -> Option<kit.Vec3> {
+    if !q.hold_shadows || count != 3 {
+        p.outer = .None
+        return .None
+    }
+    let eye = q.camera.at
+    let reach = shadow_radius(q)
+    if p.outer is .Some(old) {
+        let elapsed = q.time - old.time
+        let same = !(p.shared.want.motion || p.shared.want.history) || p.shared.valid
+        if same && q.time > old.last && elapsed <= 0.016 && old.age < 2 && old.sun == q.sun &&
+                old.wind == q.wind && old.reach == reach && old.plants == p.clusters.count &&
+                old.eye.minus(eye).length() < 0.04 * reach {
+            p.outer = .Some(OuterSun { last: q.time, age: old.age + 1, ..old })
+            return .Some(old.eye)
+        }
+    }
+    p.outer = .Some(OuterSun { eye, sun: q.sun, wind: q.wind, reach, time: q.time, last: q.time, plants: p.clusters.count })
+    .None
+}
+
 /// Sun.step has already written the light. Replace just the squares in the same uniform
 /// (fourteen vec4s, then eight Cascade matrices). Facing north or south makes no difference.
 fn Painter.fit_shadows(mut p: Painter, mut throws: Vec<sun.Throw>, q: kit.Picture, casting: [Draw], whose: [u64]) {
-    if throws.is_empty() { return }
+    if throws.is_empty() { p.outer = .None ; return }
     let maps = outdoor_maps(p.shadows)
     let eye = r3(q.camera.at)
     let light = r3(q.sun.unit_or(kit.UP))
     let near = shadow_radius(q)
+    let held = p.held_sun(q, throws.len())
     let b = std.bytes.Bytes.with_capacity(320)
     for t in mut throws {
         let radius = near * [1.0f32, 4.0, 16.0, 64.0][t.map]
-        let k = sun.Cascade.aim(light, eye, radius, maps.pixels, eye)
+        let centre = if t.map > 0 && held is .Some(at) { r3(at) } else { eye }
+        let k = sun.Cascade.aim(light, centre, radius, maps.pixels, eye)
         t.from = k
         t.layer = t.map.to_u32()
         t.slot = t.map
         k.put(eye, t.layer, mut b)
     }
     for _ in throws.len()..RIDGE { for _ in 0..16 { b.push_u32_le(0) } }
+    if held.is_some() { throws.truncate(1) }
     let next = p.ridge_at(q, casting, whose)
     if next is .Some(r) {
         // The usual 420 m toward the sun cannot hold a mountain. Shift the middle along

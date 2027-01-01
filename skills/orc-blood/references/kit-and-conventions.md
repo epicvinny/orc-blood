@@ -32,6 +32,8 @@ For long views, implement `fn shadows(level: u32) -> kit.Shadows` in the game. C
 
 Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change brightness alone to keep the six sides cached. High and Cinema add short contact shadows where there is a depth prepass and no monitors.
 
+On High and Cinema a landscape with slow distant movement may set `p.hold_shadows = true`. Advance `p.time` in seconds. Only the outer sun squares can lag by up to two pictures within 16 ms. For fast movement outside the first square keep the default `false`.
+
 ## Determinism and contract rules
 
 1. **Fixed `1/60` s step (`kit.STEP`).** Never read a clock.

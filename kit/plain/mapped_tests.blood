@@ -33,6 +33,37 @@ test "only leaf cards take lamp light by projected area, on either side" {
     assert !map_light(false).contains("leaf_share") && !THING_WGSL.contains("leaf_share")
 }
 
+test "planted leaves share one filter across passes while the donor keeps its own" {
+    let own = [mapped_triangle(.Foliage(0)), mapped_triangle(.Layers(0, 2.5))]
+    for late in [false, true] {
+        let p = Painter.new(2)
+        p.map_shapes(own, 1)
+        p.prepare(own)
+        let root = kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.AHEAD } }
+        if late { p.plant([root]) }
+        let m = with_picture()
+        m.images[0].width = 2
+        m.materials[0].base_texture = .Some(model.TextureUse { texture: 0, uv_set: 0 })
+        m.materials[0].metal_rough_texture = .Some(model.TextureUse { texture: 0, uv_set: 0 })
+        p.model(0, m)
+        if !late { p.plant([root]) }
+        assert p.wrong.is_empty()
+        let k = 0u64
+        assert p.sets_of[4] == .Some(k)
+        let leaf = p.sets[k].planted
+        let donor = p.sets[k].group
+        assert leaf != 0 && leaf != donor && p.sets_of[5] == .Some(k)
+        assert (read(p.out.bytes()).any { c => c.code == 7 && c.words[0] == p.clusters.sampler && c.words[4] == 2 })
+        p.out.clear()
+        p.replace_picture([(k, 0)], 75000, 64, 74000)
+        let changes = read(p.out.bytes())
+        assert [c.words[0] for c in changes if c.code == 2] == [donor, leaf, 74000]
+        assert [c.words[11] for c in changes if c.code == 10] == [REPEAT, p.clusters.sampler]
+        p.out.clear()
+        for pass in [FORM, THING, SHADE] { p.draw_clusters(pass) }
+        assert [c.words[1] for c in read(p.out.bytes()) if c.code == 14 && c.words[1] == leaf] == [leaf, leaf, leaf]
+    }
+}
 test "a mapped triangle borrows its pictures and casts with the same holes" {
     let own = [mapped_triangle(.Foliage(0)), mapped_triangle(.Layers(0, 2.5))]
     let p = Painter.new(1)

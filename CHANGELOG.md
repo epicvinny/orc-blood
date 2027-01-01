@@ -21,6 +21,7 @@ For those who change the engine: whoever changes something that a game notices w
 - The movement reader takes joint keys from BVH and glTF 2.0, including binary files and stepped keys.
 - `orc retarget` fits captured movements to another body, keeps hands and feet within reach and gives the ground path separately.
 - Figures with the same joints can share files of clips through `Game.moves`.
+- With `Picture.hold_shadows`, High and Cinema can reuse the outer sun squares for up to two pictures within 16 ms. The nearest square always follows the current picture.
 
 - Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
@@ -136,6 +137,8 @@ For those who change the engine: whoever changes something that a game notices w
 - `.High(much)` in a `.GoWith` of `orc make` says how high the feet go: 1 as they do by themselves, 2 for a runner who throws his heels up to his seat, 0.6 for somebody who shuffles. No knee folds further than people's do, however high.
 
 ### Mended
+
+- Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.
 
 - Large pictures share indirect light across three pixels on each axis. The final blend still checks depth and normals at every pixel.
 
