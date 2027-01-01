@@ -155,6 +155,16 @@ test "a missing shape and decreasing errors stop before a dispatch" {
     assert !q.wrong.is_empty() && q.clusters.count == 0
 }
 
+test "short cluster trees copy in parallel and the longest fits one dispatch" {
+    assert tree_groups(62) == 62 && tree_groups(1024) == 1024
+    for n in [1u32, 63, 64, 65, 1025, 65535, 65537, 65535 * 64] {
+        let groups = tree_groups(n)
+        assert groups > 0 && groups <= 65535
+        let width = (n + groups - 1) / groups
+        assert width >= 1 && width <= 64 && groups * width >= n
+    }
+}
+
 test "a model's optional tree never reads a missing point or a short record" {
     let tree = std.bytes.Bytes.new()
     for word in [0u32, 0, 0, 0x3f800000, 0, std.u32.MAX, 8, 3, 0, 1, 2, 1, 60, 0x5463726f, 0x31656572] {
