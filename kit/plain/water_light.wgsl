@@ -46,7 +46,7 @@ fn metres_ahead(uv: vec2f) -> f32 {
   return frame.matrix[3].z / max(textureLoad(depth_picture, at, 0), 0.0000001);
 }
 // The sun that comes to a place of the water.
-fn sun_on(place: vec3f, pixel: vec2f) -> vec3f { return sun.sun_light.rgb * (sun_shadow_by(place, vec3f(0.0, 1.0, 0.0), pixel, SHADOW_LOOKS) * cloud_shade(place)); }
+fn sun_on(place: vec3f, pixel: vec2f) -> vec3f { return sun.sun_light.rgb * (sun_shadow_by(place, vec3f(0.0, 1.0, 0.0), pixel, i32(water.wind.z)) * cloud_shade(place)); }
 // The air between the eye and the water.
 fn through_air(color: vec3f, place: vec3f) -> vec3f { return in_haze(color, place); }
 // What a smooth or rough surface mirrors that way: the sky, and of the land and the things on it what stands in the picture. First they are looked for
@@ -60,7 +60,7 @@ fn mirrored(place: vec3f, way: vec3f, rough: f32) -> vec3f {
   let start = dot(place, frame.ahead.xyz);
   var size = blur * 5.0;
   var at = on_picture(way);
-  for (var i = 0; i < LOOKS; i++) {
+  for (var i = 0; i < i32(water.wind.w); i++) {
     let far = (metres_ahead(at.xy) - start) / front;
     // something stands before the water there and hides what the water sees: then a far blurred look, without the thing's edge
     if (far <= 0.0) { size = 6.0; break; }

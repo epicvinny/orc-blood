@@ -25,7 +25,7 @@ struct Water {
   stirs: array<vec4f, 2>,
   // the waves at the shore: metres high, metres up the beach, turns a second, and how many there have been
   surf: vec4f,
-  // how the wind blows (x, z), its speed, rain
+  // how the wind blows (x, z), how often to look for shadow and for reflected land
   wind: vec4f,
   // what it takes of red, green and blue in a metre; metres until the shore's edge is water
   absorbs: vec4f,
