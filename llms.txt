@@ -14,7 +14,7 @@ Read [skills/orc-blood/SKILL.md](skills/orc-blood/SKILL.md) before writing a gam
 
 - `npx skills add TheOrcDev/orc-blood` (pulls `skills/orc-blood/` from GitHub; ORC BLOOD itself is not on npm)
 
-The commands are doctor, new, check, see, sense, play, marks, pose, trace, sound, speed, talk, serve, open, pack, make, move, retarget, model, bones, upgrade, publish and blood. Each takes `--json`; exit code 0 is pass, 1 is fail, 2 means that nothing was judged. To play with the built-in browser runner, one needs a browser with WebGPU (no native desktop runner ships yet). The live page takes a standard gamepad. A game can ask for a stick and keys on a phone's screen with `.thumbs([JUMP, FIRE])`. There is no endless landscape and nothing that falls and stacks.
+The commands are doctor, new, check, see, sense, play, marks, pose, trace, compare, sound, speed, talk, serve, open, pack, make, move, retarget, model, bones, upgrade, publish and blood. Each takes `--json`; exit code 0 is pass, 1 is fail, 2 means that nothing was judged. To play with the built-in browser runner, one needs a browser with WebGPU (no native desktop runner ships yet). The live page takes a standard gamepad. A game can ask for a stick and keys on a phone's screen with `.thumbs([JUMP, FIRE])`. There is no endless landscape and nothing that falls and stacks.
 
 ## Make a game
 - [Skill](skills/orc-blood/SKILL.md): the way from nothing to a finished game, for an agent (with bundled `references/` and `examples/`)

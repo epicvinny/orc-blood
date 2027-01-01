@@ -24,9 +24,10 @@ function aboutOf({ file, label, nodes, rest, low, size, tall }) {
 }
 
 /** Plays it up to `to` and keeps what the figures do from `from` on: { all: [{ about, steps }], first, steps, parts, words }. `who`: a part of a file's name or a number; else whoever
- *  the player is. `others`: also those who come so near to that one, in metres. `makes`: also how each step of that one's pose was made (studio/making.js). */
-export async function ofPlay(game, module, play, { from = 0, to = Infinity, who = null, others = 0, makes = false, hears = () => {} } = {}) {
-  const files = reader(game), g = newGame(module, play), same = play.mark ? new Same(play.mark) : null, tracks = [], words = [];
+ *  the player is. `others`: also those who come so near to that one, in metres. `makes`: also how each step of that one's pose was made (studio/making.js).
+ *  `begin`: where games begin that share their world (run.mjs). `every`: only each so many steps are looked at, and the rest are empty. */
+export async function ofPlay(game, module, play, { from = 0, to = Infinity, who = null, others = 0, makes = false, begin = null, every = 1, hears = () => {} } = {}) {
+  const files = reader(game), g = begin ? (await begin(play, (f) => files.read(f))).twin() : newGame(module, play), same = play.mark ? new Same(play.mark) : null, tracks = [], words = [];
   g.drops = true;
   // what workers would unpack is for pictures, and nobody draws here
   g.job = () => null;
@@ -35,11 +36,11 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
   const look = async () => {
     let bytes = null;
     for (let i = 0; i < 8; i++) { bytes = g.hasInspect() ? g.i.receive('orc_inspect', g.h, 3) : null; if (bytes?.length || !g.lacks()) break; await bring(); }
-    if (!bytes?.length) throw stopped('this build of the game doesn\'t say how its figures stand', 'Its engine is older than orc pose: run orc upgrade in the game\'s folder. A mark that was played on such a build can be posed without --as-played.', 'orc_inspect');
+    if (!bytes?.length) throw Object.assign(stopped('this build of the game doesn\'t say how its figures stand', 'Its engine is older than orc pose: run orc upgrade in the game\'s folder. A mark that was played on such a build can be posed without --as-played.', 'orc_inspect'), { kind: 'silent' });
     const { actors } = readPoses(bytes), i = g.steps - from, free = new Set(tracks);
     for (const a of actors) {
       // the same one as in the step before: so many joints, and the nearest
-      const near = [...free].filter((t) => t.joints === a.joints.length && t.seen >= i - 2).map((t) => ({ t, far: Math.hypot(...t.last.map((x, k) => x - a.place[k])) })).sort((x, y) => x.far - y.far)[0];
+      const near = [...free].filter((t) => t.joints === a.joints.length && t.seen >= i - 2 * every).map((t) => ({ t, far: Math.hypot(...t.last.map((x, k) => x - a.place[k])) })).sort((x, y) => x.far - y.far)[0];
       const t = near && near.far < 3 ? near.t : tracks[tracks.push({ joints: a.joints.length, files: new Map(), steps: [], first: a }) - 1];
       free.delete(t);
       Object.assign(t, { last: a.place, seen: i, index: actors.indexOf(a) });
@@ -68,7 +69,7 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
   };
   for (;;) {
     await bring();
-    if (g.steps >= from) await look();
+    if (g.steps >= from && (g.steps - from) % every === 0) await look();
     if (g.steps >= to) break;
     const input = p.input();
     if (!input) break;

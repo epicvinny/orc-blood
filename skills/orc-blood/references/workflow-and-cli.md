@@ -74,6 +74,14 @@ For how a figure stands, walks or strikes, take this before `orc see`: it needs 
 - `orc pose --open` is a page for a person: every play, mark, figure and movement of the game on the left, and each of these on a key. It stays while you work, and takes what changed in the folder anew at the same step. N lays the version before the change beside it. `--port 4175` keeps its address the same. It runs until Ctrl+C, so start it in the background.
 - `--json` has the curves as numbers, and `strange`: the steps at which the hips are lowest, a standing knee is deepest and the hips jump most.
 
+### `orc compare [A [B]]` · did anything get worse
+Run it before you hand a version over. A change that helps one place often spoils another one that nobody looks at.
+- `orc compare` alone takes the last commit and the game as it lies here. `orc compare HEAD~3`, `orc compare v1 v2` and `orc compare ../yesterday` take commits and folders. Nothing in the repository changes.
+- It draws the first ten scenes that both have (`.scenes(..)` in `about`) through the same three cameras: the game's own, one low before the player, and one from above. Then it plays the kept plays in both and follows the player and whoever comes near.
+- What changed most comes first, in words, and in the same order as pairs in `.orc/compare/places-1.png` and `moves-1.png`, with the part that changed most beside them, closer. Look at those pictures.
+- `LOOK` stands where fine edges melted into lumps, where somebody is lower in the hips than before, and where standing feet slide more. If a change was meant, go on. Else `orc trace` says which part of a pose did it, and `git diff` which file.
+- Pictures are kept by what they were drawn from, so the second time only the new version costs something. `--places wood,shore`, `--plays win`, or `none` of one of them, is quicker.
+
 ### `orc trace PLAY|MARK` · why it stands like this
 When a pose is wrong, this says which part of its making did it, so you mend that one and no other.
 - `orc trace win --from 1.8s --to 2.4s` gives the step with the lowest hips and a sentence such as `low in the knees -16.9 (the push 18.7 at 12 m/s2, asked for 6 steps before)`. Below it stands a table: the clip alone, and what each part added or took, in centimetres. `--at 2s` is one step with all its parts and both feet.
@@ -102,9 +110,12 @@ see mid                                 # render checkpoint at this step during 
 see at 3s finish                        # render checkpoint at 3s during orc check
 ```
 
-### `orc speed [PLAY] [--at TIME]... [--level low|medium|high] [--scene NAME] [--size 1920x1080] [--least 60] [--seed N] [--prices] [--json]`
+### `orc speed [PLAY] [--at TIME]... [--level low|medium|high] [--scene NAME] [--size 1920x1080] [--least 60] [--seed N] [--prices | --walk | --against VERSION | --passes] [--json]`
 Measures pictures per second, slowest frame (`p99` frame interval), median frame work (`own` ms, including `step`, `draw`, and `words`), and CPU share at 60 fps on this computer's real graphics card without a window (always at a fixed level). With a play, measures at `--at` moments (or 25%, 50%, and 75% by default); `--seed` and `--scene` are only for runs without `PLAY` (a play sets its own); `--least 60` fails if any moment drops below that rate. **Loads this computer's real graphics card fully: ask the person first, and never run it on a stranger's game.**
 - `--prices`: freezes one settled steady picture (default `1s` without a play, or play midpoint with a play; at most one `--at`, not with `--least`) and runs paired ABBA WebGPU timestamp-query ablations across marked WGSL shader parts (`// part: NAME => REPLACEMENT` ... `// end: NAME`) and the costliest drawn shapes, models, and figures (`orc_draw_stats.items`). Suppresses below-noise deltas in both text and `--json`.
+- `--against VERSION`: is it slower than before? VERSION is a commit, or a folder with a game. Both versions stand still at the same moment and are drawn in turns on the card (A B B A, then B A A B, ten rounds), and the card's own clock times every pass. The answer is `slower`, `quicker`, `the same` or `can't tell`, with the span in which the difference surely lies, the passes that made it by the file of their shader, and the game's own work beside it. It names the programs that used the card and the processor meanwhile. Several `--scene` go together; one scene takes some seconds. Both versions have to fit on the card at once.
+- `--passes`: the same for this game alone, to see where the time of a picture goes.
+- `--walk`: one play in real time. Late pictures are told with their cause: files that came in, pipelines that were made, uploads, garbage, the card, or other programs.
 
 ### `orc talk [try | key GATEWAY | limit DOLLARS] [--json]`
 Who speaks for the people in a game (`kit.Talk`). Without a word it shows the voice of `talk/settings.json`, what is missing for it, the cards, and what was spent today. `key`, `limit` and the yes to `try` belong to a person: a real voice costs their money. Never ask for a key, never write one into a file or behind a command. `orc talk try` without `--yes` only says what trying would cost, usually and at the very worst, and asks nobody anything: show both sums to the person, and run it with `--yes` only after they said yes to them. Never give that yes yourself. Everything works without all this, with the pretended voice.

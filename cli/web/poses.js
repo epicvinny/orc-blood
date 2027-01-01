@@ -41,5 +41,5 @@ export function poses(game) {
   const bytes = game.hasInspect() && game.i.receive('orc_inspect', game.h, 3);
   if (bytes?.length) return readPoses(bytes);
   if (game.lacks()) return null;
-  throw new GameError('this game does not show the poses of its actors', 'Run orc upgrade and check orc_inspect in game/web.blood.');
+  throw new GameError('this game does not show the poses of its actors', 'Run orc upgrade and check orc_inspect in game/web.blood.', 'silent');
 }

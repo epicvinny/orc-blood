@@ -58,7 +58,8 @@ function plan(named, take, worst) {
   return { frames: [at], sides: sides(named.sides, NAMES), from: Math.max(0, at - 90), to: Math.min(last, at + 90) };
 }
 
-export async function pose(argv, { json = false } = {}) {
+/** `folder`: the game's, where that isn't the current one. */
+export async function pose(argv, { json = false, folder = '.' } = {}) {
   const { named, plain } = options(argv, { at: true, from: true, to: true, every: true, who: true, with: true, beside: true, over: false, shift: true, sides: true, out: true, clip: true, on: true, tall: true, bones: false, axes: false, path: false, 'clip-too': false, ghosts: true, plain: false, 'no-skin': false, near: true, open: false, port: true, 'as-played': false });
   if (plain.length > 1 || !plain.length && !named.open) throw stopped(plain.length ? 'orc pose looks at one thing at a time' : 'it does not say what to look at', 'Name a play, a mark or a file: orc pose win --at 2s, orc pose mark-3, orc pose assets/man.glb --clip Run');
   const began = performance.now(), took = {}, lap = (name, from) => { took[name] = Math.round(performance.now() - from); }, [what] = plain, isFile = /\.(glb|bvh)$/i.test(what ?? '');
@@ -68,7 +69,7 @@ export async function pose(argv, { json = false } = {}) {
   if (!(Number.isInteger(ghosts) && ghosts >= 0 && ghosts <= 12)) throw stopped('--ghosts is a number from 0 to 12', 'For example: --ghosts 5');
   if (named.near !== undefined && !AIMS[named.near]) throw stopped(`orc pose knows no part "${named.near}"`, `There are: ${Object.keys(AIMS).join(', ')}.`);
   let game = null;
-  try { game = findGame(); } catch (e) { if (e.name !== 'Stopped' || !isFile) throw e; }
+  try { game = findGame(folder); } catch (e) { if (e.name !== 'Stopped' || !isFile) throw e; }
   if (named.open) return stays(game, what, named, { at, from, to, spans, json });
   // the browser takes a moment to begin, and the game does, too: both at once
   const starts = performance.now(), browser = launch({ card: onCard() }).then((b) => { lap('browser', starts); return b; });

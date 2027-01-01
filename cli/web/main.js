@@ -978,6 +978,17 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
     },
     look(...a) { game.look(...a); },
     card: () => card,
+    /** Where the game's own camera and its player are now. A game that doesn't say where its player is has him in the middle of its picture, if anywhere. */
+    async place() {
+      const camera = game.camera(), { eye, ahead } = camera;
+      let me = game.senses().me ?? null;
+      if (!me && game.hasInspect()) {
+        const { poses } = await import('./poses.js'), actors = () => { try { return poses(game)?.actors ?? []; } catch (e) { if (e.kind === 'silent') return []; throw e; } };      // an older engine tells none
+        const all = actors().map(({ place: [x, y, z] }) => { const d = [x - eye[0], y + 0.9 - eye[1], z - eye[2]], far = d[0] * ahead[0] + d[1] * ahead[1] + d[2] * ahead[2]; return { at: [x, y, z], far, off: Math.hypot(...d.map((v, i) => v - ahead[i] * far)) / Math.max(0.1, far) }; });
+        me = all.filter((a) => a.far > 0.3 && a.far < 15 && a.off < 0.35).sort((a, b) => a.far - b.far)[0]?.at ?? null;
+      }
+      return { camera, me };
+    },
     async walk(steps) {
       const { walk } = await import('./walk.js');
       return walk({ game, player: this.player, host, words, settle, width: canvas.width, height: canvas.height }, steps);
@@ -1206,7 +1217,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       return { ok: true, swappedPipelines, swappedShaders, skippedDraws: drawn.skipped ?? 0, keptDraws: drawn.draws, errors };
     },
     /** Replays the frozen picture `reps` times, returning GPU timestamps (or draw counts when `timed` is false). */
-    async priceRun({ part = null, skipBuffers = null, reps = 3, timed = true } = {}) {
+    async priceRun({ part = null, skipBuffers = null, reps = 3, timed = true, each = false } = {}) {
       if (!frozen) throw Error('freeze() must be called before priceRun()');
       const overrides = part ? frozen.variants.get(part)?.overrides ?? null : null;
       if (part && !overrides) throw Error(`variant for part "${part}" was not warmed`);
@@ -1216,15 +1227,24 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       let lastDrawn = null;
       for (let i = 0; i < reps; i++) {
         if (timed) {
-          const r = await host.runTimed(frozen.stream, opts);
+          const r = await host.runTimed(frozen.stream, each ? { ...opts, each } : opts);
           lastDrawn = r.drawn;
-          samples.push({ valid: r.valid, ms: r.ms, ...(r.computeMs !== undefined && { computeMs: r.computeMs }), reason: r.reason ?? null, groups: r.groups });
+          samples.push({ valid: r.valid, ms: r.ms, ...(r.computeMs !== undefined && { computeMs: r.computeMs }), reason: r.reason ?? null, groups: r.groups, ...(r.each && { each: r.each, span: r.span }) });
         } else {
           lastDrawn = host.run(frozen.stream, opts);
         }
       }
       if (!timed) await host.done();
       return { samples, drawn: lastDrawn };
+    },
+    /** What the passes of the frozen picture are, in the order of `each` in priceRun. */
+    async passes() { if (!frozen) throw Error('freeze() must be called before passes()'); return host.passesOf(frozen.stream); },
+    /** Milliseconds of the game's own work on the frozen picture, `reps` times: writing it down, without the step before it. */
+    async ownWork(reps = 12) {
+      if (!frozen) throw Error('freeze() must be called before ownWork()');
+      const out = [];
+      for (let i = 0; i < reps; i++) { const from = performance.now(); game.draw(frozen.width, frozen.height, 1); out.push(performance.now() - from); }
+      return out;
     },
     /** Drops compiled price variants and paints the untouched frozen picture once. */
     async priceClear() {
@@ -1252,7 +1272,7 @@ function cantStart(e) {
 if (tool) {
   // Errors leave here as plain objects: a thrown one would lose what to do about it.
   const safe = (work) => async (...a) => { try { return { ok: await work(...a) }; } catch (e) { return { wrong: plain(e) }; } };
-  window.orc = open().then(driven).then((o) => ({ ok: true, about: o.about, problems, snapshot: () => o.snapshot(), start: safe(async (p) => o.start({ ...p, seed: BigInt(p.seed) })), go: safe((n) => o.go(n)), draw: safe((opts) => o.draw(opts)), look: safe(async (...a) => o.look(...a)), pace: safe((...a) => o.pace(...a)), walk: safe((steps) => o.walk(steps)), card: safe(async () => o.card()), again: safe(async (p) => o.again({ ...p, seed: BigInt(p.seed), scene: dev ? (p.scene ?? null) : null })), listen: safe(async (on) => o.listen(on)), soundEvents: safe(async () => o.soundEvents()), mixAudio: safe((opts) => o.mixAudio(opts)), freeze: safe(() => o.freeze()), priceWarm: safe((spec) => o.priceWarm(spec)), priceRun: safe((spec) => o.priceRun(spec)), priceClear: safe(() => o.priceClear()) }), (e) => ({ ok: false, wrong: plain(e), problems }));
+  window.orc = open().then(driven).then((o) => ({ ok: true, about: o.about, problems, snapshot: () => o.snapshot(), place: safe(async () => o.place()), start: safe(async (p) => o.start({ ...p, seed: BigInt(p.seed) })), go: safe((n) => o.go(n)), draw: safe((opts) => o.draw(opts)), look: safe(async (...a) => o.look(...a)), pace: safe((...a) => o.pace(...a)), walk: safe((steps) => o.walk(steps)), card: safe(async () => o.card()), again: safe(async (p) => o.again({ ...p, seed: BigInt(p.seed), scene: dev ? (p.scene ?? null) : null })), listen: safe(async (on) => o.listen(on)), soundEvents: safe(async () => o.soundEvents()), mixAudio: safe((opts) => o.mixAudio(opts)), freeze: safe(() => o.freeze()), priceWarm: safe((spec) => o.priceWarm(spec)), priceRun: safe((spec) => o.priceRun(spec)), priceClear: safe(() => o.priceClear()), passes: safe(() => o.passes()), ownWork: safe((n) => o.ownWork(n)) }), (e) => ({ ok: false, wrong: plain(e), problems }));
 } else {
   // The name stands in the page's title before the game itself is there.
   const cover = covered(coming.sizes ? document.title : '');
