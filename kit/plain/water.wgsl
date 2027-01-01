@@ -29,7 +29,12 @@ struct Sheet {
   let gone = water.wind.xy * water.rest.w;
   let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
   let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
-  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  // The edge of a gust is shorter across the wind than along it.
+  let across = vec2f(-water.wind.y, water.wind.x) / max(0.01, length(water.wind.xy));
+  let stretch = (world - gone * 0.63);
+  let lanes = textureSampleLevel(lace, repeated, (stretch + across * dot(stretch, across) * 2.7) / 113.0, 1.0).b;
+  let gust_band = smoothstep(0.32, 0.65, wide * 0.39 + narrow * 0.32 + lanes * 0.29);
+  let gust = 1.0 + water.foam.y * (gust_band * 1.09 - 0.58);
   let far = max(length(place), 0.0001);
   let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
   let along = pixel / max(-place.y / far, 0.012);
@@ -69,7 +74,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
       if (i > 0u) { left_out += much; }
     }
   }
-  lean *= s.shore.w;
+  lean *= s.shore.w * mix(1.0, s.breeze.x, 0.27);
   white *= s.shore.w;
   if (s.shore.x < 9.0) {
     let surf = surf_at(s.shore.x, world);
@@ -95,7 +100,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
       bent += m * 0.022 / k.x;
     }
   }
-  lean += skin * gust;
+  lean += skin * gust * mix(0.54, 1.0, s.shore.w);
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
   lean += ring.xy;
@@ -111,7 +116,8 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // how high its ground is there, and how hard waves of this height break on what stands in it, now more, now less
   let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
   let wild = saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
-  let web = vec4f(world - water.wind.xy * 0.02 * water.rest.w, along, -1.0);
+  let trail = world - water.wind.xy * 0.02 * water.rest.w;
+  let web = vec4f(trail - s.shore.yz * (0.48 * sin(6.2831853 * (water.surf.w + s.shore.x * water.surf.z))), along, -1.0);
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
   let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
   // Over open water whole triangles see the sun. Look again at each pixel

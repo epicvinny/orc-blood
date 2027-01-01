@@ -33,6 +33,7 @@ priv const WATER_SHEET: u32 = 80035
 /// Where the water was in the last picture: of the sheet and of the rivers. The shader of each is the next number.
 const SHEET_TRAVEL: u32 = WATER + 50
 const RIVER_TRAVEL: u32 = WATER + 52
+const WATER_DIVE: u32 = WATER + 55
 /// Rings and wakes, and the squares that are drawn into them.
 priv const WATER_STIRS: u32 = WATER + 18
 priv const WATER_RINGS: u32 = WATER + 19
@@ -92,6 +93,7 @@ struct WaterRoom {
     level: u32 = 0
     waves: kit.Waves
     made: bool = false
+    dive: bool = false
     rivers: Vec<RiverMesh> = []
     /// The water that `ripples`, `lost` and `breaks` were worked out for.
     last: Option<kit.Water> = .None
@@ -353,10 +355,24 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     let maps_at = water_work(p.water.level)
     p.water.learn(w, maps_at.white_side)
     let tall = p.water.waves.tall()
-    // from below there is nothing of the sea to see yet
     let view: Option<(f32, f32, f32)> = if high > 0.0 { water_view(c, aspect, high, 0.3 + tall) } else { .None }
     let rivers = p.rivers_seen(c, aspect)
-    if view.is_none() && rivers.is_empty() { return }
+    // A swimmer can be above the sea but under a river. Use the local
+    // wave at the eye, including the actual drawn time between steps.
+    let surface: Option<f32> = .None
+    if w.dive && (high < 2.0 + tall || !rivers.is_empty()) {
+        let at = p.water.waves.at(c.at)
+        let over = at.level - c.at.y
+        if at.kind != .Dry && (over > 0.0 || (over > -2.0 && w.net > 0.0)) { surface = .Some(over) }
+    }
+    let diving = (surface ?? 0.0f32) > 0.0
+    if view.is_none() && rivers.is_empty() && surface.is_none() { return }
+    if surface.is_some() && !p.water.dive {
+        p.water.dive = true
+        p.shader(WATER + 54, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$WATER_DIVE_WGSL")
+        p.out.pipeline(WATER_DIVE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
+            targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+    }
     let (first, round, near) = view ?? (0.0f32, 1.0f32, 100.0f32)
     p.fit_water()
     let work = water_work(p.image.choice.water)
@@ -416,7 +432,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     let _ = put(mut b, [tint.x, tint.y, tint.z, w.damp.clamp(0.0, 1.0)])
     let _ = put(mut b, [w.bank_shade.clamp(0.0, 1.0), w.surf_foam.clamp(0.0, 4.0), w.river_foam.clamp(0.0, 4.0), w.riffles.clamp(0.0, 4.0)])
     let river = (w.river_bed ?? w.bed_tint).light()
-    let _ = put(mut b, [river.x, river.y, river.z, 0.0])
+    let _ = put(mut b, [river.x, river.y, river.z, surface ?? 0.0f32])
     p.water.then = time
     let _ = put(mut b, p.water.lost.view_of())
     for i in 0..ROWS_ROOM.to_u64() {
@@ -448,7 +464,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     }
     p.out.write_buffer(WATER_RIPPLES, 0, b.view_of())
 
-    if view.is_some() { p.paint_water_maps(round) }
+    if !diving && view.is_some() { p.paint_water_maps(round) }
     p.paint_rings(rings)
     // A small copy of the picture. The glow has room for one, and is made only later.
     p.over(SHRINK, GLOW, 0, LIGHT_GROUP, .Some([0.0, 0.0, 0.0, 1.0]))
@@ -458,6 +474,11 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     p.out.use_group(0, FRAME_GROUP)
     p.out.use_group(1, p.light.group())
     p.out.use_group(2, WATER_GROUP)
+    if surface.is_some() {
+        p.out.use_pipeline(WATER_DIVE)
+        p.out.draw(3, 1, 0, 0)
+        if diving { p.out.end_pass() ; return }
+    }
     if view.is_some() {
         p.out.indices(WATER_ROWS, 0)
         // first the ground that it has made wet

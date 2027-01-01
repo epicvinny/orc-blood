@@ -14,6 +14,10 @@ fn mapped_file(shape: kit.Shape, maps: [Option<kit.MeshMap>], models: u64, mut p
 }
 fn Painter.map_shapes(mut p: Painter, own: [kit.Mesh], files: u64) {
     for i in 0..own.len() {
+        if own[i].triplanar {
+            if !(own[i].mapping is .Some(.Layers(_, _))) { p.says("Shape $i needs Layers for triplanar projection.") }
+            else { p.triplanar = true }
+        }
         if own[i].edges.is_empty() { continue }
         if !(own[i].mapping is .Some(.Foliage(_))) {
             p.says("Shape $i has blade edges. Give it a Foliage mapping or leave its corners unmarked.")
@@ -75,6 +79,10 @@ fn Painter.pack_mapped(mut p: Painter, m: kit.Mesh, slot: u64) -> std.bytes.Byte
     }
     if !same { p.says("Shape $i changed its mapping. Keep the one in meshes when calling update_mesh.") ; return b }
     let width = if m.mapping is .Some(.Layers(_, w)) { w } else { 0.0 }
+    if m.triplanar && (!p.triplanar || width == 0.0) {
+        p.says("Shape $i needs a triplanar Layers mesh at the start.")
+        return b
+    }
     let scale = 0.0f32
     if m.first_tile is .Some(mean) {
         if width == 0.0 || mean.r == 0 || mean.g == 0 || mean.b == 0 {
@@ -102,7 +110,8 @@ fn Painter.pack_mapped(mut p: Painter, m: kit.Mesh, slot: u64) -> std.bytes.Byte
         }
         let mark = if k < m.winds.len() { wind_mark(m.winds[k]) } else { 0.0 }
         for v in m.corners[k] { b.push_u32_le(v.to_bits()) }
-        let extra = kit.vec3(at.z, width, scale)
+        // Positive widths are four ground tiles. A negative one wraps the whole picture.
+        let extra = kit.vec3(at.z, if m.triplanar { -width } else { width }, scale)
         if k < m.edges.len() && m.edges[k] is .Some(edge) {
             if !edge.is_finite() || edge.y != 0.0 {
                 p.says("Shape $i, corner $k needs a finite offset in the x and z plane for blade_edge.")
