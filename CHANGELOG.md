@@ -79,6 +79,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- A quality menu now sees the same measured level as the picture behind it.
+
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
 - Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
 

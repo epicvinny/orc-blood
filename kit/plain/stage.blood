@@ -88,9 +88,13 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     s.scan_first()
     s
 }
+// The words and the list of files are drawn separately, but must see the same quality.
+priv fn Stage.measured<G: kit.Game>(s: Stage<G>) -> Option<u32> {
+    if G.temporal() && s.painter.image.budget.count >= 30 { .Some(s.painter.image.budget.level) } else { .None }
+}
 fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f32) {
     if width > 0 && height > 0 { s.aspect = width.to_f32() / height.to_f32() }
-    let measured: Option<u32> = if G.temporal() && s.painter.image.budget.count >= 30 { .Some(s.painter.image.budget.level) } else { .None }
+    let measured = s.measured()
     let p = s.run.picture(between, measured)
     let places = if s.painter.store.rooms.is_empty() && !s.order.open.contains(true) { Vec.new<u64>() } else { places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps) }
     if kit.Game.clusters<G>() { s.painter.cluster_files(s.files.len(), mut places) }
@@ -150,7 +154,7 @@ pub fn spare<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let w = std.json.Writer.new()
     w.begin_array()
     let figures = kit.Game.figures<G>()
-    let places = places_in(s.run.preview(1.0), s.files.len(), figures, kit.Game.crowds<G>(), s.painter.maps)
+    let places = places_in(s.run.preview(1.0, s.measured()), s.files.len(), figures, kit.Game.crowds<G>(), s.painter.maps)
     if kit.Game.clusters<G>() { s.painter.cluster_files(s.files.len(), mut places) }
     let used = [s.file_name(n) for n in places]
     for n in 0..s.files.len() + figures.len() {
@@ -366,7 +370,8 @@ pub fn camera<G: kit.Game + std.Storable>(h: u64, mut out: [f32]) -> u32 {
 }
 pub fn words<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let s = std.hot.box_take<Stage<G>>(h)
-    let p = s.run.picture(1.0)
+    let measured = s.measured()
+    let p = s.run.picture(1.0, measured)
     // a name that a figure's file doesn't have is found here too, for a step that nobody draws
     s.names(p)
     if s.has_drawn {
