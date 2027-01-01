@@ -133,15 +133,20 @@ pub fn Afloat.step(mut a: Afloat, waves: Waves, wind: Vec3) {
     let dt = STEP / parts.to_f32()
     a.wet = false
     for _ in 0..parts {
-        let (ahead, right) = (a.turn.apply(AHEAD), a.turn.apply(RIGHT))
+        let (ahead, right, axis) = (a.turn.apply(AHEAD), a.turn.apply(RIGHT), a.turn.apply(UP))
         let (force, twist, dry) = (vec3(0.0, -a.kg * FALLS, 0.0), Vec3 {}, 1.0f32)
         for i in 0..a.hull.columns.len() {
             let (c, w) = (a.hull.columns[i], under[i])
             if w.kind == .Dry { continue }
-            let arm = a.turn.apply(c.at)
-            let foot = a.at.plus(arm)
-            let deep = (w.level - foot.y).clamp(0.0, c.high)
+            let bottom = a.turn.apply(c.at)
+            // Along a tilted column, how fast it rises above the wave. When it has turned over, its top goes in first.
+            let rise = axis.dot(w.normal) / w.normal.y.max(0.2)
+            let low = a.at.y + bottom.y + (rise * c.high).min(0.0)
+            let deep = ((w.level - low) / rise.abs().max(0.0001)).clamp(0.0, c.high)
             if deep <= 0.0 { continue }
+            // Lift at the middle of the displaced water, which moves across the hull as it heels.
+            let middle = if rise < 0.0 { c.high - deep * 0.5 } else { deep * 0.5 }
+            let arm = bottom.plus(axis.times(middle))
             a.wet = true
             let share = deep / c.high
             dry -= share / a.hull.columns.len().to_f32()

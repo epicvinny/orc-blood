@@ -30,6 +30,22 @@ test "pushed over a little it comes up again" {
     for _ in 0..900u32 { a.step(still(), Vec3 {}) }
     assert a.turn.apply(UP).y > 0.999
 }
+test "a box floats at the same depth upside down" {
+    let a = afloat(Vec3 {}, box_hull(vec3(1.0, 0.4, 1.0)), 240.0)
+    a.turn = turn_about(AHEAD, std.f32.PI)
+    let w = still()
+    for _ in 0..600u32 { a.step(w, Vec3 {}) }
+    assert a.turn.apply(UP).y < -0.999
+    assert (a.at.y - 0.2 + 0.24).abs() < 0.01
+}
+test "a light boat heeled past its side can stay capsized" {
+    let a = afloat(Vec3 {}, boat_hull(5.4, 1.35, 0.52), 150.0)
+    a.turn = turn_about(AHEAD, 2.7)
+    let w = still()
+    for _ in 0..900u32 { a.step(w, Vec3 {}) }
+    assert a.wet && a.turn.apply(UP).y < -0.99
+    assert a.at.y > 0.0 && a.at.y < 0.52
+}
 test "it goes up and down with the water under it" {
     let water = Water.breeze()
     let (a, w) = (afloat(vec3(3.0, 0.0, 4.0), box_hull(vec3(1.2, 0.3, 1.2)), 200.0), Waves {})
