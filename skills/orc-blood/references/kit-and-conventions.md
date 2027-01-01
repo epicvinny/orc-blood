@@ -19,6 +19,10 @@ In-game canonical docs: `engine/docs/first-page.md` and `engine/kit/README.md`.
 | **Input signs** | `i.now.look_x` / `look_y` (rad/step) and `point_x` / `point_y` (`-1..1`) are positive **right** and **up**. With `.even()` in `about()`, `point_x` exceeds `1` in wide windows so `camera.ray_through(point_x, point_y, 1.0)` matches any aspect ratio. |
 | **HUD (`p.words`)** | Anchor to corners/edges (`.TopLeft` .. `.BottomRight`, `.Middle`) in **hundredths of `min(width, height)`** — never pixels. Keep `size >= 4.0` (`5.0` for main numbers). Boxes `<= 3` high are bars/marks; dark boxes `>= 5` high are soft glass panels. |
 
+For long views, implement `fn shadows(level: u32) -> kit.Shadows` in the game. Choose `.Low`, `.Medium`, `.High` or `.Cinema` for outdoor maps. `.Usual` keeps the default and `.Off` turns off sun and lamp shadow maps. Only outdoor maps use `Thing.shadow_range`. Choose `.Near` for fine grass, `.Ridge` for still terrain or leave it at `.All`. `casts: false` always wins. See “Long views outdoors” in the kit.
+
+Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change brightness alone to keep the six sides cached. High and Cinema add short contact shadows where there is a depth prepass and no monitors.
+
 ## Determinism and contract rules
 
 1. **Fixed `1/60` s step (`kit.STEP`).** Never read a clock.

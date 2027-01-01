@@ -190,6 +190,11 @@ struct Painter {
     /// The light behind the blades of this picture.
     trails: Trails = Trails {}
     light: sun.Sun
+    shadows: kit.Shadows = .Usual
+    shadow_text: str = ""
+    shadow_lamp: str = ""
+    contact: str = ""
+    ridge: Option<Ridge> = .None
     /// What the corners and folds see of the sky. Not on the low level.
     seen: Option<lens.Occlusion> = .None
     /// Pictures for things without any (surfaces.blood).
@@ -208,11 +213,11 @@ struct Painter {
     /// Why the picture can't be painted. Empty while it can.
     wrong: str = ""
 }
-fn Painter.new(level: u32) -> Painter {
+fn Painter.new(level: u32, shadows: kit.Shadows = .Usual) -> Painter {
     let out = render.Commands.new()
-    let light = sun_of(level, mut out)
+    let light = if shadows == .Usual { sun_of(level, mut out) } else { outdoor_sun(shadows, mut out) }
     let seen: Option<lens.Occlusion> = if level > 0 { .Some(lens.Occlusion.new(LENS, mut out)) } else { .None }
-    Painter { out, level, light, seen, image: Image { choice: kit.level(level) }, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
+    Painter { out, level, light, seen, shadows, image: Image { choice: kit.level(level) }, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
 }
 
 /// The pictures of one material by their numbers, and the group that shows them.
@@ -260,7 +265,9 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
         p.out.texture(id, 1, 1, 1, 1, .Rgba8, render.SAMPLED)
         p.out.write_texture(id, 0, 0, 1, 1, 4, color)
     }
-    p.out.layout(SEEN_LAYOUT, [.Texture, .Sampler, .Texture, .TextureArray, .TextureArray, .Sampler, .DepthArray, .CompareSampler, .Texture])
+    let seen: Vec<render.Binding> = [.Texture, .Sampler, .Texture, .TextureArray, .TextureArray, .Sampler, .DepthArray, .CompareSampler, .Texture]
+    if !p.contact.is_empty() { seen.push(.DepthTexture) }
+    p.out.layout(SEEN_LAYOUT, seen)
     p.prepare_lamps()
     p.prepare_mirror()
     p.prepare_reflections()
@@ -544,7 +551,9 @@ priv fn Painter.resize(mut p: Painter, wide: u32, high: u32, inner: (u32, u32)) 
 fn Painter.seen_groups(mut p: Painter) {
     let sky = if p.seen is .Some(o) { o.picture() } else { WHITE }
     for (id, first, floor) in [(OPEN_GROUP, WHITE, p.mirror_picture()), (SEEN_GROUP, sky, p.mirror_picture()), (INNER_GROUP, WHITE, WHITE)] {
-        p.out.group(id, SEEN_LAYOUT, [(.Texture, first), (.Sampler, SMOOTH), (.Texture, AROUND), (.TextureArray, p.laid.colors), (.TextureArray, p.laid.reliefs), (.Sampler, REPEAT), (.DepthArray, LAMP_MAPS), (.CompareSampler, LAMP_LOOK), (.Texture, floor)])
+        let seen: Vec<(render.Binding, u32)> = [(.Texture, first), (.Sampler, SMOOTH), (.Texture, AROUND), (.TextureArray, p.laid.colors), (.TextureArray, p.laid.reliefs), (.Sampler, REPEAT), (.DepthArray, LAMP_MAPS), (.CompareSampler, LAMP_LOOK), (.Texture, floor)]
+        if !p.contact.is_empty() { seen.push((.DepthTexture, DEPTH)) }
+        p.out.group(id, SEEN_LAYOUT, seen)
     }
 }
 fn Painter.free_seen_groups(mut p: Painter) { for id in [SEEN_GROUP, OPEN_GROUP, INNER_GROUP] { p.out.free(id) } }
@@ -684,6 +693,7 @@ priv fn Painter.put_picture(mut p: Painter, head: texture.Info, result: [u8], mo
     }
     // A cutout may have thrown a solid shadow while its colour picture was still on the way.
     if (s.slots.any { w => w.1 == 0 || w.1 == 2 }) {
+        p.ridge = .None
         for i in 0..p.lamp_maps.slots.len() { p.lamp_maps.slots[i].drawn = [0; 6] }
     }
     p.replace_picture(s.slots, s.large, head.width, if again { s.tiny } else { 0 })
@@ -769,7 +779,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if p.shared.want.motion || p.shared.want.history { p.shared.valid = p.shared.continues(picture.camera) }
     let mirrors = p.has_mirror(picture)
     p.fit_mirror(mirrors)
-    let slots = p.lamp_slots(lit_by)
+    let slots = p.lamp_slots(lit_by, picture.camera.at)
     let _ = put(mut frame, p.lamp_floats(lit_by, slots))
     let _ = put(mut frame, wet_floats(picture, if mirrors { 1.0 } else { 0.0 }))
     let _ = put(mut frame, p.laid_floats(picture.pictured))
@@ -856,7 +866,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
                         if thing.opens && focus[3] > 0.0 { opens = true }
                         let blown = if p.blows[m] { wind_reach(picture.wind, picture.things[i].sway) } else { 0.0 }
                         let block = blown_block(picture.things[i], p.boxes[m], blown)
-                        if casts && any_slot && !p.glassy[m] { casters.push(caster_of(picture.things[i], m.to_u32(), p.sent_anew(m), first + count, block, blown > 0.0)) }
+                        if casts && any_slot && !p.glassy[m] && (p.shadows == .Usual || thing.shadow_range != .Ridge) { casters.push(caster_of(picture.things[i], m.to_u32(), p.sent_anew(m), first + count, block, blown > 0.0)) }
                         blocks.push(block)
                         whose.push(i)
                         if p.want_inspect { whose_mesh.push(m.to_u32()) }
@@ -892,8 +902,10 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     others.send(mut p)
 
     // where the sun doesn't come
-    p.light.reach_to(reaches(p.level, reach_of(picture, others.stand())))
-    p.light.samples = p.ease.looks
+    if p.shadows == .Usual {
+        p.light.reach_to(reaches(p.level, reach_of(picture, others.stand())))
+        p.light.samples = p.ease.looks
+    }
     let throws = p.light.step(day(picture), r3(picture.camera.at), r3(picture.camera.ahead), picture.time, 0, 0, mut p.out)
     // a sun without light throws no shadow, and the shaders don't look for one then
     let dark = { let l = picture.sun_color.light() ; l.x <= 0.0 && l.y <= 0.0 && l.z <= 0.0 }
@@ -914,7 +926,14 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let in_floor: Vec<Draw> = if mirrors { only_seen(draws, seen_among(floor, blocks), bytes.view_of(), first, mut more) } else { [] }
     let casting = casting_of(draws)
     let shades: Vec<Vec<Draw>> = []
-    if !dark { for t in throws { shades.push(only_seen(casting, seen_among(View.Map(t.from, picture.camera.at), blocks), bytes.view_of(), first, mut more)) } }
+    if !dark {
+        if p.shadows != .Usual { p.fit_shadows(mut throws, picture, casting, whose) }
+        for t in throws {
+            let in_map = if p.shadows == .Usual { seen_among(View.Map(t.from, picture.camera.at), blocks) }
+                else { shadow_casters(t, picture, casting, blocks, whose) }
+            shades.push(only_seen(casting, in_map, bytes.view_of(), first, mut more))
+        }
+    }
     bytes.push_bytes(more.view_of())
     first += (more.len() / THING_BYTES.to_u64()).to_u32()
     if first > p.room {
@@ -928,7 +947,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.use_group(0, FRAME_GROUP)
         if !shades[i].is_empty() { p.out.vertices(1, THINGS, 0) }
         p.draw_things(shades[i], SHADE)
-        others.shade(View.Map(throws[i].from, picture.camera.at), mut p)
+        if throws[i].map != RIDGE { others.shade(View.Map(throws[i].from, picture.camera.at), mut p) }
         p.out.end_pass()
     }
 
@@ -964,7 +983,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if G.monitors() { for v in screens.1 { paint_view<G, O>(mut p, others, v, sky) } }
     if mirrors { paint_mirror<G, O>(mut p, others, picture, frame.view_of(), in_floor, aspect, floor, sky) }
 
-    p.out.pass(1, [render.ColorTarget { texture: LIGHT, clear: black }], .Some(render.DepthTarget { texture: DEPTH, clear: if p.has_form() { .None } else { .Some(0.0) } }))
+    p.out.pass(1, [render.ColorTarget { texture: LIGHT, clear: black }], .Some(render.DepthTarget { texture: DEPTH, clear: if p.has_form() { .None } else { .Some(0.0) }, read_only: !p.contact.is_empty() }))
     p.out.use_group(0, FRAME_GROUP)
     p.out.use_group(1, p.light.group())
     if !shown.is_empty() {
@@ -995,7 +1014,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if beams { p.paint_beams() }
     if !shown_panes.is_empty() {
         // glass after all that is solid and after the water, for one sees them through it
-        p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH }))
+        p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH, read_only: !p.contact.is_empty() }))
         p.out.use_group(1, p.light.group())
         p.out.use_group(3, OPEN_GROUP)
         let last = 0u32

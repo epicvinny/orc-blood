@@ -44,6 +44,10 @@ pub fn Stuff.from_name(name: str) -> Stuff {
     .Plain
 }
 
+/// With outdoor shadows, only the first map sees Near. Ridge is for still ground, in a map of its own.
+@derive(Copy, Eq, Show)
+pub enum ShadowRange { All, Near, Ridge }
+
 /// Something in the picture.
 @derive(Copy, Eq, Show)
 pub struct Thing {
@@ -82,6 +86,7 @@ pub struct Thing {
     pub season: f32 = 0.5
     /// Whether it throws a shadow. Not for flames, or for rocks far out in space.
     pub casts: bool = true
+    pub shadow_range: ShadowRange = .All
     /// Whether the shadows of others fall on it. Not for clouds, mist or smoke made as shapes: sharp shadows make snow of them.
     pub shaded: bool = true
     /// Open a view through this thing where it stands in front of Picture.see. Its shadow stays whole.
