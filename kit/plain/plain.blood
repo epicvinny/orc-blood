@@ -108,6 +108,8 @@ struct Painter {
     shared: SharedFrame = SharedFrame {}
     image: Image
     out: render.Commands
+    /// Finished runs of mesh commands. Only while a large scene opens.
+    opening: Vec<Vec<u8>> = []
     /// 0 low, 1 medium, 2 high, for as long as it lives.
     level: u32
     /// Indices in each mesh: the built-in ones, then the game's own, then its models.
@@ -331,18 +333,33 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     }
     let sides = if level == 0 { 16u32 } else if level == 1 { 32 } else { 48 }
     for m in [kit.box_mesh(), kit.ball_mesh(sides), kit.cylinder_mesh(sides), kit.plane_mesh()] { let _ = p.shape(m) }
-    for i in 0..own.len() {
-        if own[i].mapping.is_some() && p.maps.is_empty() { p.says("Shape $i has a mapping. Say fn mapped_meshes() -> bool { true } in the game's impl.") }
-        if own[i].mapping.is_none() && !own[i].coordinates.is_empty() { p.says("Shape $i has picture coordinates. Give the mesh a mapping.") }
-        let broken = false
-        for c in own[i].paints { if !c.is_finite() { broken = true } }
-        if broken { p.says("Shape ${i} of `meshes` has a corner whose colour is infinite or none at all (NaN).") }
-        p.own_names.push(own[i].name.clone())
-        let _ = p.shape(own[i])
-        p.mesh_versions.push(0)
-        p.mesh_sent.push(0)
-    }
+    for i in 0..own.len() { p.first_mesh(i, own[i]) }
     p.own = own.len().to_u32()
+}
+priv fn Painter.first_mesh(mut p: Painter, i: u64, m: kit.Mesh) {
+    if m.mapping.is_some() && p.maps.is_empty() { p.says("Shape $i has a mapping. Say fn mapped_meshes() -> bool { true } in the game's impl.") }
+    if m.mapping.is_none() && !m.coordinates.is_empty() { p.says("Shape $i has picture coordinates. Give the mesh a mapping.") }
+    let broken = false
+    for c in m.paints { if !c.is_finite() { broken = true } }
+    if broken { p.says("Shape ${i} of `meshes` has a corner whose colour is infinite or none at all (NaN).") }
+    p.own_names.push(m.name.clone())
+    let _ = p.shape(m)
+    p.mesh_versions.push(0)
+    p.mesh_sent.push(0)
+}
+/// Give each mesh's space back as soon as its commands stand. A single
+/// growing list would have to keep the old half while making the new one.
+fn Painter.first_meshes(mut p: Painter, move shapes: Vec<kit.Mesh>) {
+    p.prepare([])
+    for i in 0..shapes.len() {
+        p.first_mesh(i, shapes[i])
+        shapes[i] = kit.Mesh.new()
+        if p.out.bytes().len() >= 4194304 && p.clusters.extra.is_empty() {
+            p.opening.push(p.out.bytes().to_vec())
+            p.out.clear()
+        }
+    }
+    p.own = shapes.len().to_u32()
 }
 /// A shape without a surface of its own.
 priv fn Painter.shape(mut p: Painter, m: kit.Mesh) -> u32 {

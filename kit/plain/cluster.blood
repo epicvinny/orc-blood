@@ -370,6 +370,16 @@ fn Painter.plant_filter(mut p: Painter, mesh: u64) {
     p.surface_group(id, images, coat, sampler)
 }
 
+/// A large planting is already one contiguous buffer upload. Start with
+/// the five words of render.write_buffer so its rows can be handed on
+/// without first growing the ordinary command buffer to hold them.
+fn plant_bytes(id: u32, size: u64, alone: bool) -> std.bytes.Bytes {
+    if !alone { return std.bytes.Bytes.with_capacity(size) }
+    let b = std.bytes.Bytes.with_capacity(size + 20)
+    for word in [3u32, 3 + (size / 4).to_u32(), id, 0, size.to_u32()] { b.push_u32_le(word) }
+    b
+}
+
 fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     if all.is_empty() && !p.clusters.fixed { return }
     // A lamp can claim its shadow groups long after planting. Take fresh
@@ -387,7 +397,6 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     let split = p.shadows != .Usual && (all.any { c => c.assembly.is_some() || (c.thing.casts && c.thing.shadow_range == .Near) })
     let seats = Vec.filled(if split { slots * 2 } else { slots }, 0u32)
     let wants = Vec.filled(seats.len(), Wants { always: false })
-    let b = std.bytes.Bytes.with_capacity(144 * all.len())
     let rows = std.bytes.Bytes.new()
     let built: Vec<Apart> = []
     if (all.any { c => c.assembly.is_some() }) {
@@ -395,6 +404,9 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
         built = p.take_apart(all, seats.len().to_u32(), if split { slots } else { 0 }, mut rows, mut seats, mut wants)
         if built.is_empty() { return }
     }
+    let bytes = 144 * all.len()
+    let alone = bytes >= 1048576 && p.clusters.extra.is_empty()
+    let b = plant_bytes(base + CULL_INPUT, bytes, alone)
     for i in 0..all.len() {
         if !p.plant_one(all[i], built, mut b, mut seats, mut wants) {
             p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Use grow only before fade and without crown. Only mapped foliage can open. Use All or Near for shadows. A copy with an assembly can't fade or grow, and its assembly has to be there.")
@@ -441,8 +453,12 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
     }
     offsets.push_bytes(rows.view_of())
     if first_set { p.out.shader(base + CULL_SHADER, cull_text(!p.clusters.built.is_empty())) }
-    p.out.buffer(base + CULL_INPUT, b.len(), render.STORAGE)
-    p.out.write_buffer(base + CULL_INPUT, 0, b.view_of())
+    p.out.buffer(base + CULL_INPUT, bytes, render.STORAGE)
+    if alone {
+        p.opening.push(p.out.bytes().to_vec())
+        p.out.clear()
+        p.opening.push(b.into_vec())
+    } else { p.out.write_buffer(base + CULL_INPUT, 0, b.view_of()) }
     p.out.buffer(base + CULL_OFFSETS, offsets.len(), render.STORAGE)
     p.out.write_buffer(base + CULL_OFFSETS, 0, offsets.view_of())
     p.out.buffer(base + CULL_OUTPUT, size, render.STORAGE | render.VERTEX)

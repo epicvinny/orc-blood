@@ -131,6 +131,8 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 ## Models, figures, and sound pitfalls
 
+- Large mesh uploads can use the optional `orc_batch(h: u64, index: u32, mut out: [u8]) -> u32` export calling `plain.batch<Play>(h, index, mut out)`. Keep `orc_commands` too. The page reads the same bytes in smaller parts and clears them together.
+
 The ten cameras of `orc see PLAY --around` leave out the writing. Add `--words` to see words, bars and signs in the scene.
 
 The score ranks the time and excess of each fault by the height of the actor on screen. It cannot see an obstruction. Check `.orc/check/bones.json` for the complete list behind the ten faults in `orc check`. Any rise over the play's count in `plays/bones-kept.json` fails the check. A play starts at zero. Only on purpose after review, `orc check --accept-bones` replaces the counts.
