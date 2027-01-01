@@ -1012,6 +1012,8 @@ After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` shows ju
 
 At a cut the old recording stops playing. Each joint keeps its offset and speed and loses both smoothly over 0.1 to 0.2 seconds (default 0.16). `rate` gives how fast the clip goes, normally 1.0, or 0.0 for a held pose. It tells the painter where to measure speed, while you still give `at`. This needs no previous picture, including at a change of model.
 
+For the long first or last step of a run, ask for `actor.step_out(true, 0.5, 0.35)` before each `treads` in that step. The ball of the left foot aims 0.5 m ahead of the body at contact, the right 0.35 m behind it. Use `false` to lead with the right. The foot on the ground stays there while it bears the weight. The same checks for reach, walls and ground apply.
+
 A recording may already carry the body forward as the runner sets off. In `kit.Legs`, `push: 0.0` leaves the forward push to the recording, `push: 1.0` adds the whole planned push. Both keep the lean into bends and over hills. Before `treads`, `actor.lean_by(0.12)` asks for a further 0.12 radians forward. The same spring takes up the weight and lets go of it when asked for 0 again.
 
 For a sharp change of course at a run, `pivots: true` in `kit.Legs` brings the outside foot down earlier and lets it bear the turn while that leg can reach. In a reversal either planted foot can take the weight.

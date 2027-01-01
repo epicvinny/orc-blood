@@ -127,6 +127,7 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 - After `step` or `treads`, `actor.cut_to(clip, at, jump, rate, seconds)` takes one clip at second `at`, keeping each joint's momentum at a change. Set `jump` if skipping within a clip, use `halt` alone when frozen.
 
+- For a long first or last step, call `actor.step_out(true, 0.5, 0.35)` before each `treads` during that step. Lead with the left foot (false for the right). The distances are metres ahead of and behind the body at contact, within reach.
 - In `kit.Legs`, use `pivots: true` for the outside foot on a sharp turn. Set `push` between 0 and 1 for the share of the forward push to add to a recording. Before `treads`, `actor.lean_by(radians)` asks for a further lean. Set it back to zero to straighten.
 - To pass a tool from a belt to a hand, use `p.held(actor, "hand.R", tool, .Some(kit.Handover { joint: "belt", at: hook, turn: laid, part: k }))`. At 0 it is on the belt, at 1 in the hand. The optional `via` moves the middle of the path by so many metres in the actor's axes.
 - With planned feet, start with `kit.MotionWalk.new()` and use `.choose(actor, set, walker, wish, group)` after `treads`. Call `actor.cut_to(name, pick.at(), pick.jump, pick.rate, 0.16, pick.twist)` with its result.

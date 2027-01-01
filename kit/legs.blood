@@ -127,6 +127,7 @@ struct Strider {
     /// The feet are on their way; else both stand. `restless`: he is to stand otherwise than he does, and steps until he does.
     goes: bool = false, restless: bool = false
     outside: u64 = 0, pivot: u32 = 0
+    reach: Option<(bool, f32, f32)> = .None
     /// The second at which the clip for standing is.
     stood: f64 = 0.0, was_stood: f64 = 0.0
     /// Of the body: how fast it goes, how hard it is pushed, how fast it turns, and how fast it goes up. And how fast the ground under the walker does.
@@ -389,6 +390,12 @@ priv fn Strider.place_for<G: Ground>(s: Strider, f: Foot, steer: Steer, hero: Ve
     let back = then.leans.unit_or(Vec3 {})
     let over = p.minus(then.lands).dot(back) - (HOLDS_BACK + REACHES * part_of(then.goes.dot(back), 0.0, 2.5)) * size
     if over > 0.0 { p = p.minus(back.times(over * part_of(then.leans.length(), 5.0, 12.0))) }
+    // A long first or last step is measured from the body at contact. Keep the
+    // room for the other foot and all the same limits on reach, walls and ground.
+    if s.reach is .Some((left_first, ahead, behind)) {
+        let far = if (f.side > 0.0) == left_first { ahead } else { -behind }
+        p = p.plus(front.times(far - p.minus(then.lands).dot(front)))
+    }
     p = then.lands.plus(p.minus(then.lands).level().at_most(REACHES * size))
     p.y = body.y
     // no further round than it can be against the body that comes down with it
@@ -533,6 +540,7 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
         if !s.goes {
             // both stand: one of them lifts now
             let k = s.first(body, hips, if want.length() > 0.05 { want.unit() } else { Vec3 {} }, size)
+            if s.reach is .Some((left_first, _, _)) && want.length() > 0.05 { k = if left_first { 0 } else { 1 } }
             s.round = whole_turns(g.down - (if k == 1 { 0.5f32 } else { 0.0f32 }) + 0.0001)
             s.was_round = s.round
             s.goes = true
@@ -579,7 +587,13 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
             let strain = s.strain(f.at, f.yaw, body.plus(s.speed.times(STEP)), size)
             let strained = part > 0.06 && (twist.abs() > 0.8 && f.beat > 0.5 || strain > 1.0)
             // who walks has one of them on the ground, but nobody is held back by one that is far behind him
-            let bears = s.pivot > 0 && i == s.outside && strain < 1.0 && twist.abs() < TWISTED
+            // Push off the back foot until the front one can take the weight.
+            let holds = s.pivot > 0 && i == s.outside
+            if s.reach is .Some((left_first, _, _)) && (i == 0) != left_first {
+                let beat = s.feet[1 - i].beat
+                if beat >= 1.0 || beat < 0.18 { holds = true }
+            }
+            let bears = holds && strain < 1.0 && twist.abs() < TWISTED
             if !bears && left > 0.12 && (part >= g.down || strained && (other || g.down < 0.45 || strain > 1.04)) {
                 let to = s.place_for(f, steer, hero, body, yaw, want, way, left, size, solids, land)
                 // one that stands well already stays where it is, as long as his leg reaches it
@@ -710,6 +724,14 @@ pub fn Actor.stance(mut a: Actor, apart: f32, ahead: f32, low: f32, further: f32
     s.legs.low = low
     a.strider = .Some(move s)
 }
+/// For a long first or last step, which foot goes ahead and how far the balls of
+/// the feet land before and behind the body, in metres. Ask before each treads.
+/// A planted foot stays put. The usual limits of reach and the ground still hold.
+pub fn Actor.step_out(mut a: Actor, left: bool, ahead: f32, behind: f32) {
+    let .Some(s) = std.mem.replace(mut a.strider, .None) else { return }
+    if ahead.is_finite() && behind.is_finite() { s.reach = .Some((left, ahead.max(0.0), behind.max(0.0))) }
+    a.strider = .Some(move s)
+}
 /// Before treads, how far to lean forward beyond the recording, in radians. Set it back to
 /// zero when no longer needed. The body takes and gives up this weight with the same spring
 /// as it takes a hill. The share of the push already in the clip is independent of either.
@@ -772,6 +794,7 @@ priv fn Actor.treads_near<G: Ground>(mut a: Actor, w: Walker, want: Vec3, way: V
     s.was_stood = s.stood
     s.stood += STEP.to_f64()
     if !put { s.goes_after(mut a, w, wish, to, size, solids, land) }
+    s.reach = .None
     s.bound = .None
     a.strider = .Some(move s)
     a.goes_on(put, 0.0)

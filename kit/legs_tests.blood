@@ -51,6 +51,36 @@ fn Pair.goes(mut p: Pair, want: Vec3, way: Vec3, steps: u32) -> u64 {
     n
 }
 fn Pair.legs(p: Pair) -> SeenLegs { if p.a.seen(1.0).legs is .Some(l) { l } else { Strider { legs: strides() }.seen(1.0, 1.8, 0.0, 0.0, 0.0) } }
+test "a long first step can lead on either foot without dragging the other or moving the walker" {
+    for left in [true, false] {
+        let (p, plain) = (pair(), pair())
+        let at = if left { p.legs().right.at } else { p.legs().left.at }
+        let down = false
+        for _ in 0..30 {
+            p.a.step_out(left, 0.52, 0.20)
+            p.step(AHEAD, AHEAD, false)
+            plain.step(AHEAD, AHEAD, false)
+            assert p.w.at == plain.w.at
+            let l = p.legs()
+            let foot = if left { l.right } else { l.left }
+            if foot.beat < 1.0 { assert foot.at == at }
+            if !p.a.footfalls().is_empty() {
+                let f = p.a.footfalls()[0]
+                assert f.left == left
+                assert f.at.minus(p.a.place()).dot(AHEAD) > 0.30
+                down = true
+                break
+            }
+        }
+        assert down
+        // A request lasts just one step. Neither foot keeps reaching.
+        p.goes(AHEAD, AHEAD, 80)
+        p.goes(Vec3 {}, AHEAD, 120)
+        let l = p.legs()
+        assert l.left.at.minus(l.right.at).dot(AHEAD).abs() < 0.35
+    }
+}
+
 test "a foot that is down stays exactly where it is, whatever he does" {
     let p = pair()
     let (falls, was) = (0u64, p.legs())
