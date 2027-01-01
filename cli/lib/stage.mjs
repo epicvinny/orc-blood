@@ -168,7 +168,7 @@ export class Stage {
       if (files && !files.read(name)) { out.push({ kind: p.kind, ...files.problems()[0] }); continue; }
       const where = p.kind === 'shader' ? sourceOf(this.game, p.near) ?? `a shader, line ${p.line}` : undefined;
       const { what, fix } = enrichMemoryProblem(p, { snapshot, game: this.game, level: this.level ?? 'medium' });
-      out.push({ kind: p.kind, ...(where && { where }), what, fix });
+      out.push({ kind: p.kind, ...(where && { where }), what, fix, ...(p.fell && { fell: p.fell }) });
     }
     return out;
   }

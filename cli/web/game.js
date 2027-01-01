@@ -83,7 +83,7 @@ export class Instance {
         this.dead = new GameError(`the game ran out of memory inside ${name} (${Math.round(wasmBytes / 1e6)} MB wasm)`, memoryFix('trap'), 'trap', { memory: true, wasmBytes });
         throw this.dead;
       }
-      this.dead = new GameError(`the game stopped inside ${name}: ${why || e.message}`, '`orc play` of a play that comes there names the line, the functions on the way, and what each was called with.', 'trap');
+      this.dead = new GameError(`the game stopped inside ${name}: ${why || e.message}`, '`orc play` of a play that comes there names the line, the functions on the way, and what each was called with.', 'trap', { inside: name });
       throw this.dead;
     }
   }
@@ -477,11 +477,14 @@ export class Game {
   }
   /** The commands for one picture, as a copy. */
   draw(width, height, between = 1) {
+    this.drew = [width, height, between];
     this.i.call('orc_draw', this.h, width, height, between);
     const stream = copyBytes(this.i.receive('orc_commands', this.h), this.i, 'drawing commands');
     this.clear();
     return stream;
   }
+  /** When `e` says that this game fell: in which call, after how many whole steps, and in which picture. With that fall.mjs finds the line. */
+  fell(e) { return e?.inside && e === this.i.dead ? { inside: e.inside, steps: this.steps, ...(this.drew && { picture: this.drew }) } : null; }
   numbersText() { return this.i.text('orc_numbers', this.h); }
   numbers() { return Object.fromEntries(readNumbers(this.numbersText())); }
   /** The game's numbers, and how often each sound was begun: `sound.pass`. That is what plays can expect. */

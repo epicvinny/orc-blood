@@ -982,6 +982,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
   return {
     about: game.about,
     problems,
+    fell: (e) => game?.fell(e),
     snapshot() { return { made: host.kept?.size ?? 0, gpu: host.memory(), wasmBytes: game?.memory() ?? 0, loadedFiles: [...(game?.loadedFiles ?? [])], loadingFile: game?.loadingFile ?? null, level: ref.level }; },
     /** Plays on for `n` steps at most: { gone, over, judged }. */
     start(play) { if (play.level !== undefined) ref.level = play.level; this.player = new Player(game, play); },
@@ -1308,8 +1309,9 @@ function cantStart(e) {
 }
 if (tool) {
   // Errors leave here as plain objects: a thrown one would lose what to do about it.
-  const safe = (work) => async (...a) => { try { return { ok: await work(...a) }; } catch (e) { return { wrong: plain(e) }; } };
-  window.orc = open().then(driven).then((o) => ({ ok: true, about: o.about, problems, snapshot: () => o.snapshot(), place: safe(async () => o.place()), start: safe(async (p) => o.start({ ...p, seed: BigInt(p.seed) })), go: safe((n) => o.go(n)), draw: safe((opts) => o.draw(opts)), look: safe(async (...a) => o.look(...a)), pace: safe((...a) => o.pace(...a)), walk: safe((steps) => o.walk(steps)), card: safe(async () => o.card()), again: safe(async (p) => o.again({ ...p, seed: BigInt(p.seed), scene: dev ? (p.scene ?? null) : null })), listen: safe(async (on) => o.listen(on)), soundEvents: safe(async () => o.soundEvents()), mixAudio: safe((opts) => o.mixAudio(opts)), freeze: safe(() => o.freeze()), priceWarm: safe((spec) => o.priceWarm(spec)), priceRun: safe((spec) => o.priceRun(spec)), priceClear: safe(() => o.priceClear()), passes: safe(() => o.passes()), ownWork: safe((n) => o.ownWork(n)) }), (e) => ({ ok: false, wrong: plain(e), problems }));
+  let own = null;
+  const safe = (work) => async (...a) => { try { return { ok: await work(...a) }; } catch (e) { const fell = own?.fell(e); return { wrong: { ...plain(e), ...(fell && { fell }) } }; } };
+  window.orc = open().then(driven).then((o) => (own = o, { ok: true, about: o.about, problems, snapshot: () => o.snapshot(), place: safe(async () => o.place()), start: safe(async (p) => o.start({ ...p, seed: BigInt(p.seed) })), go: safe((n) => o.go(n)), draw: safe((opts) => o.draw(opts)), look: safe(async (...a) => o.look(...a)), pace: safe((...a) => o.pace(...a)), walk: safe((steps) => o.walk(steps)), card: safe(async () => o.card()), again: safe(async (p) => o.again({ ...p, seed: BigInt(p.seed), scene: dev ? (p.scene ?? null) : null })), listen: safe(async (on) => o.listen(on)), soundEvents: safe(async () => o.soundEvents()), mixAudio: safe((opts) => o.mixAudio(opts)), freeze: safe(() => o.freeze()), priceWarm: safe((spec) => o.priceWarm(spec)), priceRun: safe((spec) => o.priceRun(spec)), priceClear: safe(() => o.priceClear()), passes: safe(() => o.passes()), ownWork: safe((n) => o.ownWork(n)) }), (e) => ({ ok: false, wrong: plain(e), problems }));
 } else {
   // The name stands in the page's title before the game itself is there.
   const cover = covered(coming.sizes ? document.title : '');

@@ -15,6 +15,8 @@ import { heaviestModels, weighModels } from './weight.mjs';
 const clock = (n) => `${(n / STEPS).toFixed(n % STEPS ? 2 : 0)}s`;
 /** The second game is drawn in each step of the first second, then in every so many, and at the end. */
 const LOOKS = 7;
+/** Whether that game is drawn after so many steps. */
+export const isDrawn = (steps) => steps > 0 && (steps <= STEPS || (steps - 1) % LOOKS === 0);
 
 /** Formats extra live-WASM and header-estimated model details for memory errors in `orc play`. */
 export function formatPlayMemory(e, { game = null, loadedFiles = [], level = 1, wasmBytes = undefined } = {}) {
@@ -153,7 +155,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
       if (tracks) await tracks.step(two, load);
       // Each step fills its picture, painted or not: orc_words does that without painting. So a name that isn't there is
       // told by orc_problem, however short the thing was there that asked for it, and a line that can't be read is found.
-      if (n < STEPS || n % LOOKS === 0) { two.draw(640, 360, 1); sample(); }
+      if (isDrawn(two.steps)) { two.draw(640, 360, 1); sample(); }
       readWords(two.words());
       // Now a slow computer and now a quick one: the picture may follow that, the game may not.
       if (one.i.has('orc_took')) { const ms = n % 240 < 120 ? 60 : 4; two.took(ms, ms); }
@@ -194,7 +196,8 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
     });
     problems.push(asProblem({ message: `${e.message}${e.kind === 'trap' ? ` (step ${one?.steps ?? 0}${held ? `, with ${held} held` : ''})` : ''}${extra}`, fix: e.fix }, at(line)));
     // where that is in the source is looked for by fall.mjs, for whoever wants to wait for it
-    if (e.kind === 'trap' && !e.memory && one) problems.at(-1).fell = one.steps;
+    const fell = one?.fell(e) ?? two?.fell(e);
+    if (fell) problems.at(-1).fell = { ...fell, sampled: true };
     return done('fail', { judged: player?.judged ?? [], sees: player?.sees ?? [], numbers: null });
   }
 }

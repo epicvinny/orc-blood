@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { aroundOptions, turntable } from './around.mjs';
 import { STEPS } from '../web/game.js';
-import { LEVELS, longest, steps as readSteps } from '../web/play.js';
+import { LEVELS, longest, readPlay, steps as readSteps } from '../web/play.js';
 import { canonicalPath, checkOutputTarget, indexBaselines, parseThreshold, readPicture, readValidatedPng, samePath, writeSafeOutput } from './compare.mjs';
 import { buildDebugDrawList, enrichInspect, formatInspectLine, parseDebugModes } from './debug.mjs';
 import { inLine } from './line.mjs';
@@ -198,7 +198,9 @@ async function look(stage, { game, play, scene = null, seed = 1, eyes, width, he
   const wantInspect = Boolean(inspect || debugModes);
   let last = null, step = 0, over = false, judged = [], cachedKey = null, cachedHeavy = [], missingInspectTold = false, settings = null, figure = null;
   const finish = async (more = {}) => {
-    const problems = [...await stage.problems(), ...inspectProblems, ...(more.problems ?? [])];
+    const problems = [...await stage.problems(), ...inspectProblems, ...(more.problems ?? [])], fell = problems.find((p) => p.fell)?.fell;
+    // a scene by itself is a play in which nobody does anything
+    if (fell && game) lines.push(...await (await import('./fall.mjs')).tellsWhere(game, [play ?? { ...readPlay('wait 300\n'.repeat(Math.floor(fell.steps / 300) + 1)), seed: BigInt(seed), level: LEVELS[level], scene, name: scene ? `the scene ${scene}` : 'the game' }], [{ problems }], { hears: tell }));
     return { verdict: problems.length ? 'fail' : 'pass', ...more, ...(play && { expected: judged }), problems, ...(hints.length && { hints }), lines };
   };
   const go = async (n) => {
