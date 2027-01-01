@@ -794,17 +794,47 @@ pub fn Actor.bound_for(mut a: Actor, place: Vec3, seconds: f32) {
 pub fn Actor.footfalls(a: Actor) -> Vec<Footfall> { if a.strider is .Some(s) { s.fell.clone() } else { [] } }
 /// Where his body is: a little behind the walker, and over a stair on an even line. For a camera that goes along with him.
 pub fn Actor.place(a: Actor) -> Vec3 { a.at }
+
+/// The frame in which to look for a foot slipping. The solid's index plus one, or zero for the world.
+/// When the solid isn't known, rides is how far the walker was carried in the last step.
+@derive(Copy, Eq)
+pub struct SupportFrame {
+    pub index: u32 = 0, pub at: Vec3 = Vec3 {}, pub turn: Turn = Turn {}, pub rides: Vec3 = Vec3 {}
+    priv yaw: f32 = 0.0
+}
+/// Combine tilt and yaw only when a tool asks for the frame.
+pub fn Actor.support_frame(a: Actor) -> SupportFrame {
+    let f = a.support
+    if f.index == 0 { return f }
+    SupportFrame { index: f.index, at: f.at, turn: f.turn.tidy().then(turn_about(UP, f.yaw)) }
+}
+/// Remember the full list's number even when the feet only look at the nearest few solids.
+/// For an actor moved with step, call this after step. treads and treads_on do it themselves.
+pub fn Actor.supported_by(mut a: Actor, w: Walker, solids: [Solid]) {
+    a.support = SupportFrame {}
+    let .Some(i) = w.stands_on else { return }
+    if i < solids.len() && !w.footing().land {
+        let s = solids[i]
+        a.support = SupportFrame { index: i.to_u32() + 1, at: s.middle, turn: s.turn, yaw: s.yaw }
+    } else if w.rides.is_finite() { a.support.rides = w.rides }
+}
+
 /// One step on after a walker, last of all. `want`: what the walker was told. `way`: which way he is to look; none, and he stays turned as he is. When
 /// `act`, `play` or the like was called in this step that is what he does, and else he goes, or stands.
 pub fn Actor.treads(mut a: Actor, w: Walker, want: Vec3, way: Vec3, solids: [Solid]) { a.treads_on(w, want, way, solids, EmptyGround {}) }
 /// The same on ground that is no solid, such as a heightfield.
 pub fn Actor.treads_on<G: Ground>(mut a: Actor, w: Walker, want: Vec3, way: Vec3, solids: [Solid], land: G) {
-    if a.strider.is_none() || solids.len() <= FEW { a.treads_near(w, want, way, solids, land) ; return }
+    if a.strider.is_none() || solids.len() <= FEW {
+        a.treads_near(w, want, way, solids, land)
+        a.supported_by(w, solids)
+        return
+    }
     // his feet look for the ground many times in a step, so what none of them can come to is left out once
     let size = if a.tall > 0.0 { a.tall / 1.8 } else { 1.0 }
     let far = 4.0 * size + 0.5 * w.steer.velocity.level().length().min(20.0)
     let near: Vec<Solid> = [x for x in solids if !outside(x, w.at, vec3(far, 3.0 * size, far))]
     a.treads_near(w, want, way, near, land)
+    a.supported_by(w, solids)
 }
 priv fn Actor.treads_near<G: Ground>(mut a: Actor, w: Walker, want: Vec3, way: Vec3, solids: [Solid], land: G) {
     let .Some(s) = std.mem.replace(mut a.strider, .None) else { a.step(w.at, way) ; return }

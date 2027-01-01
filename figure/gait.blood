@@ -10,7 +10,7 @@ pub struct StrideReading {
 @derive(Copy)
 struct Print {
     down: bool = false, at: model.Vec3 = model.Vec3 {}, mark: model.Vec3 = model.Vec3 {}
-    fixed: bool = false, cue: u64 = 0, phase: f32 = -1.0
+    fixed: bool = false, cue: u64 = 0, phase: f32 = -1.0, support: u64 = 0
     since: u64 = 0, knee: f32 = 0.0, middle: u64 = 0
 }
 
@@ -65,6 +65,20 @@ priv fn GaitHistory.landed(mut g: GaitHistory, s: Sample, mut r: Review) {
     g.left.middle = 0 ; g.right.middle = 0
 }
 
+/// Express both the mark and the body in the frame of the solid. A turn about its
+/// centre carries the two feet different distances, even when the walker stays put.
+priv fn Sample.on_ground(s: Sample, p: model.Vec3) -> model.Vec3 {
+    let .Some(f) = s.platform else { return p }
+    let .Some(back) = turned_back(f) else { return p }
+    back.point(p.minus(spot_of(f)))
+}
+priv fn Sample.heading(s: Sample) -> f32 {
+    let .Some(f) = s.platform else { return s.yaw }
+    let .Some(back) = turned_back(f) else { return s.yaw }
+    let v = along(back, model.Vec3 { x: s.yaw.sin(), z: s.yaw.cos() })
+    std.f32.atan2(v.x, v.z)
+}
+
 priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: Print, even: bool, run: bool, mut r: Review) -> (Print, f32, u64) {
     let foot = j.who.piece(.Foot, side) ?? 0
     let shin = j.who.pieces[foot].up
@@ -93,8 +107,8 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
     // A planner can keep asking for support through a whole action. Its phase alone cannot keep a footprint alive.
     let heel = s.height(s.world.point(ankle.at), side) - (piece.at.y - j.low) * s.size
     let fixed = down && low <= 0.045 && heel <= 0.10 && (s.length <= 0.0 || recorded <= 0.025)
-    let holds = fixed && was.fixed && s.cue == was.cue && phase >= was.phase
-    let out = Print { down, fixed, cue: s.cue, phase, ..was }
+    let holds = fixed && was.fixed && s.cue == was.cue && phase >= was.phase && s.support == was.support
+    let out = Print { down, fixed, cue: s.cue, phase, support: s.support, ..was }
     let k = s.height(s.world.point(now[shin].at), side)
     if s.air < 0.2 && k < r.knee { r.knee = k ; r.knee_step = s.step }
     if s.air < 0.2 && (s.feet.is_empty() || tracked) {
@@ -107,13 +121,14 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
             if !was.down { out.since = s.step }
             if !holds { out.mark = mark }
             let at = s.world.point(ankle.at.plus(ankle.axes.told(out.mark)))
-            if !holds { out.at = at }
+            let here = s.on_ground(at)
+            if !holds { out.at = here } else if s.support == 0 { out.at = out.at.plus(s.carried) }
             if tracked && phase >= 0.15 && phase <= 0.85 {
                 r.limit(s.step, key, "float", low, -1.0e9, 0.04, "m", "floats while carrying weight")
             }
             if s.height(at, side) > 0.045 { out.fixed = false }
             if holds && out.fixed && (!tracked || phase <= 0.8) {
-                r.limit(s.step, key, "slide", level_distance(at.minus(out.at)), 0.0, 0.045, "m", "slides from the point of contact")
+                r.limit(s.step, key, "slide", level_distance(here.minus(out.at)), 0.0, 0.045, "m", "slides from the point of contact")
             }
         }
     }
@@ -129,9 +144,11 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
 }
 
 fn Judge.gait(j: Judge, b: Body, s: Sample, before: Sample, now: [Now], moving: f32, mut g: GaitHistory, mut r: Review) {
-    let distance = level_distance(s.root.minus(before.root))
+    let same = s.support != 0 && s.support == before.support
+    let travel = if same { s.on_ground(s.root).minus(before.on_ground(before.root)) } else { s.root.minus(before.root).minus(s.carried) }
+    let distance = if r.steps == 0 { 0.0f32 } else { level_distance(travel) }
     let speed = distance * 60.0
-    let delta = s.yaw - before.yaw
+    let delta = if same { s.heading() - before.heading() } else { s.yaw - before.yaw }
     let turn = std.f32.atan2(delta.sin(), delta.cos()).abs()
     let go = speed > 0.3
     let on = s.air < 0.2 && (s.feet.is_empty() || s.plant > 0.5)

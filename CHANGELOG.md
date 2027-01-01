@@ -227,6 +227,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The play judge measures a foot against the solid beneath it, including a turn of that solid. With no matching solid it uses the distance the walker was carried. Use `Actor.supported_by` after a manual step. Actors following a walker already keep the support.
 - The play judge releases a foot when the recorded sole lifts, the heel rises, a new step starts or the clip changes. A long action can no longer drag an old footprint through the next one.
 - Rivets, edges and other curves smaller than a pixel sparkled in the sun. They now get as dull as all their sides together would look.
 - Planted foliage uses up to 2× anisotropic filtering across its narrow cards. Materials lending their pictures retain their own filter.

@@ -106,6 +106,42 @@ test "a change of recording or a raised foot releases the mark even under a held
     assert !(lifted.faults.any { f => f.rule == "slide" })
 }
 
+test "a planted foot may ride and turn around a different centre, but may not slip on that surface" {
+    let b = of(doll(OURS, []))?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let pad = Support { at: model.Vec3 {}, up: p3(0.0, 1.0, 0.0), beat: 0.3 }
+    let all: Vec<Sample> = []
+    for i in 1..=3u64 {
+        let turn = if i == 1 { model.Quat {} } else { round(90.0) }
+        let centre = p3(i.to_f32(), 0.0, 0.0)
+        let platform = model.Trs { move_by: centre, turn }.to_affine()
+        let root = platform.point(p3(0.0, 0.0, 0.8))
+        all.push(Sample { step: i, root, world: model.Trs { move_by: root, turn }.to_affine(), size: 1.0,
+            yaw: if i == 1 { 0.0 } else { 1.5707963 }, support: 1, platform: .Some(platform),
+            cue: 1, second: 0.0, length: 1.0, still: false, feet: [pad, pad], plant: 1.0, air: 0.0,
+            final_pose: rest.clone(), recording: rest.clone(), loads: [] })
+    }
+    let rides = b.review(all, [])?
+    assert !(rides.faults.any { f => f.rule == "slide" })
+    all[2].world.m[3] += 0.16
+    let slips = b.review(all, [])?
+    assert slips.faults.any { f => f.rule == "slide" && f.step == 3 && (f.much - 0.16).abs() < 0.001 }
+    all[2].support = 2
+    let changed = b.review(all, [])?
+    assert !(changed.faults.any { f => f.rule == "slide" })
+    for s in mut all {
+        s.support = 0
+        s.platform = .None
+        s.carried = p3(0.1, 0.0, 0.0)
+        s.root = s.carried.times(s.step.to_f32())
+        s.world = model.Trs { move_by: s.root }.to_affine()
+        s.yaw = 0.0
+    }
+    let lift = b.review(all, [])?
+    assert !(lift.faults.any { f => f.rule == "slide" })
+}
+
 test "in a play the planted hips and the recording can be far apart even when both sets of joints turn little" {
     let b = of(doll(OURS, []))?
     let rest: Vec<model.Affine> = []
