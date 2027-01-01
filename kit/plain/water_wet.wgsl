@@ -3,7 +3,6 @@
 
 @group(2) @binding(1) var depth_picture: texture_depth_2d;
 @group(2) @binding(5) var lace: texture_2d<f32>;
-@group(2) @binding(6) var around: texture_2d<f32>;
 @group(2) @binding(7) var soft_: sampler;
 @group(2) @binding(8) var repeated: sampler;
 @group(2) @binding(9) var bed: texture_2d<f32>;
@@ -36,11 +35,9 @@ const FILM = 0.07;
   let uneven = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 9.0, 0.0).b;
   let under = f.place.y - ground.y;
   let wet = smoothstep(0.0, 0.5, under / (water.surf.y + FILM) - uneven * 0.35) * smoothstep(4.0, 1.5, f.shore) * smoothstep(-8.0, -5.0, f.shore) * smoothstep(300.0, 220.0, here) * smoothstep(0.5, 0.75, abs(n.y)) * step(under, 2.5);
-  let look = normalize(ground);
-  let r = reflect(look, n * sign(n.y));
-  let q = r.xz / (abs(r.x) + abs(r.y) + abs(r.z));
-  let sky = textureSampleLevel(around, soft_, q * 0.5 + 0.5, 2.5).rgb;
-  let shine = (0.02 + 0.98 * pow(1.0 - saturate(dot(-look, n * sign(n.y))), 5.0)) * 0.55;
-  let cover = wet * 0.48;
-  return vec4f(in_haze(sky * shine / 0.48, ground), cover);
+  // Wet grains scatter less light. A grazing look gives back a little of their own light.
+  // Mirroring the open sky here would paint a bright line even along a bank in shadow.
+  let across = 1.0 - abs(dot(normalize(ground), n));
+  let cover = wet * (0.55 - 0.15 * across * across);
+  return vec4f(0.0, 0.0, 0.0, cover);
 }

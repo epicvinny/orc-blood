@@ -41,6 +41,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Wet ground now darkens along the waterline even when the bank faces a bright sky.
+
 - Waves slow down all the way to the shore, including when it lies between two points of the ground.
 
 - A game no longer gives up when the browser has no graphics card for a moment, as after a crash. The page asks again for about five seconds, says which of three things it found (the browser keeps the card to itself, draws without it, or finds none) and what helps, has a button, and tries once more by itself after two minutes. When the browser then draws the game in software only, a line over the game says why it is slow. A game that is already online gets this with its next `orc publish`.

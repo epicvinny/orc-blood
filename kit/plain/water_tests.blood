@@ -32,6 +32,20 @@ test "water has nothing on the card until a picture has some, and is made only o
     assert of(wider, 10).any { w => w[0] == WATER_GROUP }
     assert p.wrong.is_empty()
 }
+test "only a shore gets a pass to darken its wet ground before the water" {
+    for beach in [false, true] {
+        let p = ready([])
+        if beach { p.prepare_water(kit.basin(kit.Vec3 {}, 1.0, 3, 3, 0.0, { _, z => z - 1.0 }), 0.0) }
+        let used = of(painted(mut p, sea_picture(kit.Water {}), 640, 360), 13)
+        let wet = false
+        for pass in used {
+            if pass[0] == WATER_PIPELINES + 6 { wet = true }
+            if pass[0] == WATER_SHEET { assert wet == beach }
+        }
+        assert wet == beach
+        assert p.wrong.is_empty()
+    }
+}
 test "its numbers fill their buffers to the byte" {
     for wind in [0.0f32, 4.0, 9.0, 30.0] {
         let p = ready([])
