@@ -21,6 +21,8 @@ Every command answers in short text, or in JSON with `--json`. The exit code is 
 | `lib/marks.mjs`, `web/diary.js`, `web/marks.js` | `orc marks`: what somebody kept with F8 while they played, and the page's side of it |
 | `lib/pose.mjs`, `lib/takes.mjs`, `studio/` | `orc pose`: takes what figures do out of a play or a clip as numbers, and a small page of its own draws them from all sides |
 | `lib/pose-page.mjs` | `orc pose --open`: the page that stays, with all plays and movements to choose from, and everything taken anew when it changes |
+| `lib/fall.mjs`, `lib/sources.mjs`, `lib/wasm-code.mjs` | Where a play fell: the line, the functions on the way there, and what each was called with |
+| `lib/agree.mjs` | Whether the engine in a game and this page say the same about pictures |
 | `lib/trace.mjs`, `studio/making.js` | `orc trace`: what each part of a pose's making did, and what the game says about its choices |
 | `lib/bones.mjs`, `lib/bones-picture.mjs` | `orc bones`: gives a figure and what it carries to the judge in `figure/judge.blood`, and draws the strip of what that saw |
 | `viewer/` | The two games that show a model or a figure for `orc model`, and answer for `orc bones` |

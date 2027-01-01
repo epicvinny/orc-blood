@@ -17,7 +17,7 @@ import { keyNameHints, strangers } from './names.mjs';
 import { runAbout, runPlays } from './run.mjs';
 import { exceptions, findings, judgeModule } from './bones-play.mjs';
 import { cardsOf, settingsOf } from './cards.mjs';
-import { noLink, options, stopped } from './say.mjs';
+import { noLink, options, stopped, tell } from './say.mjs';
 import { emptiness } from './see.mjs';
 import { heardOf } from './sound.mjs';
 import { Stage } from './stage.mjs';
@@ -447,6 +447,8 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
     drawn ?? took('pictures', pictures(game, made.bytes, { checkpoints: plansPromise, scenes: about.scenes ?? [], saveShots, compareShots, threshold, openStage }).catch((e) => { if (e.name !== 'Stopped') throw e; return { stop: e }; })),
     clang && tests.length ? testIt() : null,
   ]);
+  // A play that fell in the middle of a step gets its line, which takes a build of its own.
+  if (ran.some((r) => r.problems.some((x) => x.fell !== undefined))) await took('where it fell', (await import('./fall.mjs')).tellsWhere(game, p.good, ran, { hears: tell }));
   // Without a browser nothing is known of them.
   if (!drawn && !saveShots && !compareShots && !seen.stop) after('pictures', pictureParts, ![...seen.problems, ...seen.sceneProblems, ...seen.checkpointProblems].length, seen);
   if (seen.stop) {

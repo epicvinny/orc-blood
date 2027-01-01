@@ -36,7 +36,7 @@ export function formatPlayMemory(e, { game = null, loadedFiles = [], level = 1, 
 
 /** The games that the plays of one thread begin with. Making the world and unpacking its files is nearly all the work of a short play. So what two plays share is made once: the world for
  *  its seed and level, and from it each scene with its files. The games that are played are twins of that. */
-function beginnings(module) {
+export function beginnings(module) {
   let world = null, scene = null;
   /** `order`: also which of its files the first picture can do without. */
   return async (play, load, { order = false } = {}) => {
@@ -193,6 +193,8 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
       wasmBytes: (!one?.i.dead ? one?.memory() : 0) || (!two?.i.dead ? two?.memory() : 0) || 0,
     });
     problems.push(asProblem({ message: `${e.message}${e.kind === 'trap' ? ` (step ${one?.steps ?? 0}${held ? `, with ${held} held` : ''})` : ''}${extra}`, fix: e.fix }, at(line)));
+    // where that is in the source is looked for by fall.mjs, for whoever wants to wait for it
+    if (e.kind === 'trap' && !e.memory && one) problems.at(-1).fell = one.steps;
     return done('fail', { judged: player?.judged ?? [], sees: player?.sees ?? [], numbers: null });
   }
 }

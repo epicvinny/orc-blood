@@ -83,7 +83,7 @@ export class Instance {
         this.dead = new GameError(`the game ran out of memory inside ${name} (${Math.round(wasmBytes / 1e6)} MB wasm)`, memoryFix('trap'), 'trap', { memory: true, wasmBytes });
         throw this.dead;
       }
-      this.dead = new GameError(`the game stopped inside ${name}: ${why || e.message}`, 'Look for it in the code that runs then: `orc blood guide traps` lists what stops a program. A unit test (`test "..." { }` in game/) names the line.', 'trap');
+      this.dead = new GameError(`the game stopped inside ${name}: ${why || e.message}`, '`orc play` of a play that comes there names the line, the functions on the way, and what each was called with.', 'trap');
       throw this.dead;
     }
   }

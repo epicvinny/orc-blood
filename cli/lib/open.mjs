@@ -7,6 +7,7 @@ import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import readline from 'node:readline';
 import { Game, keyHints } from '../web/game.js';
+import { mustAgree } from './agree.mjs';
 import { raysPage } from './rays.mjs';
 import { CLI } from './browser.mjs';
 import { ofWindows } from './find.mjs';
@@ -169,6 +170,7 @@ export async function open(argv, { json = false } = {}) {
     try { const g = new Game(r.module, { scene: checkScene }); try { g.numbers(); } finally { g.free(); } return { ...r, about: g.about }; } catch (e) { if (!isGameError(e)) throw e; return { problems: [asProblem(e, 'the game\'s beginning')] }; }
   };
 
+  mustAgree(game);
   // From the first moment on, Ctrl+C ends it and leaves nothing behind.
   let server = null, over = false, end, own = null;
   const ended = new Promise((done) => { end = done; }), leave = () => { if (over) return; over = true; own?.kill(); server?.close(); server?.closeAllConnections(); tell('\nstopped'); end(); process.exit(0); };

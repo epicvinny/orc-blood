@@ -81,7 +81,9 @@ test('several at once: each mistake with its line, what it is and what to do', a
   assert.equal(code, 1);
   assert.deepEqual(json.plays.map((p) => p.verdict), Array(6).fill('fail'));
   assert.ok(says(json, /wrong\.play:2$/, /x = 7: it is 1\.875 after 30 steps/));
-  assert.ok(says(json, /crash\.play:3$/, /orc_step: an index past the end of a list \(step 5, with crash held\)/));
+  // what falls is named by its line in the source
+  const fell = says(json, /^game\/game\.blood:\d+$/, /^an index past the end of a list \(step 5, with crash held\), in game\.Game\.step: .*g\.wants\[7\]/);
+  assert.match(fell.play, /crash\.play:3$/);
   assert.ok(says(json, /peek\.play:\d$/, /isn't the same every time.* x is 0 in one run/));
   assert.ok(says(json, /assets\/not\/there\.png/, /not there/));
   assert.ok(says(json, /typo\.play:1$/, /no action called rihgt/).fix.includes('right, left'));

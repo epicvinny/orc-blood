@@ -7,7 +7,7 @@ import { inLine } from './line.mjs';
 import { asPlayed, markOf, marksOf } from './marks.mjs';
 import { build, findGame, newGame, short, sum } from './project.mjs';
 import { runPlay, runPlays } from './run.mjs';
-import { noLink, options, stopped } from './say.mjs';
+import { noLink, options, stopped, tell } from './say.mjs';
 
 export const help = `orc play FILE... [--watch NAMES] [--every TIME] [--json]
 orc play --auto [--for TIME] [--seed N] [--level low|medium|high|cinema] [--scene NAME] [--write FILE]
@@ -94,7 +94,8 @@ export async function play(argv) {
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so nothing was played.'] };
     if (named.auto) return byItself(game, module, { watch, every, most: named.for ? time(named.for, 'for') : 5 * 60 * STEPS, seed: BigInt(named.seed ?? 1), level: LEVELS[named.level ?? 'medium'], scene: named.scene ?? null, write: named.write, own });
     const all = [], lines = [], wrong = [], list = kept(game);
-    const good = plays.filter((p) => !p.wrong.length), ran = new Map((await runPlays(game, module, good, { watch, every, saves: true })).map((r, i) => [good[i], r]));
+    const good = plays.filter((p) => !p.wrong.length), results = await runPlays(game, module, good, { watch, every, saves: true }), ran = new Map(results.map((r, i) => [good[i], r]));
+    const fell = named['as-played'] || !results.some((r) => r.problems.some((p) => p.fell !== undefined)) ? [] : await (await import('./fall.mjs')).tellsWhere(game, good, results, { hears: tell });
     for (const p of plays) {
       const r = ran.get(p) ?? { verdict: 'fail', problems: badLines(p), judged: [], steps: 0, watched: [] };
       wrong.push(...r.problems);
@@ -109,6 +110,7 @@ export async function play(argv) {
         else { if (!(p.name in list)) lines.push('  Kept: orc check plays it again from now on.'); list[p.name] = sum(p.text); }
       }
     }
+    lines.push(...fell);
     if (all.some((a) => a.verdict === 'pass' && a.play.startsWith('plays/'))) keep(game, list);
     return { verdict: all.some((a) => a.verdict === 'fail') ? 'fail' : all.some((a) => a.verdict === 'void') ? 'void' : 'pass', problems: wrong, plays: all, lines };
   });

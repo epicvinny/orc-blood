@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { formatBytesNote, memoryFix } from '../web/memory.js';
+import { mustAgree } from './agree.mjs';
 import { CLI, launch, launchPage, onCard } from './browser.mjs';
 import { PIXEL_TOLERANCE, validatePngBuffer } from './compare.mjs';
 import { assetsOf, filesIn, reader } from './project.mjs';
@@ -80,7 +81,9 @@ const PATIENCE = Number(process.env.ORC_PATIENCE) || 90;
 const AGAIN = 4, BUSY = 0.85;
 const spent = () => os.cpus().reduce((n, { times: t }) => ({ idle: n.idle + t.idle, all: n.all + t.user + t.nice + t.sys + t.irq + t.idle }), { idle: 0, all: 0 });
 export class Stage {
-  static async open(game, wasm, { width, height, seed = 1n, level = 'medium', scene = null, files, ownEnd, card = false, prices = false, samples = 0 }) {
+  /** `anyEngine`: also a game whose engine draws differently, for laying an old one beside a new one. */
+  static async open(game, wasm, { width, height, seed = 1n, level = 'medium', scene = null, files, ownEnd, card = false, prices = false, samples = 0, anyEngine = false }) {
+    if (!anyEngine) mustAgree(game);
     const s = new Stage();
     s.game = game;
     s.level = level;
