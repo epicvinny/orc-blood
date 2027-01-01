@@ -96,7 +96,7 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let bubbles = mix(first_web, second_web, second);
   let web = mix(0.32 * m.w + 0.19 * bubbles.r + 0.33 * bubbles.b + 0.21 * m.z, 0.5, smoothstep(0.1, 0.9, along));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, vec4f(0.0, 0.0, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down);
+  var light = water_light(Point(r.place, n, lost, white, vec4f(0.0, 0.0, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;

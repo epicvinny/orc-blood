@@ -75,9 +75,17 @@ test "the sheet and the light follow the chosen water level without remaking the
         last = sheet[0][0]
         let numbers = of(all, 3).filter { w => w[0] == WATER_NUMBERS }
         // The wind follows the wave at the shore, in the sixteenth group of four.
+        assert std.f32.from_bits(numbers[0][3 + 15 * 4 + 2]) == water_work(level).shadow_looks.to_f32()
         assert std.f32.from_bits(numbers[0][3 + 15 * 4 + 3]) == water_work(level).looks.to_f32()
         assert p.water.level == 3 && p.wrong.is_empty()
         if level > 0 { assert !(of(all, 4).any { w => w[0] == WATER_MAPS }) }
+    }
+}
+test "the sea can stop at the first ripple map too fine for a pixel" {
+    for i in 1..4u64 {
+        let (wide, _, _) = SKINS[i]
+        let (last, _, _) = SKINS[i - 1]
+        assert wide > 0.0 && wide < last
     }
 }
 test "the short waves fit even the smallest map and tell the light their cells per metre" {

@@ -147,7 +147,7 @@ struct Point {
   bed: f32,
   wild: f32,
 }
-fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
+fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let far = max(length(p.place), 0.0001);
   let look = p.place / far;
   let view = -look;
@@ -168,7 +168,6 @@ fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
   // there is less water than over its ground: a stone stands there, a post or a boat, and the water breaks at it
   let much = max(p.much, smoothstep(0.34, 0.03, deep) * smoothstep(0.15, 0.55, p.bed) * p.wild);
 
-  let sunny = sun_on(p.place, pixel);
   let risen = max(sun.to_sun.y, 0.0);
   // what a white sheet on the water would give back
   let day = sunny / PI * risen + ambient_from(vec3f(0.0, 1.0, 0.0));

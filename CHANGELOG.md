@@ -8,6 +8,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Open sea triangles share sunlight. Shadow edges, the shore and rivers keep samples at each pixel.
 - Sea triangles share raised corners across four rows. Slowly varying gusts and roughness travel with the sheet. Storms keep their full crest density.
 
 ### New
