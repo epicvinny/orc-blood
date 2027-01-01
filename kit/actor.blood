@@ -16,9 +16,9 @@ priv struct Stride { speed: f64, long: f64, land: f64 }
 /// A clip and its seconds, its share now and in the step before. `still`: it stands at this second, or halfway between it and `other`. `count`: at which
 /// step of the game's own act it is, `rate` how fast that goes, and `due` the second at which it has to be. `goes`: not one clip, but all that the actor's
 /// legs do (legs.blood).
-priv struct Voice { clip: str, once: bool, goes: bool = false, stride: Option<Stride> = .None, count: Option<u32> = .None, rate: f64 = 1.0, due: f64 = 0.0, still: Option<f64>, other: Option<f64>, at: f64, was_at: f64, share: f32, was_share: f32 }
+priv struct Voice { clip: str, once: bool, goes: bool = false, afoot: bool = false, feet: f32 = 0.0, was_feet: f32 = 0.0, stride: Option<Stride> = .None, count: Option<u32> = .None, rate: f64 = 1.0, due: f64 = 0.0, still: Option<f64>, other: Option<f64>, at: f64, was_at: f64, share: f32, was_share: f32 }
 /// What was asked for since the last step. The last word counts, so a game may say "Walk" first and then "Jump" after all.
-priv struct Wish { clip: str, once: bool, goes: bool = false, stride: Option<Stride> = .None, count: Option<u32> = .None, rate: f64 = 1.0, still: Option<f64> = .None, other: Option<f64> = .None, anew: bool }
+priv struct Wish { clip: str, once: bool, goes: bool = false, afoot: bool = false, stride: Option<Stride> = .None, count: Option<u32> = .None, rate: f64 = 1.0, still: Option<f64> = .None, other: Option<f64> = .None, anew: bool }
 /// Clips that fade into each other. `paused`: nothing was asked for before the last step.
 priv struct Voices { all: Vec<Voice> = [], wish: Option<Wish> = .None, paused: bool = true }
 priv struct Limb { joint: str, voices: Voices, shows: f32 = 1.0, was_shows: f32 = 1.0, goes: bool = false }
@@ -254,6 +254,20 @@ pub fn Actor.step(mut a: Actor, place: Vec3, way: Vec3) {
     }
     a.goes_on(a.fresh, if ground.is_finite() { ground.to_f64() } else { 0.0 })
 }
+/// In place of `step` or `treads` in a step in which it stands still as it is, such as the moment in which a blow meets it. Without either of them the pictures between
+/// two steps would go to and fro.
+pub fn Actor.halt(mut a: Actor) {
+    a.body.wish = .None
+    a.was_at = a.at
+    a.was_yaw = a.yaw
+    a.body.halts()
+    for i in 0..a.limbs.len() { a.limbs[i].voices.halts() ; a.limbs[i].was_shows = a.limbs[i].shows }
+    for i in 0..a.looks.len() { a.looks[i].was = a.looks[i].now ; a.looks[i].was_much = a.looks[i].much }
+    for i in 0..a.grips.len() { a.grips[i].was = a.grips[i].now ; a.grips[i].was_much = a.grips[i].much }
+    for i in 0..a.morphs.len() { a.morphs[i].was = a.morphs[i].now }
+    if std.mem.replace(mut a.strider, .None) is .Some(s) { s.halts() ; a.strider = .Some(move s) }
+}
+priv fn Voices.halts(mut v: Voices) { for i in 0..v.all.len() { v.all[i].was_at = v.all[i].at ; v.all[i].was_share = v.all[i].share ; v.all[i].was_feet = v.all[i].feet } }
 /// The rest of a step, when it is where it belongs. `put`: it was put there, and comes from nowhere. `ground`: metres that it covered.
 fn Actor.goes_on(mut a: Actor, put: bool, ground: f64) {
     a.step_grips(put)
@@ -317,6 +331,8 @@ priv fn Voices.settle(mut v: Voices, first: f32) {
     let .Some(w) = v.wish.clone() else { return }
     v.wish = .None
     let n = v.all.len()
+    // the same clip may go on with his feet or without them
+    if n > 0 && v.all[n - 1].clip == w.clip { v.all[n - 1].afoot = w.afoot }
     if w.count is .Some(step) {
         if n > 0 && v.all[n - 1].clip == w.clip && v.all[n - 1].count is .Some(last) && step > 0 && step >= last {
             v.all[n - 1].count = .Some(step)
@@ -326,11 +342,13 @@ priv fn Voices.settle(mut v: Voices, first: f32) {
         }
     } else if n > 0 && v.all[n - 1].count.is_none() && v.all[n - 1].clip == w.clip && v.all[n - 1].goes == w.goes && v.all[n - 1].once == w.once && v.all[n - 1].still == w.still && v.all[n - 1].other == w.other && !w.anew && !(w.once && paused && w.still is .None) { v.all[n - 1].stride = w.stride ; return }
     let begins = w.still ?? (if w.count is .Some(step) { step.to_f64() * STEP.to_f64() * w.rate } else { 0.0 })
-    let voice = Voice { clip: w.clip.clone(), once: w.once, goes: w.goes, count: w.count, rate: w.rate, due: begins, still: w.still, other: w.other, at: begins, was_at: begins, share: 0.0, was_share: 0.0 }
+    let voice = Voice { clip: w.clip.clone(), once: w.once, goes: w.goes, afoot: w.afoot, count: w.count, rate: w.rate, due: begins, still: w.still, other: w.other, at: begins, was_at: begins, share: 0.0, was_share: 0.0 }
     if n == 0 { voice.share = first ; voice.was_share = first }
+    if w.afoot { voice.feet = 1.0 ; voice.was_feet = 1.0 }
     // a gait or a stance that is still fading away comes back as it is
     if !w.once || w.still.is_some() { if v.all.view_of().find_index({ o => o.clip == w.clip && o.goes == w.goes && o.once == w.once && o.still == w.still && o.other == w.other }) is .Some(k) { voice = v.all[k].clone() ; let _ = v.all.remove(k) catch { _ => return } } }
     voice.stride = w.stride
+    voice.afoot = w.afoot
     v.all.push(move voice)
     if v.all.len() > MOST_VOICES {
         // the smallest goes, and the others take what it had
@@ -358,6 +376,8 @@ priv fn Voices.step(mut v: Voices, more: f32, pace: f32, first: f32, ground: f64
     let (metres, weight) = (0.0f64, 0.0f64)
     for i in 0..n {
         v.all[i].was_share = v.all[i].share
+        v.all[i].was_feet = v.all[i].feet
+        v.all[i].feet = (v.all[i].feet + (if v.all[i].afoot { more } else { -more })).clamp(0.0, 1.0)
         v.all[i].share = if i == n - 1 { now } else if was < 1.0 { v.all[i].share * (1.0 - now) / (1.0 - was) } else { 0.0 }
         if v.all[i].stride is .Some(s) {
             // The length of a round changes through a fade. Take its mean over this step.
@@ -450,14 +470,25 @@ pub fn Actor.seen(a: Actor, between: f32) -> Seen {
         floors: a.floors.clone()
         slopes: a.slopes.clone()
         morphs: [SeenMorph { name: m.name.clone(), weight: mid(m.was, m.now, k) } for m in a.morphs]
-        legs: if a.strider is .Some(s) { .Some(s.seen(k, a.tall, a.body.going(k))) } else { .None }
+        legs: if a.strider is .Some(s) { .Some(s.seen(k, a.tall, a.going(k), a.treading(k))) } else { .None }
     }
 }
 priv fn mid(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
-/// How much of all that it does is going on its own legs.
-priv fn Voices.going(v: Voices, k: f32) -> f32 {
+/// How much of all that it does is going on its own legs, and how much has its feet on ways of their own, whatever it does above them.
+fn Actor.going(a: Actor, k: f32) -> f32 {
     let much = 0.0f32
-    for o in v.all { if o.goes { much += mid(o.was_share, o.share, k) } }
+    for o in a.body.all { if o.goes { much += mid(o.was_share, o.share, k) } }
+    much
+}
+/// How much of it is a movement with a time of its own, and neither going nor waiting on its feet.
+fn Actor.acting(a: Actor) -> f32 {
+    let much = 0.0f32
+    for o in a.body.all { if !(o.goes || o.afoot && o.still.is_some()) { much += o.share } }
+    much
+}
+fn Actor.treading(a: Actor, k: f32) -> f32 {
+    let much = 0.0f32
+    for o in a.body.all { much += mid(o.was_share, o.share, k) * (if o.goes { 1.0 } else { mid(o.was_feet, o.feet, k) }) }
     much
 }
 priv fn Voices.seen(v: Voices, k: f32, first: f32, legs: Option<Strider>) -> Vec<SeenClip> {

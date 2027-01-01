@@ -48,6 +48,8 @@ pub struct Legs {
     pub apart: f32 = 0.30
     pub ahead: f32 = 0.0
     pub low: f32 = 0.0
+    /// Both so much further ahead under him than people have them by themselves, below 0 further back.
+    pub further: f32 = 0.0
     /// How soon the body is where the walker is, and how soon it is turned the way he wants: the more the lighter.
     pub follow: f32 = 7.0
     pub turn: f32 = 9.5
@@ -103,9 +105,11 @@ struct Strider {
     /// The feet are on their way; else both stand. `restless`: he is to stand otherwise than he does, and steps until he does.
     goes: bool = false, restless: bool = false
     /// The second at which the clip for standing is.
-    stood: f64 = 0.0
+    stood: f64 = 0.0, was_stood: f64 = 0.0
     /// Of the body: how fast it goes, how hard it is pushed, how fast it turns, and how fast it goes up. And how fast the ground under the walker does.
     speed: Vec3 = Vec3 {}, push: Vec3 = Vec3 {}, spin: f32 = 0.0, climbs: f32 = 0.0, rises: f32 = 0.0
+    /// How hard the walker pulls the body along, how much of his speed it keeps, and how hard it is turned to the way he looks.
+    pulls: f32 = 7.0, keeps: f32 = KEEPS, pulls_round: f32 = 9.5
     /// The push of the last moments, and how much of it slowed him down.
     lasting: Vec3 = Vec3 {}, brakes: f32 = 0.0
     pace: f32 = 0.0, was_pace: f32 = 0.0
@@ -139,6 +143,8 @@ priv const SPOT_ROUNDS: f32 = 1.1
 priv const SPOT_DOWN: f32 = 0.62
 /// So much of the walker's speed the body takes over by itself. The rest keeps it a little behind him.
 priv const KEEPS: f32 = 0.86
+/// While he does something else the body is as near to the walker as this pull holds it.
+priv const IN_ACTS: f32 = 25.0
 /// A foot comes down against the push, by so many metres for each metre a second, each second, and not further than that.
 priv const AGAINST: f32 = 0.030
 priv const AGAINST_MOST: f32 = 0.30
@@ -222,16 +228,17 @@ fn Legs.odd(l: Legs) -> str {
         if !(g.down > 0.1 && g.down < 0.9 && g.apart.is_finite() && g.behind.is_finite() && g.lean.is_finite() && g.low.is_finite()) { return "has the gait \"${g.clip}\" whose `down` isn't between 0.1 and 0.9, or whose `apart`, `behind`, `lean` or `low` is no number" }
         last = g.speed
     }
-    if !(l.apart.is_finite() && l.ahead.is_finite() && l.low.is_finite() && l.follow > 0.0 && l.follow <= 60.0 && l.turn > 0.0 && l.turn <= 60.0 && l.lean.is_finite() && l.give.is_finite() && l.aloft.is_finite()) { return "has legs whose `follow` or `turn` isn't between 0 and 60, or with a number that is none" }
+    if !(l.apart.is_finite() && l.ahead.is_finite() && l.low.is_finite() && l.further.is_finite() && l.follow > 0.0 && l.follow <= 60.0 && l.turn > 0.0 && l.turn <= 60.0 && l.lean.is_finite() && l.give.is_finite() && l.aloft.is_finite()) { return "has legs whose `follow` or `turn` isn't between 0 and 60, or with a number that is none" }
     ""
 }
 
 // --- the body ---
 
-/// A body that goes after something that went from `was` to `now` in this step and goes on so fast. Never past it and back again for one that
-/// goes evenly, and then a little behind.
-priv fn trails(at: Vec3, speed: Vec3, was: Vec3, now: Vec3, goes: Vec3, pull: f32) -> (Vec3, Vec3) {
-    let behind = goes.times(-2.0 * (1.0 - KEEPS) / pull)
+/// A body that goes after something that is `now` there and goes on so fast. Never past it and back again for one that goes evenly, and then a little behind, unless it
+/// `keeps` all of its speed. Where that one was shoved aside, the body comes after it all the same.
+priv fn trails(at: Vec3, speed: Vec3, now: Vec3, goes: Vec3, pull: f32, keeps: f32) -> (Vec3, Vec3) {
+    let was = now.minus(goes.times(STEP))
+    let behind = goes.times(-2.0 * (1.0 - keeps) / pull)
     let (off, more) = (at.minus(was).minus(behind), speed.minus(goes))
     let k = more.plus(off.times(pull))
     let e = (-pull * STEP).exp()
@@ -279,10 +286,9 @@ priv fn Strider.foresees(s: Strider, steer: Steer, hero: Vec3, body: Vec3, yaw: 
         let on = 1.0 - i.to_f32() * 0.022
         if on > 0.0 { bend += s.bends * STEP * on ; turn += s.turns * STEP * on }
         t.velocity = t.changes(if bend != 0.0 { want.turned(bend) } else { want }, true)
-        let was = w
         w = w.plus(t.velocity.level().times(STEP))
-        let (at, fast) = trails(b, v, was, w, t.velocity.level(), s.legs.follow)
-        let (round, rate) = swings(y, spin, way + turn, if on > 0.0 { s.turns * on } else { 0.0 }, s.legs.turn)
+        let (at, fast) = trails(b, v, w, t.velocity.level(), s.pulls, s.keeps)
+        let (round, rate) = swings(y, spin, way + turn, if on > 0.0 { s.turns * on } else { 0.0 }, s.pulls_round)
         lasting = lasting.plus(fast.minus(v).times(1.0 / STEP).minus(lasting).times(LASTS))
         b = at
         v = fast
@@ -328,7 +334,7 @@ priv fn Strider.place_for<G: Ground>(s: Strider, f: Foot, steer: Steer, hero: Ve
     let (left, along) = (left_of(then.yaw), if fast > 0.05 { then.speed.times(1.0 / fast) } else { Vec3 {} })
     let aside = along.dot(left) * part_of(fast, 0.3, 1.2)
     let (front, walks) = (way_of(then.yaw, 0.0), part_of(fast, 0.2, 1.4))
-    let p = then.at.plus(left.times(f.side * g.apart * 0.5)).plus(front.times(f.side * 0.5 * s.legs.ahead * (1.0 - walks) - f.side * aside * PASSES * size + SOLE * size * (1.0 - walks * along.dot(front).abs())))
+    let p = then.at.plus(left.times(f.side * g.apart * 0.5)).plus(front.times(f.side * 0.5 * s.legs.ahead * (1.0 - walks) - f.side * aside * PASSES * size + (SOLE * size + s.legs.further) * (1.0 - walks * along.dot(front).abs())))
     p = p.minus(along.times(g.behind - HILL_AHEAD * size * s.hill())).minus(then.leans.times(AGAINST * size).at_most(AGAINST_MOST * size))
     p = then.lands.plus(p.minus(then.lands).level().at_most(REACHES * size))
     p.y = body.y
@@ -347,7 +353,7 @@ priv fn Strider.place_for<G: Ground>(s: Strider, f: Foot, steer: Steer, hero: Ve
 priv fn part_of(x: f32, from: f32, to: f32) -> f32 { ((x - from) / (to - from)).clamp(0.0, 1.0) }
 
 /// Where a foot of who stands belongs, from under him.
-priv fn Foot.home(f: Foot, l: Legs, yaw: f32, size: f32) -> Vec3 { left_of(yaw).times(f.side * l.apart * 0.5).plus(way_of(yaw, 0.0).times(f.side * l.ahead * 0.5 + SOLE * size)) }
+priv fn Foot.home(f: Foot, l: Legs, yaw: f32, size: f32) -> Vec3 { left_of(yaw).times(f.side * l.apart * 0.5).plus(way_of(yaw, 0.0).times(f.side * l.ahead * 0.5 + SOLE * size + l.further)) }
 /// Puts both feet where they belong for who stands here.
 fn Strider.stands(mut s: Strider, at: Vec3, yaw: f32, size: f32) {
     for i in 0..2u64 {
@@ -355,6 +361,30 @@ fn Strider.stands(mut s: Strider, at: Vec3, yaw: f32, size: f32) {
         s.feet[i] = Foot { side: s.feet[i].side, at: place, was: place, yaw, was_yaw: yaw }
     }
     s.goes = false
+}
+/// The same, and on the ground. `anew`: he was put there, and comes from nowhere.
+priv fn Strider.set_down<G: Ground>(mut s: Strider, at: Vec3, yaw: f32, anew: bool, size: f32, solids: [Solid], land: G) {
+    let had = s.feet
+    s.stands(at, yaw, size)
+    for i in 0..2u64 {
+        if ground_below(land, s.feet[i].at, size, solids) is .Some((there, up)) { s.feet[i] = Foot { at: there, was: there, up, was_up: up, ..s.feet[i] } }
+        if !anew { s.feet[i] = Foot { was: had[i].was, was_yaw: had[i].was_yaw, was_up: had[i].was_up, ..s.feet[i] } }
+    }
+}
+fn Strider.halts(mut s: Strider) {
+    for i in 0..2u64 { let f = s.feet[i] ; s.feet[i] = Foot { was: f.at, was_yaw: f.yaw, was_up: f.up, was_beat: f.beat, was_flat: f.flat, ..f } }
+    s.fell.clear()
+    s.was_stood = s.stood
+    s.was_round = s.round
+    s.was_pace = s.pace
+    s.was_ahead = s.ahead
+    s.was_twist = s.twist
+    s.was_lean = s.lean
+    s.was_low = s.low
+    s.was_holds = s.holds
+    s.was_lifts = s.lifts
+    s.was_flies = s.flies
+    s.was_soars = s.soars
 }
 /// Whether a foot of who stands is too far from where it belongs, or both are.
 priv fn Strider.uneasy(s: Strider, at: Vec3, yaw: f32, size: f32) -> bool {
@@ -533,17 +563,30 @@ pub fn Actor.with_legs(move a: Actor, legs: Legs) -> Actor {
     a
 }
 /// How he stands from now on, such as on guard: so many metres between his feet, the left one so far before the right one (below 0 behind it), and so low in his
-/// knees. He steps into it. What `with_legs` was given stands until the first call.
-pub fn Actor.stance(mut a: Actor, apart: f32, ahead: f32, low: f32) {
+/// knees; both feet so much `further` ahead under him than by themselves, below 0 further back. He steps into it. What `with_legs` was given stands until the first call.
+/// A clip that he waits in has the balls of his feet at two places: the same here, and no blow that begins there has to shift them.
+pub fn Actor.stance(mut a: Actor, apart: f32, ahead: f32, low: f32, further: f32 = 0.0) {
     let .Some(s) = std.mem.replace(mut a.strider, .None) else { return }
-    if (s.legs.apart - apart).abs() > 0.02 || (s.legs.ahead - ahead).abs() > 0.02 { s.restless = true }
+    if (s.legs.apart - apart).abs() > 0.02 || (s.legs.ahead - ahead).abs() > 0.02 || (s.legs.further - further).abs() > 0.02 { s.restless = true }
+    s.legs.further = further
     s.legs.apart = apart
     s.legs.ahead = ahead
     s.legs.low = low
     a.strider = .Some(move s)
 }
+/// After `act`, `play_once` or `stay` in the same step: the clip has all of him but his legs, and his feet go on finding their own steps. For whatever carries him so far as
+/// no clip can know, over any ground: a step aside, a blow with a lunge, one that throws him back.
+///
+///     g.man.act("Dodge", g.since) ; g.man.afoot()
+pub fn Actor.afoot(mut a: Actor) {
+    let .Some(w) = std.mem.replace(mut a.body.wish, .None) else { return }
+    w.afoot = true
+    a.body.wish = .Some(move w)
+}
 /// The feet that came down in this step, with the ground under them: for the sound of steps, dust and prints.
 pub fn Actor.footfalls(a: Actor) -> Vec<Footfall> { if a.strider is .Some(s) { s.fell.clone() } else { [] } }
+/// Where his body is: a little behind the walker, and over a stair on an even line. For a camera that goes along with him.
+pub fn Actor.place(a: Actor) -> Vec3 { a.at }
 /// One step on after a walker, last of all. `want`: what the walker was told. `way`: which way he is to look; none, and he stays turned as he is. When
 /// `act`, `play` or the like was called in this step that is what he does, and else he goes, or stands.
 pub fn Actor.treads(mut a: Actor, w: Walker, want: Vec3, way: Vec3, solids: [Solid]) { a.treads_on(w, want, way, solids, EmptyGround {}) }
@@ -563,11 +606,11 @@ pub fn Actor.treads_on<G: Ground>(mut a: Actor, w: Walker, want: Vec3, way: Vec3
         s = Strider { legs: move s.legs, stood: s.stood, walker: w.at, wished: yaw_of(wish), faced: to, speed: w.steer.velocity.level() }
         s.pace = s.speed.length()
         s.was_pace = s.pace
-        s.stands(w.at, to, size)
-        for i in 0..2u64 { if ground_below(land, s.feet[i].at, size, solids) is .Some((at, up)) { s.feet[i] = Foot { at, was: at, up, was_up: up, ..s.feet[i] } } }
+        s.set_down(w.at, to, true, size, solids, land)
     }
     a.was_at = a.at
     a.was_yaw = a.yaw
+    s.was_stood = s.stood
     s.stood += STEP.to_f64()
     if !put { s.goes_after(mut a, w, wish, to, size, solids, land) }
     a.strider = .Some(move s)
@@ -599,13 +642,18 @@ priv fn Strider.goes_after<G: Ground>(mut s: Strider, mut a: Actor, w: Walker, w
     s.faced = to
     // the body goes after him, and what carries him along carries it and its feet, too
     let (grounded, goes) = (w.on_ground(), w.steer.velocity.level())
-    let carried = w.at.minus(s.walker).level().minus(goes.times(STEP))
-    if grounded && !w.bumped && !s.aloft && carried.length() > 0.0005 && carried.length() < 0.5 {
+    let carried = w.rides.level()
+    if carried.length() > 0.0 && carried.length() < 0.5 {
         a.at = a.at.plus(carried)
         for i in 0..2u64 { s.feet[i].at = s.feet[i].at.plus(carried) ; s.feet[i].to = s.feet[i].to.plus(carried) }
-    } else { carried = Vec3 {} }
+    }
     let had = s.speed
-    let (place, speed) = trails(a.at.level(), s.speed, s.walker.level().plus(carried), w.at.level(), goes, s.legs.follow)
+    // in an act he is where the game has him, for that is where the blow lands
+    let acts = a.acting()
+    s.pulls = mid(s.legs.follow, s.legs.follow.max(IN_ACTS), acts)
+    s.keeps = mid(KEEPS, 1.0, acts)
+    s.pulls_round = mid(s.legs.turn, s.legs.turn.max(IN_ACTS), acts)
+    let (place, speed) = trails(a.at.level(), s.speed, w.at.level(), goes, s.pulls, s.keeps)
     s.speed = speed
     s.push = speed.minus(had).times(1.0 / STEP)
     s.lasting = s.lasting.plus(s.push.minus(s.lasting).times(LASTS))
@@ -638,7 +686,7 @@ priv fn Strider.goes_after<G: Ground>(mut s: Strider, mut a: Actor, w: Walker, w
         s.climbs = rise + (more - k * pull * STEP) * e
     }
     a.at = vec3(place.x, y, place.z)
-    let (round, rate) = swings(a.yaw, s.spin, to, s.turns, s.legs.turn)
+    let (round, rate) = swings(a.yaw, s.spin, to, s.turns, s.pulls_round)
     a.yaw = round
     s.spin = rate
     if a.yaw.abs() > std.f32.TAU {
@@ -657,7 +705,8 @@ priv fn Strider.goes_after<G: Ground>(mut s: Strider, mut a: Actor, w: Walker, w
     if on {
         s.holds = (s.holds + STEP / 0.08).min(1.0)
         s.flies = (s.flies - STEP / 0.18).max(0.0)
-        s.walks(w.steer, w.at, a.at, a.yaw, want, to, size, solids, land)
+        // a clip that has his feet has all of them, and at its end they are found where he stands
+        if a.treading(1.0) <= 0.0 { s.set_down(a.at, a.yaw, false, size, solids, land) } else { s.walks(w.steer, w.at, a.at, a.yaw, want, to, size, solids, land) }
     } else { s.soars_over(w, a.at, hips, size, solids, land) }
     s.leans(hips, size)
 }
@@ -738,7 +787,7 @@ priv fn Strider.reaches_down<G: Ground>(mut s: Strider, w: Walker, body: Vec3, y
 /// 2 through the air, `flat` how much of the clip's rolling is left out.
 @derive(Copy)
 pub struct SeenFoot { pub at: Vec3, pub yaw: f32, pub up: Vec3, pub beat: f32, pub flat: f32 }
-/// `shows`: how much of all that he does is going on his legs. `gaits`: the clips that say how the feet go, with their shares, together 1. `much`: how much the feet are where they are told here, and not where the clips have them.
+/// `shows`: how much of all that he does is on feet of his own. `gaits`: the clips that say how the feet go, with their shares, together 1. `much`: how much the feet are where they are told here, and not where the clips have them.
 /// `aloft`: from 0 on the ground to 1 in the air, where no leg has to reach it. `lift`: so many metres a foot is lifted at least. `lean`: the way it leans, as long as the angle
 /// in radians. `low`: so many metres its hips are lower. `twist`: so far they are turned to the left against what is above them, radians.
 pub struct SeenLegs { pub left: SeenFoot, pub right: SeenFoot, pub shows: f32, pub gaits: Vec<(str, f32)>, pub much: f32, pub aloft: f32, pub lift: f32, pub lean: Vec3, pub low: f32, pub twist: f32 }
@@ -749,13 +798,13 @@ priv fn Foot.seen(f: Foot, k: f32, back: bool) -> SeenFoot {
     if back { beat = if beat < 1.0 { 1.0 - beat } else { 3.0 - beat } }
     SeenFoot { at: f.was.mix(f.at, k), yaw: f.was_yaw + turn_between(f.was_yaw, f.yaw) * k, up: f.was_up.mix(f.up, k), beat, flat: mid(f.was_flat, f.flat, k) }
 }
-fn Strider.seen(s: Strider, k: f32, tall: f32, shows: f32) -> SeenLegs {
+fn Strider.seen(s: Strider, k: f32, tall: f32, goes: f32, shows: f32) -> SeenLegs {
     let pace = mid(s.was_pace, s.pace, k)
     let (shares, all, gaits): (Vec<f32>, f32, Vec<(str, f32)>) = (s.legs.shares(pace.max(0.05)), 0.0, [])
     for x in shares { all += x }
     for i in 0..shares.len() { if shares[i] > 0.0 { gaits.push((s.legs.gaits[i].clip.clone(), shares[i] / all)) } }
     let back = mid(s.was_ahead, s.ahead, k) < 0.0
-    SeenLegs { left: s.feet[0].seen(k, back), right: s.feet[1].seen(k, back), gaits, shows, much: shows * mid(s.was_holds, s.holds, k), aloft: mid(s.was_lifts, s.lifts, k), lift: 0.055 * (if tall > 0.0 { tall / 1.8 } else { 1.0 }), lean: s.was_lean.mix(s.lean, k).times(shows), low: mid(s.was_low, s.low, k) * shows, twist: mid(s.was_twist, s.twist, k) * shows }
+    SeenLegs { left: s.feet[0].seen(k, back), right: s.feet[1].seen(k, back), gaits, shows, much: shows * mid(s.was_holds, s.holds, k), aloft: mid(s.was_lifts, s.lifts, k), lift: 0.055 * (if tall > 0.0 { tall / 1.8 } else { 1.0 }), lean: s.was_lean.mix(s.lean, k).times(goes), low: mid(s.was_low, s.low, k) * goes, twist: mid(s.was_twist, s.twist, k) * shows }
 }
 /// What the whole body plays while he goes: standing, and the gaits by their shares at this moment of his round.
 fn Strider.clips(s: Strider, k: f32, share: f32, mut out: Vec<SeenClip>) {
@@ -777,5 +826,5 @@ fn Strider.clips(s: Strider, k: f32, share: f32, mut out: Vec<SeenClip>) {
         let at = if ahead < 0.0 { g.left + (2.0 + g.down - round) * g.long } else { g.left + (round + 1.0) * g.long }
         out.push(SeenClip { clip: g.clip.clone(), at: at.to_f64(), share: on_feet * shares[i] * has, once: false })
     }
-    if rest > 0.0001 { out.push(SeenClip { clip: s.legs.rest.clone(), at: s.stood + k.to_f64() * STEP.to_f64(), share: on_feet * rest, once: false }) }
+    if rest > 0.0001 { out.push(SeenClip { clip: s.legs.rest.clone(), at: s.was_stood + (s.stood - s.was_stood) * k.to_f64(), share: on_feet * rest, once: false }) }
 }

@@ -6,13 +6,18 @@ priv const HEAD: u64 = 2
 priv const LEFT: u64 = 3
 priv const RIGHT: u64 = 7
 /// Somebody of sticks, 1.8 m tall, who looks along +z: hips, back, head, and two legs of thigh, shin, foot and toes. In "Go" he lifts the left knee in the second half of
-/// the round and the right one in the first, in "Stand" none.
-priv fn sticks() -> model.Model {
-    let names = ["hips", "back", "head", "thigh.L", "shin.L", "foot.L", "toes.L", "thigh.R", "shin.R", "foot.R", "toes.R"]
-    let ups: [Option<u64>; 11] = [.None, .Some(0), .Some(1), .Some(0), .Some(3), .Some(4), .Some(5), .Some(0), .Some(7), .Some(8), .Some(9)]
-    let at = [v3(0.0, 0.92, 0.0), v3(0.0, 1.1, 0.0), v3(0.0, 1.5, 0.0), v3(0.1, 0.9, 0.0), v3(0.1, 0.48, 0.02), v3(0.1, 0.08, -0.03), v3(0.1, 0.03, 0.10), v3(-0.1, 0.9, 0.0), v3(-0.1, 0.48, 0.02), v3(-0.1, 0.08, -0.03), v3(-0.1, 0.03, 0.10)]
+/// the round and the right one in the first, in "Stand" none. With a `pelvis` the legs hang on that, beside the back, and all their joints come one later.
+priv fn sticks(pelvis: bool = false) -> model.Model {
+    let (names, ups, at): (Vec<str>, Vec<Option<u64>>, Vec<model.Vec3>) = (["hips", "back", "head"], [.None, .Some(0), .Some(1)], [v3(0.0, 0.92, 0.0), v3(0.0, 1.1, 0.0), v3(0.0, 1.5, 0.0)])
+    if pelvis { names.push("pelvis") ; ups.push(.Some(0)) ; at.push(v3(0.0, 0.91, 0.0)) }
+    let (later, on): (u64, u64) = if pelvis { (1, 3) } else { (0, 0) }
+    for (name, up, place) in [("thigh.L", 0u64, v3(0.1, 0.9, 0.0)), ("shin.L", 3, v3(0.1, 0.48, 0.02)), ("foot.L", 4, v3(0.1, 0.08, -0.03)), ("toes.L", 5, v3(0.1, 0.03, 0.10)), ("thigh.R", 0, v3(-0.1, 0.9, 0.0)), ("shin.R", 7, v3(-0.1, 0.48, 0.02)), ("foot.R", 8, v3(-0.1, 0.08, -0.03)), ("toes.R", 9, v3(-0.1, 0.03, 0.10))] {
+        names.push(name.clone())
+        ups.push(.Some(if up == 0 { on } else { up + later }))
+        at.push(place)
+    }
     let (nodes, inverse_bind, reach): (Vec<model.Node>, Vec<model.Affine>, Vec<model.Box3>) = ([], [], [])
-    for i in 0..11u64 {
+    for i in 0..names.len() {
         nodes.push(model.Node { name: names[i].clone(), parent: ups[i], rest: model.Trs { move_by: if ups[i] is .Some(p) { at[i].minus(at[p]) } else { at[i] } }, mesh: .None, skin: .None, first_morph: 0, extras: "" })
         inverse_bind.push(model.Trs { move_by: at[i].negated() }.to_affine())
         reach.push(model.Box3 {})
@@ -22,18 +27,18 @@ priv fn sticks() -> model.Model {
     let (verts, skin, indices): (Vec<f32>, Vec<u8>, Vec<u32>) = ([], [], [])
     for (j, p) in [(2u8, v3(0.0, 1.8, 0.0)), (5, v3(0.1, 0.0, -0.08)), (5, v3(0.14, 0.0, 0.0)), (6, v3(0.06, 0.0, 0.11)), (6, v3(0.1, 0.0, 0.2)), (9, v3(-0.1, 0.0, -0.08)), (9, v3(-0.14, 0.0, 0.0)), (10, v3(-0.06, 0.0, 0.11)), (10, v3(-0.1, 0.0, 0.2))] {
         for x in [p.x, p.y, p.z, 0.0f32, 1.0, 0.0, 0.0, 0.0] { verts.push(x) }
-        for b in [j, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0] { skin.push(b) }
+        for b in [if j > 2 && pelvis { j + 1 } else { j }, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0] { skin.push(b) }
     }
     for k in 1..8u32 { for i in [0u32, k, k + 1] { indices.push(i) } }
     let hull = model.Mesh { name: "hull", verts, skin, indices: indices.clone(), tangents: [], uv1: [], colors: [], morphs: [], primitives: [model.Primitive { first_index: 0, index_count: indices.len(), first_vertex: 0, vertex_count: 9, material: .None, bounds: model.Box3 {} }] }
     let still = model.Clip { name: "Stand", length: 1.0, loops: true, times: [0.0, 1.0], values: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], tracks: [model.Track { node: 2, path: .Turn, step: false, first_key: 0, keys: 2, first_value: 0 }], bounds: model.Box3 {} }
     let (values, tracks): (Vec<f32>, Vec<model.Track>) = ([], [])
     for (node, by, lifts) in [(LEFT, -0.7f32, 3u64), (LEFT + 1, 1.2, 3), (RIGHT, -0.7, 1), (RIGHT + 1, 1.2, 1)] {
-        tracks.push(model.Track { node, path: .Turn, step: false, first_key: 0, keys: 5, first_value: values.len() })
+        tracks.push(model.Track { node: node + later, path: .Turn, step: false, first_key: 0, keys: 5, first_value: values.len() })
         for k in 0..5u64 { let h = if k == lifts { by * 0.5 } else { 0.0 } ; for x in [h.sin(), 0.0f32, 0.0, h.cos()] { values.push(x) } }
     }
     let goes = model.Clip { name: "Go", length: 1.0, loops: true, times: [0.0, 0.25, 0.5, 0.75, 1.0], values, tracks, bounds: model.Box3 {} }
-    model.Model { nodes, meshes: [hull], skins: [model.Skin { joints: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], inverse_bind, reach }], clips: [still, goes], materials: [], textures: [], images: [], morph_count: 0 }
+    model.Model { nodes, meshes: [hull], skins: [model.Skin { joints: [i for i in 0..names.len()], inverse_bind, reach }], clips: [still, goes], materials: [], textures: [], images: [], morph_count: 0 }
 }
 struct Him { b: Body, f: Figure, feet: Feet, w: Walks }
 priv fn him(move b: Body) -> Option<Him> {
@@ -145,6 +150,17 @@ test "hips turn and the head stays, a lean takes the head along, and his feet kn
     assert spot(h.f.place(Joint { node: HEAD })).z > 0.08
     assert h.ball(RIGHT).minus(v3(-0.1, 0.0, 0.1)).length() < 0.001
 }
+test "legs may hang on a pelvis beside the back, and his trunk leans and turns all the same" {
+    let .Some(h) = him(of(sticks(true))?) else { assert false ; return }
+    let plan = both(stands(v3(0.1, 0.0, 0.1)), stands(v3(-0.1, 0.0, 0.1)))
+    h.treads(Treads { lean: v3(0.0, 0.0, 0.3), ..plan.clone() })
+    assert spot(h.f.place(Joint { node: HEAD })).z > 0.08
+    assert h.ball(LEFT + 1).minus(v3(0.1, 0.0, 0.1)).length() < 0.001
+    h.treads(Treads { twist: 0.5, ..plan.clone() })
+    let (hips, head) = (h.f.place(Joint { node: HIPS }), h.f.place(Joint { node: HEAD }))
+    assert hips.point(AHEAD).minus(spot(hips)).x > 0.45
+    assert head.point(AHEAD).minus(spot(head)).x.abs() < 0.001
+}
 test "with much 0 the clips have his feet, and in between they are between" {
     let .Some(h) = him(of(sticks())?) else { assert false ; return }
     let plan = both(stands(v3(0.1, 0.0, 0.35)), stands(v3(-0.1, 0.0, 0.1)))
@@ -153,6 +169,34 @@ test "with much 0 the clips have his feet, and in between they are between" {
     h.treads(Treads { much: 0.5, ..plan.clone() })
     assert h.ball(LEFT).z > 0.15
     assert h.ball(LEFT).z < 0.30
+    // on the way there it is lifted, and the one that stays where it is stays on the ground
+    assert h.ball(LEFT).y > 0.03
+    assert h.ball(RIGHT).y < 0.005
+}
+test "the feet that the clips have stand on the ground that he stands on" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    let up = v3(0.0, 1.0, -0.35).normalized()
+    let high = spot(h.f.place(Joint { node: HIPS })).y
+    h.treads(Treads { much: 0.0, ..both(Tread { up, ..stands(v3(0.1, 0.12, 0.1)) }, stands(v3(-0.1, 0.0, 0.1))) })
+    assert (h.ball(LEFT).y - 0.12).abs() < 0.01
+    assert h.ball(RIGHT).y.abs() < 0.01
+    let toes = h.f.place(Joint { node: LEFT + 3 })
+    assert spot(toes).minus(h.ball(LEFT)).normalized().dot(up) > 0.99
+    // one that is lower than the clips' floor takes the hips down
+    h.treads(Treads { much: 0.0, ..both(stands(v3(0.1, -0.12, 0.1)), stands(v3(-0.1, 0.0, 0.1))) })
+    assert (h.ball(LEFT).y + 0.12).abs() < 0.01
+    assert spot(h.f.place(Joint { node: HIPS })).y < high - 0.05
+    // in the air there is no ground
+    h.treads(Treads { much: 0.0, aloft: 1.0, ..both(stands(v3(0.1, -0.12, 0.1)), stands(v3(-0.1, 0.0, 0.1))) })
+    assert h.ball(LEFT).y.abs() < 0.005
+}
+test "ground that is known in two places is as it is there, and goes over from the one to the other" {
+    let g = Floor.Known { one: v3(0.0, 1.0, 0.0), one_up: UPRIGHT, other: v3(1.0, 2.0, 0.0), other_up: v3(-1.0, 1.0, 0.0).normalized() }
+    for (x, high) in [(0.0f32, 1.0f32), (1.0, 2.0), (0.5, 1.25)] {
+        if g.under(v3(x, 0.0, 0.0)) is .Some((y, _)) { assert (y - high).abs() < 0.001 } else { assert false }
+    }
+    let same = Floor.Known { one: v3(0.0, 1.0, 0.0), one_up: UPRIGHT, other: v3(0.0, 1.0, 0.0), other_up: UPRIGHT }
+    if same.under(v3(3.0, 0.0, 0.0)) is .Some((y, up)) { assert (y - 1.0).abs() < 0.001 ; assert up.y > 0.999 } else { assert false }
 }
 test "a body without two legs side by side has no feet to plan" {
     let b = of(sticks())?
