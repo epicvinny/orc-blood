@@ -90,6 +90,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- Nearby ground grain takes one extra pair of samples per contributing material. A game using only shared tiles skips the coating and parallax calculations.
+
 - A capture waits for the remaining picture sizes even if the last draw finished an upload.
 
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
