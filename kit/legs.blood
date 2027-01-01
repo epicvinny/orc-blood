@@ -506,7 +506,9 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
             let twist = turn_between(f.yaw, hips)
             if twist.abs() > TWISTED { f.yaw += twist - TWISTED * (if twist > 0.0 { 1.0f32 } else { -1.0f32 }) }
             let (left, other) = ((1.0 - part) / rounds, s.feet[1 - i].beat < 1.0)
-            let strained = part > 0.06 && (twist.abs() > 0.8 || f.at.minus(body.plus(UP.times(HIPS * size - s.low))).length() > LEG * size)
+            // it lifts before the next step would stretch the leg
+            let next = body.plus(s.speed.times(STEP)).plus(UP.times(HIPS * size - s.low))
+            let strained = part > 0.06 && (twist.abs() > 0.8 || f.at.minus(next).length() > LEG * size)
             if left > 0.12 && (part >= g.down || strained && (other || g.down < 0.45)) {
                 let (to, to_yaw, to_up) = s.place_for(f, steer, hero, body, yaw, want, way, left, size, solids, land)
                 // one that stands well already stays where it is

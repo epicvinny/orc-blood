@@ -183,7 +183,7 @@ pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: 
         let (one, other) = (f.under(w.left, t.left, size), f.under(w.right, t.right, size))
         one.y = level + (one.y - level) * stands
         other.y = level + (other.y - level) * stands
-        f.on_ground(b, feet, [.Known { one, one_up: UPRIGHT.lerp(t.left.up, stands), other, other_up: UPRIGHT.lerp(t.right.up, stands) }])
+        f.on_ground(b, feet, [.Known { one, one_up: UPRIGHT.lerp(t.left.up, stands), other, other_up: UPRIGHT.lerp(t.right.up, stands) }], true)
     }
     if size > 0.000001 && much > 0.0 {
         let one = f.shown(b, feet, w, w.left, t.left, t.gaits, true)
