@@ -72,7 +72,8 @@ fn Bulk.depth(k: Bulk, p: model.Vec3) -> f32 {
     let r = std.num.min(row.to_u64(), k.rows - 2)
     let (t, way) = (row - r.to_f32(), (round_of(a, b) + ROUND.to_f32() - 0.5).to_u64())
     let (one, other) = (k.edge(r, way, t), k.edge(r, way + 1, t))
-    let out = beyond(one, other, a, b)
+    // further from the middle than both ends of the line is outside, also where the line runs through the middle and its direction is rounding
+    let out = std.f32.max(beyond(one, other, a, b), (a * a + b * b).sqrt() - std.f32.max(one.2, other.2))
     if out >= 0.0 { return 0.0 - out }
     let near: f32 = 1.0e30
     for w in 0..ROUND { near = std.f32.min(near, aside_of(k.edge(r, w, t), k.edge(r, w + 1, t), a, b)) }

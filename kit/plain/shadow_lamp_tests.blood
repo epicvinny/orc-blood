@@ -63,3 +63,15 @@ test "contact reads only finished depth, with a binding to match" {
     assert text.contains("contact_light(p.place, flat_)") && text.contains("fn contact_light(")
     assert !outdoor_shader(sun.WGSL, p.shadow_text, p.shadow_lamp, p.contact).contains("contact_depth")
 }
+
+test "ground contact also works out of sunlight and needs the opaque depth prepass" {
+    let light = "${sun.WGSL}$THING_WGSL"
+    let basic = outdoor_shader(light, SHADOW_WGSL, SHADOW_LAMP_WGSL)
+    let close = outdoor_shader(light, SHADOW_WGSL, SHADOW_LAMP_WGSL, SHADOW_CONTACT_WGSL)
+    assert !basic.contains("ground_cover") && !basic.contains("contact_depth")
+    assert close.contains("if (unshaded == 0u && p.surface.y >= 0.0)")
+    assert close.contains("s.occlusion *= 1.0 - 0.55 * ground_cover(p.place, flat_, p.at.xy)")
+    assert close.contains("dot(normal, delta)") && close.contains("smoothstep(0.0025, 0.0144, r2)")
+    assert close.contains("any(at >= size - step.xx)") && close.contains("at - step.yx")
+    assert !SHADOW_CONTACT_WGSL.contains("dither(")
+}

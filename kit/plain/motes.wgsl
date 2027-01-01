@@ -104,7 +104,14 @@ fn contact(p: vec3f) -> f32 {
       // One tall centre surrounded by shorter tongues. Keep the roots
       // fixed across generations, also when the detail changes.
       if (i == 0u) { p = e.origin.xyz; }
-      else { long *= 0.59 + 0.39 * root.y; }
+      else {
+        // Space the roots around the coals. A random clump of roots
+        // would merge into a single bright streak from some angles.
+        let angle = 2.399963 * f32(i) + 6.2831853 * random3(spun(u32(e.seed.x))).y;
+        let ring = (0.30 + 0.18 * root.x) * vec2f(cos(angle), sin(angle));
+        p = e.origin.xyz + vec3f(ring.x, root.y - 0.5, ring.y) * e.room.xyz;
+        long *= 0.56 + 0.40 * root.y;
+      }
     }
     p.y += long * 0.5;
     end = vec3f(0.0);
@@ -136,7 +143,8 @@ fn contact(p: vec3f) -> f32 {
     }
   }
   let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1), vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
-  let q = corners[index % 6u];
+  // Let the top move sideways without widening the foot or its depth fade.
+  let q = corners[index % 6u] * vec2f(select(1.0, 2.9, k == FLAME), 1.0);
   var side = vec2f(cos(turn), sin(turn));
   let streak = vec2f(dot(end, right), dot(end, up));
   if (dot(streak, streak) > 1e-8) {

@@ -12,6 +12,17 @@ fn mapped_triangle(map: kit.MeshMap) -> kit.Mesh {
     m
 }
 
+test "rough leaves and layered ground limit broad lamp reflections without changing other materials" {
+    let bound = "min(glint, 0.01 * given)"
+    for leaves in [true, false] {
+        let text = map_light(leaves)
+        assert text.contains(bound)
+        assert text.contains("smoothstep(0.45, 0.70, s.roughness)")
+        assert text.contains("lamp_shadow(i, place, flat_, turn)")
+    }
+    assert !painted_shader().contains(bound) && !THING_WGSL.contains(bound)
+}
+
 test "a mapped triangle borrows its pictures and casts with the same holes" {
     let own = [mapped_triangle(.Foliage(0)), mapped_triangle(.Layers(0, 2.5))]
     let p = Painter.new(1)

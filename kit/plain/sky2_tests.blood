@@ -1,5 +1,40 @@
 namespace plain
 
+test "a ray near the horizon drops the fine folds before the broad ones" {
+    assert SKY2_CLOUD_WGSL.contains("stride * vec4f(3.0, 6.0, 9.0, 18.0)")
+    assert SKY2_CLOUD_WGSL.contains("billows(q, h, ripple, lobes)")
+    assert SKY2_CLOUD_WGSL.contains("select(1.0, weight.w, fine)")
+    assert SKY2_CLOUD_WGSL.contains("let foot = centre - ray * (0.5 * span)")
+    for level in [2u32, 3] {
+        let (_, _, steps) = sky_work(level)
+        let stride = 0.46f32 * 2.0 / steps.to_f32()
+        assert stride * 18.0 > 0.80 && stride * 3.0 < 0.80
+    }
+}
+
+test "the two fine skies resolve the cloud rim without a third moving table" {
+    let p = Painter.new(2)
+    p.prepare([])
+    let q = kit.Picture.new()
+    q.atmosphere = true
+    for (level, side) in [(2u32, 480u32), (3, 640), (1, 240), (0, 160)] {
+        q.air_level = .Some(level)
+        let commands = painted(mut p, q, 1440, 810)
+        let views = 0u32
+        for c in of(commands, 4) {
+            if c[0] == CLOUD_SKY {
+                assert c[1] == side && c[2] == side
+                views += 1
+            }
+        }
+        let (_, _, steps) = sky_work(level)
+        assert (steps >= 10) == (level >= 2)
+        assert views == 1 && p.wrong.is_empty()
+        q.time += 1.0
+        assert of(painted(mut p, q, 1440, 810), 4).is_empty()
+    }
+}
+
 test "the atmosphere keeps two sparse layers of stars fixed through dusk" {
     assert SKY2_WGSL.contains("stars_on(way, 170.0, 0.016")
     assert SKY2_WGSL.contains("stars_on(way, 48.0, 0.019")

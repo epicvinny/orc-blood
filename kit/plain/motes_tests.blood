@@ -1,6 +1,8 @@
 namespace plain
 
 test "rooted flames share one glow draw and never pay for the soft targets" {
+    assert MOTES_GLOW_WGSL.contains("burning(q, m.look.z)")
+    assert MOTES_GLOW_WGSL.contains("max(stem, detached)")
     let p = ready([])
     let q = kit.Picture.new()
     q.emit(kit.Emitter { kind: .Flame, at: kit.UP, count: 5, grow: 2.9 })
