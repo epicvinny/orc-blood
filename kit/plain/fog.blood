@@ -1,0 +1,73 @@
+/// Shafts of light and banks of low mist in the main view. The grid uses
+/// metres along each ray, so a bank holds still when the camera turns.
+namespace plain
+
+priv const FOG_CELLS: u32 = 97125
+priv const FOG_SUM: u32 = 97126
+priv const FOG_CELLS_READ: u32 = 97127
+priv const FOG_SUM_READ: u32 = 97128
+priv const FOG_DATA: u32 = 97129
+priv const FOG_GROUP: u32 = 97130
+priv const FOG_TEXT: u32 = 97131
+priv const FOG_DRAW: u32 = 97134
+
+@derive(Copy, Eq)
+struct FogGrid { x: u32 = 0, y: u32 = 0, z: u32 = 0 }
+
+fn fog_grid(w: u32, h: u32, level: u32) -> FogGrid {
+    let cell: u32 = if level == 0 { 32 } else if level == 1 { 24 } else if level == 2 { 18 } else { 14 }
+    let z: u32 = if level == 0 { 12 } else if level == 1 { 16 } else if level == 2 { 24 } else { 32 }
+    FogGrid { x: std.num.min((w + cell - 1) / cell, 320), y: std.num.min((h + cell - 1) / cell, 160), z }
+}
+priv fn Painter.fit_fog(mut p: Painter, grid: FogGrid) {
+    if p.fog_grid == grid { return }
+    if p.fog_grid.x == 0 {
+        p.out.buffer(FOG_DATA, 288, render.UNIFORM)
+        p.out.group(FOG_GROUP, FRAME_LAYOUT, [(.Uniform, FOG_DATA)])
+        let light = "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$FOG_SHADOW_WGSL$FOG_WGSL$FOG_LIGHT_WGSL"
+        p.out.shader(FOG_TEXT, light)
+        p.out.shader(FOG_TEXT + 1, "$FRAME_WGSL$FOG_WGSL$FOG_SUM_WGSL")
+        p.out.shader(FOG_TEXT + 2, "$FRAME_WGSL$FOG_WGSL$FOG_ON_WGSL")
+        p.out.pipeline(FOG_DRAW, render.Pipeline { shader: FOG_TEXT, layouts: [FRAME_LAYOUT, p.light.layout(), FRAME_LAYOUT, SEEN_LAYOUT], targets: [.Rgba16Float], cull: 0 })
+        p.out.pipeline(FOG_DRAW + 1, render.Pipeline { shader: FOG_TEXT + 1, layouts: [FRAME_LAYOUT, ONE_LAYOUT, FRAME_LAYOUT], targets: [.Rgba16Float], cull: 0 })
+        p.out.pipeline(FOG_DRAW + 2, render.Pipeline { shader: FOG_TEXT + 2, layouts: [FRAME_LAYOUT, ONE_LAYOUT, FRAME_LAYOUT, DEPTH_LAYOUT], targets: [.Rgba16Float], cull: 0, blend: 1 })
+    } else {
+        for id in [FOG_CELLS_READ, FOG_SUM_READ, FOG_CELLS, FOG_SUM] { p.out.free(id) }
+    }
+    for (id, group) in [(FOG_CELLS, FOG_CELLS_READ), (FOG_SUM, FOG_SUM_READ)] {
+        p.out.texture(id, grid.x, grid.y * grid.z, 1, 1, .Rgba16Float, render.SAMPLED | render.TARGET)
+        p.out.group(group, ONE_LAYOUT, [(.Texture, id), (.Sampler, SMOOTH)])
+    }
+    p.fog_grid = grid
+}
+
+fn Painter.fog(mut p: Painter, picture: kit.Picture) {
+    let .Some(f) = picture.fog else { return }
+    if f.dust == 0.0 && f.banks.is_empty() { return }
+    let grid = fog_grid(p.inner.0, p.inner.1, p.air_detail(picture))
+    let b = std.bytes.Bytes.with_capacity(288)
+    let _ = put(mut b, [grid.x.to_f32(), grid.y.to_f32(), grid.z.to_f32(), f.reach.clamp(0.1, 2000.0),
+        f.dust.min(10.0), f.sun.min(20.0), f.lamps.min(20.0), f.banks.len().to_f32()])
+    for bank in f.banks {
+        let a = bank.at.minus(picture.camera.at)
+        let r = bank.radii
+        if !put(mut b, [a.x, a.y, a.z, bank.density.min(10.0), 1.0 / r.x, 1.0 / r.y, 1.0 / r.z, 0.0]) {
+            p.says("Give the fog bank finite radii and a place close to the eye.")
+            return
+        }
+    }
+    p.fit_fog(grid)
+    p.out.write_buffer(FOG_DATA, 0, b.view_of())
+    for (i, target, source) in [(0u32, FOG_CELLS, p.light.group()), (1, FOG_SUM, FOG_CELLS_READ), (2, LIGHT, FOG_SUM_READ)] {
+        let clear: Option<[f32; 4]> = if i == 2 { .None } else { .Some([0.0, 0.0, 0.0, 0.0]) }
+        p.out.pass(1, [render.ColorTarget { texture: target, clear }], .None)
+        p.out.use_pipeline(FOG_DRAW + i)
+        p.out.use_group(0, FRAME_GROUP)
+        p.out.use_group(1, source)
+        p.out.use_group(2, FOG_GROUP)
+        if i == 0 { p.out.use_group(3, OPEN_GROUP) }
+        if i == 2 { p.out.use_group(3, DEPTH_GROUP) }
+        p.out.draw(3, 1, 0, 0)
+        p.out.end_pass()
+    }
+}

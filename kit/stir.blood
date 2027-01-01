@@ -29,7 +29,6 @@ pub const STIR_LASTS: f32 = 4.0
 pub fn Waves.stir(mut w: Waves, at: Vec3, wide: f32, high: f32, foam: f32) {
     if !(at.is_finite() && wide.is_finite() && high.is_finite() && foam.is_finite()) || wide <= 0.0 { return }
     let now = w.seconds
-    w.stirred.retain { s => now - s.when < STIR_LASTS && s.when <= now }
     while w.stirred.len() >= MOST_STIRS { let _ = w.stirred.remove(0) catch { _ => return } }
     let drift = if w.basin.rivers.is_empty() { Vec3 {} } else { w.runs(at) }
     w.stirred.push(Stir { at, when: now, wide: wide.clamp(0.05, 6.0), high: high.clamp(-0.5, 0.5), foam: foam.clamp(0.0, 1.0), drift })
@@ -107,11 +106,27 @@ pub fn Wake.wade(mut k: Wake, mut w: Waves, at: Vec3, wide: f32) -> f32 {
 
 /// Drops that fly up where something struck the water, and a little mist. `age`: seconds since then. `strong`: 1 is somebody who runs, 3 a boulder.
 pub fn Picture.splash(mut p: Picture, seed: u64, at: Vec3, age: f32, strong: f32) {
-    if !(age >= 0.0 && age < 1.2 && strong > 0.0 && strong.is_finite()) { return }
+    if !(age >= 0.0 && strong > 0.0 && strong.is_finite() && at.is_finite()) { return }
     let k = strong.min(8.0).sqrt()
+    let life = (0.55 * k).min(1.2)
+    if age >= life { return }
     let white = rgb(0xDCE6E8)
-    p.burst(seed, "splash", at, age, Burst { look: .Smoke, count: (16.0 * k).to_u32(), speed: 3.3 * k, life: 0.55 * k, size: 0.055 * k, color: white, bright: 1.0, falls: 9.8, spread: 0.45 })
-    p.burst(seed, "mist", at, age, Burst { look: .Smoke, count: (5.0 * k).to_u32(), speed: 1.3 * k, life: 0.7 * k, size: 0.28 * k, color: white, bright: 1.0, falls: 2.5, spread: 0.8 })
+    let r = dice(seed, "splash")
+    // The fastest drops of a running step reach 70 cm. The lower ones fan out around the foot.
+    let count = (24.0 * k).ceil().to_u32()
+    for i in 0..count {
+        let a = r.unit_f32() * std.f32.TAU
+        let up = 1.0 - 0.74 * i.to_f32() / count.to_f32()
+        let out = r.range_f32(0.38, 1.5) * (1.25 - up)
+        let speed = vec3(a.sin() * out, 3.7 * up, a.cos() * out).times(k)
+        let drop = at.plus(speed.times(age)).minus(UP.times(0.5 * WATER_G * age * age))
+        let wide = r.range_f32(0.015, 0.044) * k
+        let fade = 1.0 - soft(0.55 * life, life, age)
+        if drop.y < at.y { continue }
+        let tail = drop.minus(speed.minus(UP.times(WATER_G * age)).times(age.min(0.012)))
+        p.sprite(Sprite { look: .Dust, at: drop, tail, size: wide, color: white, fade })
+    }
+    p.burst(seed, "mist", at, age, Burst { look: .Smoke, count: (6.0 * k).to_u32(), speed: 1.8 * k, life, size: 0.23 * k, color: white, bright: 0.8, falls: 3.5, spread: 0.8 })
 }
 
 /// How fast somebody can walk in this water, as a share of dry ground: wet feet hardly matter, to the knee it is three quarters, to the chest a third.

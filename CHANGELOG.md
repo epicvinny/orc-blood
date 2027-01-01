@@ -15,6 +15,13 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc serve --server-port N` chooses the game's port beside the page's `--port`. The server only binds a datagram socket with `--udp`. A port given to the native server then holds for both protocols.
 
 - `net.Fields.restores()` and `net.Exact.restores()` tell a game when to put a view or a correction back into a body. `net.snapshot` lets tests compare the whole state of a player to the bit.
+- Games can tune the shade cast by the banks, foam on the beach and in rapids, and ripples on a stream independently of the open sea.
+
+- Set `RiverCut.down` where a survey gives the direction of the current across a fall or through a bend, even when the middle of the bed moves sideways.
+
+- Water reports the wetness of a bank and its deep colour. A game can set the time between breakers, their run up a beach, the wet strip, the soft edge and the tint of the bed.
+
+- Leaves cast short contact shade. With light boxes, `Indirect.corners` also darkens sheltered ground under a roof or crown.
 - Light probes look farther ahead and check for walls on the way to each surface. A picture without boxes needs no probe textures.
 - Local light follows the outdoor sun, the camera's subpixel shift and the chosen light level, including cinema.
 - Nearby solid objects now darken the ground between them with `Indirect.corners`.
@@ -28,7 +35,13 @@ For those who change the engine: whoever changes something that a game notices w
 - `holds: [carve.Carry { .. }]` in a figure's `carve.Figure`: what it carries in the game, for `orc bones`. `orc make` writes it into the file; `orc move` refuses it. For files from elsewhere say it behind the command, with `--holds`.
 - `p.float_text(at, size, color, text)`: words at a place in the world without a ground, such as what a blow took. They stay where they are, also when they cover each other.
 - `kit.Water` is a sea that the rules know as well as the picture does, in a game that says `fn waters() -> bool { true }`. Its waves come from a wind in metres a second, as measured at sea; `g.waves.at(place)` says how high it stands, which way is up on it and how it runs, and `p.water = .Some(g.water)` draws the same surface, with foam where the waves break, gusts, the ground below and what it mirrors. `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, and `mix` goes from one to another without a jump. `p.sea` stays as it was.
-- Before a temporal shot, the tool draws up to sixteen preceding steps.
+- Before a temporal shot, including each still of a strip, the tool draws up to sixteen preceding steps.
+
+- Automatic scaling leaves room for slow pictures and responds to repeated overruns even when the average fits.
+
+- Changing the inside scale keeps temporal samples and exposure until the camera cuts or the screen size changes.
+
+- Temporal pictures build history gradually after a cut. Moving edges discard mixed depths and water can refuse the sky or ground behind it. Changing the inside scale reuses both full-size pictures.
 
 - Games can opt into temporal scaling and film with four quality levels, live adjustment and separate controls for the parts of a picture.
 
@@ -40,6 +53,10 @@ For those who change the engine: whoever changes something that a game notices w
 - Reflections use the shared roughness and leave out leaves and distant crowd forms.
 - `Game.indirect` lets nearby surfaces return light and shade one another, with coarse boxes for what is outside the picture.
 
+- Picture.emit sends a source of sparks, fire, smoke, dust or weather to the card. It needs no state in the game.
+- An emitter with `from_eye: true` can follow the camera even when a tool changes the view.
+- A game can light a grid of fog with the sun, lamps and their shadows and place banks of mist near the ground.
+- Games can opt into scattering tables for sky and mirrors with sun, moon, stars and a moving cloud layer tied to the shadows on the ground.
 - Planted copies with Near shadows cast only in the first outdoor square. The cached ground map never takes them.
 - A planted shape can also be a solid model. Planted copies share the frame's depth ranges and use their roots to recover last frame's wind. A turning crown leaves its motion invalid.
 - `Game.clusters()` lets the card choose groups of a packed mesh and select planted shapes for the main camera and sun. An upright tree can use 64 views with normals and depth. Hosts need commands 32 through 34.
@@ -68,9 +85,32 @@ For those who change the engine: whoever changes something that a game notices w
 
 - A page playing with others keeps at most two pictures on their way to the graphics card. A busy card no longer gets a long queue of old pictures while the players fight. Orders still go out every step.
 - A walker who stood on a stone was carried to another solid when a game made its list of solids anew with other things before the stone, as a large map does that only keeps what is near. Call `walker.relists(old, new)` after each new list: it finds the stone again. A game whose list keeps its order needs nothing.
+- Water looks up threads of foam only where it breaks and follows reflections along a line in the picture. Smaller maps keep the same set of short waves.
+
+- A waterfall keeps its foam and motion when seen from below. Its depth in the picture follows its slope.
+
+- Foam follows back eddies without a jump. Dry river cells leave the ground and its motion visible.
+
+- A running step throws a fan of drops that fall under gravity. Old wakes leave the picture after four seconds even in still water.
+
+- Fine waves keep their shape when walking with temporal reconstruction, including at a shallow viewing angle.
+
+- Water follows the selected detail for waves, reflections and shadows. The sea and rivers now receive the same outdoor shadows as the ground.
+
+- Movement beyond a lamp's reach no longer redraws shadows at the corners of its maps.
+- Outdoor sun maps skip tall things whose full reach, including wind, lies outside the light's view.
+- Planted shapes and compact solids no longer read an empty corner shade picture when indirect light is on.
+
+- The time for indirect light now appears under timer 7, separate from compute work on timer 5.
+
+- Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
+- The height of the cloud layer and the detail of the water can be set independently.
+- A cluster of flames keeps a tall core while smaller tongues curl away from it.
+- Fog and lit particles follow the same overlapping shadows and distant ground as the surfaces.
+- Thin overcast moves with the lower clouds and fades into the distant haze.
+- Sky and fog now follow changes of the display preset unless the picture overrides their level.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.
 - A packed solid keeps its cheaper groups and its own motion even when another shape comes first.
-- Walls used for bounced light no longer darken nearby surfaces when corner shade is off. Dark surfaces show more of the light returned to them.
 - Wet ground now darkens along the waterline even when the bank faces a bright sky.
 
 - Waves slow down all the way to the shore, including when it lies between two points of the ground.

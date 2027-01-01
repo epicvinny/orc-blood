@@ -38,11 +38,17 @@ fn shadow_lamps(lamps: [Light], eye: kit.Vec3, most: u64, steady: bool) -> Vec<u
     [out[i] for i in 0..std.num.min(most, out.len())]
 }
 
-/// A conservative box test. Include the full sway in the same bounds as the sun sees.
+/// The light reaches a sphere, even though its six maps fill a cube. A swaying
+/// branch in a corner of the cube should leave the two adjacent faces at rest.
 fn Block.in_reach(b: Block, at: kit.Vec3, reach: f32) -> bool {
     let d = b.middle.minus(at)
     let (x, y, z) = (b.halves[0], b.halves[1], b.halves[2])
-    d.x.abs() <= reach + x.x.abs() + y.x.abs() + z.x.abs()
-        && d.y.abs() <= reach + x.y.abs() + y.y.abs() + z.y.abs()
-        && d.z.abs() <= reach + x.z.abs() + y.z.abs() + z.z.abs()
+    // Discard distant things on the first axis that rules them out.
+    let dx = d.x.abs() - (x.x.abs() + y.x.abs() + z.x.abs())
+    if dx > reach { return false }
+    let dz = d.z.abs() - (x.z.abs() + y.z.abs() + z.z.abs())
+    if dz > reach { return false }
+    let dy = d.y.abs() - (x.y.abs() + y.y.abs() + z.y.abs())
+    let near = kit.vec3(dx.max(0.0), dy.max(0.0), dz.max(0.0))
+    near.dot(near) <= reach * reach
 }
