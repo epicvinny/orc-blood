@@ -60,10 +60,12 @@ priv fn clearance(pin: model.Vec3, down: model.Vec3, out: model.Vec3, stops: [Ca
         for p in [s.a, s.b] {
             let v = p.minus(pin)
             let (x, y) = (v.dot(out), v.dot(down))
-            if y <= 0.0 && x <= -s.radius { continue }
+            if y <= 0.0 && x <= 0.0 { continue }
             let far = (x * x + y * y).sqrt()
-            if y < -s.radius || far < 0.000001 { continue }
-            let to = std.f32.atan2(x, y.max(0.0)) + std.f32.asin((s.radius / far).min(1.0))
+            if far < 0.000001 { continue }
+            // A raised limb can carry the flap higher than its pin. Forgetting
+            // it at that instant lets the cloth fall right through the limb.
+            let to = std.f32.atan2(x, y) + std.f32.asin((s.radius / far).min(1.0))
             angle = angle.max(to)
         }
     }
@@ -101,7 +103,7 @@ pub fn Figure.hang(mut f: Figure, b: Body, link: Link, pull: model.Vec3, most: f
             let side = straight.cross(out)
             // When upside down fold to the outside, never take a shortcut through the body.
             let slope = std.f32.atan2(aim.dot(out), aim.dot(straight).max(0.08))
-            let angle = slope.max(clearance(pin, straight, out, stops)).min(1.55)
+            let angle = slope.max(clearance(pin, straight, out, stops)).min(most)
             let across = aim.dot(side).clamp(-0.38, 0.38)
             aim = straight.times(angle.cos()).plus(out.times(angle.sin())).plus(side.times(across)).normalized()
         }
@@ -120,6 +122,8 @@ test "a wide flap clears the round end of a slanting capsule and lies on the gro
     let stop = Capsule { a: model.Vec3 { z: -0.15 }, b: model.Vec3 { y: -0.5, x: 0.1 }, radius: 0.25 }
     let angle = clearance(model.Vec3 {}, down, FRONT, [stop])
     assert (angle - std.f32.PI / 6.0).abs() < 0.001
+    let lifted = Capsule { a: stop.a, b: model.Vec3 { y: 0.16, z: 0.2 }, radius: 0.1 }
+    assert clearance(model.Vec3 {}, down, FRONT, [lifted]) > 2.0
     let way = above_floor(down, down.negated(), 0.2, FRONT)
     assert (way.y + 0.2).abs() < 0.001 && way.z > 0.97
     assert (way.length() - 1.0).abs() < 0.001
