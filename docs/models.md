@@ -231,6 +231,25 @@ turns.push(.Body(x, 0.0, z))
 - A four-legged figure sits when `.Body` lowers the hips, `.Turn` tips the back up and the head back down; the feet keep their prints by themselves. For a pounce it sinks first, reaches ahead with `.Put` at the top of the leap, and gives at the knees as it lands. In the game it goes ahead only from takeoff to landing.
 - Painted eyes and short fur: paint eyes smoothly rather than carving eyelids inside the head; for short fur carve tufts into `body` where the outline shows them and paint short streaks in `paint` and `dist` (no shells, no hair).
 
+### Does it move as people can? orc bones
+
+`orc make` finds feet that slide and skin that tears. Whether an elbow bends the wrong way, a sword goes through the chest or a blow hits with its flat, `orc bones assets/NAME.glb` says: every clip, 60 moments a second, the worst first, with the second, the joint, by how much, and what to change. It is for whoever is built like a person. Its strip shows skeleton and volumes from the right and from ahead, red where something is wrong; `--clip Strike` shows one clip.
+
+What a figure carries is no part of its skin when the game puts it into the hand with `p.held`. So say it beside `moves`, with the same numbers, or nobody looks at the weapon:
+
+```blood holds
+        holds: [
+            carve.Carry { model: "sword", on: "arm.R.hand", at: (0.03, -0.07, -0.03), edge: (0.0, -1.0, 0.0), clips: ["Strike", "Guard"] },
+            carve.Carry { model: "sword", on: "hips", at: (-0.24, 0.07, -0.05), turn: (-35.0, 174.0, 0.0), clips: ["Idle", "Walk", "Run"] },
+        ]
+```
+
+- `model` is a file in `assets/`. `at` is in metres and `turn` in degrees about x, then y, then z, both as the kit has them, with -z ahead: `kit.turn_about(kit.RIGHT, x).then(kit.turn_about(kit.UP, y)).then(kit.turn_about(kit.vec3(0.0, 0.0, 1.0), z))` in radians is the same turn. Change one, change both: the picture comes from the game, and the judgement from here.
+- `edge` is the side that cuts, in the thing's own axes. With it the thing is a weapon, and a clip in which its point goes faster than four times the figure's height a second is a blow. `clips` are the moves in which it is carried so; without them, all.
+- A weapon that is a line of the figure needs only its joint: `carve.Carry { on: "haft", edge: (0.0, -1.0, 0.0) }`.
+- **A blow that is one:** the point is fastest before the figure, arm and weapon reach out to at least six tenths of their length, the edge looks where it goes, the hips turn first, then the chest, then the arm, and both feet are down with the weight between them. `orc bones` measures each of these, and tells the step at which it hits, for the game's damage.
+- The limits are what healthy adults reach and 15 degrees more. A monster may go beyond: then its alarms are meant so.
+
 ### A file with a skeleton of its own: orc move
 
 A `.glb` that already has a skeleton (such as a person made elsewhere; one without is [below](#a-still-file-from-a-glb-without-a-skeleton-to-a-walk)) gets its movements from the same `figure` function, in `impl carve.Moves` instead of `Shape`, with `joints` from the file in place of `points`. Keep the downloaded original outside `assets/` — for example `art/source/Fox.glb`, separate from the generated `assets/fox.glb`. Run `orc model art/source/Fox.glb` first to see its joint names and compare its reported height (in the file's own units) against expected metres (`kit.actor`'s `tall` only sizes playback; `orc move` needs a metre-scale source before writing gaits or raising `.Go` speed), then write `models/NAME.blood` and run `orc move fox --onto art/source/Fox.glb`. Separate example with `NAME` = `hero` (`orc move hero --onto art/source/Hero.glb`):

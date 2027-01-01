@@ -1,0 +1,47 @@
+/// Whether a figure moves as people do, for `orc bones`. All the judging is in figure/judge.blood; here it gets its orders, and its answer becomes text.
+namespace game
+
+/// What cli/lib/bones.mjs asks. `turn`: four numbers. `bytes`: how long the load's own file is, all of them one after the other; 0 for a part of the figure.
+@derive(std.Json)
+struct Order { clip: str, tall: f64, rounds: Vec<str>, loads: Vec<Carried> }
+@derive(std.Json)
+struct Carried { name: str, on: str, at: Vec<f64>, turn: Vec<f64>, edge: Vec<f64>, clips: Vec<str>, bytes: u64 }
+
+priv fn place(x: [f64]) -> model.Vec3 { model.Vec3 { x: x[0].to_f32(), y: x[1].to_f32(), z: x[2].to_f32() } }
+priv fn loads_of(o: Order, things: [u8]) -> Vec<figure.Load> fails { figure.Trouble } {
+    let (out, from): (Vec<figure.Load>, u64) = ([], 0)
+    for c in o.loads {
+        let thing: Option<model.Model> = if c.bytes == 0 { .None } else { match try model.load(things[from..from + c.bytes], model.LoadOptions { from_anywhere: true }) {
+            .Ok(m) => .Some(m)
+            .Err(e) => { fail figure.Trouble { what: "${c.name} can't be used: ${e.message()}.", fix: "Look at it with orc model." } }
+        } }
+        out.push(figure.Load { name: c.name.clone(), on: c.on.clone(), at: place(c.at), turn: model.Quat { x: c.turn[0].to_f32(), y: c.turn[1].to_f32(), z: c.turn[2].to_f32(), w: c.turn[3].to_f32() }, edge: place(c.edge), clips: c.clips.clone(), thing: move thing })
+        from += c.bytes
+    }
+    out
+}
+priv fn order_of(text: [u8]) -> Order fails { figure.Trouble } {
+    match try std.json.decode_bytes<Order>(text) { .Ok(o) => o, .Err(_) => { fail figure.Trouble { what: "The order can't be read.", fix: "Bring the engine up to date." } } }
+}
+
+/// The judgement as JSON, or `{"what": .., "fix": ..}` when the engine doesn't take one of the files.
+@export("orc_bones")
+pub fn orc_bones(order: [u8], file: [u8], things: [u8], mut out: [u8]) -> u32 {
+    let text = try { judged(order_of(order)?, file, things)? } catch { figure.Trouble { what, fix } => trouble(what, fix) }
+    if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, text) }
+    text.len().to_u32()
+}
+priv fn judged(o: Order, file: [u8], things: [u8]) -> str fails { figure.Trouble } {
+    std.json.encode(figure.load(file)?.judged(loads_of(o, things)?, o.tall.to_f32(), o.clip, o.rounds))
+}
+
+/// What of it a picture shows at each of these seconds of the clip that the order names: four times how many places and the places, for bones, body, loads and marks.
+@export("orc_bones_shown")
+pub fn orc_bones_shown(order: [u8], seconds: [f32], file: [u8], things: [u8], mut out: [u8]) -> u32 {
+    let b = std.bytes.Bytes.new()
+    let all: Vec<figure.Shown> = try { let o = order_of(order)? ; figure.load(file)?.shown(loads_of(o, things)?, o.tall.to_f32(), o.clip, seconds) } catch { figure.Trouble { .. } => [] }
+    for s in all { put_places(s.bones, mut b) ; put_places(s.body, mut b) ; put_places(s.held, mut b) ; put_places(s.marks, mut b) }
+    if b.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, b.view_of()) }
+    b.len().to_u32()
+}
+priv fn put_places(all: [model.Vec3], mut b: std.bytes.Bytes) { put_n(mut b, all.len()) ; for p in all { for x in [p.x, p.y, p.z] { put_f(mut b, x) } } }
