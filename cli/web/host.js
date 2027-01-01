@@ -397,6 +397,7 @@ export class Host {
       encoder.copyBufferToBuffer(timer.resolveBuffer, 0, timer.readBuffer, 0, passIndex * 2 * 8);
     }
     device.queue.submit([encoder.finish()]);
+    this.rays?.record(stream);
     return drawn;
   }
   /** Runs one steady picture with GPU pass timestamp queries and returns validated total GPU milliseconds. */

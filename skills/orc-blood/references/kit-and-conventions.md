@@ -9,6 +9,8 @@ In-game canonical docs: `engine/docs/first-page.md` and `engine/kit/README.md`.
 
 ## Coordinates, units, and rendering rules
 
+For a check on light in a plain game, compare `orc see --truth --samples 16` to a still at the same step with `--no-words`. Only the opaque pass sent to the card can block a ray. Later hits use a smaller colour sheet and face normals. Water, glass and the finish stay as drawn. Read `drawn.truth` and the kit guide for limits. Use F8 on an `orc open` page with `?truth=64` to gather or play on.
+
 A custom painter can use `plain.ray_tree` and `plain.RAYS_WGSL` for opaque triangles, with `plain.RAYS_REFIT_WGSL` for moving corners. See the buffer layout and dispatch order in the kit guide. The ordinary game pays for none of these.
 
 | Rule | Exact convention |
