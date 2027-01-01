@@ -153,6 +153,7 @@ struct Painter {
     fog_grid: FogGrid = FogGrid {}
     mote_room: MoteRoom = MoteRoom {}
     sign_room: SignRoom = SignRoom {}
+    clusters: Clusters = Clusters {}
     decal_room: bool = false
     water: WaterRoom = no_water()
     harm_room: HarmRoom = HarmRoom {}
@@ -776,6 +777,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         return
     }
     if resize {
+        if G.clusters() { p.drop_depth() }
         p.resize(width, height, inner)
         glows = if p.image.on { std.num.min(p.glows, p.image.choice.bloom) } else { p.glows }
         frame.clear()
@@ -923,11 +925,17 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         let inspected_actors = others.inspect_actors(picture.actors, picture.between, camera)
         p.inspect_json = p.build_inspect_json(picture, aspect, all_lights, light_order, lit_by.len(), slots, blocks, whose, whose_mesh, seen, inspected_actors)
     }
+    if G.clusters() { p.cull(picture, aspect) }
     let shown = if p.shared.want.motion {
         let list = compact_runs(draws, seen, bytes.view_of(), first, mut more, mut whose)
-        p.last_places(picture, frame.view_of(), whose, bytes.view_of())
+        let old = p.last_places(picture, frame.view_of(), whose, bytes.view_of())
+        if G.clusters() { p.pick_trees(mut list, bytes.view_of(), old.view_of()) }
         list
-    } else { only_seen(draws, seen, bytes.view_of(), first, mut more) }
+    } else {
+        let list = only_seen(draws, seen, bytes.view_of(), first, mut more)
+        if G.clusters() { p.pick_trees(mut list, bytes.view_of(), []) }
+        list
+    }
     let shown_panes = glass_in_order(panes, seen, blocks, whose, picture.camera, others.panes(camera, picture.camera, picture.things.len()))
     let floor = if mirrors { View.Camera(mirror_sight(picture, aspect)) } else { View.Lamp }
     let in_floor: Vec<Draw> = if mirrors { only_seen(draws, seen_among(floor, blocks), bytes.view_of(), first, mut more) } else { [] }
@@ -954,7 +962,10 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.use_group(0, FRAME_GROUP)
         if !shades[i].is_empty() { p.out.vertices(1, THINGS, 0) }
         p.draw_things(shades[i], SHADE)
-        if throws[i].map != RIDGE { others.shade(View.Map(throws[i].from, picture.camera.at), mut p) }
+        if throws[i].map != RIDGE {
+            if G.clusters() { p.draw_clusters(SHADE, throws[i].map == 0) }
+            others.shade(View.Map(throws[i].from, picture.camera.at), mut p)
+        }
         p.out.end_pass()
     }
 
@@ -965,6 +976,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.begin_form()
         if !shown.is_empty() { p.out.vertices(1, THINGS, 0) }
         p.draw_things(shown, FORM)
+        if G.clusters() { p.draw_clusters(FORM) }
         others.form(camera, mut p)
         p.out.end_pass()
         if p.shared.want.pyramid { p.depth_ranges() }
@@ -1000,6 +1012,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.vertices(1, THINGS, 0)
     }
     light_things<G>(mut p, shown, THING, FRAME_GROUP, HARM_GROUP)
+    if G.clusters() { p.draw_clusters(THING) }
     others.light(camera, mut p)
     if G.monitors() && screens.0 > 0 { p.show_screens(screens.0) }
     // only where nothing else is
