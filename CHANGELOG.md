@@ -13,6 +13,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
 - The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
 - `orc speed PLAY --walk` follows a play for up to a minute. It reports the slowest hundredth and thousandth, the worst interval and its moment, and estimated missed refreshes. `--json` includes each picture and its card time.
 - The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.
