@@ -50,9 +50,15 @@ export function statements(lines, open, from, to) {
   return out;
 }
 
+/** The folders of a game's packages. Another package may lie inside one of them, such as an example that comes with it: that is no part of the game, even where it has the same names. */
+function packagesOf(game, files) {
+  const list = /\bmembers\s*:\s*\[([^\]]*)\]/.exec(fs.readFileSync(path.join(game, 'workspace.blood'), 'utf8').replace(/\/\/.*$/gm, ''))?.[1] ?? '', members = new Set([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+  const packages = files.filter((f) => path.posix.basename(f) === 'package.blood').map((f) => path.posix.dirname(f));
+  return (file) => members.has(packages.filter((p) => file.startsWith(`${p}/`)).sort((a, b) => b.length - a.length)[0]);
+}
 /** All sources of a game's packages: looks for the lines of a function by its name in the module. */
 export function sourcesOf(game) {
-  const files = filesIn(game).filter((f) => f.endsWith('.blood') && !/^(\.orc|publish|models|art|node_modules|assets)[\\/]/.test(f)).map((f) => { const text = fs.readFileSync(path.join(game, f), 'utf8'); return { file: f.split(path.sep).join('/'), text, space: /^\s*namespace\s+([\w.]+)/m.exec(text)?.[1] ?? '' }; });
+  const all = filesIn(game).filter((f) => f.endsWith('.blood')).map((f) => f.split(path.sep).join('/')), within = packagesOf(game, all), files = all.filter(within).map((f) => { const text = fs.readFileSync(path.join(game, f), 'utf8'); return { file: f, text, space: /^\s*namespace\s+([\w.]+)/m.exec(text)?.[1] ?? '' }; });
   const known = new Map(), opened = new Map();
   const read = (f) => { if (!opened.has(f)) opened.set(f, { lines: f.text.split(/\r?\n/), open: openAt(f.text) }); return opened.get(f); };
   /** { file, from, to, name, head } with lines from 0, or null. `symbol`: blood$PACKAGE.NAME$SUM. */

@@ -81,6 +81,9 @@ test('a fall while drawing says its line too: in a play, which is drawn now and 
     swap('game/game.blood', 'pub fn Game.draw(mut g: Game, width: u32, height: u32, between: f32) {\n', 'pub fn Game.draw(mut g: Game, width: u32, height: u32, between: f32) {\n    if g.x > 0.5 {\n        let wide: Vec<u32> = [width, height]\n        g.trips = brightest(wide, g.steps.to_u64())\n    }\n');
     swap('game/game.blood', '    pub over: u32 = 0\n', '    pub over: u32 = 0\n    pub trips: u32 = 0\n');
     write('game/more.blood', 'namespace game\n\nfn brightest(all: [u32], k: u64) -> u32 {\n    let one = all[0]\n    one + all[k]\n}\n');
+    // an example with the same names that lies there and is no part of this game
+    write('about/example/game/package.blood', 'Package { name: "other" version: "1.0.0" }\n');
+    write('about/example/game/more.blood', 'namespace game\n\nfn brightest(all: [u32], k: u64) -> u32 { all[k] }\n');
   });
   try {
     const played = await g.orc('play', 'win', '--json'), p = says(played.json, /^game\/more\.blood:5$/, /^while drawing, an index past the end of a list \(step 9, with right held\), in game\.brightest: one \+ all\[k\]/);
