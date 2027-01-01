@@ -11,6 +11,7 @@ import { raysPage } from './rays.mjs';
 import { CLI } from './browser.mjs';
 import { ofWindows } from './find.mjs';
 import { inLine } from './line.mjs';
+import { MOST_MARK, noteMark, takeMark } from './marks.mjs';
 import { keyNameHints } from './names.mjs';
 import { asProblem, assetsOf, build, filesIn, findGame, isGameError, pageOf, sizesOf } from './project.mjs';
 import { inOneLine, options, plainly, print, stopped, tell } from './say.mjs';
@@ -25,6 +26,8 @@ export const help = `orc open [FOLDER] [--scene NAME] [--no-browser | --window] 
   --scene NAME   open in one of the game's named scenes (only here, never on a published page)
   For a still in a kit game, add ?truth=64 to the address (&truth=64 after another option).
   F8 stops play and gathers 64 samples. F8 again plays on. See the kit guide for what is traced.
+  With ?stats at the end of the address the page shows how fast it is, and F8 keeps the last seconds of play: what was pressed, a
+  picture and a word about it. orc marks lists them, and every other command takes such a mark for a play.
   At a terminal it also opens the browser. It doesn't when an agent or a script runs it, over SSH, with --json or
   --no-browser, or with ORC_NO_BROWSER set: then open the address yourself.
   --window       in a Chrome window of orc's own, for when the game can't start in your browser. WebGPU is switched
@@ -97,6 +100,21 @@ export function serve(game, now, port, voice, hears) {
       ask.setEncoding('utf8');
       ask.on('data', (d) => { text += d; if (text.length > 500) ask.destroy(); });
       ask.on('end', () => { const said = cannot(text); send(said ? 200 : 400, 'text/plain', ''); if (said) hears(said); });
+      return undefined;
+    }
+    // F8 on the page with ?stats: what was played goes into .orc/marks/, and a word about it a little later.
+    if (ask.method === 'POST' && ['/orc-mark', '/orc-mark-note'].includes(ask.url) && ask.headers.origin) {
+      const parts = [], note = ask.url !== '/orc-mark', most = note ? 4096 : MOST_MARK;
+      let size = 0;
+      ask.on('data', (d) => { size += d.length; if (size > most) { send(413, 'text/plain', 'it is too long'); ask.destroy(); } else parts.push(d); });
+      ask.on('end', () => {
+        if (size > most) return;
+        try {
+          const all = Buffer.concat(parts), { name, line } = note ? noteMark(game, JSON.parse(all.toString())) : takeMark(game, all, { wasm: now.wasm });
+          tell(line);
+          send(200, 'application/json', JSON.stringify({ name }));
+        } catch (e) { send(400, 'text/plain', e.message); }
+      });
       return undefined;
     }
     if (ask.method !== 'GET' && ask.method !== 'HEAD') return send(405, 'text/plain', 'only for reading');

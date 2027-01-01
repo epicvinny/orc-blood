@@ -249,6 +249,10 @@ The built-in browser runner sees to this by itself, and a game isn't told of it:
 - When the graphics card is lost, or the game ends in a trap or a problem after its first step, a published page calls `orc_new` again and gives the new game its save (`orc_load`), at most twice in a row; a minute of play clears the count. Without a save the game begins at its beginning. Then, or when the save itself is to blame, the page says that the game stopped. Under `orc open` it says so at once.
 - When a model, a font, a sound of the beginning or the game itself is gone (404 or 410) and the page that is now at the address names other files than this one, the page is loaded again, once for each upload. In the middle of play only when the game has a save that was kept.
 
+### What was played, for whoever makes the game
+
+With `?stats` in its address the built-in browser runner writes down all that goes into the game from its first step on: the input of each step, `orc_tell`, `orc_wire`, `orc_receive` and the save. Nothing of it reaches the game, and without `?stats` nobody writes. F8 hands it over with a picture, unless an action of the game has that key or `?truth` is there. Under `orc open` and `orc serve` it goes to `orc-mark` on the same address and lies in `.orc/marks/` as a play; from any other host the browser saves it as a file. The same calls in the same order give the same game to the bit, and a sum of `orc_numbers` for each second shows whether they did.
+
 ## What `orc sense` says
 `orc sense --json` has every statement of its text as data, for programs that use or check it. These names stay.
 
