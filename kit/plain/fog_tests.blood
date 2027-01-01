@@ -51,3 +51,32 @@ test "the fog atlas fits even on a tall screen" {
         assert g.y * g.z <= 8192 && g.x > 0 && g.z > 0
     }
 }
+
+test "an opening travels through all eight banks without changing the grid" {
+    let p = Painter.new(2)
+    p.prepare([])
+    let q = kit.Picture.new()
+    let f = kit.Fog { dust: 0.0 }
+    for i in 0..8u32 {
+        f.banks.push(kit.FogBank { at: kit.RIGHT.times(i.to_f32()), radii: kit.vec3(4.0, 1.0, 4.0) })
+    }
+    for width in [3.0f32, 2.0, 0.0] {
+        q.camera.at = kit.RIGHT.times(width)
+        f.clear = if width > 0.0 { .Some(kit.See { at: kit.RIGHT.times(4.0), wide: width }) } else { .None }
+        q.fog = .Some(f.clone())
+        let commands = painted(mut p, q, 640, 360)
+        let writes = 0u32
+        for row in of(commands, 3) {
+            if row[0] == FOG_DATA {
+                assert row[2].to_u64() == FOG_BYTES
+                assert std.f32.from_bits(row[10]) == 8.0
+                assert std.f32.from_bits(row[11]) == (if width > 0.0 { 4.0 - width } else { 0.0f32 })
+                assert std.f32.from_bits(row[14]) == 0.5 * width
+                assert std.f32.from_bits(row[15]) == -width
+                writes += 1
+            }
+        }
+        assert writes == 1 && p.wrong.is_empty()
+        if width != 3.0 { assert of(commands, 4).is_empty() }
+    }
+}
