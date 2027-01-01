@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import { STEPS } from '../web/game.js';
-import { LEVELS, steps as readSteps } from '../web/play.js';
+import { WALK_INTERVAL } from '../web/walk.js';
+import { LEVELS, longest, steps as readSteps } from '../web/play.js';
 import { inLine } from './line.mjs';
 import { badLines, loadPlay } from './play.mjs';
 import { measurePrices } from './prices.mjs';
@@ -13,6 +14,7 @@ import { options, stopped, tell } from './say.mjs';
 import { Stage } from './stage.mjs';
 
 export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high|cinema] [--scene NAME] [--size 1920x1080] [--least 60] [--prices [--whole]] [--json]
+orc speed PLAY --walk [--at TIME] [--level low|medium|high|cinema] [--size 1920x1080] [--json]
   --size takes 64 to 5120 pixels across and 64 to 4096 down, at most as many pixels as 4096 by 4096.
   How fast the game is on this computer, with its real graphics card and without a window: pictures a second as fast as it
   can, milliseconds of the game's own work on each, and how much of the processor it takes at 60 pictures a second.
@@ -23,6 +25,10 @@ export const help = `orc speed [PLAY] [--at TIME]... [--level low|medium|high|ci
   --least 60     fails when a moment has fewer pictures a second. Without it nothing is too slow
   --prices       measures GPU cost of each marked shader part and top drawn items on one frozen steady picture (default: 1s, or play midpoint)
   --whole        with --prices, time only the whole picture, then sample step and draw (1s, or up to 4s with GPU times for a play)
+  --walk         play once in real time from --at (default: start) to the end or one minute, whichever comes first.
+                 Spaces starts by a ${WALK_INTERVAL} ms timer for the 120 Hz test. For maximum throughput leave out --walk.
+                 Tells how many picture intervals fall under 8.3 and 12 ms, the slowest hundredth, thousandth and worst.
+                 Needs timestamp-query. --json pairs each interval with its card time. No window: screen misses are estimates.
   Uses this computer's real graphics card fully: ask the person first, and never run it on a stranger's game.
   Close other games, films and builds first. Where orc can ask (on a Mac) it waits until the card is idle, and what was
   measured beside other work doesn't count: it is tried again, nine times at most.`;
@@ -34,6 +40,37 @@ const short = (x) => Math.round(x * 10) / 10;
 export const summary = ({ pictures, seconds, between, own }) => ({ perSecond: short(pictures / seconds), slowest: short(at(between, 0.99)), own: Math.round(at(own, 0.5) * 100) / 100 });
 /** The middle one of several, by pictures a second. */
 export const middle = (all) => [...all].sort((a, b) => a.perSecond - b.perSecond)[Math.floor((all.length - 1) / 2)];
+
+// Undo subtraction noise below one microsecond: 8.3 isn't under 8.3.
+const ms = (x) => Math.round(x * 1000) / 1000;
+function distribution(frames, field) {
+  const sorted = frames.map((f) => ms(f[field])).sort((a, b) => a - b);
+  const under8_3 = sorted.filter((x) => x < 8.3).length;
+  return {
+    under8_3, shareUnder8_3: under8_3 / sorted.length, under12: sorted.filter((x) => x < 12).length,
+    over20: sorted.filter((x) => x > 20).length, p99: sorted[Math.floor(sorted.length * 0.99)],
+    p999: sorted[Math.floor(sorted.length * 0.999)], max: sorted.at(-1),
+  };
+}
+
+/** Browser clock intervals in ms.
+ * A screen samples the latest finished picture at each refresh, even after a fast burst.
+ * Use one phase for the whole walk, not a fresh deadline for each picture. */
+export function pacing(frames) {
+  const { max, ...intervals } = distribution(frames, 'between');
+  let worst = frames[0], elapsed = 0, tick = 0, missed120 = 0;
+  for (const frame of frames) {
+    if (ms(frame.between) > ms(worst.between)) worst = frame;
+    elapsed += frame.cardBetween;
+    const next = Math.floor(elapsed * 120 / 1000);
+    missed120 += Math.max(0, next - tick - 1);
+    tick = next;
+  }
+  return {
+    pictures: frames.length, ...intervals, missed120,
+    worst: { ms: max, step: worst.step, at: ms(worst.step / STEPS), elapsed: ms(worst.at / 1000) },
+  };
+}
 
 /** Per cent of the card that is in use now, or null where nobody tells. */
 function busy() {
@@ -51,7 +88,10 @@ async function idle(tries) {
 }
 
 export async function speed(argv) {
-  const { named, plain } = options(argv, { at: 'many', level: true, size: true, least: true, seed: true, scene: true, prices: false, whole: false });
+  const { named, plain } = options(argv, { at: 'many', level: true, size: true, least: true, seed: true, scene: true, prices: false, whole: false, walk: false });
+  if (named.walk && (plain.length !== 1 || named.prices || named.whole || named.least !== undefined || named.at?.length > 1)) {
+    throw stopped('--walk needs one play, at most one --at and no --prices, --whole or --least', 'For example: orc speed win --walk --at 1s');
+  }
   if (named.whole && !named.prices) throw stopped('--whole needs --prices', 'Use --prices --whole.');
   const game = findGame();
   if (plain.length > 1) throw stopped('orc speed measures one play at a time', 'Name only one.');
@@ -76,15 +116,15 @@ export async function speed(argv) {
     const { bytes, module, problems } = await build(game);
     if (!module) return { verdict: 'fail', problems, lines: ['The game doesn\'t build, so there is nothing to measure.'] };
     const [width, height] = size, seed = play?.seed ?? BigInt(named.seed ?? 1), level = play ? Object.keys(LEVELS)[play.level] : named.level ?? 'medium', scene = play?.scene ?? named.scene ?? null;
-    const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, card: true, prices: !!named.prices });
+    const stage = await Stage.open(game, bytes, { width, height, seed, level, scene, card: true, prices: !!(named.prices || named.walk) });
     try {
       if (named.prices) return await measurePrices(stage, { play, playName: plain[0] ?? null, asked, seed, level, scene, size: `${width}x${height}`, quiet: idle, pause: wait, whole: !!named.whole });
-      return await measure(stage, { play, asked, least, seed, level, scene, size: `${width}x${height}` });
+      return await measure(stage, { play, asked, least, seed, level, scene, size: `${width}x${height}`, walk: named.walk });
     } finally { await stage.close(); }
   });
 }
 
-export async function measure(stage, { play, asked, least, seed, level, scene = null, size, quiet = idle, pause = wait }) {
+export async function measure(stage, { play, asked, least, seed, level, scene = null, size, quiet = idle, pause = wait, walk = false }) {
   const failed = async () => ({ verdict: 'fail', problems: await stage.problems(), lines: [] });
   if (!stage.stands) return failed();
   const card = await stage.do('card');
@@ -93,6 +133,31 @@ export async function measure(stage, { play, asked, least, seed, level, scene = 
   const begin = () => stage.do('again', play ? onPage(play, scene) : { seed: String(seed), level: LEVELS[level], ...(scene && { scene }) });
   let moments = [...new Set(asked)].sort((a, b) => a - b), here = 0;
   const go = async (n) => { for (let left = n; left > 0;) { const r = await stage.do('go', Math.min(600, left)); if (!r) return false; here += r.gone; left -= r.gone; if (r.over) break; } return true; };
+  if (walk) {
+    if (!card.timestamps) throw stopped('--walk needs WebGPU timestamp-query', 'Use a card and browser that support timestamp-query, or leave out --walk.');
+    const from = asked[0] ?? 0, count = Math.min(60 * STEPS, longest(play) - from);
+    if (count <= 0) throw stopped('no play left to measure', 'Take an earlier --at or a longer play.');
+    if (!await stage.do('start', onPage(play)) || !await go(from) || !await stage.do('draw')) return failed();
+    tell(`playing from step ${here}, up to ${Math.ceil(count / STEPS)} seconds`);
+    const before = await quiet(10), run = await stage.do('walk', count);
+    if (!run) return failed();
+    if (!run.steps || !run.frames.length) throw stopped('the play ended before the walk', 'Take an earlier --at or a longer play.');
+    await pause(500);
+    const after = await quiet(2), counts = (before ?? 0) < IDLE && (after ?? 0) < IDLE;
+    const problems = await stage.problems(), result = pacing(run.frames);
+    const spans = distribution(run.frames, 'gpu'), completions = distribution(run.frames, 'cardBetween');
+    const { pictures, under8_3, under12, over20, p99, p999, worst, missed120 } = result;
+    const lines = [
+      `${card.name}, ${size}, level ${level}, steps ${here} to ${here + run.steps}${counts ? '' : ' (card busy, does not count)'}`,
+      `${pictures} intervals (${WALK_INTERVAL} ms timer), ${under8_3} under 8.3 ms (${(under8_3 * 100 / pictures).toFixed(2)}%), ${under12} under 12 ms, ${over20} over 20 ms`,
+      `1 in 100 takes ${p99} ms, 1 in 1000 takes ${p999} ms, worst ${worst.ms} ms at step ${worst.step} (${worst.at} s)`,
+      `card from first pass to last: ${spans.under8_3} under 8.3 ms, 1 in 100 takes ${spans.p99} ms, worst ${spans.max} ms`,
+      `between card completions: ${completions.under8_3} under 8.3 ms, 1 in 100 takes ${completions.p99} ms, worst ${completions.max} ms`,
+      `${missed120} estimated empty refreshes at 120 Hz from card completion times, before compositing`,
+    ];
+    const unchecked = ['actual screen presentation and other computers', ...(before === null ? ['whether other programs used the card'] : [])];
+    return { verdict: problems.length ? 'fail' : counts ? 'pass' : 'void', card: card.name, size, level, scene, from, steps: run.steps, intervalTimer: WALK_INTERVAL, ...result, spans, completions, frames: run.frames, problems, unchecked, lines };
+  }
   if (play) {
     // how long it is, by playing it once: better now than after a minute of measuring
     if (!await begin() || !await go(3600 * STEPS)) return failed();

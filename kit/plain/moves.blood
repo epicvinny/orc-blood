@@ -1,0 +1,103 @@
+/// A moves file can serve several figures. The host can hand us the files in either order.
+/// Keep the model off the card until all its clips are there: an actor may ask for one on the very first step.
+namespace plain
+
+struct Take {
+    index: u64
+    library: bool
+    needs: Vec<u64> = []
+    model: Option<model.Model> = .None
+    asker: u64 = 0
+}
+
+fn Cast.borrows(mut c: Cast, pairs: [(str, str)], mut p: Painter) {
+    for (file, moves) in pairs {
+        let (.Some(f), .Some(m)) = (c.role(file), c.role(moves)) else {
+            p.says("Name both $file and $moves in figures() before pairing them in moves().")
+            return
+        }
+        if f == m { p.says("A figure can't take moves from itself. Give $file a separate file of clips.") ; return }
+        let a = c.takes_from(f, false)
+        let b = c.takes_from(m, true)
+        if c.takes[a].library || !c.takes[b].library || c.takes[a].needs.contains(b) {
+            p.says("Pair $file and $moves once in moves(), figure first. Keep the moves separate from all figures.")
+            return
+        }
+        c.takes[a].needs.push(b)
+    }
+}
+
+priv fn Cast.takes_from(mut c: Cast, n: u64, library: bool) -> u64 {
+    if (c.takes.view_of().find_index { t => t.index == n }) is .Some(i) { return i }
+    c.takes.push(Take { index: n, library })
+    c.takes.len() - 1
+}
+
+fn Cast.take_file(mut c: Cast, k: u64, bytes: [u8], asker: u64, mut p: Painter) {
+    let library = c.takes[k].library
+    let file = c.roles[c.takes[k].index].file.clone()
+    let options = model.LoadOptions { from_anywhere: !library, bake_fps: if library { 60.0 } else { 30.0 } }
+    match try model.load(bytes, options) {
+        .Err(e) => p.says("Can't read assets/$file. ${e.message()}")
+        .Ok(m) => c.taken(k, move m, asker, mut p)
+    }
+}
+
+fn Cast.taken(mut c: Cast, k: u64, move loaded: model.Model, asker: u64, mut p: Painter) {
+    let file = c.roles[c.takes[k].index].file.clone()
+    if c.takes[k].library && (loaded.clips.is_empty() || !loaded.meshes.is_empty()) {
+        p.says("Expected clips without a mesh in assets/$file. Make the moves file with orc retarget.")
+        return
+    }
+    c.takes[k].model = .Some(move loaded)
+    c.takes[k].asker = asker
+    for i in 0..c.takes.len() {
+        if c.takes[i].library || c.takes[i].model.is_none() { continue }
+        let ready = true
+        for j in c.takes[i].needs { if c.takes[j].model.is_none() { ready = false } }
+        if !ready { continue }
+        let .Some(m) = std.mem.replace(mut c.takes[i].model, .None) else { continue }
+        let n = c.takes[i].index
+        let name = c.roles[n].file.clone()
+        for j in c.takes[i].needs {
+            let .Some(source) = c.takes[j].model else { continue }
+            if borrow_clips(mut m, source) is .Some(problem) {
+                let from = c.roles[c.takes[j].index].file.clone()
+                p.says("Can't give assets/$name the clips in assets/$from. $problem Make the moves again for this figure.")
+                return
+            }
+        }
+        let own = c.takes[i].asker
+        match try figure.of(move m) {
+            .Err(t) => p.says("The figure assets/$name can't be used. ${t.what} ${t.fix}")
+            .Ok(body) => c.enters(n, move body, own, mut p)
+        }
+    }
+}
+
+/// Mesh nodes and their order may differ. Joint names, parents and rest poses may not.
+fn borrow_clips(mut m: model.Model, source: model.Model) -> Option<str> {
+    let indices: Vec<Option<u64>> = []
+    for n in source.nodes { indices.push(m.find_node(n.name)) }
+    for take in source.clips {
+        if m.find_clip(take.name).is_some() { return .Some("Two clips are called ${take.name}.") }
+        let clip = take.clone()
+        for track in mut clip.tracks {
+            if track.path is .Morph(_) { return .Some("A clip changes the shape of a mesh.") }
+            let n = source.nodes[track.node]
+            let .Some(j) = indices[track.node] else { return .Some("There is no joint called ${n.name}.") }
+            let other = m.nodes[j]
+            let same = match (n.parent, other.parent) {
+                (.None, .None) => true
+                (.Some(a), .Some(b)) => indices[a] == .Some(b)
+                _ => false
+            }
+            if !same || !n.rest.move_by.near(other.rest.move_by) || !n.rest.turn.near(other.rest.turn) || !n.rest.scale.near(other.rest.scale) {
+                return .Some("The joint ${n.name} rests differently.")
+            }
+            track.node = j
+        }
+        m.clips.push(move clip)
+    }
+    .None
+}

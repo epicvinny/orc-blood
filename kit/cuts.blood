@@ -1,0 +1,41 @@
+/// A cut between two recordings. The painter can reconstruct the momentum even if no picture was drawn at the cut.
+namespace kit
+
+@derive(Eq)
+pub struct ClipCut {
+    pub from: str, pub at: f64, pub before: f64
+    pub to: str, pub start: f64, pub after: f64
+    pub ago: f32, pub seconds: f32
+}
+
+@derive(Eq)
+struct Playing {
+    clip: str, at: f64, was: f64, rate: f64, cuts: Vec<ClipCut> = []
+    ready: bool = true
+    held: bool = false
+    twist: f32 = 0.0, was_twist: f32 = 0.0
+}
+
+fn Playing.seen(p: Playing, k: f32) -> (Vec<SeenClip>, Vec<ClipCut>) {
+    let at = p.was + (p.at - p.was) * k.to_f64()
+    let cuts = p.cuts.clone()
+    if !p.held { for c in mut cuts { c.ago += k * STEP } }
+    ([SeenClip { clip: p.clip.clone(), at, share: 1.0, once: true }], cuts)
+}
+
+fn Playing.keep(mut p: Playing, clip: str, at: f64, jump: bool, rate: f64, seconds: f32) {
+    // A second change does not throw away what was left of the first one.
+    if !p.held { for c in mut p.cuts { c.ago += STEP } }
+    p.cuts.retain { c => c.ago < c.seconds }
+    if jump || p.clip != clip {
+        let start = (at - rate / 60.0).max(0.0)
+        p.cuts.push(ClipCut { from: p.clip.clone(), at: p.at, before: (p.at - p.rate / 60.0).max(0.0),
+            to: clip.clone(), start, after: start + rate / 60.0, ago: 0.0, seconds })
+        p.was = start
+        p.clip = clip.clone()
+    } else { p.was = if at < p.at { (at - rate / 60.0).max(0.0) } else { p.at } }
+    p.at = at
+    p.rate = rate
+    p.held = false
+    p.ready = true
+}

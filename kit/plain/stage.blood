@@ -70,7 +70,10 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let cast: Vec<Cast> = []
     if !G.figures().is_empty() {
         cast.push(cast_of(G.figures(), mut painter))
+        if !G.moves().is_empty() { cast[0].borrows(G.moves(), mut painter) }
         cast[0].prepare_crowds(G.crowds(), mut painter)
+    } else if !G.moves().is_empty() {
+        painter.says("Name the figures and their moves files in figures() too.")
     } else if !G.crowds().is_empty() {
         painter.says("Name the crowd files in figures() too.")
     }
@@ -168,6 +171,7 @@ pub fn spare<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let places = places_in(s.run.preview(1.0, s.measured()), s.files.len(), figures, kit.Game.crowds<G>(), s.painter.maps)
     if kit.Game.clusters<G>() { s.painter.cluster_files(s.files.len(), mut places) }
     let used = [s.file_name(n) for n in places]
+    for (figure, file) in kit.Game.moves<G>() { if used.contains(figure) { used.push(file.clone()) } }
     for n in 0..s.files.len() + figures.len() {
         let f = s.file_name(n)
         if !used.contains(f) && !s.painter.reflections.files.contains(f) && !s.painter.skies.files.contains(f) { w.str(f) }

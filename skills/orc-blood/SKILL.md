@@ -71,6 +71,8 @@ cd my-game
 | `sound` | Makes the game's sounds and measures them (plus `.png` and `.wav` for named sounds, showing non-`sfx` mixer channels); warns when `.preload(..)` exceeds 8 cues or 10 MB |
 | `make` | Makes a model, machine, or animated figure (`fn figure`) with baked pictures out of formulas in `models/`. Needs clang 16. Runs `models/` as a program: never in a stranger's game |
 | `move` | Puts movements (`impl carve.Moves`) from `models/` onto an existing `.glb`, with a skeleton or without one, without overwriting it. Needs clang 16. Runs `models/` as a program: never in a stranger's game |
+| `retarget` | Fits BVH and glTF movements to another skeleton and writes a separate file with clips and ground paths |
+| `pack` | Makes smaller pictures and their compressed sizes |
 | `model` | Measures a `.glb` model or figure, checks how its clips move (sliding/slipping feet or hands, hanging/sunk feet, stretched/squeezed/folded/coarse skin, arms that flip or are wrung, loop jumps/jolts), shows eight sides and animation clips |
 | `bones` | Whether a figure built like a person moves as people can: joints turned too far or too fast, hands, weapon and shield that go into its own body, and whether a blow hits ahead with its edge. Run it after every change to a movement |
 | `talk` | Who speaks for the people in a game (`kit.Talk`): a pretended voice, or a real one with a person's own key and their yes, only in `orc open`. Shows what is missing. `key`, `limit` and `try --yes` are the person's: ask first |

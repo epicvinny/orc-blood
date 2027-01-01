@@ -841,7 +841,9 @@ function live(o, cover, again = false) {
     return false;
   };
   (async () => {
-    let all = await settled();
+    const loading = settled();
+    sound?.prepare();
+    let all = await loading;
     // The first picture takes long, because all shaders are made for it. It is made behind the curtain, and neither the
     // game's clock nor orc_took hears of it. It may be the first to want a file, and then it is made again with that.
     // Whoever has waited in vain once doesn't wait a second time.
@@ -857,6 +859,8 @@ function live(o, cover, again = false) {
       if (!all || !more) break;
       all = await settled();
     }
+    if (!here()) return;
+    await words.prepare(game.firstWords(), view.width, view.height, document.querySelector('#loading'));
     if (!here()) return;
     // No step has run yet. Once the curtain is gone, never risk the player's progress.
     const short = await host.device.popErrorScope();
@@ -955,6 +959,10 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
     },
     look(...a) { game.look(...a); },
     card: () => card,
+    async walk(steps) {
+      const { walk } = await import('./walk.js');
+      return walk({ game, player: this.player, host, words, settle, width: canvas.width, height: canvas.height }, steps);
+    },
     /** For orc speed: plays on for so many seconds, one step and one picture at a time. `rate` 0 goes as fast as the card and the computer can,
      *  60 waits between two pictures as a screen does. Gives the milliseconds between pictures, and of the game's own work on each. */
     async pace(seconds, rate, timeGame = false) {
@@ -1216,7 +1224,7 @@ function cantStart(e) {
 if (tool) {
   // Errors leave here as plain objects: a thrown one would lose what to do about it.
   const safe = (work) => async (...a) => { try { return { ok: await work(...a) }; } catch (e) { return { wrong: plain(e) }; } };
-  window.orc = open().then(driven).then((o) => ({ ok: true, about: o.about, problems, snapshot: () => o.snapshot(), start: safe(async (p) => o.start({ ...p, seed: BigInt(p.seed) })), go: safe((n) => o.go(n)), draw: safe((opts) => o.draw(opts)), look: safe(async (...a) => o.look(...a)), pace: safe((...a) => o.pace(...a)), card: safe(async () => o.card()), again: safe(async (p) => o.again({ ...p, seed: BigInt(p.seed), scene: dev ? (p.scene ?? null) : null })), listen: safe(async (on) => o.listen(on)), soundEvents: safe(async () => o.soundEvents()), mixAudio: safe((opts) => o.mixAudio(opts)), freeze: safe(() => o.freeze()), priceWarm: safe((spec) => o.priceWarm(spec)), priceRun: safe((spec) => o.priceRun(spec)), priceClear: safe(() => o.priceClear()) }), (e) => ({ ok: false, wrong: plain(e), problems }));
+  window.orc = open().then(driven).then((o) => ({ ok: true, about: o.about, problems, snapshot: () => o.snapshot(), start: safe(async (p) => o.start({ ...p, seed: BigInt(p.seed) })), go: safe((n) => o.go(n)), draw: safe((opts) => o.draw(opts)), look: safe(async (...a) => o.look(...a)), pace: safe((...a) => o.pace(...a)), walk: safe((steps) => o.walk(steps)), card: safe(async () => o.card()), again: safe(async (p) => o.again({ ...p, seed: BigInt(p.seed), scene: dev ? (p.scene ?? null) : null })), listen: safe(async (on) => o.listen(on)), soundEvents: safe(async () => o.soundEvents()), mixAudio: safe((opts) => o.mixAudio(opts)), freeze: safe(() => o.freeze()), priceWarm: safe((spec) => o.priceWarm(spec)), priceRun: safe((spec) => o.priceRun(spec)), priceClear: safe(() => o.priceClear()) }), (e) => ({ ok: false, wrong: plain(e), problems }));
 } else {
   // The name stands in the page's title before the game itself is there.
   const cover = covered(coming.sizes ? document.title : '');

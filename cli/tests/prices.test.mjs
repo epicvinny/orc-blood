@@ -450,6 +450,7 @@ test('Host.runTimed creates timestamp querySet, resolves/copies/maps/unmaps, val
         return {
           beginRenderPass(desc) {
             log.push(['beginRenderPass', desc.timestampWrites]);
+            log.push(['targets', desc.colorAttachments, desc.colorAttachments.map((t) => [t.loadOp, ...t.clearValue])]);
             return { end() { log.push(['endPass']); } };
           },
           resolveQuerySet(qs, first, count, dst, offset) { log.push(['resolveQuerySet', first, count, offset]); },
@@ -493,6 +494,40 @@ test('Host.runTimed creates timestamp querySet, resolves/copies/maps/unmaps, val
     host.clear();
     assert.equal(log.filter(([k]) => k === 'destroyQuerySet').length, 1);
     assert.equal(log.filter(([k]) => k === 'destroyBuffer').length, 2);
+
+    // Two pictures in flight, two passes each, with a gap between passes.
+    throwInRange = false;
+    nextStamps = new BigUint64Array([1_000_000n, 2_000_000n, 3_000_000n, 3_500_000n]);
+    const pair = new Uint8Array([...stream, ...stream]), slots = [{}, {}];
+    const pending = slots.map((slot) => host.runTimed(pair, null, slot));
+    assert.notEqual(slots[0].timer.readBuffer, slots[1].timer.readBuffer);
+    for (const t of await Promise.all(pending)) {
+      assert.equal(t.span, 2.5);
+      assert.equal(t.end, 3_500_000n);
+      assert.equal(t.ms, 1.5);
+      assert.deepEqual(t.peak, { pass: 1, timer: 0, ms: 1 });
+      assert.deepEqual(t.traffic, { bufferBytes: 0, textures: 0, textureWrites: 0, mipWrites: 0 });
+      assert.deepEqual(t.groups, { 0: 1.5 });
+    }
+    const smaller = await host.runTimed(stream, null, slots[0]);
+    assert.deepEqual(smaller.groups, { 0: 1 });
+    assert.equal(log.filter(([k]) => k === 'createQuerySet').length, 3);
+    nextStamps = new BigUint64Array([3_000_000n, 3_500_000n, 1_000_000n, 2_000_000n]);
+    assert.equal((await host.runTimed(pair, null, slots[1])).valid, false);
+    for (const slot of slots) host.freeTimer(slot);
+    assert.equal(log.filter(([k]) => k === 'destroyQuerySet').length, 3);
+    assert.equal(log.filter(([k]) => k === 'destroyBuffer').length, 6);
+    const changed = words.slice();
+    changed[7] = 0;
+    changed[8] = 0x3f000000;
+    host.run(stream);
+    host.run(new Uint8Array(changed.buffer));
+    const [first, last] = log.filter(([k]) => k === 'targets').slice(-2);
+    assert.equal(first[1], last[1]);
+    assert.deepEqual(first[2], [['clear', 0, 0, 0, 1]]);
+    assert.deepEqual(last[2], [['load', 0.5, 0, 0, 1]]);
+    assert.equal(last[1][0].view, null, 'the saved description does not keep the screen alive');
+    assert.throws(() => host.run(new Uint8Array(Uint32Array.of(3, 3, 1, 0, 4).buffer)), /cut off/);
   } finally {
     if (prev.gpu) Object.defineProperty(globalThis, 'navigator', prev.gpu); else Object.defineProperty(globalThis, 'navigator', { value: origNav, configurable: true });
     globalThis.GPUBufferUsage = prev.buf;

@@ -59,6 +59,7 @@ pub struct Figure {
     pub front: model.Vec3 = FRONT
     /// How fast looks and points follow: the share of the way in a second is about 1 - e^-follow. 0: at once.
     pub follow: f32 = 9.0
+    priv changes: Vec<LeftOver> = []
     priv base: Layer
     priv over: Vec<Layer>
     priv aims: Vec<Aim>

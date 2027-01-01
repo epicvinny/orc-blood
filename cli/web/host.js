@@ -86,15 +86,24 @@ export function applyPart(code, name) {
 }
 
 /** Inspects a command stream for render passes, used pipelines, and non-replayable lifecycle commands. */
-export function streamInfo(stream, countOnly = false) {
+export function streamInfo(stream, countOnly = false, traffic = null) {
   const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2);
   const usedPipelines = countOnly ? null : new Set(), lifecycleOps = countOnly ? null : [];
   let passes = 0;
+  if (traffic) traffic.bufferBytes = traffic.textureWrites = traffic.mipWrites = traffic.textures = 0;
   for (let p = 0; p < w.length;) {
     const op = w[p], n = w[p + 1], a = p + 2;
     if (!NAMES[op] || !(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
     if (!countOnly && LIFECYCLE.has(op)) lifecycleOps.push(NAMES[op]);
     if (op === 12 || op === 33) passes += 1;
+    if (traffic) {
+      if (op === 3) traffic.bufferBytes += (w[a + 2] + 3) & ~3;
+      if (op === 4) traffic.textures += 1;
+      if (op === 6 || op === 21) {
+        traffic.textureWrites += 1;
+        if (w[a + 1]) traffic.mipWrites += 1;
+      }
+    }
     if (!countOnly && op === 13) usedPipelines.add(w[a]);
     p = a + n;
   }
@@ -129,11 +138,17 @@ export function streamBufferDraws(stream, hasSlot0Of) {
 }
 
 /** Timer numbers belong to the game. Only called for a measured, valid picture. */
-export function passTimes(stamps, labels) {
+export function passTimes(stamps, labels, peak = null) {
   const groups = {};
   for (let i = 0; i < labels.length; i++) {
     const id = labels[i];
-    groups[id] = (groups[id] ?? 0) + Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6;
+    const ms = Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6;
+    groups[id] = (groups[id] ?? 0) + ms;
+    if (peak && (!i || ms > peak.ms)) {
+      peak.pass = i + 1;
+      peak.timer = id;
+      peak.ms = ms;
+    }
   }
   return groups;
 }
@@ -196,25 +211,25 @@ export class Host {
   enablePrices() { this.pricing = true; }
   /** Nonzero draw counts, submitted instances, and submitted triangles across all passes in `stream`, keyed by slot-0 vertex buffer ID. */
   bufferDraws(stream) { return streamBufferDraws(stream, (pid) => (this.objects.get(pid)?.slots ?? 1) > 0); }
-  freeTimer() {
-    if (!this.timer) return;
-    this.timer.querySet.destroy();
-    this.timer.resolveBuffer.destroy();
-    this.timer.readBuffer.destroy();
-    this.timer = null;
+  freeTimer(slot = this) {
+    if (!slot.timer) return;
+    slot.timer.querySet.destroy();
+    slot.timer.resolveBuffer.destroy();
+    slot.timer.readBuffer.destroy();
+    slot.timer = null;
   }
-  ensureTimer(passCount) {
+  ensureTimer(passCount, slot = this) {
     const count = Math.max(2, passCount * 2);
-    if (this.timer && this.timer.count >= count) return this.timer;
-    this.freeTimer();
+    if (slot.timer && slot.timer.count >= count) return slot.timer;
+    this.freeTimer(slot);
     const bytes = count * 8;
-    this.timer = {
+    slot.timer = {
       count,
       querySet: this.device.createQuerySet({ type: 'timestamp', count }),
       resolveBuffer: this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
       readBuffer: this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }),
     };
-    return this.timer;
+    return slot.timer;
   }
   keep(ticket, bytes) { this.results.set(ticket, bytes); }
   get(id, kind) {
@@ -252,6 +267,7 @@ export class Host {
     this.surfaces?.clear();
     this.runId += 1;
     this.freeTimer();
+    this.targets = null;
     for (const id of [...this.objects.keys()]) this.free(id);
     this.results.clear();
     this.looking.length = 0;
@@ -293,6 +309,10 @@ export class Host {
     const drawn = { passes: 0, draws: 0, instances: 0, triangles: 0, ...(skipBuffers ? { skipped: 0 } : {}) };
     const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), f = new Float32Array(stream.buffer, stream.byteOffset, stream.length >> 2);
     const encoder = device.createCommandEncoder();
+    const payload = (at, end) => {
+      if (w[at] > (end - at - 1) * 4) bad('its bytes are cut off');
+      return stream.subarray((at + 1) * 4, (at + 1) * 4 + w[at]);
+    };
     let pass = null, stands = null, screen = null, op = 0, skipDraw = false, hasSlot0 = false, passIndex = 0;
     const count = (vertices, instances) => { drawn.draws += 1; drawn.instances += instances; drawn.triangles += Math.floor(vertices / 3) * instances; };
     try {
@@ -303,7 +323,6 @@ export class Host {
         if (!(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
         if (IN_PASS(op) !== !!pass) bad(pass ? 'it stands inside a pass' : 'it stands outside a pass', pass ? 'Make and write things before `pass`, or after `end_pass`.' : 'Draw between `pass` and `end_pass`.');
         p = a + n;
-        const payload = (at) => { if (w[at] > (a + n - at - 1) * 4) bad('its bytes are cut off'); return stream.subarray((at + 1) * 4, (at + 1) * 4 + w[at]); };
         switch (op) {
           case 1: {
             const usage = w[a + 2] | GPUBufferUsage.COPY_DST | (this.rays?.reads(w[a + 2]) ? GPUBufferUsage.COPY_SRC : 0);
@@ -312,10 +331,12 @@ export class Host {
           }
           case 2: this.free(id); break;
           case 3: {
-            const data = payload(a + 2), { buffer } = this.get(id, 'buffer');
-            if (w[a + 1] + data.length > buffer.size) bad(`it writes ${data.length} bytes at ${w[a + 1]} into buffer ${id}, which has ${buffer.size}`, 'Make the buffer bigger, or write less.');
+            const bytes = w[a + 2];
+            if (bytes > (n - 3) * 4) bad('its bytes are cut off');
+            const { buffer } = this.get(id, 'buffer');
+            if (w[a + 1] + bytes > buffer.size) bad(`it writes ${bytes} bytes at ${w[a + 1]} into buffer ${id}, which has ${buffer.size}`, 'Make the buffer bigger, or write less.');
             // Whole words, with the zeros that the command was filled up with.
-            device.queue.writeBuffer(buffer, w[a + 1], stream, (a + 3) * 4, (data.length + 3) & ~3);
+            device.queue.writeBuffer(buffer, w[a + 1], stream, (a + 3) * 4, (bytes + 3) & ~3);
             break;
           }
           case 4: {
@@ -329,13 +350,13 @@ export class Host {
             this.put(id, { kind: 'texture', texture, own: true, screen: !!(usage & 0x10), view: texture.createView({ dimension: layers > 1 ? '2d-array' : '2d' }), bytes: mipBytes(width, height, layers, mips, fmt) });
             break;
           }
-          case 6: device.queue.writeTexture({ texture: this.get(id, 'texture').texture, mipLevel: w[a + 1], origin: [0, 0, w[a + 2]] }, payload(a + 6), { bytesPerRow: w[a + 5], rowsPerImage: w[a + 4] }, [w[a + 3], w[a + 4], 1]); break;
+          case 6: device.queue.writeTexture({ texture: this.get(id, 'texture').texture, mipLevel: w[a + 1], origin: [0, 0, w[a + 2]] }, payload(a + 6, p), { bytesPerRow: w[a + 5], rowsPerImage: w[a + 4] }, [w[a + 3], w[a + 4], 1]); break;
           case 7: {
             const filter = w[a + 1] ? 'linear' : 'nearest', wrap = w[a + 2] ? 'repeat' : 'clamp-to-edge';
             this.put(id, { kind: 'sampler', sampler: device.createSampler({ magFilter: filter, minFilter: filter, mipmapFilter: filter, addressModeU: wrap, addressModeV: wrap, addressModeW: wrap, maxAnisotropy: w[a + 4] || 1, ...(w[a + 3] && { compare: COMPARE[w[a + 3] - 1] ?? bad(`there is no comparison ${w[a + 3] - 1}`) }) }) });
             break;
           }
-          case 8: this.shader(id, new TextDecoder().decode(payload(a + 1))); break;
+          case 8: this.shader(id, new TextDecoder().decode(payload(a + 1, p))); break;
           case 9: {
             const entries = Array.from(w.subarray(a + 1, p), (k, binding) => ({
               binding,
@@ -365,15 +386,22 @@ export class Host {
           case 12: {
             let q = a + 2;
             if (n < 3 + id * 8 || (w[q + id * 8] && n < 7 + id * 8)) bad('it is cut off');
-            const colorAttachments = [];
+            // beginRenderPass copies its dictionaries. Keep the small arrays by
+            // target count so changing between one and several colours is cheap.
+            const targets = this.targets ??= [];
+            const colorAttachments = id <= 8 ? targets[id] ??= [] : [];
             for (let i = 0; i < id; i++, q += 8) {
               if (!w[q] && !this.context) bad('there is no screen here');
-              colorAttachments.push({ view: w[q] ? this.layer(w[q], w[q + 1], w[q + 2]) : (screen ??= this.context.getCurrentTexture().createView()), loadOp: w[q + 3] ? 'clear' : 'load', storeOp: 'store', clearValue: [...f.subarray(q + 4, q + 8)] });
+              const target = colorAttachments[i] ??= { storeOp: 'store', clearValue: [0, 0, 0, 0] };
+              target.view = w[q] ? this.layer(w[q], w[q + 1], w[q + 2]) : (screen ??= this.context.getCurrentTexture().createView());
+              target.loadOp = w[q + 3] ? 'clear' : 'load';
+              for (let j = 0; j < 4; j++) target.clearValue[j] = f[q + 4 + j];
             }
             const depthStencilAttachment = !w[q] ? undefined : w[q] === 2 ? { view: this.layer(w[q + 1], w[q + 2]), depthReadOnly: true }
               : { view: this.layer(w[q + 1], w[q + 2]), depthLoadOp: w[q + 3] ? 'clear' : 'load', depthStoreOp: 'store', depthClearValue: f[q + 4] };
             const timestampWrites = timer ? { querySet: timer.querySet, beginningOfPassWriteIndex: passIndex * 2, endOfPassWriteIndex: passIndex * 2 + 1 } : undefined;
             pass = encoder.beginRenderPass({ colorAttachments, depthStencilAttachment, ...(timestampWrites && { timestampWrites }) });
+            for (const target of colorAttachments) target.view = null;
             skipDraw = false;
             hasSlot0 = false;
             stands = null;
@@ -434,7 +462,7 @@ export class Host {
             compute.setBindGroup(0, group);
             compute.dispatchWorkgroups(w[a + 1], w[a + 2], w[a + 3]);
             compute.end();
-            if (timer) (timer.compute ??= []).push(passIndex);
+            timer?.compute?.push(passIndex);
             if (timer?.labels) timer.labels[passIndex] = 5;
             passIndex += 1;
             drawn.passes += 1;
@@ -489,22 +517,32 @@ export class Host {
     }).catch(fail).finally(() => { this.reading = false; });
     return drawn;
   }
-  /** Runs one steady picture with GPU pass timestamp queries and returns validated total GPU milliseconds. */
-  async runTimed(stream, opts = null) {
-    const meta = streamInfo(stream);
+  /** Give each picture in flight a slot until its read finishes. Reusing a mapped buffer loses both pictures.
+   * The time from first pass to last includes gaps. The sum used for shader prices doesn't. */
+  async runTimed(stream, opts = null, slot = this) {
+    const traffic = slot === this ? null : {};
+    const meta = streamInfo(stream, true, traffic);
     if (!meta.passes) return { drawn: { passes: 0, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'no render passes' };
     if (meta.passes * 2 > 4096) return { drawn: { passes: meta.passes, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'too many render passes for GPU timestamp queries' };
-    const timer = this.ensureTimer(meta.passes);
-    timer.compute = [];
-    timer.labels = [];
+    const timer = this.ensureTimer(meta.passes, slot);
+    (timer.compute ??= []).length = 0;
+    (timer.labels ??= []).length = 0;
     const drawn = this.run(stream, { ...opts, timestamp: timer });
     const bytes = drawn.passes * 2 * 8;
     await timer.readBuffer.mapAsync(GPUMapMode.READ, 0, bytes);
     try {
-      const stamps = new BigUint64Array(timer.readBuffer.getMappedRange(0, bytes)).slice();
+      const stamps = new BigUint64Array(timer.readBuffer.getMappedRange(0, bytes));
       const result = sumTimestamps(stamps, drawn.passes);
+      if (result.valid && slot !== this) {
+        const first = stamps[0], last = stamps[stamps.length - 1];
+        if (last <= first || last - first > 60_000_000_000n) return { drawn, valid: false, reason: 'invalid time from first pass to last' };
+        result.span = Number(last - first) / 1e6;
+        result.end = last;
+        result.traffic = traffic;
+        result.peak = {};
+      }
       if (result.valid && timer.compute.length) result.computeMs = timer.compute.reduce((ms, i) => ms + Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6, 0);
-      return { drawn, ...result, ...(result.valid && { groups: passTimes(stamps, timer.labels) }) };
+      return { drawn, ...result, ...(result.valid && { groups: passTimes(stamps, timer.labels, result.peak) }) };
     } finally {
       timer.readBuffer.unmap();
     }

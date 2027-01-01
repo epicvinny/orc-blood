@@ -123,12 +123,10 @@ fn worn(p: Point, n: vec3f) -> vec3f {
   return normalize(mix(n, turned / size, clamp(1.6 - length(p.place) * 0.02, 0.0, 1.0)));
 }
 
-// Light from everywhere. Package sun gives it for the plain sky; here it takes the sky's own colour more, so that shade is
-// cool beside warm sunlight, and what is smooth mirrors all that is really there (around.wgsl).
+// Package sun has already coloured the diffuse light with the sky above and the horizon below.
+// Tinting both with the zenith again turns even warm wood blue in shade.
 fn from_everywhere(s: Surface, view: vec3f) -> vec3f {
   // part: light from around => return s.albedo * 0.1;
-  let bright = dot(frame.sky.rgb, vec3f(0.3, 0.5, 0.2));
-  let cool = min(mix(vec3f(1.0), frame.sky.rgb / max(bright, 0.004), 0.62), vec3f(1.9));
   let r = reflect(-view, s.normal);
   var q = r.xz / (abs(r.x) + abs(r.y) + abs(r.z));
   if (r.y < 0.0) { q = (1.0 - abs(q.yx)) * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)); }
@@ -143,7 +141,7 @@ fn from_everywhere(s: Surface, view: vec3f) -> vec3f {
   // Same bounce in hollows as ambient_light in package sun.
   let ao = vec3f(s.occlusion);
   let bounce = max(ao, ((ao * (2.0404 * s.albedo - 0.3324) + (-4.7951 * s.albedo + 0.6417)) * ao + (2.7552 * s.albedo + 0.6903)) * ao);
-  let paint = (1.0 - f) * (1.0 - s.metallic) * s.albedo * diffuse * bounce * cool;
+  let paint = (1.0 - f) * (1.0 - s.metallic) * s.albedo * diffuse * bounce;
   return max(paint + mirror * f * s.occlusion * (1.0 - 0.5 * rough), vec3f(0.0));
   // end: light from around
 }
@@ -218,6 +216,7 @@ fn lit(s: Surface, even: vec4f, view: vec3f, place: vec3f, shade: f32, flat_: ve
   given = mix(given, vec3f(dot(given, vec3f(0.33))), 0.42);
   given /= 1.0 + max(given.r, max(given.g, given.b)) / 0.34;
   glint /= 1.0 + max(glint.r, max(glint.g, glint.b)) / 2.5;
+  // mapped lamp reflections
   let lamps = s.albedo * (1.0 - s.metallic) * given * mix(1.0, s.occlusion, 0.7) + glint;
   // end: lamps
   return direct_light(s, view, sun.to_sun.xyz, sun.sun_light.rgb * shade) + from_everywhere(s, view) + lamps;

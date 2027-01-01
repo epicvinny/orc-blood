@@ -29,12 +29,18 @@ fn local_mist(p: vec3f) -> f32 {
     bank += centre.w * f * f;
   }
   if (bank <= 0.0) { return fog.air.x; }
+  if (fog.opening.w > 0.0) {
+    // Only the local bank moves aside. The dust that catches a
+    // shaft of sunlight still reaches all the way to the eye.
+    let r = max(fog.opening.w, 0.001);
+    bank *= smoothstep(0.16 * r, r, distance(p, fog.opening.xyz));
+  }
   let world = p + frame.eye.xyz;
   let drift = frame.wind.xy * (frame.wind.z * frame.more.w);
   let q = world.xz - drift;
   let wisp = drift_even(q * 0.24 + world.y * 0.32);
   let curl = drift_even(q * 0.75 - world.y * 0.79);
-  return fog.air.x + bank * (0.32 + wisp + 0.36 * curl);
+  return fog.air.x + bank * (0.18 + 1.16 * smoothstep(0.23, 0.82, wisp) + 0.32 * curl);
 }
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let k = floor(pos.y / fog.grid.y);

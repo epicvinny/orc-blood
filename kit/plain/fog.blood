@@ -7,6 +7,7 @@ priv const FOG_SUM: u32 = 97126
 priv const FOG_CELLS_READ: u32 = 97127
 priv const FOG_SUM_READ: u32 = 97128
 priv const FOG_DATA: u32 = 97129
+priv const FOG_BYTES: u64 = 304
 priv const FOG_GROUP: u32 = 97130
 priv const FOG_TEXT: u32 = 97131
 priv const FOG_DRAW: u32 = 97134
@@ -22,7 +23,7 @@ fn fog_grid(w: u32, h: u32, level: u32) -> FogGrid {
 priv fn Painter.fit_fog(mut p: Painter, grid: FogGrid) {
     if p.fog_grid == grid { return }
     if p.fog_grid.x == 0 {
-        p.out.buffer(FOG_DATA, 288, render.UNIFORM)
+        p.out.buffer(FOG_DATA, FOG_BYTES, render.UNIFORM)
         p.out.group(FOG_GROUP, FRAME_LAYOUT, [(.Uniform, FOG_DATA)])
         let light = "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$FOG_SHADOW_WGSL$FOG_WGSL$FOG_LIGHT_WGSL"
         p.out.shader(FOG_TEXT, light)
@@ -45,9 +46,21 @@ fn Painter.fog(mut p: Painter, picture: kit.Picture) {
     let .Some(f) = picture.fog else { return }
     if f.dust == 0.0 && f.banks.is_empty() { return }
     let grid = fog_grid(p.inner.0, p.inner.1, p.air_detail(picture))
-    let b = std.bytes.Bytes.with_capacity(288)
+    let b = std.bytes.Bytes.with_capacity(FOG_BYTES)
     let _ = put(mut b, [grid.x.to_f32(), grid.y.to_f32(), grid.z.to_f32(), f.reach.clamp(0.1, 2000.0),
         f.dust.min(10.0), f.sun.min(20.0), f.lamps.min(20.0), f.banks.len().to_f32()])
+    // Keep an opening in world space even when its centre is behind
+    // the eye. It needs no slot from the eight banks.
+    let centre = kit.Vec3 {}
+    let radius = 0.0f32
+    if f.clear is .Some(c) {
+        centre = c.at.minus(picture.camera.at)
+        radius = 0.5 * c.wide
+    }
+    if !put(mut b, [centre.x, centre.y, centre.z, radius]) {
+        p.says("Put the opening in the mist within a finite distance of the camera.")
+        return
+    }
     for bank in f.banks {
         let a = bank.at.minus(picture.camera.at)
         let r = bank.radii

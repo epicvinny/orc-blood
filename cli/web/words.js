@@ -16,8 +16,11 @@ const finite = (...ns) => ns.every(Number.isFinite);
 export function readWords(text) {
   return readLines(text.split('\n').filter(Boolean));
 }
-function readLines(lines) {
-  return lines.map((line) => {
+function readLines(lines, last) {
+  return lines.map((line, i) => {
+    // Most lines stand still while a score or a name over a head moves.
+    // Remember only the last picture, never all the scores a game has shown.
+    if (last && last.lines[i] === line) return last.all[i];
     let m = BOX.exec(line);
     if (m && finite(+m[2], +m[3], +m[4], +m[5], +m[6])) return { corner: m[1], x: +m[2], y: +m[3], w: +m[4], h: +m[5], round: +m[6], colour: `#${m[7]}` };
     m = TEXT.exec(line);
@@ -92,6 +95,9 @@ export class Words {
     this.hands.clear();
     this.shown = '';
     this.counts = null;
+    this.last = null;
+    this.nodes = null;
+    this.imgUsed = null;
     this.boxes.length = 0;
     this.texts.length = 0;
     this.icons.length = 0;
@@ -184,6 +190,32 @@ export class Words {
       }
     }));
   }
+  /** The browser can compile new drawing code for a map or a shadow on the
+   *  first sign. Paint the game's own sample before taking away the curtain. */
+  async prepare(text, width, height, curtain = null) {
+    if (!text || document.hidden) return;
+    if (readWords(text).some((w) => w.hands || w.file)) {
+      throw new GameError('orc_first_words gave a control or an image', 'Use only text, box and icon lines for the first signs.');
+    }
+    const previous = this.last?.lines.join('\n') ?? '', epoch = this.epoch;
+    const opacity = curtain?.style.opacity;
+    try {
+      // A fully opaque cover lets the browser skip painting underneath.
+      if (curtain) curtain.style.opacity = '0.996';
+      this.show(text, width, height);
+      await new Promise((done) => {
+        // A tab hidden between callbacks must not hold up loading.
+        let frame, left = 3;
+        const end = () => { cancelAnimationFrame(frame); clearTimeout(limit); done(); };
+        const limit = setTimeout(end, 250);
+        const next = () => { if (--left) frame = requestAnimationFrame(next); else end(); };
+        frame = requestAnimationFrame(next);
+      });
+    } finally {
+      if (curtain) curtain.style.opacity = opacity;
+      if (this.epoch === epoch) this.show(previous, width, height);
+    }
+  }
   show(text, width, height) {
     const { left, top, right: rim, bottom } = this.edges ?? { left: 0, top: 0, right: 0, bottom: 0 };
     const layout = `${width} ${height} ${left} ${top} ${rim} ${bottom} ${this.scale} ${this.contrast}`, key = `${layout} ${text}`;
@@ -192,7 +224,10 @@ export class Words {
     const unit = Math.min(width, height) / 100;
     this.place.style.setProperty('--unit', `${unit}px`);
     let boxN = 0, textN = 0, iconN = 0;
-    const imgUsed = new Map(), nodes = [], lines = text.split('\n').filter(Boolean), all = readLines(lines);
+    const imgUsed = this.imgUsed ??= new Map(), nodes = this.nodes ??= [];
+    imgUsed.clear();
+    nodes.length = 0;
+    const lines = text.split('\n').filter(Boolean), all = readLines(lines, this.last);
     if (this.counts && this.counts.total !== lines.length) {
       keepEnd(this.boxes, this.counts.boxes, lines, 'box ', this.painted);
       keepEnd(this.texts, this.counts.texts, lines, 'text ', this.painted);
@@ -281,6 +316,7 @@ export class Words {
     if (this.texts.length > textN + 32) this.texts.length = textN + 32;
     if (this.icons.length > iconN + 32) this.icons.length = iconN + 32;
     this.counts = { total: lines.length, boxes: boxN, texts: textN, icons: iconN };
+    this.last = { lines, all };
     this.shown = key;      // last, so that a line that can't be read is told again
   }
 }

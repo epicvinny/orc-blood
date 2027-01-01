@@ -372,8 +372,21 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let base = max(textureLoad(lit, pixel, 0).rgb, vec3f(0.0));
   var close = vec4f(0.0);
   if (local.amount.x + local.amount.y > 0.0) { close = gather(pixel, place, n, far, surface.y); }
+  var finish = surface;
+  var normal = n;
+  var damp = 0.0;
+  if (local.amount.w > 0.0 && local.amount.z > 0.0 && surface.x > 0.0 && surface.y < 0.5 && n.y > 0.75) {
+    let box = local.boxes[u32(local.amount.w) - 1u];
+    let here = place - box.centre.xyz;
+    let edge = box.half_size.xz - abs(here.xz);
+    damp = box.half_size.w * smoothstep(0.0, 0.16, min(edge.x, edge.y))
+        * (1.0 - smoothstep(0.01, 0.04, abs(here.y - box.half_size.y))) * smoothstep(0.75, 0.96, n.y);
+    // Water fills small pits first. Retain a little unevenness in the reflection.
+    finish.x = mix(surface.x, min(surface.x, 0.17), damp);
+    normal = normalize(mix(n, vec3f(0.0, 1.0, 0.0), 0.94 * damp));
+  }
   var world = vec4f(0.0);
-  if (local.amount.x + local.amount.y > 0.0 || (local.amount.z > 0.0 && surface.x > 0.0 && surface.x < 0.72 && surface.y < 0.5)) { world = from_field(place, n); }
+  if (local.amount.x + local.amount.y > 0.0 || (local.amount.z > 0.0 && finish.x > 0.0 && finish.x < 0.72 && finish.y < 0.5)) { world = from_field(place, n); }
   // In deep shade a dark pixel tells us more about missing light than about the paint.
   let value = dot(base, vec3f(0.25, 0.65, 0.1));
   let dark = saturate(1.0 - 12.5 * value);
@@ -385,8 +398,9 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let roof = world.a * (0.24 + 0.38 * dark) * (0.65 + 0.35 * saturate(n.y));
   let blocked = min(0.76, (close.a * mix(1.66, 1.36, surface.y) + roof) * local.amount.y);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
-  let mirror = mirror_light(place, n, surface, far, world.rgb);
-  return vec4f(indirect + mirror.rgb, blocked + mirror.a * (1.0 - blocked)) * fade;
+  let mirror = mirror_light(place, normal, finish, far, world.rgb);
+  let paint = 1.0 - 0.34 * damp;
+  return vec4f(indirect * paint + mirror.rgb, 1.0 - (1.0 - blocked) * (1.0 - mirror.a) * paint) * fade;
 }
 "#
 
@@ -467,11 +481,11 @@ struct Probe {
 pub const BOUNCE_HEAD_WGSL: str = r#"// Places in metres relative to this eye, including the boxes.
 struct Block {
   centre: vec4f, // cover
-  half_size: vec4f,
+  half_size: vec4f, // dampness of the top
   tint: vec4f,
 }
 struct LocalLight {
-  amount: vec4f,
+  amount: vec4f, // bounce, corners, mirrors, index of damp box plus one or zero
   work: vec4f, // directions, steps, probe spacing, boxes
   boxes: array<Block, 48>,
 }
@@ -501,7 +515,7 @@ pub const BOUNCE_ON_WGSL: str = r#"// Joint bilateral upsampling. Test the plane
   if (z >= 85.0) { return vec4f(0.0); }
   let n = unpack_normal(textureLoad(form, pixel, 0).zw);
   let place = ray_at(pixel) * z;
-  let q = (at.xy - 1.5) * 0.5;
+  let q = (at.xy - 1.5) / f32(light_step());
   let last = vec2i(textureDimensions(lit)) - 1;
   var sum = vec4f(0.0);
   var weight = 0.0;
@@ -525,7 +539,7 @@ pub const BOUNCE_ON_WGSL: str = r#"// Joint bilateral upsampling. Test the plane
 }
 "#
 
-pub const BOUNCE_SCREEN_WGSL: str = r#"// Shared by the half-size gather and the full-size resolve. Pixel centres are at whole numbers plus one half.
+pub const BOUNCE_SCREEN_WGSL: str = r#"// Shared by the gather and the full-size resolve. Pixel centres are at whole numbers plus one half.
 @group(1) @binding(0) var deep: texture_depth_2d;
 @group(1) @binding(1) var form: texture_2d<f32>;
 @group(1) @binding(2) var lit: texture_2d<f32>;
@@ -542,8 +556,12 @@ fn ray_at(pixel: vec2i) -> vec3f {
   let q = (vec2f(pixel) + 0.5) * frame.size.zw * 2.0 - 1.0 - offset;
   return frame.ahead.xyz + frame.right.xyz * q.x - frame.up.xyz * q.y;
 }
+// Both grids start at pixel one, including when the last cell is incomplete.
+fn light_step() -> i32 {
+  return select(2, 3, all(frame.size.xy >= vec2f(LARGE_SIDE)));
+}
 fn centre(pixel: vec2i) -> vec2i {
-  return min(pixel * 2 + 1, vec2i(frame.size.xy) - 1);
+  return min(pixel * light_step() + 1, vec2i(frame.size.xy) - 1);
 }
 "#
 
@@ -617,10 +635,10 @@ fn fits(i: u32, b: vec4f, pixels: f32) -> bool {
 var<workgroup> kept: atomic<u32>;
 var<workgroup> strips: array<vec3u, 64>;
 
-fn choose(id: vec3u) {
+fn choose(node: u32) {
   let count = tree[arrayLength(&tree) - 4u];
-  if (id.x >= count) { return; }
-  let i = id.x * 8u;
+  if (node >= count) { return; }
+  let i = node * 8u;
   let axes = transpose(mat3x3f(rows.x.xyz, rows.y.xyz, rows.z.xyz));
   let scale = max(length(axes[0]), max(length(axes[1]), length(axes[2])));
   let b = sphere(i, scale);
@@ -645,8 +663,12 @@ fn choose(id: vec3u) {
 }
 
 @compute @workgroup_size(64)
-fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
-  choose(id);
+fn cs(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) grid: vec3u,
+      @builtin(local_invocation_index) lane: u32) {
+  // tree_groups gives each workgroup one to 64 consecutive nodes.
+  let nodes = tree[arrayLength(&tree) - 4u];
+  let width = (nodes + grid.x - 1u) / grid.x;
+  if (lane < width) { choose(group.x * width + lane); }
   workgroupBarrier();
   let count = atomicLoad(&kept);
   for (var i = 0u; i < count; i++) {
@@ -850,14 +872,15 @@ struct Draw {
   indices: u32, copies: atomic<u32>, first: u32, base: i32, start: u32,
 }
 @group(0) @binding(1) var<storage, read> plants: array<Plant>;
-@group(0) @binding(2) var<storage, read> offsets: array<vec2u>;
+// First copy, first indirect command, copies per square, number of lists.
+@group(0) @binding(2) var<storage, read> offsets: array<vec4u>;
 @group(0) @binding(3) var<storage, read_write> visible: array<Copy>;
 @group(0) @binding(4) var<storage, read_write> draws: array<Draw>;
 
-fn emit(slot: u32, item: Copy) {
+fn emit(slot: u32, layer: u32, item: Copy) {
   let bin = offsets[slot];
-  let i = atomicAdd(&draws[bin.y].copies, 1u);
-  visible[bin.x + i] = item;
+  let i = atomicAdd(&draws[bin.y + layer].copies, 1u);
+  visible[bin.x + layer * bin.z + i] = item;
 }
 
 @compute @workgroup_size(64)
@@ -867,28 +890,38 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let root = vec3f(plants[i].item.x.w, plants[i].item.y.w, plants[i].item.z.w) - frame.eye.xyz;
   let metres = length(root.xz);
   let reach = plants[i].reach;
-  if (metres >= reach.y) { return; }
+  let error = plants[i].error;
+  var distance_ = metres;
+  if (error.w > 0.0) {
+    if (view.full.w == 0.0) { return; }
+    distance_ /= view.full.w;
+    if (distance_ <= -error.z) { return; }
+  }
+  if (distance_ >= reach.y) { return; }
   let bound = plants[i].ball;
   let at = bound.xyz - frame.eye.xyz;
   let z = dot(at, frame.ahead.xyz);
   let r = bound.w + 0.002 + abs(z) * 0.0001;
   let pixel = max(z - r, 0.0) / view.full.x;
+  let branches = select(r, -error.w + 0.002 + abs(z) * 0.0001, error.w < 0.0);
+  let extent = select(branches, r, pixel >= error.y);
   var seen = r * 2.0 >= pixel * view.full.y;
   for (var j = 0u; j < 5u; j++) {
-    if (dot(view.sides[j], vec4f(at, 1.0)) < -r) { seen = false; break; }
+    if (dot(view.sides[j], vec4f(at, 1.0)) < -extent) { seen = false; break; }
   }
   if (seen && reach.w > 0.0 && hidden(at, r)) { seen = false; }
   let casts = metres < reach.z;
   if (!seen && !casts) { return; }
   let choice = plants[i].pick;
-  let error = plants[i].error;
   let mesh = select(select(choice.x, choice.y, pixel >= error.x), choice.z, pixel >= error.y);
   var item = plants[i].item;
   item.x.w = root.x;
   item.y.w = root.y;
   item.z.w = root.z;
-  if (metres > reach.x) {
-    let fade = max(0.0001, 1.0 - smoothstep(reach.x, reach.y, metres));
+  if (distance_ > reach.x || distance_ < error.w) {
+    var fade = 1.0 - smoothstep(reach.x, reach.y, distance_);
+    if (distance_ < error.w) { fade = smoothstep(-error.z, error.w, distance_); }
+    fade = max(0.0001, fade);
     item.x.y *= fade;
     item.y.y *= fade;
     item.z.y *= fade;
@@ -902,7 +935,22 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
       let cut = bound.w + error.x * view.full.x;
       shadow = select(choice.x, choice.y, dot(at, at) >= cut * cut);
     }
-    emit(shadow + 1u + choice.w, item);
+    let slot = shadow + 1u + choice.w;
+    let lists = offsets[slot].w;
+    if (lists == 1u && choice.w == 0u) {
+      emit(slot, 0u, item);
+    } else {
+      // All outdoor squares follow the eye. Snapping the centre can
+      // move it by one texel along either axis. Include that last texel.
+      let d = max(abs(dot(view.sun_right.xyz, at)), abs(dot(view.sun_up.xyz, at)));
+      var size = view.sun_right.w;
+      var texel = view.sun_up.w;
+      for (var layer = 0u; layer < lists; layer++) {
+        if (d <= size + texel + branches) { emit(slot, layer, item); }
+        size *= 4.0;
+        texel *= 4.0;
+      }
+    }
   }
   if (!seen) { return; }
   if (error.z > 0.0 && mesh == choice.z) {
@@ -925,13 +973,15 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     item.surface.z = 16777216.0 + 4.0 * f32(tile.x + 8u * tile.y);
     item.surface.w = f32(u32(item.surface.w) & 127u);
   }
-  emit(mesh, item);
+  emit(mesh, 0u, item);
 }
 "#
 
 pub const CULL_DEPTH_WGSL: str = r#"struct View {
   sides: array<vec4f, 5>,
   full: vec4f,
+  sun_right: vec4f, // radius of the first square in w
+  sun_up: vec4f, // metres per shadow texel in w
 }
 @group(0) @binding(5) var<uniform> view: View;
 @group(0) @binding(6) var depth: texture_2d<f32>;
@@ -1400,6 +1450,7 @@ pub const FOG_WGSL: str = r#"// A stack of sheets, one per depth slice. More clo
 struct Fog {
   grid: vec4f, // columns, rows, slices, metres
   air: vec4f, // dust, sunlight, lamplight, banks
+  opening: vec4f, // centre from the eye and radius, zero for none
   banks: array<vec4f, 16>,
 }
 @group(2) @binding(0) var<uniform> fog: Fog;
@@ -1445,12 +1496,18 @@ fn local_mist(p: vec3f) -> f32 {
     bank += centre.w * f * f;
   }
   if (bank <= 0.0) { return fog.air.x; }
+  if (fog.opening.w > 0.0) {
+    // Only the local bank moves aside. The dust that catches a
+    // shaft of sunlight still reaches all the way to the eye.
+    let r = max(fog.opening.w, 0.001);
+    bank *= smoothstep(0.16 * r, r, distance(p, fog.opening.xyz));
+  }
   let world = p + frame.eye.xyz;
   let drift = frame.wind.xy * (frame.wind.z * frame.more.w);
   let q = world.xz - drift;
   let wisp = drift_even(q * 0.24 + world.y * 0.32);
   let curl = drift_even(q * 0.75 - world.y * 0.79);
-  return fog.air.x + bank * (0.32 + wisp + 0.36 * curl);
+  return fog.air.x + bank * (0.18 + 1.16 * smoothstep(0.23, 0.82, wisp) + 0.32 * curl);
 }
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let k = floor(pos.y / fog.grid.y);
@@ -3139,7 +3196,14 @@ fn contact(p: vec3f) -> f32 {
       // One tall centre surrounded by shorter tongues. Keep the roots
       // fixed across generations, also when the detail changes.
       if (i == 0u) { p = e.origin.xyz; }
-      else { long *= 0.59 + 0.39 * root.y; }
+      else {
+        // Space the roots around the coals. A random clump of roots
+        // would merge into a single bright streak from some angles.
+        let angle = 2.399963 * f32(i) + 6.2831853 * random3(spun(u32(e.seed.x))).y;
+        let ring = (0.30 + 0.18 * root.x) * vec2f(cos(angle), sin(angle));
+        p = e.origin.xyz + vec3f(ring.x, root.y - 0.5, ring.y) * e.room.xyz;
+        long *= 0.56 + 0.40 * root.y;
+      }
     }
     p.y += long * 0.5;
     end = vec3f(0.0);
@@ -3171,7 +3235,8 @@ fn contact(p: vec3f) -> f32 {
     }
   }
   let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1), vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
-  let q = corners[index % 6u];
+  // Let the top move sideways without widening the foot or its depth fade.
+  let q = corners[index % 6u] * vec2f(select(1.0, 2.9, k == FLAME), 1.0);
   var side = vec2f(cos(turn), sin(turn));
   let streak = vec2f(dot(end, right), dot(end, up));
   if (dot(streak, streak) > 1e-8) {
@@ -3198,8 +3263,39 @@ fn flicker(q: vec2f, t: f32) -> f32 {
 }
 "#
 
-pub const MOTES_GLOW_WGSL: str = r#"// Only light is added. Keep the foot still and let the thinner tongues
-// travel up through the flame, instead of varying the whole lamp.
+pub const MOTES_GLOW_WGSL: str = r#"// A travelling bend lifts the flame. The last fold stretches, turns
+// away from the plume and spends its fuel in the rising air.
+fn burning(q: vec2f, phase: f32) -> vec3f {
+  let h = q.y * 0.5 + 0.5;
+  let t = frame.more.w;
+  let wave = h * 8.4 - t * 6.9 + phase;
+  let bend = 0.98 * sin(wave) + 0.45 * sin(wave * 1.63 + phase) + 0.29 * sin(3.1 * t - phase);
+  let breeze = dot(frame.wind.xy, normalize(frame.right.xyz).xz);
+  let lean = 0.40 * min(frame.wind.z, 1.6) * breeze;
+  let roll = vec2f(0.69 * q.x + phase, h * 4.2 - t * 3.2);
+  let eddy = drift_even(roll) - 0.5;
+  let fine = drift_even(roll * 2.9 + vec2f(eddy, -1.7 * t)) - 0.5;
+  let shape = eddy + 0.47 * fine;
+  let x = q.x - h * (bend + lean + 0.65 * eddy);
+  let waist = 0.084 * sin(14.0 * h - 11.0 * t + phase);
+  let radius = 0.86 - 1.08 * h + waist + (0.38 + 0.52 * h) * shape;
+  let fuel = radius - abs(x);
+  let stem = smoothstep(-0.13, 0.14, fuel) * (1.0 - smoothstep(0.48, 0.80, h + 0.11 * shape));
+
+  // Start each fold inside its parent. Both ends of this cycle are
+  // dark, so restarting it never adds a flash.
+  let age = fract(1.37 * t + phase * 0.159155);
+  let rise = 0.37 + 0.62 * age;
+  let dy = h - rise;
+  let turn = sin(wave + 3.7 * age);
+  let curl = x - age * (0.47 * turn + 3.6 * dy * cos(wave));
+  let tip = 0.36 - 0.23 * age + 0.20 * shape - abs(curl) - 13.0 * dy * dy;
+  let detached = smoothstep(-0.10, 0.105, tip) * smoothstep(0.0, 0.23, age) * (1.0 - smoothstep(0.56, 1.0, age));
+  let tongue = max(stem, detached) * smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.91, 1.0, h));
+  let core = smoothstep(0.02, 0.70, fuel) * (1.0 - h);
+  let heat = mix(vec3f(1.0, 0.35, 0.12), vec3f(1.18, 1.21, 1.14), core);
+  return heat * (0.78 + 1.27 * core + 0.44 * fine) * tongue;
+}
 @fragment fn fs(m: Mote) -> @location(0) vec4f {
   let q = m.corner;
   let clear = free_air(m, m.clip.xy * frame.size.zw);
@@ -3207,23 +3303,7 @@ pub const MOTES_GLOW_WGSL: str = r#"// Only light is added. Keep the foot still 
   var light = m.light.rgb;
   let k = u32(m.look.x);
   if (k == FLAME) {
-    let t = frame.more.w * 5.1 + m.look.z;
-    let h = q.y * 0.5 + 0.5;
-    // Carry the folds up through the flame. The base keeps its fuel
-    // when an eddy breaks away at the tip.
-    let roll = vec2f(1.6 * q.x + m.look.z, h * 3.6 - t * 0.66);
-    let eddy = drift_even(roll) - 0.5;
-    let fine = drift_even(roll * 2.8 + vec2f(eddy, -0.39 * t)) - 0.5;
-    let sway = 0.20 * sin(7.1 * h - t) + 0.15 * sin(10.0 * h - 1.4 * t);
-    let breeze = dot(frame.wind.xy, normalize(frame.right.xyz).xz);
-    let x = q.x - h * (sway + 0.23 * min(frame.wind.z, 1.6) * breeze + 0.58 * eddy);
-    let radius = 0.72 * (1.0 - h) + 0.055 + (0.22 + 0.42 * h) * (eddy + 0.60 * fine);
-    let fuel = (radius - abs(x)) * 2.2;
-    let top = 1.0 - smoothstep(0.63, 1.0, h + 0.11 * eddy + 0.065 * sin(1.3 * t));
-    let tongue = smoothstep(-0.17, 0.18, fuel) * top * smoothstep(0.0, 0.09, h);
-    let core = smoothstep(0.03, 1.24, fuel) * (1.0 - h);
-    let heat = mix(vec3f(1.0, 0.30, 0.025), vec3f(1.18, 1.26, 0.59), core);
-    light *= heat * (0.75 + 1.65 * core + 0.42 * fine) * tongue;
+    light *= burning(q, m.look.z);
   } else {
     let core = max(1.0 - dot(q, q), 0.0);
     light *= core * core;
@@ -3475,24 +3555,34 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let here = water.rest.w / round_ + 0.35 * sin(r.down.z * 0.21 + r.down.w * 0.47);
   let a = fract(here); let b = fract(here + 0.5);
   let second = abs(2.0 * a - 1.0);
-  let spot = r.down.zw;
+  // The survey measures distance on the map. On a steep fall the foam
+  // travels down the face too, even where the map barely advances.
+  let spot = vec2f(r.down.z - (r.place.y + sun.eye.y) * 0.72, r.down.w);
   let gone = r.runs.xy * round_;
-  let first_at = spot - gone * (a - 0.5) + floor(here) * vec2f(3.7, 1.3);
-  let second_at = spot - gone * (b - 0.5) + floor(here + 0.5) * vec2f(2.9, 4.1) + 7.0;
-  // fast water is drawn out along its way
-  let long = 1.0 + min(speed * 0.35, 1.6);
-  let size = vec2f(1.0 / (2.6 * long), 1.0 / 2.6);
-  let dx = dpdx(spot); let dy = dpdy(spot);
-  let m = mix(textureSampleGrad(stream, repeated, first_at * size, dx * size, dy * size), textureSampleGrad(stream, repeated, second_at * size, dx * size, dy * size), second);
-  let fine = mix(textureSampleGrad(stream, repeated, first_at.yx * 1.3, dx.yx * 1.3, dy.yx * 1.3), textureSampleGrad(stream, repeated, second_at.yx * 1.3, dx.yx * 1.3, dy.yx * 1.3), second);
+  let first_at = spot - gone * (a - 0.5);
+  let second_at = spot - gone * (b - 0.5);
+  // Move to another part of the tile only after stretching it. Otherwise
+  // a change of speed multiplies all the turns since the river began.
+  let first_tile = fract(floor(here) * vec2f(0.37, 0.13));
+  let second_tile = fract(floor(here + 0.5) * vec2f(0.29, 0.41) + 0.7);
+  // Keep the length of a tile constant along the river. Changing the
+  // scale with speed would stretch every metre from the head of the
+  // river again across a single eddy. Only the local drift varies.
+  let size = vec2f(1.0 / 5.2, 1.0 / 2.6);
+  // Filter the actual footprint of each fold. At a turn of the tile
+  // the other picture has all the weight.
+  let m = mix(textureSample(stream, repeated, first_at * size + first_tile),
+              textureSample(stream, repeated, second_at * size + second_tile), second);
+  let fine = mix(textureSample(stream, repeated, first_at.yx * 1.3 + first_tile.yx),
+                 textureSample(stream, repeated, second_at.yx * 1.3 + second_tile.yx), second);
   // a pool is smooth, and the faster it runs the more it is torn
   let wild = (0.10 + 0.55 * smoothstep(0.15, 2.6, speed) + 0.5 * r.runs.z) * water.banks.w;
   let lean = ((m.xy * 2.0 - 1.0) * 1.1 + (fine.yx * 2.0 - 1.0) * 0.5) * wild;
   let way = r.down.xy;
   var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
   // the waves that it makes by itself
-  let h = heave(spot.x, spot.y);
-  slope += (way * (heave(spot.x + 0.1, spot.y) - h) + vec2f(-way.y, way.x) * (heave(spot.x, spot.y + 0.1) - h)) * 10.0 * r.runs.w;
+  let h = heave(r.down.z, r.down.w);
+  slope += (way * (heave(r.down.z + 0.1, r.down.w) - h) + vec2f(-way.y, way.x) * (heave(r.down.z, r.down.w + 0.1) - h)) * 10.0 * r.runs.w;
   let ring = stirred(r.place.xz);
   slope += ring.xy;
   // what a pixel can't show any more
@@ -3501,16 +3591,51 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   slope -= toward * sqrt(lost) * 0.5 * smoothstep(0.35, 0.02, down);
 
   // white where it breaks, in threads that the water carries along
-  let white = max(saturate(r.runs.z * (0.75 + 0.5 * m.z) * water.banks.z), wake_foam(ring.w));
-  let scale = vec2f(3.1 * long, 3.1);
-  let first_web = textureSampleGrad(lace, repeated, first_at / scale, dx / scale, dy / scale).r;
-  let second_web = textureSampleGrad(lace, repeated, second_at / scale, dx / scale, dy / scale).r;
-  let web = mix(mix(m.w, mix(first_web, second_web, second), 0.5), 0.5, smoothstep(0.1, 0.9, along));
+  // Clumps of bubbles have a body as well as a fine edge. Bend the edge
+  // with the large folds so a long rapid doesn't leave straight streaks.
+  let white = max(saturate(r.runs.z * (0.45 + 0.72 * m.z) * water.banks.z), wake_foam(ring.w));
+  let scale = vec2f(4.45, 3.1);
+  let fold = 0.42 * (m.xy - 0.5) + 0.08 * (fine.xy - 0.5);
+  let first_web = textureSample(lace, repeated, (first_at + fold) / scale + first_tile);
+  let second_web = textureSample(lace, repeated, (second_at + fold) / scale + second_tile);
+  let bubbles = mix(first_web, second_web, second);
+  let web = mix(0.29 * m.w + 0.16 * bubbles.r + 0.39 * bubbles.b + 0.21 * m.z, 0.5, smoothstep(0.08, 0.62, along));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
-  var light = water_light(Point(r.place, n, lost, white, vec4f(web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down);
+  var light = water_light(Point(r.place, n, lost, white, vec4f(0.0, 0.0, 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed))), r.at.xy, down, sun_on(r.place, r.at.xy));
   // and the sea lies under its end
   light.a *= coverage(r) * step(-1.0, ring.w);
   return light;
+}
+"#
+
+pub const RIVER_BANK_WGSL: str = r#"// Lift the river mesh to the highest wet mark. Intersect the ray with
+// the actual ground so a bridge never gets the colour of the bed below.
+@group(2) @binding(1) var depth_picture: texture_depth_2d;
+@group(2) @binding(5) var lace: texture_2d<f32>;
+@group(2) @binding(8) var repeated: sampler;
+
+struct Bank {
+  @builtin(position) at: vec4f,
+  @location(0) place: vec3f,
+  @location(1) slope: vec2f,
+  @location(2) river: f32,
+}
+@vertex fn vs(@location(0) at: vec4f, @location(3) lies: vec4f) -> Bank {
+  let place = at.xyz - sun.eye.xyz + vec3f(0.0, water.stones.w, 0.0);
+  return Bank(frame.matrix * vec4f(place, 1.0), place, lies.xy, 1.0 - lies.z);
+}
+@fragment fn fs(b: Bank) -> @location(0) vec4f {
+  let here = dot(b.place, frame.ahead.xyz);
+  let there = frame.matrix[3].z / max(textureLoad(depth_picture, vec2i(b.at.xy), 0), 0.0000001);
+  let ground = b.place * (there / here);
+  // Measure up from a sloping surface, including where the stream falls.
+  let delta = ground - b.place;
+  let under = dot(delta.xz, b.slope) - delta.y;
+  let reach = water.stones.w;
+  let grain = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 5.0, 0.0).b;
+  let wet = smoothstep(0.0, 0.58, under / max(reach, 0.001) - grain * 0.28);
+  let edge = 1.0 - smoothstep(reach, reach + water.absorbs.w, under);
+  return vec4f(0.0, 0.0, 0.0, 0.62 * b.river * wet * edge);
 }
 "#
 
@@ -3714,7 +3839,8 @@ fn shadow_gap(uv: vec2f, side: f32, layer: i32, depth: f32, metres: f32) -> f32 
 
 // A fixed pattern in the sun's plane. One hardware comparison already blends four texels.
 // Tighten it at contact instead of pulling a foot's shadow away with a large bias.
-fn outdoor_sample(k: Cascade, rel: vec3f, normal: vec3f, looks: i32) -> f32 {
+// Return the gap too. A high branch leaves more sky open than a nearby wall.
+fn outdoor_sample(k: Cascade, rel: vec3f, normal: vec3f, looks: i32) -> vec2f {
   let facing = dot(normal, sun.to_sun.xyz);
   let n = select(-normal, normal, facing >= 0.0);
   let slope = 1.0 - saturate(abs(facing));
@@ -3723,9 +3849,12 @@ fn outdoor_sample(k: Cascade, rel: vec3f, normal: vec3f, looks: i32) -> f32 {
   let depth = dot(p, k.depth.xyz) + k.depth.w - (0.00025 + k.size.x * 0.22) / k.size.y;
   let layer = i32(k.size.z);
   let light = textureSampleCompareLevel(shadows, shadow_sampler, uv, layer, depth);
-  if (looks < 2) { return light; }
+  if (looks < 2) { return vec2f(light, 0.0); }
   let side = f32(textureDimensions(shadows).x);
-  let gap = shadow_gap(uv, side, layer, depth, k.size.y);
+  // If all four bilinear weights see sun the weighted gap is already zero.
+  // Still filter the ring, so a thin neighbouring silhouette fades in.
+  var gap = 0.0;
+  if (light < 1.0) { gap = shadow_gap(uv, side, layer, depth, k.size.y); }
   // Angular radius of the sun. Bound the footprint near fine silhouettes.
   let radius = clamp(gap * 0.00465 / k.size.x, 0.55, 3.5);
   let step = radius / side;
@@ -3735,18 +3864,18 @@ fn outdoor_sample(k: Cascade, rel: vec3f, normal: vec3f, looks: i32) -> f32 {
   let z = depth - k.size.x * slope * radius / k.size.y;
   let pair = textureSampleCompareLevel(shadows, shadow_sampler, uv + a, layer, z)
            + textureSampleCompareLevel(shadows, shadow_sampler, uv - a, layer, z);
-  if (looks < 4) { return 0.5 * light + 0.25 * pair; }
+  if (looks < 4) { return vec2f(0.5 * light + 0.25 * pair, gap); }
   let ring = pair + textureSampleCompareLevel(shadows, shadow_sampler, uv + b, layer, z)
                   + textureSampleCompareLevel(shadows, shadow_sampler, uv - b, layer, z);
   let close = (2.0 * light + ring) / 6.0;
-  if (looks < 8 || radius <= 0.8) { return close; }
+  if (looks < 8 || radius <= 0.8) { return vec2f(close, gap); }
   let c = 0.46 * (a + b);
   let d = vec2f(-c.y, c.x);
   let inner = textureSampleCompareLevel(shadows, shadow_sampler, uv + c, layer, z)
             + textureSampleCompareLevel(shadows, shadow_sampler, uv - c, layer, z)
             + textureSampleCompareLevel(shadows, shadow_sampler, uv + d, layer, z)
             + textureSampleCompareLevel(shadows, shadow_sampler, uv - d, layer, z);
-  return mix(close, (ring + inner + light) / 9.0, smoothstep(0.8, 1.4, radius));
+  return vec2f(mix(close, (ring + inner + light) / 9.0, smoothstep(0.8, 1.4, radius)), gap);
 }
 
 // A shaft is finite in depth too. Fade out of either end on cliffs at a low sun.
@@ -3758,28 +3887,48 @@ fn shadow_share(k: Cascade, rel: vec3f) -> f32 {
   return side * smoothstep(0.0003, 0.006, min(z, 1.0 - z));
 }
 
+// The bright part of a clear sky lies near the sun. Let a local caster hide
+// some of it too. A distant ridge can hide the disc but leave that sky open.
+// This starts at zero also for a back face that skipped its shadow lookup.
+var<private> sky_blocked: f32;
+
+fn sky_left(s: Surface) -> f32 {
+  // Keep the reflection on metals and polished surfaces.
+  let matt = smoothstep(0.25, 0.65, s.roughness) * (1.0 - s.metallic);
+  return 1.0 - 0.84 * matt * sky_blocked;
+}
+
 fn sun_shadow_by(rel: vec3f, normal: vec3f, at: vec2f, samples: i32) -> f32 {
+  sky_blocked = 0.0;
   if (sun.maps.x == 0.0) { return 1.0; }
+  // A nearby object cannot throw a second silhouette inside mountain shade.
+  var open = 1.0;
+  let hill = sun.cascades[4];
+  if (hill.size.y > 0.0) {
+    let weight = shadow_share(hill, rel);
+    if (weight > 0.0) {
+      open = mix(1.0, outdoor_sample(hill, rel, normal, 1).x, weight);
+      if (open == 0.0) { return 0.0; }
+    }
+  }
   var left = 1.0;
   var shade = 0.0;
+  var cover = 0.0;
   for (var i = 0u; i < u32(sun.maps.x); i++) {
     let k = sun.cascades[i];
     let share = shadow_share(k, rel);
     if (share <= 0.0) { continue; }
     let looks = select(samples, min(2, samples), i >= 2u);
-    shade += left * share * outdoor_sample(k, rel, normal, looks);
+    let hit = outdoor_sample(k, rel, normal, looks);
+    shade += left * share * hit.x;
+    cover += left * share * (1.0 - hit.x) * (1.0 - 0.23 * smoothstep(2.0, 7.0, hit.y));
     left *= 1.0 - share;
     if (left == 0.0) { break; }
   }
-  var lit = shade + left;
-  let hill = sun.cascades[4];
-  if (hill.size.y > 0.0 && lit > 0.0) {
-    let weight = shadow_share(hill, rel);
-    if (weight > 0.0) {
-      lit = min(lit, mix(1.0, outdoor_sample(hill, rel, normal, 1), weight));
-    }
-  }
-  return lit;
+  let day = smoothstep(0.20, 1.65, dot(sun.sun_light.rgb, vec3f(0.3, 0.5, 0.2)));
+  let facing = smoothstep(0.0, 0.35, dot(normal, sun.to_sun.xyz));
+  sky_blocked = cover * day * facing * (0.55 + 0.45 * saturate(normal.y)) * open;
+  return min(shade + left, open);
 }
 "#
 
@@ -3810,6 +3959,40 @@ fn contact_light(rel: vec3f, normal: vec3f) -> f32 {
   }
   return 1.0 - 0.64 * weight * found;
   // end: contact shadows
+}
+
+fn raised_neighbour(delta: vec3f, normal: vec3f) -> f32 {
+  let r2 = dot(delta, delta);
+  let raised = dot(normal, delta) * inverseSqrt(max(r2, 1e-6));
+  return smoothstep(0.14, 0.55, raised) * (1.0 - smoothstep(0.0025, 0.0144, r2));
+}
+
+// A short horizon in the receiver's tangent plane. Read the nearest surface,
+// never a blur of both sides of an outline. Distances below are in metres.
+fn ground_cover(rel: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
+  // part: ground contact => return 0.0;
+  let distance = dot(rel, frame.ahead.xyz);
+  if (distance >= 15.0 || normal.y <= 0.15 || frame.wet.z > 1.5 || frame.see.w < 0.0) { return 0.0; }
+  // Fixed offsets avoid a jump each time the projected radius crosses a pixel.
+  let size = vec2i(textureDimensions(contact_depth));
+  let at = vec2i(pixel);
+  let step = vec2i(3, 0);
+  if (any(at < step.xx) || any(at >= size - step.xx)) { return 0.0; }
+  // Issue the four independent reads together, with one bounds test.
+  let depths = vec4f(textureLoad(contact_depth, at + step, 0),
+                     textureLoad(contact_depth, at - step, 0),
+                     textureLoad(contact_depth, at + step.yx, 0),
+                     textureLoad(contact_depth, at - step.yx, 0));
+  let z = frame.matrix[3].z / max(depths, vec4f(1e-7));
+  let along = z / distance - 1.0;
+  let across = frame.right.xyz * (2.0 * f32(step.x) * frame.size.z);
+  let down = -frame.up.xyz * (2.0 * f32(step.x) * frame.size.w);
+  let cover = raised_neighbour(rel * along.x + across * z.x, normal)
+            + raised_neighbour(rel * along.y - across * z.y, normal)
+            + raised_neighbour(rel * along.z + down * z.z, normal)
+            + raised_neighbour(rel * along.w - down * z.w, normal);
+  return saturate(cover * 0.53) * smoothstep(0.15, 0.70, normal.y) * (1.0 - smoothstep(8.0, 15.0, distance));
+  // end: ground contact
 }
 "#
 
@@ -4006,6 +4189,16 @@ fn fold(q: vec2f, h: f32) -> f32 {
   let pair = cell_air(q + vec2f(37.0, 17.0) * floor(h));
   return mix(pair.x, pair.y, smoothstep(0.0, 1.0, fract(h)));
 }
+// Two scales of rounded tops in each read. Integer frequencies keep
+// the same 256-cell period as the shadow, even in the finer creases.
+fn billows(q: vec2f, h: f32, ripple: f32, weights: vec4f) -> f32 {
+  if (weights.x <= 0.0) { return 0.0; }
+  let uv = q + vec2f(0.074 * ripple + 0.13 * h, 0.17 * h);
+  let broad = textureSampleLevel(folds, repeat_air, uv * (3.0 / 16.0), 0.0).ba;
+  if (weights.z <= 0.0) { return dot(broad - 0.58, weights.xy); }
+  let small = textureSampleLevel(folds, repeat_air, uv * (9.0 / 16.0) + 0.37, 0.0).ba;
+  return dot(vec4f(broad, small) - 0.58, weights);
+}
 @fragment fn fs(s: AirCell) -> @location(0) vec4f {
   let d = s.uv * 2.0 - 1.0;
   let way = normalize(vec3f(0.5 * (d.x + d.y), 1.0 - max(abs(d.x), abs(d.y)), 0.5 * (d.x - d.y)));
@@ -4027,21 +4220,61 @@ fn fold(q: vec2f, h: f32) -> f32 {
   let path = span / (max(way.y, 0.15) * f32(CLOUD_STEPS));
   let top = frame.horizon.rgb * 0.62 + frame.sky.rgb * 0.38;
   let warm = frame.sun_color.rgb * (0.65 + 0.45 * max(c, 0.0) * max(c, 0.0));
+  let fine = CLOUD_STEPS >= 10;
+  // A grazing ray crosses several small lobes between two samples.
+  // Average those scales towards their mean before they form stripes.
+  let stride = length(ray) * span / f32(CLOUD_STEPS);
+  let weight = 1.0 - smoothstep(vec4f(0.25), vec4f(0.80), stride * vec4f(3.0, 6.0, 9.0, 18.0));
+  let lobes = vec4f(0.49, 0.26, 0.17, 0.08) * weight;
+  // Skip empty space before reading any folds. Each signed pair can
+  // add at most half its weight, each dome at most 1 - 0.58.
+  let coarse = select(1.0, weight.y, fine);
+  let detail = select(1.0, weight.w, fine);
+  let extra = dot(lobes, vec4f(0.30 * 0.42)) + 0.095 * coarse + 0.04 * detail;
+  // Small tufts on the underside can be sampled directly at the
+  // condensation plane. They pass the eye even at a grazing angle,
+  // where the steps through the volume would miss them.
+  var tuft = 0.0;
+  if (fine) {
+    let foot = centre - ray * (0.5 * span);
+    let fringe = textureSampleLevel(folds, repeat_air, foot * (11.0 / 16.0), 0.0).ba;
+    let close = smoothstep(0.17, 0.51, way.y);
+    tuft = dot(fringe - 0.58, vec2f(0.062, 0.038)) * close;
+  }
+  let empty = select(-0.16, -0.034 - extra - max(0.0, tuft), fine);
   var through_air = 1.0;
   var radiance = vec3f(0.0);
   for (var j = 0; j < CLOUD_STEPS; j++) {
     let h = (f32(j) + 0.5) / f32(CLOUD_STEPS);
     let q = centre + ray * (span * (h - 0.5));
     let side = 2.0 * h - 1.0;
-    let cover = deck(q) - frame.horizon.w - 0.18 * side * side;
-    if (cover < -0.16) { continue; }
-    let billow = fold(q * 7.0, h * 2.0) - 0.5;
-    let shape = cover + 0.19 * billow + 0.08 * (fold(q * 17.0, h * 5.0) - 0.5);
-    let density = smoothstep(-0.08, 0.13, shape);
+    let roof = select(0.18 * side * side, 0.045 + 0.34 * h * h, fine);
+    let cover = deck(q) - frame.horizon.w - roof;
+    if (cover < empty) { continue; }
+    var billow = 0.0;
+    var ripple = 0.0;
+    if (coarse > 0.0) { billow = (fold(q * 7.0, h * select(2.0, 3.0, fine)) - 0.5) * coarse; }
+    if (detail > 0.0) { ripple = (fold(q * 17.0, h * 5.0) - 0.5) * detail; }
+    var shape = cover + 0.19 * billow + 0.08 * ripple;
+    var density = smoothstep(-0.08, 0.13, shape);
+    if (fine) {
+      // The floor stays level at the condensation height. Only the
+      // crown grows into the dry air above it.
+      shape += 0.30 * billows(q, h, ripple, lobes) + tuft * (1.0 - h);
+      density = smoothstep(-0.034, 0.074, shape) * smoothstep(0.0, 0.13, h);
+    }
     if (density <= 0.0) { continue; }
     let ahead = deck(q + slope * (0.22 * (1.0 - h)));
     let shade = exp(-5.0 * max(ahead - frame.horizon.w + 0.09, 0.0) * (1.0 - h));
-    let light = top * (0.52 + 0.40 * h) + warm * shade * (0.48 + 0.50 * h + 0.18 * billow);
+    var light = top * (0.52 + 0.40 * h) + warm * shade * (0.48 + 0.50 * h + 0.18 * billow);
+    if (fine) {
+      // Light entering the side crosses a short lobe before the
+      // larger bank. Leave a cool foot under an unbroken ceiling.
+      let lip = billows(q + slope * 0.046, h + 0.10, ripple, lobes);
+      let depth = max(ahead - frame.horizon.w + 0.18 * lip + 0.04, 0.0);
+      let direct = exp(-10.0 * depth * (1.0 - h) - 3.0 * max(shape, 0.0));
+      light = top * (0.73 + 0.55 * h + 0.14 * billow) + warm * direct * (0.34 + 0.66 * h);
+    }
     let taken = through_air * (1.0 - exp(-density * path * 9.0));
     radiance += taken * light;
     through_air -= taken;
@@ -4050,14 +4283,19 @@ fn fold(q: vec2f, h: f32) -> f32 {
   // In overcast weather light also crosses a high sheet of thin cloud.
   // Its optical path grows at grazing angles. Keep the same attenuation
   // for what is seen through it, including the disc of the sun.
-  let sheet = 0.98 * smoothstep(0.58, 1.0, amount);
+  let sheet = select(0.98 * smoothstep(0.58, 1.0, amount),
+                     0.46 * amount + 0.52 * smoothstep(0.82, 1.0, amount), fine);
   // The high veil follows the broadest folds. Drifting in the same
   // coordinates keeps a thin overcast moving as slowly as its shadow.
   let thickness = cell_air(centre + 19.0).x - 0.5;
   let band = 1.0 - exp(-sheet * (1.0 + 0.54 * thickness) / max(way.y, 0.36));
   let grey = dot(top, vec3f(0.2126, 0.7152, 0.0722));
-  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * 0.053;
-  let sky_and_cloud = mix(radiance + through_air * sky, diffuse, band);
+  let diffuse = mix(top, vec3f(grey), 0.34) * (0.78 - 0.11 * thickness) + frame.sun_color.rgb * select(0.053, 0.094, fine);
+  // A high veil lies behind the towers. In rain the low sheet also
+  // obscures their feet.
+  let behind = radiance + through_air * mix(sky, diffuse, band);
+  let sheet_first = mix(radiance + through_air * sky, diffuse, band);
+  let sky_and_cloud = mix(sheet_first, behind, select(0.0, 1.0 - smoothstep(0.86, 1.0, amount), fine));
   let visible = smoothstep(0.015, 0.19, way.y) * smoothstep(0.0, 0.24, amount) * smoothstep(0.0, 80.0, base);
   // A distant ridge and the air behind it must meet at the same
   // horizon. A short view in rain extends this transition higher.
@@ -4104,11 +4342,27 @@ pub const SKY2_MANY_WGSL: str = r#"// Isotropic return after the first bounce. I
 }
 "#
 
-pub const SKY2_NOISE_WGSL: str = r#"// The same wrapping lattice as the shadow. Two adjacent height slices
-// share a texel, so the finer folds need only one filtered read.
+pub const SKY2_NOISE_WGSL: str = r#"// Worley's cellular noise. Store the distance to the nearest centre
+// once. The centres wrap too, so no seam passes through a moving cloud.
+fn dome(p: vec2f, count: u32) -> f32 {
+  let q = p * f32(count);
+  var near = 1.0;
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let offset = vec2f(f32(i), f32(j));
+      let c = vec2u(floor(q) + offset + f32(count)) % vec2u(count);
+      let seed = vec2f(drift_chance(c.x, c.y), drift_chance(c.x + 53u, c.y + 71u));
+      let d = offset + 0.10 + 0.80 * seed - fract(q);
+      near = min(near, dot(d, d));
+    }
+  }
+  return max(1.0 - 2.5 * near, 0.0);
+}
+
+// R and G remain adjacent height slices of the shadow lattice.
 @fragment fn fs(s: AirCell) -> @location(0) vec4f {
   let c = vec2u(s.at.xy);
-  return vec4f(drift_chance(c.x, c.y), drift_chance(c.x + 37u, c.y + 17u), 0.0, 1.0);
+  return vec4f(drift_chance(c.x, c.y), drift_chance(c.x + 37u, c.y + 17u), dome(s.uv, 16u), dome(s.uv, 32u));
 }
 "#
 
@@ -5199,12 +5453,10 @@ fn worn(p: Point, n: vec3f) -> vec3f {
   return normalize(mix(n, turned / size, clamp(1.6 - length(p.place) * 0.02, 0.0, 1.0)));
 }
 
-// Light from everywhere. Package sun gives it for the plain sky; here it takes the sky's own colour more, so that shade is
-// cool beside warm sunlight, and what is smooth mirrors all that is really there (around.wgsl).
+// Package sun has already coloured the diffuse light with the sky above and the horizon below.
+// Tinting both with the zenith again turns even warm wood blue in shade.
 fn from_everywhere(s: Surface, view: vec3f) -> vec3f {
   // part: light from around => return s.albedo * 0.1;
-  let bright = dot(frame.sky.rgb, vec3f(0.3, 0.5, 0.2));
-  let cool = min(mix(vec3f(1.0), frame.sky.rgb / max(bright, 0.004), 0.62), vec3f(1.9));
   let r = reflect(-view, s.normal);
   var q = r.xz / (abs(r.x) + abs(r.y) + abs(r.z));
   if (r.y < 0.0) { q = (1.0 - abs(q.yx)) * select(vec2f(-1.0), vec2f(1.0), q >= vec2f(0.0)); }
@@ -5219,7 +5471,7 @@ fn from_everywhere(s: Surface, view: vec3f) -> vec3f {
   // Same bounce in hollows as ambient_light in package sun.
   let ao = vec3f(s.occlusion);
   let bounce = max(ao, ((ao * (2.0404 * s.albedo - 0.3324) + (-4.7951 * s.albedo + 0.6417)) * ao + (2.7552 * s.albedo + 0.6903)) * ao);
-  let paint = (1.0 - f) * (1.0 - s.metallic) * s.albedo * diffuse * bounce * cool;
+  let paint = (1.0 - f) * (1.0 - s.metallic) * s.albedo * diffuse * bounce;
   return max(paint + mirror * f * s.occlusion * (1.0 - 0.5 * rough), vec3f(0.0));
   // end: light from around
 }
@@ -5294,6 +5546,7 @@ fn lit(s: Surface, even: vec4f, view: vec3f, place: vec3f, shade: f32, flat_: ve
   given = mix(given, vec3f(dot(given, vec3f(0.33))), 0.42);
   given /= 1.0 + max(given.r, max(given.g, given.b)) / 0.34;
   glint /= 1.0 + max(glint.r, max(glint.g, glint.b)) / 2.5;
+  // mapped lamp reflections
   let lamps = s.albedo * (1.0 - s.metallic) * given * mix(1.0, s.occlusion, 0.7) + glint;
   // end: lamps
   return direct_light(s, view, sun.to_sun.xyz, sun.sun_light.rgb * shade) + from_everywhere(s, view) + lamps;
@@ -5579,12 +5832,14 @@ struct Sheet {
   @location(2) shore: vec4f,
   // where it was in the last picture
   @location(3) old: vec4f,
+  // Gust strength, unresolved slope variance, sunlight past the land and past the clouds.
+  @location(4) breeze: vec4f,
 }
 
 // Rows round the camera, the farthest first, so that a near crest is laid over what is behind it.
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) strip: u32) -> Sheet {
-  let row = water.rows[strip + (v & 1u)];
-  let angle = water.sheet.x + water.sheet.y * f32(v >> 1u);
+  let row = water.rows[min(strip * 4u + v % 5u, u32(water.sheet.w))];
+  let angle = water.sheet.x + water.sheet.y * min(f32(v / 5u), water.sheet.z);
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
   let part = 1.0 - exp(-max(water.foam.z - under.x, 0.0) * water.foam.w);
@@ -5592,7 +5847,18 @@ struct Sheet {
   let moved = lift.by * part;
   let ring = stirred(rest + moved.xz);
   let place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z, rest.y + moved.z);
-  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w));
+  let world = rest + sun.eye.xz;
+  // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
+  let gone = water.wind.xy * water.rest.w;
+  let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
+  let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
+  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  let far = max(length(place), 0.0001);
+  let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
+  let along = pixel / max(-place.y / far, 0.012);
+  let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
+  let lit = sun_shadow_by(place, vec3f(0.0, 1.0, 0.0), vec2f(0.0), i32(water.wind.z));
+  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w), vec4f(gust, lost, lit, cloud_shade(place)));
 }
 
 // The sheet itself has no edge. Only the ground and boats cut it off.
@@ -5610,7 +5876,6 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
 
   // How steep it is. The long waves stand in the maps: the finest one that reaches this far, and towards its end more and more of the next
   var lean = vec2f(0.0);
-  var pushed = 0.0;
   var white = 0.0;
   var left_out = 0.0;
   var rest_of = 1.0;
@@ -5622,7 +5887,6 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
     if (much > 0.0) {
       let m = textureSampleGrad(maps, repeated, from_middle + 0.5, i, right / map.z, down / map.z);
       lean += m.xy * much;
-      pushed += m.z * much;
       white += m.w * much;
       rest_of -= much;
       if (i > 0u) { left_out += much; }
@@ -5635,21 +5899,18 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
     lean += s.shore.yz * ((surf_at(s.shore.x + 0.06, world).x - surf.x) / 0.06);
     white = max(white, surf.y);
   }
-  // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
-  let gone = water.wind.xy * water.rest.w;
-  let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
-  let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
-  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  let gust = s.breeze.x;
   // the short waves, each size only while a pixel can show it
   var skin = vec2f(0.0);
   var bent = vec2f(0.0);
-  let shares = vec4f(left_out, 1.0, 1.0, 1.0);
   // The footprint on still water is known. Keep the long crests sharp across the view,
   // but filter the ripples in the distance without following a new slope at each fold.
   let footprint = max(pixel, along * 0.40);
   for (var i = 0u; i < 4u; i++) {
     let k = water.skins[i];
-    let seen = shares[i] * (1.0 - smoothstep(0.03, 0.08, pixel * k.x));
+    // Each picture is finer than the last.
+    if (pixel * k.x >= 0.08) { break; }
+    let seen = select(1.0, left_out, i == 0u) * (1.0 - smoothstep(0.03, 0.08, pixel * k.x));
     if (seen > 0.0) {
       let m = textureSampleLevel(skins, repeated, (s.rest + bent) * k.x + k.zw, i, log2(footprint * k.y)).xy;
       skin += m * seen;
@@ -5664,7 +5925,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough
-  let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
+  let lost = max(s.breeze.y, 0.0);
   // of waves that one can't tell apart, those that face the eye are seen most
   let toward = -normalize(s.place.xz + vec2f(0.0001, 0.0));
   lean -= toward * sqrt(lost) * 0.55 * smoothstep(0.35, 0.02, view.y);
@@ -5676,7 +5937,13 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   let web = vec4f(world - water.wind.xy * 0.02 * water.rest.w, along, -1.0);
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
   let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
-  var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild), s.at.xy, crossing(s, view));
+  // Over open water whole triangles see the sun. Look again at each pixel
+  // on shadow edges, round boats and in the shallows under the trees.
+  var sunny = sun.sun_light.rgb * (s.breeze.z * s.breeze.w);
+  if (s.shore.x < 4.0 || ring.w != 0.0 || (s.breeze.z > 0.0001 && s.breeze.z < 0.9999)) {
+    sunny = sun_on(s.place, s.at.xy);
+  }
+  var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild), s.at.xy, crossing(s, view), sunny);
   // none in a boat
   light.a *= step(-1.0, ring.w);
   return light;
@@ -5936,7 +6203,7 @@ struct Point {
   lost: f32,
   // how white it is, and the threads of foam there
   much: f32,
-  // For the sea, where to sample the threads and how fine. For the river, their share in w.
+  // For the sea, where to sample the threads and how fine. For a river, fresh water in z and the threads in w.
   web: vec4f,
   // how much of a low sun comes through it
   crest: f32,
@@ -5944,7 +6211,7 @@ struct Point {
   bed: f32,
   wild: f32,
 }
-fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
+fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let far = max(length(p.place), 0.0001);
   let look = p.place / far;
   let view = -look;
@@ -5965,11 +6232,12 @@ fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
   // there is less water than over its ground: a stone stands there, a post or a boat, and the water breaks at it
   let much = max(p.much, smoothstep(0.34, 0.03, deep) * smoothstep(0.15, 0.55, p.bed) * p.wild);
 
-  let sunny = sun_on(p.place, pixel);
   let risen = max(sun.to_sun.y, 0.0);
   // what a white sheet on the water would give back
   let day = sunny / PI * risen + ambient_from(vec3f(0.0, 1.0, 0.0));
 
+  // At a river mouth the last cut takes the colour of the sea.
+  let stones = mix(water.stones.rgb, water.gravel.rgb, select(0.0, p.web.z, p.web.w >= 0.0));
   // The ground, bent by the waves before it
   let bend = vec2f(dot(vec3f(n.x, 0.0, n.z), frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), -dot(vec3f(n.x, 0.0, n.z), frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz));
   var under = uv - bend * min(through, 3.0) * 0.16 / max(here, 0.5);
@@ -5980,7 +6248,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
   let kept = exp(-water.absorbs.rgb * (path + path * max(view.y, 0.15) * 0.9));
   var ground = vec3f(0.0);
   if (max(kept.r, max(kept.g, kept.b)) > 0.003) {
-    ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * water.stones.rgb;
+    ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * stones;
     // only the sun's part of its light goes together in a net
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
     ground *= mix(1.0, net_of_light((p.place + look * path).xz + sun.eye.xz, path * max(-look.y, 0.0), (far + path) * length(frame.up.xyz) * 2.0 * frame.size.w), sun_part);
@@ -6013,7 +6281,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32) -> vec4f {
   let glint = sunny * min(a2 / (PI * spread * spread) * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
-  var color = mix(inside, sky, mirror) * mix(vec3f(1.0), water.stones.rgb, bank) + glint;
+  var color = mix(inside, sky, mirror) * mix(vec3f(1.0), stones, bank) + glint;
 
   // foam: thick it is white all over, and where it gets old only threads of it are left
   if (much > 0.01) {
@@ -6209,6 +6477,11 @@ fn still_true(across: f32) -> f32 {
   // at the shore, where more of the ground is seen than of the water, and in a boat the ground keeps its own
   if (coverage(s) < 0.5 || (there / here - 1.0) * far * down < water.absorbs.w * 0.5 || stirred(s.place.xz).w < -1.0) { discard; }
   if (water.more.z < 0.5 || s.old.w <= 0.0) { return vec4f(0.0); }
+  // Below one part in 256 the contribution of the previous wave is
+  // negligible. Use the frame's fresh, sharpened path. A tiny non-zero
+  // weight would still pay for the reprojection and bypass sharpening.
+  let trust = still_true(far * length(frame.up.xyz) * 2.0 * frame.size.w);
+  if (trust < 0.00390625) { return vec4f(0.0); }
   // the water leaves no depth of its own, so the depth is that of the ground behind it
   var deep = 0.0;
   if (z > 0.0) {
@@ -6216,7 +6489,7 @@ fn still_true(across: f32) -> f32 {
     deep = ground.z / max(ground.w, 0.0001);
   }
   let to = s.old.xy / s.old.w * vec2f(0.5, -0.5) + 0.5 - uv;
-  return vec4f(clamp(to, vec2f(-2.0), vec2f(2.0)), deep, still_true(far * length(frame.up.xyz) * 2.0 * frame.size.w));
+  return vec4f(clamp(to, vec2f(-2.0), vec2f(2.0)), deep, trust);
 }
 "#
 
@@ -6233,17 +6506,18 @@ struct Film {
   @builtin(position) at: vec4f,
   @location(0) place: vec3f,
   @location(1) shore: f32,
+  @location(2) run: f32,
 }
 // The same rows as the water's, lifted to where it runs up at most. Only those at the shore: the others are folded into nothing.
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) strip: u32) -> Film {
-  let row = water.rows[strip + (v & 1u)];
-  let angle = water.sheet.x + water.sheet.y * f32(v >> 1u);
+  let row = water.rows[min(strip * 4u + v % 5u, u32(water.sheet.w))];
+  let angle = water.sheet.x + water.sheet.y * min(f32(v / 5u), water.sheet.z);
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
   let place = vec3f(rest.x, water.rest.x + water.surf.y + water.stones.w, rest.y);
   // a triangle that is folded at one corner only is bent out of its place, so they fold well outside of where anything is to be seen
-  if (under.y > 9.0 || under.y < -14.0 || row.x > 300.0) { return Film(vec4f(0.0, 0.0, -1.0, 1.0), place, 99.0); }
-  return Film(frame.matrix * vec4f(place, 1.0), place, under.y);
+  if (under.y > 9.0 || under.y < -14.0 || row.x > 300.0) { return Film(vec4f(0.0, 0.0, -1.0, 1.0), place, 99.0, 0.0); }
+  return Film(frame.matrix * vec4f(place, 1.0), place, under.y, surf_at(under.y, rest + sun.eye.xz).x);
 }
 
 @fragment fn fs(f: Film) -> @location(0) vec4f {
@@ -6254,7 +6528,13 @@ struct Film {
   // how far under the highest run it lies, 0 to 1, with an uneven edge
   let uneven = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 9.0, 0.0).b;
   let under = f.place.y - ground.y;
-  let wet = smoothstep(0.0, 0.5, under / max(water.surf.y + water.stones.w, 0.001) - uneven * 0.35) * smoothstep(4.0, 1.5, f.shore) * smoothstep(-8.0, -5.0, f.shore) * smoothstep(300.0, 220.0, here) * smoothstep(0.5, 0.75, abs(n.y)) * step(under, 2.5);
+  // Sand stays dark up to the highest run. Boots and posts get a shorter
+  // wet band which follows the breaker where it is now.
+  let sand = smoothstep(0.0, 0.5, under / max(water.surf.y + water.stones.w, 0.001) - uneven * 0.35);
+  let height = ground.y - water.rest.x - f.run;
+  let line = min(water.stones.w, 0.16) * (1.0 - 0.3 * uneven);
+  let boot = (1.0 - smoothstep(line * 0.30, max(0.001, line), height)) * smoothstep(-0.22, -0.04, height) * step(0.001, line);
+  let wet = mix(boot, sand, smoothstep(0.5, 0.75, abs(n.y))) * smoothstep(4.0, 1.5, f.shore) * smoothstep(-8.0, -5.0, f.shore) * smoothstep(300.0, 220.0, here) * step(under, 2.5);
   // Wet grains scatter less light. A grazing look gives back a little of their own light.
   // Mirroring the open sky here would paint a bright line even along a bank in shadow.
   let across = 1.0 - abs(dot(normalize(ground), n));
@@ -6350,6 +6630,8 @@ struct Water {
   stones: vec4f,
   // shade at the bank, foam at the beach, foam in the river and its small ripples
   banks: vec4f,
+  // tint of the river's bed above the reach of the sea
+  gravel: vec4f,
   // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
   lost: array<vec4f, 4>,
   // for each row: metres from the camera, metres to the next, how many waves it can follow

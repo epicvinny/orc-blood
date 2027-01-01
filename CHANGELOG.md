@@ -8,8 +8,38 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Start with `MotionSet.new()`, `MotionPlayer.new()` and `MotionWalk.new()` so a game needs no private fields.
+- `kit.MotionWalk` follows the walker and its planned feet through a recording, including across the seam of a stride.
+- A `kit.MotionPlayer` can find the next pose in a shared set of recordings by the path, feet and hips.
+- `Actor.cut_to` carries the offset and speed of each joint into a new clip, even if no picture was drawn at the cut.
+
+- Open sea triangles share sunlight. Shadow edges, the shore and rivers keep samples at each pixel.
+- Sea triangles share raised corners across four rows. Slowly varying gusts and roughness travel with the sheet. Storms keep their full crest density.
+
 ### New
 
+- The movement reader takes joint keys from BVH and glTF 2.0, including binary files and stepped keys.
+- `orc retarget` fits captured movements to another body, keeps hands and feet within reach and gives the ground path separately.
+- Figures with the same joints can share files of clips through `Game.moves`.
+
+- Planted shapes can rise beyond the near grass and fade into the ground further away. Set `Cluster.grow` before `fade` and scale both distances with `Picture.grow_range`.
+- A game can give `orc_first_words` a sample of the map, bars and signs that follow its title. The page paints them behind the loading screen. `orc speed --walk` waits for the same signs at the requested step before starting its clock.
+
+- The scattering sky skips cloud folds where the ray cannot see them. Cinema uses twelve samples through the deck.
+- `orc speed PLAY --walk` follows a play for up to a minute. It reports the slowest hundredth and thousandth, the worst interval and its moment, and estimated missed refreshes. `--json` includes each picture and its card time.
+- The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.
+- Rooted flames spread over their fuel. Their tips curl away in the wind and fade without extra particles.
+- `kit.Fog.clear` lets a moving point part banks of mist without using a bank or clearing dust from the whole view.
+- The high veil lets through a little less blue sky between the clouds. Near folds on the underside move with the base.
+- Fine folds fade into the cloud base where a shallow view would show stripes.
+- At high and cinema the scattering sky shows rounded cloud tops above a level base, with the thin veil behind them. The same wind still carries their shadows.
+- One `kit.LightBlock` can have a `damp` top. It softens reflections on a small floor using the same indirect light passes.
+
+- Foam in rapids filters each fold as it moves. Changes in speed no longer stretch the pattern with elapsed time or distance downstream.
+- `Water.river_bed` tints river stones separately, fading to `bed_tint` at the mouth. Foam follows the height of a fall as well as its length.
+- Short waves with less than 1/256 history use the frame's fresh detail filter.
+- The wet mark on boots and posts follows the run of the breaker at the shore.
+- Rivers darken wet earth, posts and stones up to `Water.damp` above their local level. Set it to zero to skip this draw.
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
 - `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
@@ -108,6 +138,25 @@ For those who change the engine: whoever changes something that a game notices w
 ### Mended
 
 - `orc bones` no longer counts a shin well beside a thin foot as going through it. A point beyond both ends of a nearly flat outline is outside.
+- Large pictures share indirect light across three pixels on each axis. The final blend still checks depth and normals at every pixel.
+
+- Outdoor sun maps skip planted shapes that fall outside each square, keeping the same branches in overlapping shadows.
+
+- Small clustered models copy their visible triangles in parallel even when all their groups fit in a single wave.
+
+- When a game asks for a sound up front, the page opens a suspended device during loading. The first key or click still starts playback. A browser that refuses the device early gets another try then.
+- Diffuse light in shade takes the colours of the sky and horizon once. The sky overhead no longer tints all sides a second time.
+- Upright leaf cards with smoothed normals no longer catch a nearby lamp as if every blade were flat on the ground.
+
+- The page reuses render target descriptions and keeps unchanged lines of the last sign when just one number moves.
+- On uneven ground the hips take the weight of a two-foot landing gradually. The knees take the last fifth at contact. A lifting foot no longer pulls the hips down as if it were standing.
+- The sun skips work behind a ridge and on fully lit patches. Contact uses a slightly wider footprint and a single bounds check.
+- Outdoor High and Cinema keep contact at the feet of objects even in shade. Depth gaps over twelve centimetres do not count.
+
+- High branches now leave more sky light on the ground than a caster touching it, using the same depth samples as the soft edge.
+
+- On a clear day, nearby outdoor shadows now dim sky light on matt surfaces. A distant ridge still leaves the sky open.
+- Rough leaves and layered ground keep their colour near a lamp. The broad reflection now follows the limit on diffuse light. Smooth highlights are unchanged.
 - When a bar appears or disappears, the page keeps the unchanged labels and boxes that follow it in place.
 
 - Packed picture requests follow the bytes used by planted draws even when the command buffer is reused for fewer copies.
