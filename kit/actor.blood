@@ -11,22 +11,29 @@
 namespace kit
 
 /// A round of steps. `land` is the second at which the same foot comes down in every clip.
-@derive(Copy)
+@derive(Copy, Eq)
 priv struct Stride { speed: f64, long: f64, land: f64 }
 /// A clip and its seconds, its share now and in the step before. `still`: it stands at this second, or halfway between it and `other`. `count`: at which
 /// step of the game's own act it is, `rate` how fast that goes, and `due` the second at which it has to be. `goes`: not one clip, but all that the actor's
 /// legs do (legs.blood).
+@derive(Eq)
 priv struct Voice { clip: str, once: bool, goes: bool = false, afoot: bool = false, feet: f32 = 0.0, was_feet: f32 = 0.0, stride: Option<Stride> = .None, count: Option<u32> = .None, rate: f64 = 1.0, due: f64 = 0.0, still: Option<f64>, other: Option<f64>, at: f64, was_at: f64, share: f32, was_share: f32 }
 /// What was asked for since the last step. The last word counts, so a game may say "Walk" first and then "Jump" after all.
+@derive(Eq)
 priv struct Wish { clip: str, once: bool, goes: bool = false, afoot: bool = false, stride: Option<Stride> = .None, count: Option<u32> = .None, rate: f64 = 1.0, still: Option<f64> = .None, other: Option<f64> = .None, anew: bool }
 /// Clips that fade into each other. `paused`: nothing was asked for before the last step.
+@derive(Eq)
 priv struct Voices { all: Vec<Voice> = [], wish: Option<Wish> = .None, paused: bool = true }
+@derive(Eq)
 priv struct Limb { joint: str, voices: Voices, shows: f32 = 1.0, was_shows: f32 = 1.0, goes: bool = false }
 /// Where a joint looks, seen from the actor's eyes: round, up, and how far.
+@derive(Eq)
 priv struct Glance { joint: str, tip: Option<str> = .None, yaw: f32, tilt: f32, far: f32, was: Vec3, now: Vec3, to: Vec3, much: f32 = 0.0, was_much: f32 = 0.0, goes: bool = false }
 /// A morph target weight: interpolated between steps once set; fresh weights start at full weight immediately.
+@derive(Eq)
 priv struct Morph { name: str, was: f32, now: f32, to: f32, fresh: bool = true }
 
+@derive(Eq)
 pub struct Actor {
     /// So long a clip takes to fade into the next, seconds.
     pub fade: f32 = 0.2
@@ -410,6 +417,7 @@ priv fn Voices.step(mut v: Voices, more: f32, pace: f32, first: f32, ground: f64
 // --- for whoever paints it ---
 
 /// The moment a foot came down, kept by the actor so even the first picture after a turn has its print.
+@derive(Eq)
 pub struct Print { pub at: Vec3, pub yaw: f32, pub clips: Vec<SeenClip>, pub much: f32 = 1.0 }
 
 priv fn Actor.land(mut a: Actor) {
@@ -445,6 +453,7 @@ pub fn Actor.footprint(a: Actor, between: f32) -> Option<Print> {
     .Some(move p)
 }
 
+@derive(Eq)
 pub struct SeenClip { pub clip: str, pub at: f64, pub share: f32, pub once: bool, pub still: bool = false }
 pub struct SeenLimb { pub joint: str, pub clips: Vec<SeenClip>, pub shows: f32 }
 pub struct SeenLook { pub joint: str, pub tip: Option<str> = .None, pub to: Vec3, pub much: f32 }
