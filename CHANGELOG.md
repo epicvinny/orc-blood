@@ -105,6 +105,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `orc speed --prices` can time a shared tile in metres and the layers over it separately.
 - Packed pictures follow live changes to the texture setting in a temporal game, including the filter when the size stays the same.
+- Cinema can keep 1000 MB of model and figure textures from the first load. This avoids loading a file twice when it fits at that level.
+
+- When a label moves, the page leaves the styles of unchanged words and boxes alone.
+
 - Drawing into the same texture layer again reuses its view on the card.
 
 - A quality menu now sees the same measured level as the picture behind it.
