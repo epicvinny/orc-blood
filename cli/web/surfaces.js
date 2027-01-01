@@ -43,7 +43,8 @@ function picture(host, words, place) {
 
 // Aim just ahead of the eye. Don't change back and forth on either side of a boundary.
 export function wanted(pixels, current, cap) {
-  if (pixels <= 0) return 128;
+  // An ordinary material may borrow the atlas without having any larger sizes of its own.
+  if (pixels <= 0 || cap <= 128) return 128;
   let n = 256;
   while (n < cap && pixels > n * (current > n ? 0.46 : 0.75)) n *= 2;
   return n;
@@ -60,9 +61,11 @@ export class SurfacePool {
     this.upload = null;
     this.peak = 0;
   }
-  get level() { return Math.max(0, Math.min(3, this.settings.level())); }
+  get level() { return this.choice ?? Math.max(0, Math.min(3, this.settings.level())); }
   ask(w) {
-    if (w.length !== 32 && w.length !== 33) throw Error('incomplete surface request');
+    if (w.length < 32 || w.length > 34) throw Error('incomplete surface request');
+    if (w.length === 34 && w[33] > 7) throw Error('invalid texture quality');
+    this.choice = w.length === 34 ? w[33] & 3 : undefined;
     const [id, layout, uniform, pixels] = w, group = this.host.get(id, 'group');
     let g = this.groups.get(id);
     if (g?.group !== group) {
@@ -75,7 +78,7 @@ export class SurfacePool {
         g.cap = Math.max(128, ...maps.filter((m) => m.levels).map((m) => 256 << m.tail));
       } catch (e) { this.failed(g, e); }
     }
-    g.shared = w.length === 33;
+    g.shared = w.length === 33 || (w.length === 34 && w[33] >= 4);
     g.source = w[32] || 0;
     g.pixels = pixels;
   }
@@ -102,6 +105,7 @@ export class SurfacePool {
   clear() {
     for (const g of this.groups.values()) this.drop(g);
     this.samplers.clear();
+    this.choice = this.lastLevel = undefined;
     this.peak = 0;
   }
   sampler(fade) {
@@ -159,12 +163,13 @@ export class SurfacePool {
       c.data = new Uint8Array(r);
     };
     const done = Promise.all(changes.map(request)).then(() => {
-      if (!g.dead) this.upload = { ...plan, at: 0 };
+      if (!g.dead && !controller.signal.aborted) this.upload = { ...plan, at: 0 };
     }).catch((e) => {
+      if (controller.signal.aborted) return;
       controller.abort();
       if (!g.dead) this.failed(g, e);
     }).finally(() => { this.pending = null; });
-    this.pending = { g, done, controller };
+    this.pending = { g, done, controller, side: plan.side, bytes: plan.bytes };
   }
   cancel() {
     for (const c of this.upload.changes) if (c.next) { c.next.texture.destroy(); this.bytes -= c.level.total; }
@@ -218,6 +223,18 @@ export class SurfacePool {
   }
   tick() {
     const level = this.level, room = BUDGET[level] * MB - this.host.textureBytes;
+    // A setting can change while a read is in flight, or other textures can take its space.
+    if (this.pending && this.pending.side > this.pending.g.side &&
+        (this.pending.side > MAX[level] || this.pending.bytes + this.bytes > room)) this.pending.controller.abort();
+    if (this.upload && this.upload.side > this.upload.g.side &&
+        (this.upload.side > MAX[level] || this.bytes > room || this.upload.total > room)) this.cancel();
+    // A change of quality also affects materials already at their final size.
+    if (level !== this.lastLevel) {
+      if (this.lastLevel !== undefined) {
+        for (const g of this.groups.values()) if (!g.failed) this.bind(g);
+      }
+      this.lastLevel = level;
+    }
     // One download and one allocation for every material borrowing the same atlas.
     for (const g of this.groups.values()) if (g.source) {
       const source = this.groups.get(g.source);
@@ -229,13 +246,14 @@ export class SurfacePool {
     for (const g of this.groups.values()) {
       if (this.host.objects.get(g.id) !== g.group) { this.drop(g); continue; }
       if (g.failed) continue;
-      if (g.fade) { g.fade--; this.rebind(g); continue; }
       const cap = Math.min(MAX[level], g.cap);
+      const pressure = g.side > 128 && (this.bytes > room || g.side > cap);
+      if (g.fade && !pressure) { g.fade--; this.rebind(g); continue; }
       const target = wanted(g.pixels, g.side, cap);
       if (target < g.side) g.idle++;
       else g.idle = 0;
       if (this.pending || this.upload) continue;
-      const less = target < g.side && (g.idle > 60 || this.settings.tool || this.bytes > room);
+      const less = pressure || (target < g.side && (g.idle > 60 || this.settings.tool));
       if (!less && target <= g.side) continue;
       const score = less ? 1e9 - g.pixels : g.pixels / g.side;
       if (score <= priority) continue;
@@ -248,7 +266,7 @@ export class SurfacePool {
       best = plan;
     }
     if (this.upload) this.transfer(this.settings.tool ? Infinity : 512 * 1024);
-    else if (best) this.start(best);
+    else if (best) this.start({ ...best, total: this.bytes + best.bytes });
   }
   async settle() {
     let changed = false;

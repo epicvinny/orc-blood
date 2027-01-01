@@ -32,3 +32,21 @@ test "the same shape asks for more pixels up close" {
     let far = projected(b, kit.vec3(0.0, 0.0, 21.0), kit.AHEAD)
     assert near > far * 10.0
 }
+
+test "a packed material follows the current texture choice, with or without an atlas" {
+    let p = Painter.new(2)
+    p.out.clear()
+    p.start_image(3)
+    p.sets.push(PictureSet { pictures: [10, 11, 12, 13], group: 81 })
+    p.attach_sheet(0)
+    p.choose_image(kit.Display { textures: .Some(1) })
+    p.send_sheets(1080, 1.0, 8)
+    let bytes: [u8; 144] = [0; 144]
+    assert p.commands(mut bytes) == 144
+    assert bytes[4] == 34 && bytes[140] == 1
+    p.coats.shared = true
+    p.choose_image(kit.Display {})
+    p.send_sheets(1080, 1.0, 8)
+    assert p.commands(mut bytes) == 144
+    assert bytes[140] == 7
+}

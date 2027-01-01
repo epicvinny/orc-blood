@@ -14,7 +14,11 @@ function scene({ level = 3, tool = true, fail = false, space = 0, family = 'bc' 
       return t;
     },
     createSampler: (opts) => opts,
-    createBindGroup(desc) { changes.push(desc); return desc; },
+    createBindGroup(desc) {
+      assert.ok(changes.length < 512, 'these few materials should settle without repeated size changes');
+      changes.push(desc);
+      return desc;
+    },
     createCommandEncoder: () => ({ copyTextureToTexture(...args) { copies.push(args); }, finish() {} }),
     queue: { writeTexture(place, data, layout, [w, h]) {
       assert.equal(w % 4 + h % 4, 0);
@@ -48,6 +52,7 @@ test('surface hints can be replayed and the same distance keeps the same size', 
   assert.equal(wanted(800, 1024, 4096), 2048);
   assert.equal(wanted(600, 2048, 4096), 2048);
   assert.equal(wanted(0, 2048, 4096), 128);
+  assert.equal(wanted(1800, 128, 128), 128);
 });
 
 test('the four levels stop at different sizes and need no second download for a smaller view', async () => {
@@ -90,6 +95,33 @@ test('a corrupt level, a late answer or no room keeps the previous group', async
   }
 });
 
+test('a change on the page changes the filter even when the desired size stays the same', async () => {
+  const { pool, words, reads, original } = scene({ level: 1 });
+  const hint = Uint32Array.from([...words, 0, 3]);
+  hint[3] = 800;
+  pool.ask(hint);
+  pool.tick();
+  await pool.settle();
+  assert.equal(pool.groups.get(1).side, 2048);
+  assert.equal(original.group.entries.length, 5);
+  assert.equal(original.group.entries[4].resource.maxAnisotropy, 16);
+  const initial = reads.length;
+  hint[33] = 2;
+  pool.ask(hint);
+  pool.tick();
+  assert.equal(original.group.entries[4].resource.maxAnisotropy, 8);
+  hint[33] = 0;
+  pool.ask(hint);
+  pool.tick();
+  await pool.settle();
+  assert.equal(pool.groups.get(1).side, 512);
+  assert.equal(reads.length, initial);
+  hint[33] = 8;
+  assert.throws(() => pool.ask(hint), /quality/);
+  pool.clear();
+  assert.equal(pool.level, 1);
+});
+
 test('in play each upload is bounded and the sampler fades in the new size', async () => {
   const { pool, live, writes, changes } = scene({ tool: false, level: 1 });
   for (let i = 0; i < 80; i++) {
@@ -103,6 +135,44 @@ test('in play each upload is bounded and the sampler fades in the new size', asy
   pool.clear();
   assert.equal(pool.bytes, 0);
   assert.equal(live.size, 0);
+});
+
+test('a tighter pool can cancel a large level and release even a visible material', async () => {
+  const { pool, host, words, live, problems, original } = scene({ tool: false });
+  const hint = Uint32Array.from([...words, 0, 7]);
+  pool.ask(hint);
+  for (let i = 0; i < 80 && pool.upload?.side !== 1024; i++) {
+    pool.tick();
+    if (pool.pending) await pool.pending.done;
+  }
+  assert.equal(pool.upload.side, 1024);
+  pool.tick();
+  assert.equal(live.size, 4);
+  hint[33] = 4;
+  pool.ask(hint);
+  pool.tick();
+  assert.equal(pool.upload, null);
+  assert.equal(live.size, 3);
+  assert.equal(original.group.entries.length, 8);
+  host.textureBytes = 250000000;
+  pool.tick();
+  await pool.settle();
+  assert.equal(pool.bytes, 0);
+  assert.equal(live.size, 0);
+  assert.equal(problems.length, 0);
+});
+
+test('an outstanding read cannot allocate over a reduced limit, even when the source ignores cancellation', async () => {
+  const { pool, host, live, problems } = scene();
+  pool.tick();
+  const request = pool.pending;
+  host.textureBytes = 1250000000;
+  pool.tick();
+  assert.equal(request.controller.signal.aborted, true);
+  await request.done;
+  assert.equal(pool.upload, null);
+  assert.equal(live.size, 0);
+  assert.deepEqual(problems, []);
 });
 
 test('walls borrow a single ground pair and follow its lifetime, even when the ground is invisible', async () => {
@@ -123,6 +193,7 @@ test('walls borrow a single ground pair and follow its lifetime, even when the g
   pool.tick();
   await pool.settle();
   const first = pool.groups.get(1);
+  assert.equal(pool.groups.get(8).side, 128);
   assert.equal(first.side, 2048);
   assert.equal(reads.length, 12);
   assert.equal(live.size, 3);

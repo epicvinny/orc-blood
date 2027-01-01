@@ -60,7 +60,7 @@ fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
     for s in mut p.sheets {
         let set = p.sets[s.set]
         p.requests.push_u32_le(42)
-        p.requests.push_u32_le(if p.coats.shared { 33 } else { 32 })
+        p.requests.push_u32_le(if p.image.on { 34 } else if p.coats.shared { 33 } else { 32 })
         p.requests.push_u32_le(set.group)
         p.requests.push_u32_le(layout)
         p.requests.push_u32_le(set.coat)
@@ -69,8 +69,12 @@ fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
             p.requests.push_u32_le(set.pictures[i])
             p.requests.push_bytes(s.hints[i])
         }
-        if p.coats.shared {
-            p.requests.push_u32_le(if p.coats.readers.contains(set.coat) { p.coats.atlas } else { 0 })
+        if p.coats.shared || p.image.on {
+            p.requests.push_u32_le(if p.coats.shared && p.coats.readers.contains(set.coat) { p.coats.atlas } else { 0 })
+        }
+        if p.image.on {
+            // The live menu and the frame budget can both differ from the opening level.
+            p.requests.push_u32_le(p.image.choice.textures + (if p.coats.shared { 4u32 } else { 0 }))
         }
         s.high = 0.0
     }
