@@ -26,6 +26,9 @@ struct Guest {
     /// Posed anew for every actor: it keeps nothing.
     figure: figure.Figure
     feet: Option<figure.Feet> = .None
+    /// For those who plan their steps, and whether it was looked for.
+    walks: Option<figure.Walks> = .None
+    walks_sought: bool = false
     /// Its lowest point at rest, and how tall it is, in the file's own units.
     low: f32
     tall: f32
@@ -195,6 +198,10 @@ priv fn Cast.knows(c: Cast, a: kit.Actor, more: [str], mut p: Painter) {
     if trouble.is_none() { trouble = c.roles[n].guest[0].body.lacks_names([], more, "assets/$file") }
     if trouble.is_none() { trouble = c.roles[n].guest[0].body.lacks_morphs(a.morph_names(), "assets/$file") }
     if trouble is .Some(t) { p.says("${t.what} ${t.fix}") ; return }
+    if c.roles[n].guest[0].walks_sought && c.roles[n].guest[0].walks.is_none() {
+        p.says("The actor with assets/$file has legs, by `with_legs`, and the model hasn't two of them side by side, each with a knee and a foot that is longer than wide. Look at it with `orc model assets/$file`, or go back to `stride` and `step`.")
+        return
+    }
     if !a.morph_names().is_empty() && c.crew.dropped_shapes(c.roles[n].guest[0].kind) {
         p.says("The shapes of assets/$file didn't fit on the graphics card (more than 64 MiB of morph targets). Use fewer targets or fewer corners.")
     }
@@ -280,6 +287,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
     c.roles[r].guest[0].figure.front = m3(a.front)
     c.roles[r].guest[0].figure.turn = figure.facing(model.Vec3 { x: way.x, y: 0.0, z: way.z }).times(figure.facing(m3(a.front)).inverse())
     c.roles[r].guest[0].stance = .None
+    if s.legs is .Some(l) { if l.shows > 0.0 { c.roles[r].guest[0].learns(l, figure.facing(m3(a.front)).turned(model.Vec3 { z: 1.0 })) } }
     let print = a.footprint(between)
     let straight = if print is .Some(f) { f.much <= 0.0 || kit.turn_between(f.yaw, s.yaw).abs() < TURNED } else { true }
     // not every number is one: only a clear yes makes it small
@@ -297,12 +305,13 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
         gazes: [figure.Gaze { joint: l.joint.clone(), tip: l.tip.clone(), most: if l.tip.is_some() { std.f32.PI } else { 1.2 }, to: m3(l.to), much: l.much } for l in s.looks]
         morphs: [figure.Morph { name: m.name.clone(), weight: m.weight } for m in s.morphs]
     }
+    if s.legs is .Some(l) { if l.shows > 0.0 && c.roles[r].guest[0].treads(act, l, m3(a.front)) { return .Some(r) } }
     c.roles[r].guest[0].pose(act, print)
     .Some(r)
 }
 /// Stands as others do in this moment, if it only plays one clip. The first of them works the pose out.
 priv fn Guest.shares(mut g: Guest, s: kit.Seen) -> bool {
-    if s.clips.len() != 1 || !s.limbs.is_empty() || !s.looks.is_empty() || !s.reaches.is_empty() || !s.floors.is_empty() || !s.slopes.is_empty() || !s.morphs.is_empty() || g.body.model.morph_count > 0 { return false }
+    if s.clips.len() != 1 || !s.limbs.is_empty() || !s.looks.is_empty() || !s.reaches.is_empty() || !s.floors.is_empty() || !s.slopes.is_empty() || !s.morphs.is_empty() || s.legs.is_some() || g.body.model.morph_count > 0 { return false }
     let q = s.clips[0]
     let .Some(clip) = g.body.model.find_clip(q.clip) else { return false }
     let long = g.body.model.clips[clip].length
@@ -318,7 +327,25 @@ priv fn Guest.shares(mut g: Guest, s: kit.Seen) -> bool {
     g.stance = .Some(g.shared.len() - 1)
     true
 }
-priv fn cues_of(clips: [kit.SeenClip]) -> Vec<figure.Cue> { [figure.Cue { clip: q.clip.clone(), at: q.at, share: q.share, once: q.once } for q in clips] }
+/// What the figure's feet are like, and when they are down in its gaits: once.
+priv fn Guest.learns(mut g: Guest, l: kit.SeenLegs, front: model.Vec3) {
+    if g.feet.is_none() { g.feet = .Some(g.body.feet()) }
+    let .Some(feet) = g.feet else { return }
+    if !g.walks_sought { g.walks_sought = true ; g.walks = g.body.walks(feet, front) }
+    let .Some(w) = std.mem.replace(mut g.walks, .None) else { return }
+    w.learns(g.body, feet, l.gaits)
+    g.walks = .Some(move w)
+}
+/// Feet where the game planned them. False for a figure that hasn't two legs.
+priv fn Guest.treads(mut g: Guest, act: figure.Act, l: kit.SeenLegs, front: model.Vec3) -> bool {
+    let .Some(feet) = g.feet else { return false }
+    let .Some(w) = g.walks else { return false }
+    let own = figure.facing(front).inverse()
+    g.figure.treading(g.body, act, feet, w, figure.Treads { left: tread_of(l.left, own), right: tread_of(l.right, own), gaits: l.gaits.clone(), much: l.much, aloft: l.aloft, lift: l.lift, lean: m3(l.lean), low: l.low, twist: l.twist })
+    true
+}
+priv fn tread_of(f: kit.SeenFoot, own: model.Quat) -> figure.Tread { figure.Tread { at: m3(f.at), up: m3(f.up), beat: f.beat, flat: f.flat, turn: figure.facing(m3(kit.way_of(f.yaw, 0.0))).times(own) } }
+priv fn cues_of(clips: [kit.SeenClip]) -> Vec<figure.Cue> { [figure.Cue { clip: q.clip.clone(), at: q.at, share: q.share, once: q.once, still: q.still } for q in clips] }
 priv fn Guest.pose(mut g: Guest, act: figure.Act, print: Option<kit.Print>) {
     if print.is_none() && act.floors.is_empty() { g.figure.act(g.body, act) ; return }
     if g.feet.is_none() { g.feet = .Some(g.body.feet()) }

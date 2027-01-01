@@ -99,7 +99,7 @@ priv fn Steer.slips(mut s: Steer, hold: f32) {
 }
 priv fn Steer.weighs(s: Steer) -> bool { s.push > 0.0 || s.brake > 0.0 || s.against > 0.0 || s.swerve > 0.0 }
 /// The speed over the ground after one step.
-priv fn Steer.changes(mut s: Steer, want: Vec3, on_ground: bool) -> Vec3 {
+fn Steer.changes(mut s: Steer, want: Vec3, on_ground: bool) -> Vec3 {
     let had = s.velocity.level()
     let much = want.length()
     if !s.weighs() || !on_ground && much > 0.0 { return had.towards(want.times(s.speed), (if on_ground { s.grip } else { s.air_grip }) * STEP) }
