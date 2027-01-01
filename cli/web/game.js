@@ -413,9 +413,10 @@ export class Game {
     this.i.send('orc_scene', new TextEncoder().encode(scene), this.h);
     this.scene = scene;
   }
-  /** A second game that stands exactly where this one does, in the time that it takes to copy its memory. Only before the first step: from then on people and the line may be under way. */
-  twin() {
-    if (this.steps) throw Error('a game has a twin only before its first step');
+  /** A second game that stands exactly where this one does, in the time that it takes to copy its memory. Only before the first step: from then on people and the line may be under way.
+   *  `later`: also after that, for a step or two that are only looked at. */
+  twin({ later = false } = {}) {
+    if (this.steps && !later) throw Error('a game has a twin only before its first step');
     const g = Object.assign(Object.create(Game.prototype), this, { i: this.i.twin(this.module), diary: null, helper: null, files: [...this.files], loadedFiles: [...this.loadedFiles], loadedSet: new Set(this.loadedSet), knownFiles: new Set(this.knownFiles), asked: new Map(this.asked), begun: { ...this.begun }, unheard: new Map(this.unheard) });
     if (this.talks) g.talks = new Talks(g, this.talks.voice, this.talks.strict);
     return g;

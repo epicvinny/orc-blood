@@ -25,7 +25,7 @@ Every command answers in short text, or in JSON with `--json`. The exit code is 
 | `lib/fall.mjs`, `lib/sources.mjs`, `lib/wasm-code.mjs` | Where a play fell: the line, the functions on the way there, and what each was called with |
 | `lib/agree.mjs` | Whether the engine in a game and this page say the same about pictures |
 | `lib/compare-games.mjs`, `lib/versions.mjs`, `lib/looks.mjs`, `lib/movements.mjs` | `orc compare`: two versions out of folders or git, what their pictures are like in numbers, and how their figures move |
-| `lib/trace.mjs`, `studio/making.js` | `orc trace`: what each part of a pose's making did, and what the game says about its choices |
+| `lib/trace.mjs`, `studio/making.js`, `lib/mended.mjs` | `orc trace`: what each part of a pose's making did, what the game says about its choices, and with `--line` what each message of a server changed |
 | `lib/bones.mjs`, `lib/bones-picture.mjs` | `orc bones`: gives a figure and what it carries to the judge in `figure/judge.blood`, and draws the strip of what that saw |
 | `viewer/` | The two games that show a model or a figure for `orc model`, and answer for `orc bones` |
 | `CONTRACT.md` | What a game exports so that this command, the browser runner, or any other host can run it |

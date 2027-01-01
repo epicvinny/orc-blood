@@ -84,6 +84,7 @@ Run it before you hand a version over. A change that helps one place often spoil
 
 ### `orc trace PLAY|MARK` · why it stands like this
 When a pose is wrong, this says which part of its making did it, so you mend that one and no other.
+- `orc trace mark-3 --line`, for a mark of a game with others: at each step at which something came from the server, a twin of the game goes the same step without it. So it tells who jumped because of a message, when and how far, which numbers were mended unseen, and how long the server was silent. Half a minute for a mark of 15 seconds.
 - `orc trace win --from 1.8s --to 2.4s` gives the step with the lowest hips and a sentence such as `low in the knees -16.9 (the push 18.7 at 12 m/s2, asked for 6 steps before)`. Below it stands a table: the clip alone, and what each part added or took, in centimetres. `--at 2s` is one step with all its parts and both feet.
 - The parts come in this order: the blend of clips, limbs over it, what is left of a cut, low in the knees (gait, hill and push), turned hips, leaning, the clip's own feet on the ground, down for a short leg, left foot, right foot, looking, reaching, and what hangs.
 - It also lists the words, flags and whole numbers of the game that changed in these steps, and what was chosen. For that the game says its choices in `fn reasons(g: Game, mut r: kit.Reasons)`, such as `r.walk(g.hero.man, g.hero.walk, g.steps, g.names)`.

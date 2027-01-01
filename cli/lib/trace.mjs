@@ -6,11 +6,13 @@ import { COLUMNS } from '../studio/making.js';
 import { inLine } from './line.mjs';
 import { asPlayed } from './marks.mjs';
 import { badLines, loadPlay } from './play.mjs';
-import { build, findGame } from './project.mjs';
+import { build, findGame, newGame, reader } from './project.mjs';
 import { options, stopped, tell } from './say.mjs';
+import { inWords as mendedInWords, mended } from './mended.mjs';
 import { ofPlay } from './takes.mjs';
 
 export const help = `orc trace PLAY|MARK [--from TIME] [--to TIME] [--every N] [--who NAME] [--all] [--json]
+orc trace MARK --line [--from TIME] [--to TIME] [--json]
   Why does a figure stand like this? For a stretch of a play it says after each part of its making how high the hips are and what that part did to them: the recording, the blend, what
   is left of a cut, low in the knees, leaning, a leg that is too short, each foot, looking, reaching. Above that stands the one line that matters: at which step the hips are lowest, and
   which part took how much.
@@ -19,6 +21,7 @@ export const help = `orc trace PLAY|MARK [--from TIME] [--to TIME] [--every N] [
   --every N      each Nth step in the table (else some twenty rows)
   --who NAME     another figure: a part of its file's name, or its number in the list of orc pose
   --all          all parts, also those that did nothing
+  --line         a mark of a game with others: where the page had guessed wrong and the server mended it. Who jumped, when, by how much
   --as-played    a mark with the build that was played
   --json         every step with every part: hips, both feet, and the numbers that the part went by`;
 
@@ -62,7 +65,7 @@ export function saidIn(words, from) {
 }
 
 export async function trace(argv) {
-  const { named, plain } = options(argv, { from: true, to: true, at: true, every: true, who: true, all: false, 'as-played': false });
+  const { named, plain } = options(argv, { from: true, to: true, at: true, every: true, who: true, all: false, 'as-played': false, line: false });
   if (plain.length !== 1) throw stopped(plain.length ? 'orc trace looks at one play at a time' : 'it does not say which play', 'For example: orc trace win --from 1.8s --to 2.4s');
   const game = findGame(), play = loadPlay(game, plain[0]), { mark } = play, began = performance.now();
   if (play.wrong.length) return { verdict: 'fail', problems: badLines(play), lines: [] };
@@ -71,6 +74,13 @@ export async function trace(argv) {
   if (every !== null && !(Number.isInteger(every) && every > 0)) throw stopped('--every is a whole number of steps', 'For example: --every 2');
   const made = named['as-played'] ? asPlayed(mark) : await inLine(game, 'orc trace', () => build(game, { quick: true }));
   if (!made.module) return { verdict: 'fail', problems: made.problems, lines: ['The game doesn\'t build, so nothing was played.'] };
+  if (named.line) {
+    if (!mark?.told.some((t) => t.kind !== 'words')) throw stopped(`nothing came from a server in ${plain[0]}`, 'Play the game with others (orc serve), press F8 there, and name that mark.');
+    const files = reader(game), g = newGame(made.module, play);
+    Object.assign(g, { drops: true, job: () => null });
+    const found = await mended(g, play, (f) => files.read(f), { from, to, hears: tell }), { lines, hints } = mendedInWords(found);
+    return { verdict: 'pass', ...found, ...(hints.length && { hints }), lines: [...lines, `in ${((performance.now() - began) / 1000).toFixed(1)} s`] };
+  }
   const r = await ofPlay(game, made.module, play, { from, to, who: named.who ?? null, makes: true, hears: tell }), [{ about, makes }] = r.all, steps = makes.map((t, i) => t && { step: from + i, ...t }).filter(Boolean);
   if (!steps.length) throw stopped('this build of the game doesn\'t say how its figures are made', 'Its engine is older than orc trace: run orc upgrade in the game\'s folder.', 'orc_inspect');
   if (!about.person) throw stopped(`${about.label} is not built like a person, or its joints have other names`, 'orc trace follows hips and feet. orc pose shows any figure.');
