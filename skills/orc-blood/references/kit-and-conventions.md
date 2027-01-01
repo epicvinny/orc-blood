@@ -11,6 +11,12 @@ In-game canonical docs: `engine/docs/first-page.md` and `engine/kit/README.md`.
 
 ## Coordinates, units, and rendering rules
 
+For a check on light in a plain game, compare `orc see --truth --samples 16` to a still at the same step with `--no-words`. Opaque meshes, cutouts and extra shadow instances of those meshes can block a ray. Later hits use a smaller colour sheet and face normals. Water, glass and the finish stay as drawn. Read `drawn.truth` and the kit guide for limits. Use F8 on an `orc open` page with `?truth=64` to gather or play on.
+
+A still uses the camera's current subpixel shift without mixing earlier pictures or motion blur into the gathered light. The game keeps its own history. `drawn.truth.indirectTriangles` counts the visible triangles selected on the card for planted copies and clustered models. Paths replace local bounce and mirrors and sample the main lamp list only.
+
+A custom painter can use `plain.ray_tree` and `plain.RAYS_WGSL` for opaque triangles, with `plain.RAYS_REFIT_WGSL` for moving corners. See the buffer layout and dispatch order in the kit guide. The ordinary game pays for none of these.
+
 | Rule | Exact convention |
 |---|---|
 | **Axes** | Right-handed: **`+Y` is up (`kit.UP`)**, **`-Z` is ahead (`kit.AHEAD`)**, **`+X` is right (`kit.RIGHT`)**. Yaw `0` looks ahead (`-Z`), positive `yaw` turns **left**, positive `tilt`/`pitch` looks **up**. |
@@ -65,6 +71,8 @@ Outdoor shadows budget two, four, six or eight shadowed lamps. For a fire change
 | `shots.blood` | Cuts, glides, looking around and chasing a moving target | `kit.shots()`, `director.play([kit.shot_cut(..), kit.shot_home(..)])`, `director.step_looking(cam, anchor, look_x, look_y)`, `director.chase(name, eye, target, lens, land_steps)`, `director.skip(20)`, `director.seen(cam, p.between, p.calm)` |
 | `inspect.blood` | Turn a thing in the hand and look closer | `kit.Inspect`, `kit.inspect(weight, flat)`, `view.step(i.now, held, home)`, `view.seen(p.between, p.calm)` |
 | `mesh.blood` | Custom triangle meshes | `m.quad(a, b, c, d)`, `m.corner`, `m.painted`, `kit.ball_mesh(10)` |
+| `plain/surface_sizes.blood` | Packed pictures | `orc pack art/wall.glb --out built-wall`. Copy its model and surfaces/ to assets/. Small pictures come first. Keep the originals. Limit a desktop pack with `--family bc --max 1024`. For shared grain in metres see the nine-tile layout in `docs/packed-pictures.md`. |
+| `surface_layer.blood` | Finishes on pictures | `fn surface_layers() -> Vec<kit.SurfaceLayer> { [kit.SurfaceLayer { file: "wall.glb", kind: .Moss, slope: 0.8 }] }` in the game. Up to three per material, bottom to top. Reserve detail for repeating UVs or ground tiles. |
 | `mesh.blood` | Pictures on own shapes | `fn mapped_meshes() -> bool { true }`, `m.mapping = .Some(.Foliage(model))` for two-sided cutouts or `.Some(.Layers(model, metres))` for four tiles. Use `m.mapped(at, normal, light, coordinates)` throughout. See kit/README.md for the two pictures and channels. |
 | `cluster.blood` | Static planting on the card | `fn clusters() -> bool { true }`, `fn planted(g: Self) -> Vec<kit.Cluster>` after start. Own shapes, growing error in metres, optional fade. A model with one solid part can arrive separately. Its copies alone wait for it. Check that all are ready with `orc check`. Main camera and sun only. Outdoor shadows take `.All` or `.Near`. Use `crown` for 64 views of an upright tree. `orc model FILE.glb --clusters NEW.glb` adds detail levels for one solid model in the main camera. Only for fixed occluders, enable `cluster_depth()` to omit hidden groups while the camera stands still. |
 | `leaves.blood` | Real leaf foliage | `kit.leaves_on(body, leaf, seed)`, `kit.ivy_along(...)`, `kit.tuft(...)` |
@@ -124,6 +132,7 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 - **Saves:** `.saves("my-game", 1)` in `about()`, then `fn save(g: Self, mut s: kit.Save) { s.count("level", g.level.to_i64()) }` and `fn load(mut g: Self, s: kit.Saved) -> bool { g.level = (s.count("level", 1, 9) ?? 1).to_u32() ; true }`. The page keeps it in the player's browser, in two copies, and one tab at a time. `.save_link()` after `.saves(..)` lets the player copy their progress as a link (keep the save short). Never trust a save or a link: choose limits that the game can bear, and write values right after a restart too. Plays and all of `orc` begin without a save (`engine/kit/README.md`, "Saves").
 - **Diagnosing black frames:** run `orc see --json` first to inspect shader/GPU errors, missing files, camera pose, light counts (`drawn.lights`), and draw count.
 
+The texture allowance is 250 MB on Low, 450 MB on Medium, 750 MB on High and 1000 MB on Cinema. This is a limit on what the game keeps, with no memory set aside up front.
 When model and figure textures exceed the graphics budget, the least recently seen files keep only a copy up to 64 pixels across. Returning to a room brings the full textures back automatically. If a file can't be loaded then, its small copy stays, the game goes on, and it is tried again later.
 If the current picture alone goes over budget, the largest textures lose detail first, down to 512 pixels on the long side. A page at default quality may retry once at low before play if the card runs out of memory. It never restarts in play or with an explicit level.
 

@@ -135,7 +135,7 @@ export async function bones(argv) {
   const { faults, allowed } = speeds(named['allow-speed'] ?? [], looked, joints, found.faults);
   lines.push(`${plain[0]}: ${looked.length === 1 ? `the clip ${looked[0]}` : `${looked.length} clips`}, 60 moments a second${holds.length ? `. It carries: ${holds.map(about).join('; ')}` : ''}`);
   const peak = found.jerks.reduce((best, j) => !best || j.degrees_per_second_cubed > best.degrees_per_second_cubed ? j : best, null);
-  if (peak) lines.push(`peak angular jerk at 30 samples a second: ${plainly(peak.clip)}, ${at(peak.second)} s, ${plainly(peak.joint)}, ${Math.round(peak.degrees_per_second_cubed)} degrees per second cubed (for comparison)`);
+  if (peak) lines.push(`peak angular jerk at 30 samples a second: ${plainly(peak.clip)}, ${at(peak.second)} s, ${plainly(peak.joint)}, ${Math.round(peak.degrees_per_second_cubed)} degrees per second cubed (a stop from the joint's speed limit gives ${Math.round(peak.stop_from_limit)})`);
   if (blows.length) lines.push('blows:', ...blows.map((b) => `  ${blowLine(b, found.tall)}`));
   // a blow that is too slow to be seen as one would pass in silence
   const calm = looked.filter((c) => !isRound({ name: c }) && !blows.some((b) => b.clip === c) && holds.some((h) => h.edge.some(Boolean) && (!h.clips.length || h.clips.includes(c))));

@@ -129,6 +129,8 @@ test "a joint that is too fast is named, and so is one that turns over at once" 
     let jump = of(doll(OURS, [moved("Nod", 0.5, [(9, [(0.0, bow(-10.0)), (0.2, bow(-10.0)), (0.2333, bow(-60.0)), (0.5, bow(-60.0))])])]))?.judged([], 0.0, "", [])
     assert wrongs(jump) == ["jump leg.L.upper"]
     assert jump.jerks.len() == 1 && jump.jerks[0].joint == "leg.L.upper"
+    assert jump.jerks[0].stop_from_limit == 2472300.0
+    assert fast.jerks[0].joint == "head" && fast.jerks[0].stop_from_limit == 1151100.0
     assert jump.jerks[0].degrees_per_second_cubed > 2600000.0 && jump.jerks[0].degrees_per_second_cubed < 2750000.0
 }
 test "a fast turn in the last fraction of a thirtieth is timed to the end" {

@@ -1,5 +1,53 @@
 namespace plain
 
+struct MeasuredGame {}
+impl kit.Game for MeasuredGame {
+    fn about() -> kit.About { kit.about("Measured") }
+    fn temporal() -> bool { true }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { [] }
+    fn start(seed: u64, level: u32) -> Self { MeasuredGame {} }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {}
+    fn draw(g: Self, mut p: kit.Picture) {
+        p.camera = kit.camera(kit.Vec3 {}, kit.vec3(0.0, 0.0, -5.0), 50.0)
+        let level = p.measured ?? 1
+        p.words.text(.TopLeft, 2.0, 2.0, 4.0, kit.rgb(0xFFFFFF), "Level $level")
+    }
+    fn state(g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) {}
+    fn auto(g: Self) -> Option<kit.Moves> { .None }
+}
+
+test "words follow the measured quality once the first sample is complete" {
+    let h = new_game<MeasuredGame>(1, 1)
+    let buf: Vec<u8> = Vec.filled(512, 0u8)
+    for _ in 0..29u32 { took<MeasuredGame>(h, 8.0, 3.0) }
+    draw<MeasuredGame>(h, 640, 360, 0.25)
+    let before = words<MeasuredGame>(h, mut buf)
+    let first = if (try std.text.from_utf8_slice(buf[0..before.to_u64()])) is .Ok(s) { s.clone() } else { "" }
+    took<MeasuredGame>(h, 8.0, 3.0)
+    draw<MeasuredGame>(h, 640, 360, 0.25)
+    let after = words<MeasuredGame>(h, mut buf)
+    let last = if (try std.text.from_utf8_slice(buf[0..after.to_u64()])) is .Ok(s) { s.clone() } else { "" }
+    free<MeasuredGame>(h)
+    assert first.contains(" Level 1\n") && last.contains(" Level 3\n")
+}
+
+test "cinema keeps more pictures from the first file and follows the textures choice" {
+    let p = Painter.new(2)
+    assert p.store.budget == 750000000
+    p.start_image(3)
+    p.store.wait_for(0)
+    p.store.upload(0, 800000000, 4000)
+    assert !p.store.overflows(0)
+    p.choose_image(kit.Display {})
+    assert p.store.budget == 1000000000 && p.store.trim().is_empty()
+    assert p.store.shown([0]).is_empty()
+    for n in 0..4u32 {
+        p.choose_image(kit.Display { textures: .Some(n) })
+        assert p.store.budget == [250000000u64, 450000000, 750000000, 1000000000][n.to_u64()]
+    }
+}
+
 test "temporal jitter is bounded and restarts on a cut" {
     let image = Image { choice: kit.level(2) }
     image.sample(true, (256, 144))
