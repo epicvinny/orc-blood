@@ -97,7 +97,8 @@ let seen = eyes.sees(at, yaw, kit.Prey { at: hero.at, seen_scale: scale }, level
 ## A game
 A struct called `Play` that implements `kit.Game`: `about`, `meshes`, `start`, `step`, `draw`, `state`, `numbers`, `auto`. A whole one, with a lift, a turning wheel and a player of its own that wins: [`example/game/game.blood`](example/game/game.blood). `web.blood` beside it holds the host exports ([cli/CONTRACT.md](../cli/CONTRACT.md)) used by the built-in browser runner, `orc`, or any other host; copy it as it is.
 
-- **Move the solids first, then the walker, then the camera.** Keep the order of the list from step to step: the walker remembers by number what it stands on, and goes along with it.
+- **Move the solids first, then the walker, then the camera.** Keep the order of the list from step to step: the walker remembers by number what it stands on, and goes along with it. If you make the list anew, as with only what is near on a large map, tell the walker right after it: `hero.relists(old, new)`.
+- **To put a walker's feet back exactly**, keep `hero.footing()` along with `hero.at` and `hero.steer.velocity`. Put back the place and speed first, then call `hero.stands_as(foot, solids, land)`. Both walkers must have the same settings, ground and list in the same order. A ground triangle is numbered after all the solids. Call `relists` before taking the footing if the list changed.
 - **`draw` begins with an empty picture every time** and can't change the game.
 - **The walker is a ball** of radius 0.4 m that stands on its feet. It goes up and down steps of up to 0.2 m (half its radius) by itself, stands still on slopes of up to 45 degrees, and doesn't feel a ceiling higher than 0.8 m.
 - **Nothing is too thin or too fast (continuous collision detection / CCD)**: the walker, `kit.slide` and `kit.ray(..).first_ball` sweep the whole way as a sphere, so they pass through nothing that stands still, and no lift carries anybody through a wall. Only something that moves by itself more than a radius in a step (24 m/s) can jump over a walker that isn't standing on it.
@@ -684,6 +685,19 @@ orc open               # and now they talk; each answer's cost stands in the ter
 - A game from somebody else can't use your key before you said yes to it with `orc talk try`. It is asked anew when its voice changes, and when another folder takes its place. The yes holds for the folder: if you bring somebody else's changes into it, look at them first.
 - What a player types goes to the gateway and the maker of the model, and some keep it for up to 30 days. Say so before somebody else plays, say that an AI speaks (in the EU that is a duty), and look whether their terms allow your players' age. Gemini's don't allow a game that people under 18 are likely to play. Cloudflare keeps talks in its logs; orc asks it with each question not to.
 - `orc publish` refuses a game with a real voice for now. With `"voice": "pretend"` everybody hears your written lines.
+
+## Others, over a line
+
+A game that many play at once says so, and hands on what its host brings. The package `net` does the work; `engine/net/README.md` has the whole way, the server and an example.
+
+```blood
+fn online() -> bool { true }
+fn wire(mut g: Self, how: kit.Wire) { g.us.wire(how) }                         // alone, a server is there, or the line broke
+fn from_server(mut g: Self, bytes: [u8]) { g.us.hear(bytes) }                 // between two steps, an input like a key
+fn to_server(mut g: Self, mut out: std.bytes.Bytes) { g.us.say(mut out) }     // after each step, kit.MOST_MESSAGE bytes at most
+```
+
+Without `fn online` a game has nothing of it, and nothing to pay.
 
 ## A bag with a grid
 

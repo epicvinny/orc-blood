@@ -16,3 +16,52 @@ test "an early press counts once, up to the last step, and a new press renews it
     assert !p.step(false, false, 1)
     assert !p.step(false, true, 1)
 }
+
+/// A game for many that only writes down what its host brings.
+struct Post { heard: Vec<u8> = [], how: str = "", says: u64 = 3 }
+impl Game for Post {
+    fn about() -> About { about("Post") }
+    fn meshes(_level: u32) -> Vec<Mesh> { [] }
+    fn start(_seed: u64, _level: u32) -> Self { Post {} }
+    fn online() -> bool { true }
+    fn wire(mut g: Self, how: Wire) { g.how = "$how" }
+    fn from_server(mut g: Self, bytes: [u8]) { for b in bytes { g.heard.push(b) } }
+    fn to_server(mut g: Self, mut out: std.bytes.Bytes) { for _ in 0..g.says { out.push_byte(7) } }
+    fn step(mut g: Self, _i: Input, mut _s: Sound) {}
+    fn draw(_g: Self, mut _p: Picture) {}
+    fn state(_g: Self) -> State { .Playing }
+    fn numbers(_g: Self, mut _n: Numbers) {}
+    fn auto(_g: Self) -> Option<Moves> { .None }
+}
+test "what goes to the server is there after a step, as often as one reads it" {
+    let r = run<Post>(1, 0)
+    assert r.to_server().len() == 0
+    r.step(Moves {})
+    assert r.to_server().len() == 3
+    assert r.to_server().len() == 3
+}
+test "a message that is too long for the line is left out, and the game is told why" {
+    let r = run<Post>(1, 0)
+    r.game.says = MOST_MESSAGE + 1
+    r.step(Moves {})
+    assert r.to_server().len() == 0
+    assert r.problem().contains("1100")
+}
+test "nothing and too much from the server never reach the game" {
+    let r = run<Post>(1, 0)
+    r.from_server([])
+    r.from_server(Vec.filled<u8>(1101, 1))
+    assert r.game.heard.len() == 0
+    r.from_server([5u8, 6])
+    assert r.game.heard.len() == 2
+}
+test "a line has no numbers that are none" {
+    let r = run<Post>(1, 0)
+    r.wire(.Alone { delay: std.f32.NAN, jitter: -4.0, loss: 7.0 })
+    let fine: Wire = .Alone { delay: 0.0, jitter: 0.0, loss: 1.0 }
+    assert r.game.how == "$fine"
+}
+test "a game says that others play in it only when it does" {
+    assert about("One").json_with_scenes([], false, true).contains("\"online\":true")
+    assert !about("One").json().contains("online")
+}

@@ -1,0 +1,78 @@
+namespace net
+
+/// Plays so many steps alone.
+priv fn alone(mut o: Online<Yard>, steps: u32) { for _ in 0..steps { let n = o.c.steps ; o.step(strolls(1, n)) } }
+/// One step of a page with a server on another computer, over a line that takes no time.
+priv fn abroad(mut o: Online<Yard>, mut z: Zone<Yard>, line: u32) {
+    let out = std.bytes.Bytes.new()
+    let n = o.c.steps
+    o.step(strolls(1, n))
+    o.say(mut out)
+    if out.len() > 0 { let _ = z.hear(line, out, Key { a: 7, b: line.to_u64() + 1 }) }
+    z.step()
+    if z.say(line, mut out) { o.hear(out) }
+}
+
+test "a game begins with its player in the world, before any host said a word" {
+    let o = online<Yard>(5)
+    assert o.c.standing == .Plays
+    assert o.alone()
+    assert o.c.world.here(o.c.me)
+}
+test "alone nothing goes to a server" {
+    let o = online<Yard>(5)
+    let out = std.bytes.Bytes.new()
+    alone(mut o, 30)
+    o.say(mut out)
+    assert out.len() == 0
+}
+test "alone the page's own world decides, in the same step" {
+    let o = online<Yard>(5)
+    o.step(order(1, 0.0, 0.0))
+    assert o.c.world.decides
+    assert o.c.open() == 0
+    assert o.c.world.at(0) != kit.vec3(0.0, 0.0, 0.0)
+}
+test "alone and behind a pretended line the own body goes the same way to the bit" {
+    let (a, b) = (online<Yard>(5), online<Yard>(5))
+    b.wire(.Alone { delay: 40.0, jitter: 0.0, loss: 0.0 })
+    for n in 0..300u32 { a.step(strolls(1, n)) ; b.step(strolls(1, n)) }
+    assert a.c.world.at(0) == b.c.world.at(b.c.me)
+}
+test "alone behind a bad line the own body never jumps, and the line is really there" {
+    let o = online<Yard>(5)
+    o.wire(.Alone { delay: 75.0, jitter: 20.0, loss: 0.05 })
+    alone(mut o, 900)
+    assert o.c.felt.mended == 0
+    assert o.c.open() >= 8
+}
+test "with a server the world of before is gone, and the page gets a seat there" {
+    let (o, z) = (online<Yard>(5), zone<Yard>(9, 4))
+    alone(mut o, 60)
+    o.wire(.Open)
+    assert !o.alone()
+    for _ in 0..60u32 { abroad(mut o, mut z, 0) }
+    assert o.c.standing == .Plays
+    assert z.players() == 1
+    assert o.c.felt.mended == 0
+}
+test "a broken line that opens again brings the same body back" {
+    let (o, z) = (online<Yard>(5), zone<Yard>(9, 4))
+    o.wire(.Open)
+    for _ in 0..90u32 { abroad(mut o, mut z, 0) }
+    let (me, at) = (o.c.me, o.c.world.at(o.c.me))
+    o.wire(.Broken)
+    z.lost(0)
+    for _ in 0..60u32 { let n = o.c.steps ; o.step(strolls(1, n)) ; z.step() }
+    o.wire(.Open)
+    for _ in 0..60u32 { abroad(mut o, mut z, 1) }
+    assert o.c.standing == .Plays
+    assert o.c.me == me
+    assert z.players() == 1
+    assert z.world.at(me).far_from(at) < 6.0
+}
+test "a message that isn't from a server changes nothing while one is alone" {
+    let o = online<Yard>(5)
+    o.hear([255u8, 1, 2, 3])
+    assert o.c.felt.bad == 0
+}

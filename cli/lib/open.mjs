@@ -64,8 +64,8 @@ from.addEventListener('broken', (e) => {
 });
 `;
 
-/** Serves the game as it is at the moment: `now` has { wasm }. Gives { server, say }. */
-function serve(game, now, port, voice, hears) {
+/** Serves the game as it is at the moment: `now` has { wasm, name }, and `others` for a game that is played with others: the addresses that the page is told, as cli/web/wire.js reads them. Gives { server, say }. */
+export function serve(game, now, port, voice, hears) {
   const web = path.join(CLI, 'web'), listeners = new Set();
   // Cache header-estimated .glb weights across HTTP requests; refresh only when .glb paths/sizes/mtimes change.
   let cachedWeightsKey = null, cachedWeightsTag = '';
@@ -78,8 +78,9 @@ function serve(game, now, port, voice, hears) {
     }
     return cachedWeightsTag;
   };
+  const reach = now.others ? `; connect-src 'self' ${[now.others.web, now.others.fast].filter(Boolean).map((a) => new URL(a).origin === 'null' ? a.replace(/\/$/, '') : new URL(a).origin).join(' ')}` : '';
   const server = http.createServer((ask, answer) => {
-    const head = { 'content-security-policy': ONLY_HERE, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' };
+    const head = { 'content-security-policy': ONLY_HERE + reach, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' };
     const send = (code, type, body) => { answer.writeHead(code, { ...head, 'content-type': type, 'content-length': Buffer.byteLength(body) }); answer.end(ask.method === 'HEAD' ? undefined : body); };
     // Another page in the same browser could ask under a name of its own that leads here.
     const { port: own } = server.address();
@@ -117,7 +118,7 @@ function serve(game, now, port, voice, hears) {
     if (!file) return send(404, 'text/plain', 'there is no such file');
     let body;
     try { body = fs.readFileSync(file); } catch { return send(404, 'text/plain', 'the file is just gone'); }
-    if (name === 'index.html') body = pageOf(body.toString(), now.name, sizesOf(game, now.wasm), `${weightsTag()}<meta name="orc-dev" content="1">\n${voice.door ? `<meta name="orc-voice" content="${voice.door.token}">\n` : ''}`).replace('</html>', '<script type="module" src="orc-reload.js"></script>\n</html>');
+    if (name === 'index.html') body = pageOf(body.toString(), now.name, sizesOf(game, now.wasm), `${weightsTag()}<meta name="orc-dev" content="1">\n${voice.door ? `<meta name="orc-voice" content="${voice.door.token}">\n` : ''}${now.others ? `<script type="application/json" id="orc-server">${JSON.stringify(now.others).replaceAll('<', '\\u003c')}</script>\n` : ''}`).replace('</html>', '<script type="module" src="orc-reload.js"></script>\n</html>');
     return send(200, TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream', body);
   });
   const say = (event, data = '') => { for (const l of listeners) l.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };

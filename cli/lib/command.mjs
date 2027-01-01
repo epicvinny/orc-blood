@@ -16,6 +16,7 @@ const COMMANDS = {
   speed: ['how fast is it on this computer?', async () => { const m = await import('./speed.mjs'); return { run: m.speed, help: m.help }; }],
   sound: ['what are its sounds like?', async () => { const m = await import('./sound.mjs'); return { run: m.sound, help: m.help }; }],
   talk: ['who speaks for the people in it?', async () => { const m = await import('./talk.mjs'); return { run: m.talk, help: m.help }; }],
+  serve: ['play it with others on this computer', async () => { const m = await import('./serve.mjs'); return { run: m.serveGame, help: m.help }; }],
   open: ['play it in your own browser', async () => { const m = await import('./open.mjs'); return { run: m.open, help: m.help }; }],
   pack: ['make small pictures and their compressed sizes', async () => { const m = await import('./pack-pictures.mjs'); return { run: m.packPictures, help: m.help }; }],
   make: ['make a model out of a shape in models/', async () => { const m = await import('./make.mjs'); return { run: m.make, help: m.help }; }],

@@ -1,0 +1,501 @@
+/// The side that decides. A zone holds the world, a seat for each player, and what each of them was told last. Bytes come in by `hear`, one step is `step`, and `say` gives what a line
+/// is to be told. Who carries the bytes, and when a step is due, is the caller's affair: a server with sockets and a clock, a test, or a page that plays alone.
+namespace net
+
+/// The form of the messages. Who speaks another one isn't let in.
+pub const LINE_VERSION: u32 = 1
+/// The most bytes of a message: it goes whole through every line there is.
+pub const MOST_BYTES: u64 = 1100
+/// So many others are in one view at most, and how far they are seen, metres: nearer than `SEES` they come in, and from `LOSES` on they go.
+pub const MOST_SEEN: u64 = 32
+pub const SEES: f32 = 60.0
+pub const LOSES: f32 = 72.0
+/// Orders that one datagram brings at most.
+const MOST_ORDERS: u32 = 24
+/// Rights to a step that are kept for when a line comes back to life, and how many are used in one step of the zone.
+const BANK: u32 = 8
+const RUNS: u32 = 4
+/// After so many steps without an order the zone acts for the player, with empty hands.
+const SILENCE: u32 = 10
+/// A seat that was asked for and never used, a body without a player in the world, and a seat kept for somebody who may be back: steps.
+const COMES_FOR: u32 = 120
+const STANDS_FOR: u32 = 300
+const KEPT_FOR: u32 = 1800
+const VIEWS: u32 = 32
+const ROWS: u32 = 64
+/// Nothing was told of a body for so long: then it is told whatever it costs.
+const STALE: u32 = 24
+
+const KNOCK: u32 = 1
+const ORDERS: u32 = 2
+const BYE: u32 = 3
+const WELCOME: u32 = 4
+const SHOT: u32 = 5
+const NO: u32 = 6
+const RIDDLE: u32 = 7
+
+const NOBODY: u32 = std.u32.MAX
+
+/// What brings a player back into the same body after the line was lost. Whoever gives the zone its bytes makes it, out of real chance.
+@derive(Copy, Eq)
+pub struct Key { pub a: u64 = 0, pub b: u64 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum Why {
+    /// Every seat is taken.
+    Full
+    /// Another game, or another version of its rules or of the line.
+    Other
+    /// No seat belongs to this line: knock again.
+    Stranger
+}
+/// What became of a message.
+@derive(Copy, Eq, Show)
+pub enum Heard { Fine, Bad, No(Why) }
+
+/// Which step of a body the page has.
+@derive(Copy, Eq)
+priv struct Told { id: u32 = 0, at: u32 = 0 }
+@derive(Copy)
+priv struct View { tick: u32 = 0, many: u32 = 0, told: [Told; 32] = [Told {}; 32] }
+
+@derive(Copy, Eq)
+priv enum Stand { Free, Comes, Plays }
+priv struct Seat {
+    stand: Stand = .Free
+    line: u32 = NOBODY
+    key: Key = Key {}
+    /// The key before this one, until the first order comes: the answer with the new one may be lost.
+    before: Key = Key {}
+    /// The welcome with the key goes out until an order comes over the line.
+    greets: bool = false
+    quiet: u32 = 0
+    away: bool = false
+    leaves: bool = false
+    /// The number of the order that is to be carried out next, and of the last one that came.
+    next: u32 = 1
+    top: u32 = 0
+    waiting: Vec<Order> = []
+    /// Which step of the zone the others were shown at when it was given.
+    saw: Vec<u32> = []
+    last: Order = Order {}
+    bank: u32 = BANK
+    idle: u32 = 0
+    /// The last view that the page has, and how many steps it takes until the zone hears of it.
+    acked: u32 = 0
+    trip: f32 = 0.0
+    views: Vec<View> = []
+    near: Vec<u32> = []
+    /// From this step on the page gets its body's own state whole, until it has it. 0: it knows by itself.
+    exact: u32 = 0
+    own: Exact = Exact {}
+}
+
+/// What a zone has done since it began.
+@derive(Copy)
+pub struct Counts {
+    /// Orders carried out; thrown away, because they came too late or there were too many; steps made for somebody who was silent.
+    pub orders: u64 = 0
+    pub dropped: u64 = 0
+    pub guessed: u64 = 0
+    /// Messages that made no sense, and how often a body's own state had to be told.
+    pub bad: u64 = 0
+    pub exact: u64 = 0
+    pub told: u64 = 0
+    pub whole: u64 = 0
+    pub bytes: u64 = 0
+}
+
+pub struct Zone<W> {
+    pub world: W
+    /// The step it is at. The first one is 1.
+    pub tick: u32 = 0
+    pub counts: Counts = Counts {}
+    priv name: u32
+    priv seats: Vec<Seat>
+    priv seat_of: Vec<u32> = []
+    priv forms: Forms
+    priv rows: Vec<Row>
+    priv clocks: Vec<u32>
+    /// Steps each body has made, and the step of the zone at which it came in.
+    priv clock: Vec<u32>
+    priv born: Vec<u32>
+    priv there: Vec<bool>
+    priv spots: Vec<kit.Vec3>
+    /// Who is in the view that is being written: marked with its number, and how often this one is told of.
+    priv marks: Vec<u32>
+    priv often: Vec<u32>
+    priv mark: u32 = 0
+    priv r: Reader
+    priv b: Bits
+    priv f: Fields
+    priv came: Vec<Order> = []
+    priv fars: Vec<f32> = []
+}
+
+/// A zone for so many players.
+pub fn zone<W: World + std.Storable>(seed: u64, seats: u32) -> Zone<W> {
+    let most = World.bodies<W>().to_u64()
+    let w = World.begin<W>(seed, true)
+    let f = Fields.learning()
+    // a body that isn't there may be asked, too: it only says which fields there are
+    w.seen(0, mut f)
+    let all: Vec<Seat> = []
+    for _ in 0..std.num.min(std.num.min(seats, World.seats<W>()).to_u64(), most) {
+        all.push(Seat { waiting: Vec.filled<Order>(32, Order {}), saw: Vec.filled<u32>(32, 0), views: Vec.filled<View>(VIEWS.to_u64(), View {}), near: Vec.with_capacity<u32>(MOST_SEEN + 1) })
+    }
+    Zone {
+        world: w, name: sum_of_text(World.rules<W>()), seats: all, forms: f.learned(), rows: Vec.filled<Row>(most * ROWS.to_u64(), Row {}), clocks: Vec.filled<u32>(most * ROWS.to_u64(), 0),
+        clock: Vec.filled<u32>(most, 0), born: Vec.filled<u32>(most, 0), there: Vec.filled<bool>(most, false), spots: Vec.filled<kit.Vec3>(most, kit.Vec3 {}),
+        marks: Vec.filled<u32>(most, 0), often: Vec.filled<u32>(most, 1), r: Reader.new(), b: Bits.new(), f: Fields.writing(), came: Vec.with_capacity<Order>(32), fars: Vec.with_capacity<f32>(MOST_SEEN + 1),
+    }
+}
+
+/// The body of whoever speaks over this line.
+pub fn Zone.body_of<W: World + std.Storable>(z: Zone<W>, line: u32) -> Option<u32> {
+    if line.to_u64() >= z.seat_of.len() || z.seat_of[line.to_u64()] == NOBODY { .None } else { .Some(z.seat_of[line.to_u64()]) }
+}
+pub fn Zone.players<W: World + std.Storable>(z: Zone<W>) -> u32 { let n: u32 = 0 ; for s in z.seats { if s.stand == .Plays { n += 1 } } ; n }
+/// How long this player's messages take, there and back, in steps, and how many orders wait.
+pub fn Zone.trip<W: World + std.Storable>(z: Zone<W>, who: u32) -> f32 { z.seats[who.to_u64()].trip }
+pub fn Zone.waiting<W: World + std.Storable>(z: Zone<W>, who: u32) -> u32 { z.seats[who.to_u64()].top + 1 - z.seats[who.to_u64()].next }
+
+/// A message that came over a line. Lines have small numbers, which the caller gives. `fresh`: chance for a key, new for each call.
+pub fn Zone.hear<W: World + std.Storable>(mut z: Zone<W>, line: u32, bytes: [u8], fresh: Key) -> Heard {
+    if bytes.len() > MOST_BYTES || bytes.is_empty() { z.counts.bad += 1 ; return .Bad }
+    z.r.load(bytes)
+    let kind = z.r.take(3)
+    let said: Heard = if kind == ORDERS { z.ordered(line) } else if kind == KNOCK { z.knocked(line, fresh) } else if kind == BYE && z.r.whole() { z.leaves(line) ; .Fine } else { .Bad }
+    if said == .Bad { z.counts.bad += 1 }
+    said
+}
+/// The line is broken. The seat is kept for a while.
+pub fn Zone.lost<W: World + std.Storable>(mut z: Zone<W>, line: u32) {
+    let .Some(who) = z.body_of(line) else { return }
+    z.seats[who.to_u64()].line = NOBODY
+    z.seat_of[line.to_u64()] = NOBODY
+}
+/// Going doesn't help against a blow that is on its way: the body stands as long as that of somebody whose line broke.
+priv fn Zone.leaves<W: World + std.Storable>(mut z: Zone<W>, line: u32) {
+    let .Some(who) = z.body_of(line) else { return }
+    z.seats[who.to_u64()].leaves = true
+    z.lost(line)
+}
+
+priv fn read_key(mut r: Reader) -> Key { let (a, b, c, d) = (r.take(32), r.take(32), r.take(32), r.take(32)) ; Key { a: a.to_u64() | (b.to_u64() << 32), b: c.to_u64() | (d.to_u64() << 32) } }
+fn Bits.key(mut b: Bits, k: Key) { for x in [k.a, k.b] { b.put((x & 4294967295).to_u32(), 32) ; b.put((x >> 32).to_u32(), 32) } }
+
+priv fn Zone.knocked<W: World + std.Storable>(mut z: Zone<W>, line: u32, fresh: Key) -> Heard {
+    let (version, name) = (z.r.take(16), z.r.take(32))
+    // the answer to a riddle is for whoever carries the bytes, see `riddle`
+    let _ = z.r.take(32)
+    let _ = z.r.take(32)
+    let back = z.r.flag()
+    let key = if back { read_key(mut z.r) } else { Key {} }
+    if !z.r.whole() { return .Bad }
+    if version != LINE_VERSION || name != z.name { return .No(.Other) }
+    // the same knock again gets the same seat: its answer was lost
+    if z.body_of(line).is_some() { return .Fine }
+    while z.seat_of.len() <= line.to_u64() { z.seat_of.push(NOBODY) }
+    if back && key != (Key {}) {
+        for k in 0..z.seats.len() {
+            let s = z.seats[k].stand != .Free && (z.seats[k].key == key || z.seats[k].before == key)
+            if !s { continue }
+            let old = z.seats[k].line
+            if old != NOBODY { z.seat_of[old.to_u64()] = NOBODY }
+            z.seat_of[line.to_u64()] = k.to_u32()
+            z.seats[k].line = line
+            z.seats[k].before = key
+            z.seats[k].key = fresh
+            z.seats[k].leaves = false
+            z.seats[k].next = z.seats[k].top + 1
+            z.seats[k].acked = 0
+            z.seats[k].greets = true
+            z.seats[k].exact = z.tick + 1
+            return .Fine
+        }
+    }
+    for k in 0..z.seats.len() {
+        if z.seats[k].stand != .Free { continue }
+        z.seat_of[line.to_u64()] = k.to_u32()
+        z.seats[k].stand = .Comes
+        z.seats[k].line = line
+        z.seats[k].key = fresh
+        z.seats[k].greets = true
+        return .Fine
+    }
+    .No(.Full)
+}
+/// The seat as it was before anybody had it.
+priv fn Zone.frees<W: World + std.Storable>(mut z: Zone<W>, k: u64) {
+    if z.seats[k].line != NOBODY { z.lost(z.seats[k].line) }
+    if z.seats[k].stand == .Plays { z.world.leave(k.to_u32()) }
+    z.seats[k] = Seat { waiting: z.seats[k].waiting.clone(), saw: z.seats[k].saw.clone(), views: Vec.filled<View>(VIEWS.to_u64(), View {}), near: Vec.with_capacity<u32>(MOST_SEEN + 1) }
+}
+
+priv fn Zone.ordered<W: World + std.Storable>(mut z: Zone<W>, line: u32) -> Heard {
+    let .Some(who) = z.body_of(line) else { return .No(.Stranger) }
+    let k = who.to_u64()
+    let newest = unwrapped(z.r.take(16), z.seats[k].top)
+    let has = z.r.flag()
+    let ack = unwrapped(z.r.take(16), z.tick)
+    // how far behind that view the others were shown, 16 for not at all
+    let behind = z.r.take(6)
+    let asks = z.r.flag()
+    let many = z.r.take(5) + 1
+    if many > MOST_ORDERS { return .Bad }
+    z.came.clear()
+    let was = Order {}
+    for _ in 0..many { was = z.r.order(was) ; z.came.push(was) }
+    if !z.r.whole() || newest < many { return .Bad }
+    // ten seconds of orders can't be missing: whoever says so makes it up
+    if newest > z.seats[k].top + 600 { return .Bad }
+
+    if z.seats[k].stand == .Comes {
+        z.seats[k].stand = .Plays
+        z.world.enter(who)
+        z.born[k] = z.tick + 1
+        z.clock[k] = 0
+        z.seats[k].exact = z.tick + 1
+    }
+    z.seats[k].greets = false
+    z.seats[k].before = Key {}
+    z.seats[k].quiet = 0
+    if z.seats[k].away { z.seats[k].away = false ; z.world.rest(who, false) ; z.born[k] = z.tick + 1 ; z.seats[k].exact = z.tick + 1 }
+
+    if has && ack > z.seats[k].acked && ack <= z.tick && z.seats[k].views[(ack % VIEWS).to_u64()].tick == ack {
+        let took = (z.tick - ack).to_f32()
+        z.seats[k].trip = if z.seats[k].acked == 0 { took } else { z.seats[k].trip + (took - z.seats[k].trip) * 0.1 }
+        z.seats[k].acked = ack
+        if z.seats[k].exact != 0 && ack >= z.seats[k].exact { z.seats[k].exact = 0 }
+    }
+    if asks && z.seats[k].exact == 0 { z.seats[k].exact = z.tick + 1 }
+
+    let first = newest - many + 1
+    if newest <= z.seats[k].top { return .Fine }
+    // more were lost than are ever sent again: what came before counts for nothing now
+    if first > z.seats[k].top + 1 { z.counts.dropped += (first - z.seats[k].next).to_u64() ; z.seats[k].next = first }
+    for n in std.num.max(first, z.seats[k].top + 1)..=newest {
+        z.seats[k].waiting[(n & 31).to_u64()] = z.came[(n - first).to_u64()]
+        z.seats[k].saw[(n & 31).to_u64()] = if has { (ack + 16).saturating_sub(behind + (newest - n)) } else { z.tick }
+    }
+    z.seats[k].top = newest
+    while z.seats[k].top + 1 - z.seats[k].next > 32 { z.seats[k].next += 1 ; z.counts.dropped += 1 }
+    .Fine
+}
+
+/// One step: everybody's orders, then the rest of the world.
+pub fn Zone.step<W: World + std.Storable>(mut z: Zone<W>) {
+    z.tick += 1
+    for k in 0..z.seats.len() {
+        if z.seats[k].stand == .Free { continue }
+        z.seats[k].quiet += 1
+        if z.seats[k].stand == .Comes { if z.seats[k].quiet > COMES_FOR { z.frees(k) } ; continue }
+        if z.seats[k].quiet > STANDS_FOR && !z.seats[k].away {
+            if z.seats[k].leaves { z.frees(k) ; continue }
+            z.seats[k].away = true
+            z.world.rest(k.to_u32(), true)
+        }
+        if z.seats[k].quiet > KEPT_FOR { z.frees(k) ; continue }
+        if !z.seats[k].away { z.acts(k) }
+    }
+    z.world.turn()
+    let seats = z.seats.len()
+    let now = (z.tick % ROWS).to_u64() * z.clock.len()
+    for k in 0..z.clock.len() {
+        let here = (k >= seats || (z.seats[k].stand == .Plays && !z.seats[k].away)) && z.world.here(k.to_u32())
+        if here && !z.there[k] { z.born[k] = z.tick }
+        z.there[k] = here
+        if !here { continue }
+        if k >= seats { z.clock[k] = z.tick }
+        z.spots[k] = z.world.at(k.to_u32())
+        z.f.again()
+        z.world.seen(k.to_u32(), mut z.f)
+        z.rows[now + k] = z.f.written()
+        z.clocks[now + k] = z.clock[k]
+        if k >= seats { continue }
+        // the page knows what comes of its own orders, and can't know what others did to its body
+        let e = Exact {}
+        z.world.own(k.to_u32(), mut e)
+        if !e.same(z.seats[k].own) { z.seats[k].exact = z.tick }
+        z.seats[k].own = e
+    }
+}
+/// The steps of one player that are due.
+priv fn Zone.acts<W: World + std.Storable>(mut z: Zone<W>, k: u64) {
+    let who = k.to_u32()
+    // a right for each step, and one more every second, for a page whose clock is a little fast
+    z.seats[k].bank = std.num.min(z.seats[k].bank + if (z.tick + who) % 60 == 0 { 2 } else { 1 }, BANK)
+    let ran: u32 = 0
+    while ran < RUNS && z.seats[k].bank > 0 && z.seats[k].next <= z.seats[k].top {
+        let at = (z.seats[k].next & 31).to_u64()
+        let o = z.seats[k].waiting[at]
+        // never further than this line can be behind
+        o.back = std.num.min(z.tick.saturating_sub(z.seats[k].saw[at]), std.num.min(MOST_BACK, z.seats[k].trip.ceil().to_u32() + 2))
+        z.world.act(who, o)
+        z.seats[k].last = o
+        z.seats[k].next += 1
+        z.seats[k].bank -= 1
+        z.clock[k] += 1
+        z.counts.orders += 1
+        ran += 1
+    }
+    let told = false
+    if ran > 0 { z.seats[k].idle = 0 } else {
+        z.seats[k].idle += 1
+        if z.seats[k].idle > SILENCE && z.seats[k].bank > 0 {
+            z.world.act(who, Order { held: 0, x: 0, y: 0, back: 0, ..z.seats[k].last })
+            z.seats[k].bank -= 1
+            z.clock[k] += 1
+            z.counts.guessed += 1
+            told = true
+        }
+    }
+    // what can't be made good any more would only be a delay from now on
+    while z.seats[k].next <= z.seats[k].top && z.seats[k].top + 1 - z.seats[k].next > z.seats[k].bank { z.seats[k].next += 1 ; z.counts.dropped += 1 }
+    let e = Exact {}
+    z.world.own(who, mut e)
+    z.seats[k].own = e
+    if told { z.seats[k].exact = z.tick }
+}
+
+/// What a line is to be told now, into an empty `out`. `false`: nothing. Ask for every line once after each step.
+pub fn Zone.say<W: World + std.Storable>(mut z: Zone<W>, line: u32, mut out: std.bytes.Bytes) -> bool {
+    out.clear()
+    let .Some(who) = z.body_of(line) else { return false }
+    let k = who.to_u64()
+    z.b.clear()
+    if z.seats[k].greets {
+        z.b.put(WELCOME, 3)
+        z.b.put(who, 12)
+        z.b.put(z.tick, 32)
+        z.b.put(z.seats[k].top, 32)
+        z.b.key(z.seats[k].key)
+    } else if z.seats[k].stand == .Plays && z.tick >= z.born[k] { z.shot(k) } else { return false }
+    out.push_bytes(z.b.bytes())
+    z.counts.bytes += out.len()
+    true
+}
+/// The answer to whoever has no seat.
+pub fn says_no(why: Why, mut out: std.bytes.Bytes) {
+    let b = Bits.new()
+    b.put(NO, 3)
+    b.put(match why { .Full => 0, .Other => 1, .Stranger => 2 }, 2)
+    out.clear()
+    out.push_bytes(b.bytes())
+}
+
+/// Over a line where anybody can write any address on a message, a seat is only for whoever can be reached at his: the caller sends this number, out of a secret and the address, and
+/// keeps nothing. Whoever knocks with it has read it. Where a connection was made before, as with a WebSocket, nobody needs it.
+pub fn riddle(number: u64, mut out: std.bytes.Bytes) {
+    let b = Bits.new()
+    b.put(RIDDLE, 3)
+    b.put((number & 4294967295).to_u32(), 32)
+    b.put((number >> 32).to_u32(), 32)
+    out.clear()
+    out.push_bytes(b.bytes())
+}
+/// The number that a knock brings back, 0 for none. `.None`: it is no knock.
+pub fn answer_in(bytes: [u8]) -> Option<u64> {
+    if bytes.len() < 15 || bytes.len() > 40 { return .None }
+    let r = read_bits(bytes)
+    if r.take(3) != KNOCK { return .None }
+    let _ = r.take(16)
+    let _ = r.take(32)
+    let (low, high) = (r.take(32), r.take(32))
+    .Some(low.to_u64() | (high.to_u64() << 32))
+}
+
+/// Whom this player sees: the nearest ones, and whoever was seen a moment ago a little longer, so that nobody flickers at the edge.
+priv fn Zone.looks<W: World + std.Storable>(mut z: Zone<W>, k: u64) {
+    z.mark += 1
+    for id in z.seats[k].near { z.marks[id.to_u64()] = z.mark }
+    let from = z.spots[k]
+    z.seats[k].near.clear()
+    z.fars.clear()
+    for n in 0..z.there.len() {
+        if !z.there[n] || n == k { continue }
+        let d = z.spots[n].minus(from)
+        let far = d.dot(d)
+        let known = z.marks[n] == z.mark
+        if !(far < if known { LOSES * LOSES } else { SEES * SEES }) { continue }
+        if known { far = far * 0.8 }
+        let many = z.fars.len()
+        if many == MOST_SEEN && far >= z.fars[many - 1] { continue }
+        // into its place, and the last one out when there are too many
+        z.fars.push(far)
+        z.seats[k].near.push(n.to_u32())
+        let at = many
+        while at > 0 && z.fars[at - 1] > far {
+            z.fars[at] = z.fars[at - 1]
+            z.seats[k].near[at] = z.seats[k].near[at - 1]
+            at -= 1
+        }
+        z.fars[at] = far
+        z.seats[k].near[at] = n.to_u32()
+        if z.fars.len() > MOST_SEEN { z.fars.truncate(MOST_SEEN) ; z.seats[k].near.truncate(MOST_SEEN) }
+    }
+}
+
+priv fn Zone.shot<W: World + std.Storable>(mut z: Zone<W>, k: u64) {
+    let tick = z.tick
+    if (tick + k.to_u32()) % 8 == 0 || z.seats[k].near.is_empty() { z.looks(k) }
+    let acked = z.seats[k].acked
+    let base = if acked != 0 && tick - acked < VIEWS { z.seats[k].views[(acked % VIEWS).to_u64()] } else { View {} }
+    let based = acked != 0 && base.tick == acked && tick - acked < VIEWS
+    z.b.put(SHOT, 3)
+    z.b.put(tick & 65535, 16)
+    z.b.put(if based { tick - acked } else { 0 }, 5)
+    z.b.put((z.seats[k].next - 1) & 65535, 16)
+    let own = z.seats[k].own
+    let whole = z.seats[k].exact != 0
+    z.b.flag(whole)
+    if whole { z.b.put(own.n.to_u32(), 7) ; z.b.exact(own, Exact {}, own.n) ; z.counts.exact += 1 } else { z.b.put(own.sum(), 16) }
+
+    // whom the page is to see, and how often
+    z.mark += 1
+    let from = z.spots[k]
+    for id in z.seats[k].near {
+        let n = id.to_u64()
+        if !z.there[n] { continue }
+        z.marks[n] = z.mark
+        let far = z.spots[n].minus(from).length()
+        z.often[n] = if far < 25.0 { 1 } else if far < 45.0 { 2 } else { 4 }
+    }
+    let most = z.clock.len()
+    let now = (tick % ROWS).to_u64() * most
+    let room = MOST_BYTES * 8 - 400
+    let view = View { tick }
+    if based {
+        for i in 0..base.many.to_u64() {
+            let t = base.told[i]
+            let n = t.id.to_u64()
+            let old = tick - t.at
+            if z.marks[n] != z.mark || z.born[n] > t.at || old >= ROWS - 4 { z.b.put(7, 3) ; continue }
+            // not once more as somebody new
+            z.marks[n] = 0
+            let then = (t.at % ROWS).to_u64() * most
+            let passed = z.clocks[now + n].wrapping_sub(z.clocks[then + n])
+            if passed == old && z.forms.expected(z.rows[now + n], z.rows[then + n], passed) { z.b.put(0, 1) ; view.adds(t.id, tick) ; continue }
+            if old < STALE && ((tick + t.id) % z.often[n] != 0 || z.b.len() > room) { z.b.put(3, 3) ; view.adds(t.id, t.at) ; continue }
+            z.b.put(1, 2)
+            z.b.near(passed.wrapping_sub(old).to_i32())
+            z.b.row(z.rows[now + n], z.rows[then + n], passed, z.forms)
+            view.adds(t.id, tick)
+        }
+    } else { z.counts.whole += 1 }
+    for i in 0..z.seats[k].near.len() {
+        let id = z.seats[k].near[i]
+        let n = id.to_u64()
+        if z.marks[n] != z.mark || view.many.to_u64() >= MOST_SEEN || z.b.len() > room { continue }
+        z.b.flag(true)
+        z.b.put(id, 12)
+        z.b.put(z.clocks[now + n] & 65535, 16)
+        z.b.whole_row(z.rows[now + n], z.forms)
+        view.adds(id, tick)
+    }
+    z.b.flag(false)
+    z.seats[k].views[(tick % VIEWS).to_u64()] = view
+    z.counts.told += 1
+}
+priv fn View.adds(mut v: View, id: u32, at: u32) { v.told[v.many.to_u64()] = Told { id, at } ; v.many += 1 }

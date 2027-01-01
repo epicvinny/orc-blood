@@ -30,6 +30,7 @@ What a play can say:
                                           voice does, and voice none gives the written lines at once, as online)
   type baker How old are you?             the player types to somebody who talks; leave baker: Escape, or the cross beside the line
   tell answer baker 2 One loaf.           with voice silent: the answer to the baker's second question
+  wire 80ms jitter 20ms loss 5%           for a game for many: from now on the line to its server is like that, one way
   see [LABEL]                             opt-in render checkpoint during orc check (also: see at TIME [LABEL])`;
 
 const clock = (n) => `${(n / STEPS).toFixed(n % STEPS ? 2 : 0)}s`;
