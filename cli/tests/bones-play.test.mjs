@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { exceptions, findings, inFew } from '../lib/bones-play.mjs';
+import { exceptions, findings } from '../lib/bones-play.mjs';
+import { checkBones } from '../lib/bones-check.mjs';
 import { Tracks } from '../lib/tracks.mjs';
 
 const cast = { actor: 0, file: 'doll.glb', first: 1, last: 12, steps: 12, person: true, compared: 12,
@@ -11,6 +12,31 @@ const cast = { actor: 0, file: 'doll.glb', first: 1, last: 12, steps: 12, person
 const fault = { step: 12, joint: 'hips', rule: 'run height', much: 0.62, least: 0.88, most: 1.08, unit: 'of standing', what: 'drop', over: 1.3, count: 3 };
 const result = { count: 12, tracks: [{ ...cast, faults: [fault, { ...fault, much: 1.6, over: 1.5 }] }], crowds: 0, cuts: [] };
 const row = { play: 'race', actor: 0, file: 'doll.glb', joint: 'hips', rule: 'run height', side: 'low', limit: 0.61, reason: 'Ducks under a branch' };
+
+test('only an explicit check keeps counts, and fewer faults in one play cannot pay for more in another', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'counts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const file = path.join(dir, 'plays/bones-kept.json');
+  const play = (name, n) => {
+    const r = findings(name, result, new Map());
+    r.faults = Array.from({ length: n }, (_, i) => ({ ...r.faults[0], joint: 'joint' + i, over: 11 - i, score: i / 60 }));
+    return [`plays/${name}.play`, r];
+  };
+  const run = (a, b, keep = false) => checkBones(dir, [play('up', a), play('down', b)], keep);
+  const first = run(11, 3);
+  assert.equal(first.problems.length, 1);
+  assert.equal(first.lines.length, 10);
+  assert.equal(first.bones.top[0].joint, 'joint10');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, first.bones.report))).faults.length, 14);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(run(11, 3, true).problems.length, 0);
+  assert.equal(run(11, 3).problems.length, 0);
+  assert.equal(run(1, 2).problems.length, 0);
+  assert.match(run(1, 4).problems[0].what, /down.play 3 to 4/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { 'plays/up.play': 11, 'plays/down.play': 3 });
+  fs.writeFileSync(file, '{"plays/down.play":-1}');
+  assert.throws(() => run(1, 1), /whole count/);
+});
 
 test('a kept exception has an actor, direction, bound and reason', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poses-'));
@@ -33,18 +59,6 @@ test('a kept exception has an actor, direction, bound and reason', (t) => {
   }
   for (const change of [{ reason: '  ' }, { file: '*' }, { side: 'either' }, { limit: null }]) assert.throws(() => withRows({ ...row, ...change }));
   assert.throws(() => withRows(row, row));
-});
-
-test('a whole check tells each kind of fault once, where it is worst, and what was not looked at once', () => {
-  const play = (name, unchecked, ...faults) => ({ name: `plays/${name}.play`, unchecked, faults: faults.map(([joint, over]) => ({ file: 'doll.glb', joint, rule: 'slide', side: 'high', over })), problems: faults.map(([joint, over]) => ({ where: `plays/${name}.play`, what: `${joint} slides ${over}`, fix: 'Look.' })) });
-  const at = (actor, steps) => `actor ${actor} doll.glb, steps 1 to ${steps} has no recording at ${steps - 1} steps`;
-  const all = [play('race', [at(0, 9)], ['left heel', 9], ['right heel', 2]), play('hill', [at(3, 77)], ['right heel', 5], ['left heel', 1]), play('pond', ['actor 1 duck.glb, steps 2 to 4 has no recognised human skeleton'], ['hips', 1])];
-  const r = inFew(all, 2);
-  assert.deepEqual(r.problems.map((p) => [p.where, p.what]), [['plays/race.play', 'left heel slides 9. Also in hill'], ['plays/hill.play', 'right heel slides 5. Also in race'], ['the poses', 'one more kind of fault, less than these']]);
-  assert.deepEqual(r.notes, ['doll.glb has no recording at some steps (in 2 plays)', 'duck.glb has no recognised human skeleton (in plays/pond.play)']);
-  const many = inFew(['a', 'b', 'c', 'd', 'e', 'f'].map((n, i) => play(n, [], ['hips', 10 - i])));
-  assert.deepEqual(many.problems.map((p) => p.what), ['hips slides 10. Also in 5 more plays']);
-  assert.deepEqual(inFew([play('race', [])]), { problems: [], notes: [] });
 });
 
 test('track all actors and both sides of a cut without inventing a speed across it', () => {

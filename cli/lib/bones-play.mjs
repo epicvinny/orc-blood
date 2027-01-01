@@ -34,7 +34,8 @@ export function exceptions(game) {
 
 const number = (n) => Number(n.toFixed(4));
 const range = (f) => f.most >= 1e8 ? `at least ${number(f.least)}` : f.least <= -1e8 ? `at most ${number(f.most)}` : `${number(f.least)} to ${number(f.most)}`;
-const line = (f) => `step ${f.step} (${f.second.toFixed(3)} s), actor ${f.actor} ${plainly(f.file)}${f.clip ? ' in ' + plainly(f.clip) : ''}, ${plainly(f.joint)} ${plainly(f.what)}. ${number(f.much)} ${f.unit}, allowed ${range(f)} ${f.unit} (${f.count} times)`;
+export const byScreen = (a, b) => b.score - a.score || b.over - a.over || a.step - b.step;
+export const line = (f) => `score ${number(f.score)}, step ${f.step} (${f.second.toFixed(3)} s), actor ${f.actor} ${plainly(f.file)}${f.clip ? ' in ' + plainly(f.clip) : ''}, ${plainly(f.joint)} ${plainly(f.what)}. ${number(f.much)} ${f.unit}, allowed ${range(f)} ${f.unit} (${f.count} times)`;
 
 export function findings(name, result, table) {
   const play = name.replace(/^plays\//, '').replace(/\.play$/, '');
@@ -46,42 +47,25 @@ export function findings(name, result, table) {
     const who = `actor ${t.actor} ${plainly(t.file)}, steps ${t.first} to ${t.last}`;
     if (!t.person) { unchecked.push(`${who} has no recognised human skeleton`); continue; }
     checked += t.steps;
+    if (t.noCamera) unchecked.push(`${who} uses equal camera weights. Run orc upgrade for screen size.`);
     if (t.missing.length) unchecked.push(`${who} has no complete set of joints for ${t.missing.join(', ')}`);
     if (t.unshaped) unchecked.push(`${who} carries ${t.unshaped} objects without a mesh across the steps`);
     if (t.compared < t.steps) unchecked.push(`${who} has no recording at ${t.steps - t.compared} steps`);
     lines.push(`${who}, compared ${t.compared} poses, ${t.strides.length} strides. Lowest hips ${number(t.lowest)} of standing at step ${t.low_step}, lowest knee ${number(t.knee)} m at step ${t.knee_step}.`);
     for (const found of t.faults) {
       const side = found.much < found.least ? 'low' : 'high';
-      const f = { play, actor: t.actor, file: t.file, ...found, side, second: found.step / 60 };
+      const f = { play, actor: t.actor, file: t.file, ...found, score: found.score ?? (found.over - 1) * found.count / 60, side, second: found.step / 60 };
       const ok = table.get(key(f));
       if (ok && (side === 'low' ? f.much >= ok.limit : f.much <= ok.limit)) allowed.push({ ...f, limit: ok.limit, reason: ok.reason });
       else faults.push(f);
     }
   }
-  faults.sort((a, b) => b.over - a.over || a.step - b.step);
+  faults.sort(byScreen);
   const summary = `${checked} of ${count} actor poses checked, ${faults.length} faults, ${allowed.length} accepted`;
   const problems = faults.map((f) => ({ where: name, what: line(f), fix: `Look with orc see ${play} --around --actor ${f.actor} --at ${f.step} --studio --bones. Check ${plainly(f.rule)}.` }));
   for (const x of cuts) lines.push(`A new shot at step ${x.step} for actor ${x.actor}. Speed starts over.`);
   for (const f of allowed) lines.push(`Accepted up to ${f.limit} because ${plainly(f.reason)}. ${line(f)}`);
   return { checked, summary, faults, allowed, problems, unchecked, lines: [summary, ...lines] };
-}
-
-/** What orc check says of all plays together, so that it can be read. The same fault of the same joint shows in play after play and is one thing to mend: it is told once, where it is worst, and in
- *  how many others it is. What wasn't looked at is said once for all plays, too. `all`: [{ name, faults, problems, unchecked }], the faults of a play in the order of its problems. */
-export function inFew(all, most = 8) {
-  const kinds = new Map(), said = new Map(), plain = (name) => name.replace(/^plays\//, '').replace(/\.play$/, '');
-  for (const { name, faults, problems, unchecked } of all) {
-    faults.forEach((f, i) => { const key = `${f.file} ${f.joint} ${f.rule} ${f.side}`; if (!kinds.has(key)) kinds.set(key, { over: -1, plays: new Set() }); const k = kinds.get(key); k.plays.add(name); if (f.over > k.over) Object.assign(k, { over: f.over, worst: problems[i] }); });
-    for (const s of unchecked) {
-      const what = s.replace(/^actor \d+ /, '').replace(/, steps \d+ to \d+/, '').replace(/\b\d+ (steps|objects|crowd groups)\b/g, 'some $1');
-      if (!said.has(what)) said.set(what, new Set());
-      said.get(what).add(name);
-    }
-  }
-  const sorted = [...kinds.values()].sort((a, b) => b.over - a.over), names = (plays, without) => { const list = [...plays].filter((n) => n !== without).map(plain); return list.length > 4 ? `${list.length} more plays` : list.join(', '); };
-  const problems = sorted.slice(0, most).map(({ worst, plays }) => ({ ...worst, what: `${worst.what}${plays.size > 1 ? `. Also in ${names(plays, worst.where)}` : ''}` }));
-  if (sorted.length > most) problems.push({ where: 'the poses', what: sorted.length === most + 1 ? 'one more kind of fault, less than these' : `${sorted.length - most} more kinds of faults, each less than these`, fix: 'All of a play, the worst first: orc bones --play NAME' });
-  return { problems, notes: [...said].map(([what, plays]) => `${what} (in ${plays.size === 1 ? [...plays][0] : `${plays.size} plays`})`) };
 }
 
 export async function bonesPlay(argv) {

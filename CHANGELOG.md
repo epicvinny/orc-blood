@@ -14,6 +14,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `orc bones --play` and `orc check` rank faults by the time, size of the error and height on screen at each bad step. Earlier games give every figure the same weight until `orc upgrade`.
+
+- `orc check` shows ten movement faults and keeps the full list in `.orc/check/bones.json`. After review, `orc check --accept-bones` sets the count each play may have. Without a kept count it may have none.
+
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
 
 - The ten views of `orc see PLAY --around` leave out words, bars and signs. Give `--words` to see them again.
@@ -76,7 +80,6 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc pose` shows a figure of a play, a mark or a clip from ten sides in one picture, in a bare studio, with the height of its hips, its knees, its trunk, its speed and its feet as curves below it. Without a time it takes the moment that looks worst. `--beside` puts another version of the game, a clip or a recording in step with it, `--over` lays it on top, and `--open` is a page to go through it at any speed.
 - `orc pose` shows a figure of a play, a mark or a clip from ten sides in one picture, in a bare studio, with the height of its hips, its knees, its trunk, its speed and its feet as curves below it. Without a time it takes the moment that looks worst. `--beside` puts another version of the game, a clip or a recording in step with it, and `--over` lays it on top.
 - `orc pose --open` is a page with every play, mark, figure and movement of the game to choose from, each seen from all sides at any speed. It stays open while you work: what changes in the folder is taken anew at the same step, and the version before can be laid beside the new one.
-- `orc check` tells each kind of fault of the poses once, in the play where it is worst and with how many others have it, and says once for all plays what wasn't looked at. `orc bones --play NAME` lists all of a play.
 - `orc speed --against VERSION` says whether a game got slower. Both versions stand still at the same moment and are drawn in turns, and the card's own clock times each pass. A difference comes with the span in which it surely lies and with the passes that made it. Where nothing can be told it says "can't tell". `--passes` shows where the time of a picture goes. Both name the other programs that used the card and the processor meanwhile.
 - `orc upgrade --yes --unchecked` brings a newer engine in and leaves the check to you, for a game that is put together from several parts and checked at the end.
 - `orc speed PLAY --walk` says why a picture came late: files that came in, pipelines that were made, uploads, garbage, the card, or other programs.

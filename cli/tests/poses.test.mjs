@@ -26,6 +26,13 @@ test('poses include held items and local joints before and after planting', () =
   assert.equal(actor.joints[0].pose[7], 0.5);
   assert.equal(actor.joints[0].raw[7], 1);
   assert.equal(actor.held[0].file, 'prop');
+  assert.equal(actor.screen, undefined);
+  const withSize = Buffer.concat([data.subarray(0, 52), Buffer.alloc(4), data.subarray(52)]);
+  withSize[0] = 2;
+  withSize.writeFloatLE(0.75, 52);
+  assert.equal(readPoses(withSize).actors[0].screen, 0.75);
+  withSize.writeFloatLE(2, 52);
+  assert.throws(() => readPoses(withSize), /wrong form/);
   assert.throws(() => readPoses(data.subarray(0, -1)), /incomplete/);
   assert.throws(() => readPoses(b), /wrong form/);
   b.writeFloatLE(NaN, at - 12);
