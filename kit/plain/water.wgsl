@@ -9,12 +9,14 @@ struct Sheet {
   @location(2) shore: vec4f,
   // where it was in the last picture
   @location(3) old: vec4f,
+  // Slow variation of gust strength and unresolved slope variance.
+  @location(4) breeze: vec2f,
 }
 
 // Rows round the camera, the farthest first, so that a near crest is laid over what is behind it.
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) strip: u32) -> Sheet {
-  let row = water.rows[strip + (v & 1u)];
-  let angle = water.sheet.x + water.sheet.y * f32(v >> 1u);
+  let row = water.rows[min(strip * 4u + v % 5u, u32(water.sheet.w))];
+  let angle = water.sheet.x + water.sheet.y * min(f32(v / 5u), water.sheet.z);
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
   let part = 1.0 - exp(-max(water.foam.z - under.x, 0.0) * water.foam.w);
@@ -22,7 +24,17 @@ struct Sheet {
   let moved = lift.by * part;
   let ring = stirred(rest + moved.xz);
   let place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z, rest.y + moved.z);
-  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w));
+  let world = rest + sun.eye.xz;
+  // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
+  let gone = water.wind.xy * water.rest.w;
+  let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
+  let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
+  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  let far = max(length(place), 0.0001);
+  let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
+  let along = pixel / max(-place.y / far, 0.012);
+  let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
+  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w), vec2f(gust, lost));
 }
 
 // The sheet itself has no edge. Only the ground and boats cut it off.
@@ -65,11 +77,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
     lean += s.shore.yz * ((surf_at(s.shore.x + 0.06, world).x - surf.x) / 0.06);
     white = max(white, surf.y);
   }
-  // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
-  let gone = water.wind.xy * water.rest.w;
-  let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
-  let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
-  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  let gust = s.breeze.x;
   // the short waves, each size only while a pixel can show it
   var skin = vec2f(0.0);
   var bent = vec2f(0.0);
@@ -94,7 +102,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough
-  let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
+  let lost = max(s.breeze.y, 0.0);
   // of waves that one can't tell apart, those that face the eye are seen most
   let toward = -normalize(s.place.xz + vec2f(0.0001, 0.0));
   lean -= toward * sqrt(lost) * 0.55 * smoothstep(0.35, 0.02, view.y);

@@ -178,12 +178,25 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     if p.shared.want.motion { p.water_travels(SHEET_TRAVEL, WATER_WGSL, "Sheet", []) }
     p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_WET_WGSL")
     p.out.pipeline(WATER_PIPELINES + 6, render.Pipeline { shader: WATER_SHADERS + 6, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
-    // Two rows of corners, a cell beside a cell. Whole rows one after the other, the farthest first: a near crest then always hides what is behind it.
-    let corners = std.bytes.Bytes.with_capacity((ACROSS * 24).to_u64())
-    for n in 0..ACROSS { for i in [n * 2, n * 2 + 2, n * 2 + 1, n * 2 + 2, n * 2 + 3, n * 2 + 1] { corners.push_u32_le(i) } }
+    let corners = sea_blocks()
     p.out.buffer(WATER_ROWS, corners.len(), render.INDEX)
     p.out.write_buffer(WATER_ROWS, 0, corners.view_of())
     p.prepare_rivers(level)
+}
+/// Four rows at a time. A block fits in the vertex cache so four cells
+/// can share a lifted corner. Keep far triangles before near ones and
+/// the same diagonal. The last block folds onto the last row and column.
+priv fn sea_blocks() -> std.bytes.Bytes {
+    let corners = std.bytes.Bytes.with_capacity((ACROSS * 4 * 24).to_u64())
+    for block in 0..ACROSS / 8 {
+        for row in 0..4u32 {
+            for column in 0..8u32 {
+                let k = (block * 8 + column) * 5 + row
+                for i in [k, k + 5, k + 1, k + 5, k + 6, k + 1] { corners.push_u32_le(i) }
+            }
+        }
+    }
+    corners
 }
 priv const WATER_BYTES: u64 = 16000
 priv const TERMS_BYTES: u64 = 18944
@@ -349,9 +362,12 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     let work = water_work(p.image.choice.water)
     let pixel = 2.0 * (c.lens * 0.5).tan() / p.inner.1.to_f32()
     let uneven = (tall * 0.06).clamp(0.05, 0.16)
-    let rows = water_rows(near, high.max(0.1), uneven, work.pixels * pixel)
+    // Steep storm crests still need the closest rows. For low slopes
+    // keep the same short waves in the slope maps and on the skin.
+    let spacing = work.pixels * (1.0 + 0.48 * kit.soft(2.8, 0.50, tall))
+    let rows = water_rows(near, high.max(0.1), uneven, spacing * pixel)
     // columns twice as far apart as rows, for a wave is drawn out to the sides where one looks along the water
-    let columns = std.num.clamp((round / (work.pixels * 2.0 * pixel * 0.7)).ceil().to_u32(), 16, ACROSS)
+    let columns = std.num.clamp((round / (spacing * 2.0 * pixel * 0.7)).ceil().to_u32(), 16, ACROSS)
 
     let b = std.bytes.Bytes.with_capacity(WATER_BYTES)
     let list = p.water.waves.list()
@@ -447,10 +463,10 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         // first the ground that it has made wet
         if cols > 0 && (surf.up > 0.0 || w.damp > 0.0) {
             p.out.use_pipeline(WATER_PIPELINES + 6)
-            p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
+            p.out.draw_indexed(((columns + 7) / 8) * 192, (rows.len().to_u32() + 2) / 4, 0, 0, 0)
         }
         p.out.use_pipeline(WATER_SHEET)
-        p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
+        p.out.draw_indexed(((columns + 7) / 8) * 192, (rows.len().to_u32() + 2) / 4, 0, 0, 0)
     }
     if w.damp > 0.0 { p.paint_rivers(rivers, RIVER_BANK) }
     p.paint_rivers(rivers, RIVER_PIPELINE)
@@ -464,7 +480,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     if view.is_some() {
         p.out.indices(WATER_ROWS, 0)
         p.out.use_pipeline(SHEET_TRAVEL)
-        p.out.draw_indexed(columns * 6, rows.len().to_u32() - 1, 0, 0, 0)
+        p.out.draw_indexed(((columns + 7) / 8) * 192, (rows.len().to_u32() + 2) / 4, 0, 0, 0)
     }
     p.paint_rivers(rivers, RIVER_TRAVEL)
     p.out.end_pass()

@@ -15,8 +15,8 @@ struct Film {
 }
 // The same rows as the water's, lifted to where it runs up at most. Only those at the shore: the others are folded into nothing.
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) strip: u32) -> Film {
-  let row = water.rows[strip + (v & 1u)];
-  let angle = water.sheet.x + water.sheet.y * f32(v >> 1u);
+  let row = water.rows[min(strip * 4u + v % 5u, u32(water.sheet.w))];
+  let angle = water.sheet.x + water.sheet.y * min(f32(v / 5u), water.sheet.z);
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
   let place = vec3f(rest.x, water.rest.x + water.surf.y + water.stones.w, rest.y);

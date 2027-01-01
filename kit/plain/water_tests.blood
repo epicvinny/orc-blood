@@ -286,3 +286,27 @@ test "the water says where it was only if somebody asks for that" {
         assert p.wrong.is_empty()
     }
 }
+
+test "four rows share each raised corner and keep the diagonal of every water cell" {
+    let p = ready([])
+    let all = painted(mut p, sea_picture(kit.Water.fresh()), 1281, 719)
+    let indices = of(all, 3).filter { b => b[0] == WATER_ROWS }
+    let vertices = indices[0]
+    assert vertices.len() == 3 + ACROSS.to_u64() * 24
+    let k = 3u64
+    for block in 0..ACROSS / 8 { for row in 0..4u32 { for col in 0..8u32 {
+        for offset in [0u32, 5, 1, 5, 6, 1] {
+            let v = vertices[k]
+            assert v / 5 == block * 8 + col + offset / 5
+            assert v % 5 == row + offset % 5
+            k += 1
+        }
+    } } }
+    let numbers = of(all, 3).filter { w => w[0] == WATER_NUMBERS }
+    let cols = std.f32.from_bits(numbers[0][3 + 6]).to_u32()
+    let rows = std.f32.from_bits(numbers[0][3 + 7]).to_u32()
+    let sheet = sheets(all)
+    assert sheet[0][0] == ((cols + 7) / 8) * 192
+    assert sheet[0][1] == (rows + 3) / 4
+    assert p.wrong.is_empty()
+}
