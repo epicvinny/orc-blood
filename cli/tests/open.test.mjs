@@ -960,6 +960,15 @@ test('icons and images reuse DOM elements across text/order/type updates, handle
       changes.disconnect();
       w.show(counter, 1280, 720);
       const resized = b0.style.width === '72px';
+      // A temporary label and bar above the counter leave its nodes in the page.
+      changes.observe(host, { childList: true });
+      const message = 'text t 0 2 5 ffffffff found\nbox t 0 8 10 1 0 ffffffff\n';
+      w.show(message + counter, 1280, 720);
+      const inserted = host.children[2] === b0 && host.children[3] === t0;
+      w.show(counter, 1280, 720);
+      const kept = inserted && host.children[0] === b0 && host.children[1] === t0 &&
+        changes.takeRecords().every((r) => [...r.removedNodes].every((n) => n !== b0 && n !== t0));
+      changes.disconnect();
       // Reorder and drop/re-add across types: every element keeps its DOM identity.
       w.show('text tl 2 2 5 ffffffff two\nimage tl 4 4 8 6 ui/badge.png\nicon tl 3 3 5 ffffffff M0 0L90 90Z\nbox tl 1 1 10 10 1 ff0000ff\n', 640, 360);
       const reordered = host.children[0] === t0 && host.children[1] === i0 && host.children[2] === s0 && host.children[3] === b0 && t0.textContent === 'two';
@@ -981,9 +990,9 @@ test('icons and images reuse DOM elements across text/order/type updates, handle
       rejectReset(new Error('stale'));
       await new Promise((r) => setTimeout(r, 20));
       host.remove();
-      return { still, resized, reordered, replacedOk, bounded, notedCount: noted.length };
+      return { still, resized, kept, reordered, replacedOk, bounded, notedCount: noted.length };
     });
-    assert.deepEqual(unit, { still: true, resized: true, reordered: true, replacedOk: true, bounded: true, notedCount: 0 });
+    assert.deepEqual(unit, { still: true, resized: true, kept: true, reordered: true, replacedOk: true, bounded: true, notedCount: 0 });
     await page.close();
   } finally { await browser.close(); await o.end(); g.end(); }
 
