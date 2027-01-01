@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { deserialize, serialize } from 'node:v8';
 import { FOLDER } from './builds.mjs';
-import { onCard } from './browser.mjs';
+import { launch, onCard } from './browser.mjs';
 import { inLine } from './line.mjs';
 import { changed, inWords, looked, melted, weightOf } from './looks.mjs';
 import { move, removeFile } from './move.mjs';
@@ -13,7 +13,7 @@ import { badLines, loadPlay } from './play.mjs';
 import { pointsOf } from './png.mjs';
 import { pose } from './pose.mjs';
 import { assetsOf, build, filesIn, findGame } from './project.mjs';
-import { runAbout } from './run.mjs';
+import { beginnings, runAbout } from './run.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
 import { Stage } from './stage.mjs';
 import { sumOf, sums } from './known.mjs';
@@ -180,7 +180,9 @@ export async function compare(argv, { json = false } = {}) {
     const other = moves.filter((m) => movesInWords(m) !== 'the same');
     if (silent.length) lines.push(`The movements aren't compared: the engine of ${silent[0]} doesn't tell yet how its figures stand`);
     if (moves.length) lines.push('What changed most in the movements, hips in points of 100 for standing upright:', ...(other.length ? other.slice(0, 10).map((m, i) => `  ${String(i + 1).padStart(2)}  ${`${m.play}, ${m.who}`.padEnd(26)} ${movesInWords(m)}`) : ['  nothing: all figures move as before']), ...(other.length > 10 ? [`  and ${other.length - 10} more, each less`] : []));
+    const q = performance.now();
     if (other.length) files.push(...await movesSheets(other.slice(0, 3), { a, b, out, game }));
+    lap('sheets', q);
     const lost = pairs.filter((x) => x.melted), hints = lost.length ? [{ where: `${lost[0].place}, ${lost[0].view}`, what: `detail got lost ${lost[0].words.replace(/^DETAIL LOST /, '')}${lost.length > 1 ? `. And less in ${lost.length - 1} more of ${pairs.length} views: ${[...new Set(lost.slice(1).map((x) => x.place))].slice(0, 6).join(', ')}` : ''}`, fix: `Look at the first rows of ${files[0]}. If it isn't meant so, look at what changed in assets/ and in the shaders.` }] : [];
     hints.push(...gathered(moves));
     Object.assign(took, { all: Math.round(performance.now() - began), a: a.spent, b: b.spent });
@@ -196,13 +198,17 @@ function playsOf(a, b, asked) {
   const names = asked === undefined || asked === 'all' ? both : asked.split(',').map((s) => s.trim());
   return names.map((n) => { if (!here.includes(n)) throw stopped(`there is no play ${n} in the newer version`, `There are: ${here.join(', ') || 'none'}.`); const play = loadPlay(b, n); if (play.wrong.length) throw stopped(`${play.name} can't be read: ${badLines(play)[0].what}`, badLines(play)[0].fix); return play; });
 }
-/** The figures of both at the steps round the one that differs most, from two sides. */
+/** The figures of both at the steps round the one that differs most, from two sides. All sheets share a browser and the world of each version: to make those is most of the work. */
 async function movesSheets(all, { a, b, out, game }) {
-  const files = [];
-  for (const [i, m] of all.entries()) {
-    const file = path.join(out, `moves-${i + 1}.png`), from = Math.max(0, m.step - 24);
-    try { await pose([m.play, '--from', String(from), '--to', String(from + 48), '--every', '6', '--sides', 'left,front left', '--beside', a.folder, '--out', file, ...(m.lead ? [] : ['--who', m.who])], { folder: b.folder }); files.push(path.relative(game, file).split(path.sep).join('/')); } catch (e) { if (e.name !== 'Stopped') throw e; tell(`${m.play} can't be drawn: ${e.message}`); }
-  }
+  const files = [], worlds = new Map(), browser = launch({ card: onCard() });
+  browser.catch(() => {});
+  const shared = { browser, level: 1, begin: (folder, module) => { const at = path.resolve(folder); return worlds.get(at) ?? worlds.set(at, beginnings(module, { pictures: false })).get(at); } };
+  try {
+    for (const [i, m] of all.entries()) {
+      const file = path.join(out, `moves-${i + 1}.png`), from = Math.max(0, m.step - 24);
+      try { await pose([m.play, '--from', String(from), '--to', String(from + 48), '--every', '6', '--sides', 'left,front left', '--beside', a.folder, '--out', file, ...(m.lead ? [] : ['--who', m.who])], { folder: b.folder, shared }); files.push(path.relative(game, file).split(path.sep).join('/')); } catch (e) { if (e.name !== 'Stopped') throw e; tell(`${m.play} can't be drawn: ${e.message}`); }
+    }
+  } finally { await (await browser.catch(() => null))?.close().catch(() => {}); }
   return files;
 }
 const some = (all, n = 4) => `${all.slice(0, n).map((f) => path.basename(f)).join(', ')}${all.length > n ? ', ..' : ''}`;

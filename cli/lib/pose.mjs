@@ -59,7 +59,8 @@ function plan(named, take, worst) {
 }
 
 /** `folder`: the game's, where that isn't the current one. */
-export async function pose(argv, { json = false, folder = '.' } = {}) {
+/** `shared`, for several sheets in a row: { browser, begin(folder, module) } with the world of each game, which is most of the work. */
+export async function pose(argv, { json = false, folder = '.', shared = null } = {}) {
   const { named, plain } = options(argv, { at: true, from: true, to: true, every: true, who: true, with: true, beside: true, over: false, shift: true, sides: true, out: true, clip: true, on: true, tall: true, bones: false, axes: false, path: false, 'clip-too': false, ghosts: true, plain: false, 'no-skin': false, near: true, open: false, port: true, 'as-played': false });
   if (plain.length > 1 || !plain.length && !named.open) throw stopped(plain.length ? 'orc pose looks at one thing at a time' : 'it does not say what to look at', 'Name a play, a mark or a file: orc pose win --at 2s, orc pose mark-3, orc pose assets/man.glb --clip Run');
   const began = performance.now(), took = {}, lap = (name, from) => { took[name] = Math.round(performance.now() - from); }, [what] = plain, isFile = /\.(glb|bvh)$/i.test(what ?? '');
@@ -72,13 +73,13 @@ export async function pose(argv, { json = false, folder = '.' } = {}) {
   try { game = findGame(folder); } catch (e) { if (e.name !== 'Stopped' || !isFile) throw e; }
   if (named.open) return stays(game, what, named, { at, from, to, spans, json });
   // the browser takes a moment to begin, and the game does, too: both at once
-  const starts = performance.now(), browser = launch({ card: onCard() }).then((b) => { lap('browser', starts); return b; });
+  const starts = performance.now(), browser = shared?.browser ?? launch({ card: onCard() }).then((b) => { lap('browser', starts); return b; });
   browser.catch(() => {});
   try {
-    const t = await takeOf(game, what, named, { at, from, to, spans, lap });
+    const t = await takeOf(game, what, named, { at, from, to, spans, lap, shared });
     if (t.wrong) return { verdict: 'fail', problems: t.wrong, lines: t.lines };
     const { taken, models, title, notes } = t;
-    if (named.beside !== undefined) { const t = performance.now(); await besides(named, { taken, models, game, play: isFile ? null : loadPlay(game, what), shift: time('shift') ?? 0, shown: isFile ? path.resolve(named.on ?? what) : null }); lap('beside', t); } else if (named.over) throw stopped('--over goes with --beside', 'For example: orc pose win --beside ../before --over');
+    if (named.beside !== undefined) { const t = performance.now(); await besides(named, { taken, models, game, play: isFile ? null : loadPlay(game, what), shift: time('shift') ?? 0, shown: isFile ? path.resolve(named.on ?? what) : null, shared }); lap('beside', t); } else if (named.over) throw stopped('--over goes with --beside', 'For example: orc pose win --beside ../before --over');
     // a skeleton without a skin is drawn by its bones
     for (const { about, steps } of taken.all) for (const x of steps) if (x) x.held = x.held.filter((h) => models.has(h.file));
     const making = makingOf(taken);
@@ -101,11 +102,11 @@ export async function pose(argv, { json = false, folder = '.' } = {}) {
       took.all = Math.round(performance.now() - began);
       return { verdict: 'pass', pictures: files.map((f) => f.short), figure: figure.label, standing: figure.stands, first: taken.first, frames: pack.about.frames, shown: p.frames.map((i) => i + taken.first), sides: p.sides, strange: odd.map((o) => ({ ...o, step: o.frame + taken.first })), curves: Object.fromEntries([...CURVES.map((c) => c.key), 'low'].map((k) => [k, m[k].map((v) => (v === null ? null : Math.round(v * 100) / 100))])), down: m.down, there: taken.there, took, lines: [...files.map((f) => `${f.short}: ${f.width} x ${f.height}`), ...lines, `in ${(took.all / 1000).toFixed(1)} s`], problems: files.flatMap((f) => f.wrong).slice(0, 3).map((w) => ({ what: w, fix: 'The studio of orc pose draws wrongly. Please report it with this line.' })) };
     } finally { server.close(); server.closeAllConnections(); }
-  } finally { await (await browser.catch(() => null))?.close().catch(() => {}); }
+  } finally { if (!shared) await (await browser.catch(() => null))?.close().catch(() => {}); }
 }
 
 /** What is looked at, as plain numbers: { taken, models, title, notes, at }, or { wrong, lines } when the game or the play is at fault. */
-async function takeOf(game, what, named, { at = null, from = null, to = null, spans = false, lap = () => {}, says = () => {} } = {}) {
+async function takeOf(game, what, named, { at = null, from = null, to = null, spans = false, lap = () => {}, says = () => {}, shared = null } = {}) {
   const models = new Map(), notes = [];
   if (/\.(glb|bvh)$/i.test(what)) {
     let bytes, taken;
@@ -117,7 +118,7 @@ async function takeOf(game, what, named, { at = null, from = null, to = null, sp
     models.set(key, body);
     return { taken, models, notes, at, title: `${path.basename(what)}${named.clip ? ` ${named.clip}` : ''}` };
   }
-  const play = loadPlay(game, what), { mark } = play;
+  const play = { ...loadPlay(game, what), ...(shared && { level: shared.level }) }, { mark } = play;
   if (play.wrong.length) return { wrong: badLines(play), lines: [] };
   if (named['as-played'] && !mark) throw stopped('--as-played goes with a mark', 'For example: orc pose mark-3 --as-played');
   const back = (n) => (n === null || n >= 0 ? n : mark ? Math.max(0, mark.step + n) : (() => { throw stopped('a time below 0 counts back from the key in a mark', 'Else say the time from the beginning.'); })());
@@ -128,7 +129,7 @@ async function takeOf(game, what, named, { at = null, from = null, to = null, sp
   says('plays');
   // a single moment is seen with a little of what is round it
   const first = spans ? back(from) ?? mark?.from ?? 0 : at !== null ? Math.max(0, back(at) - 90) : mark?.from ?? 0, last = spans ? back(to) ?? Infinity : at !== null ? back(at) + 90 : Infinity, s = performance.now();
-  const taken = await ofPlay(game, made.module, play, { from: first, to: last, who: named.who ?? null, others: Number(named.with ?? 0), makes: true, hears: tell });
+  const taken = await ofPlay(game, made.module, play, { from: first, to: last, who: named.who ?? null, others: Number(named.with ?? 0), makes: true, hears: tell, begin: shared?.begin(game, made.module) ?? null });
   lap('play', s);
   if (taken.parts) notes.push(`This is not quite what was played: from step ${taken.parts.step} on the game goes another way${taken.parts.name ? ` (${taken.parts.name} is ${taken.parts.now}, and it was ${taken.parts.was})` : ''}. ${named['as-played'] ? '' : '--as-played shows it as it was.'}`);
   const assets = assetsOf(game);
@@ -171,14 +172,14 @@ async function draw(browser, server, { game, named, p, show, pack, figure, title
 }
 
 /** Something else in step with what was taken: its figures come behind the others, as the second version. */
-async function besides(named, { taken, models, game, play, shift, shown }) {
+async function besides(named, { taken, models, game, play, shift, shown, shared = null }) {
   const what = named.beside, frames = Math.max(...taken.all.map((f) => f.steps.length)), last = taken.first + frames - 1, second = (r, name) => taken.all.push(...r.all.map(({ about, steps }) => ({ about: { ...about, set: 1, label: name }, steps })));
   const folder = fs.statSync(path.resolve(what), { throwIfNoEntry: false })?.isDirectory();
   if (folder) {
     if (!play) throw stopped('the folder of a game goes beside a play or a mark', 'Beside a clip put another clip: --beside FILE.glb:CLIP');
     const its = findGame(path.resolve(what)), made = await inLine(its, 'orc pose', () => build(its, { quick: true })), assets = assetsOf(its);
     if (!made.module) throw stopped(`the game in ${what} doesn't build: ${made.problems[0]?.what}`, 'Run orc check there.');
-    const r = await ofPlay(its, made.module, { ...play, mark: undefined }, { from: taken.first, to: last, who: named.who ?? null, hears: tell });
+    const r = await ofPlay(its, made.module, { ...play, mark: undefined, ...(shared && { level: shared.level }) }, { from: taken.first, to: last, who: named.who ?? null, hears: tell, begin: shared?.begin(its, made.module) ?? null });
     // both may have a file of the same name
     for (const { about, steps } of r.all) { const mine = (f) => { if (!f || !assets.has(f)) return f; models.set(`2/${f}`, assets.get(f)); return `2/${f}`; }; about.file = mine(about.file); for (const s of steps) if (s) s.held = s.held.map((h) => ({ ...h, file: mine(h.file) })); }
     return second(r, path.basename(its));

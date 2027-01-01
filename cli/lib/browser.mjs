@@ -18,9 +18,10 @@ const FLAGS = ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--
   // of its own and dies on a bare one: tests/fresh.sh finds that.
   ...(process.platform === 'linux' ? ['--use-vulkan=swiftshader', '--enable-features=Vulkan', '--disable-vulkan-surface'] : [])];
 // For orc speed alone: the real graphics card, and pictures as fast as they come instead of as fast as a screen shows them.
-// `webgpu-developer-features` gives the card's own times as they are. Without it they are rounded to a tenth of a millisecond, and most passes take less.
-const CARD = ['--enable-webgpu-developer-features', '--mute-audio', '--force-color-profile=srgb', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync',
+const CARD = ['--mute-audio', '--force-color-profile=srgb', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-frame-rate-limit', '--disable-gpu-vsync',
   ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []), ...(process.platform === 'linux' ? ['--enable-unsafe-webgpu', '--use-angle=vulkan', '--enable-features=Vulkan'] : [])];
+/** Only orc speed asks for the card itself, and it alone needs the card's own times as they are: the browser rounds them to a tenth of a millisecond, and most passes take less. */
+const flagsFor = (card) => (card ? ['--enable-webgpu-developer-features', ...CARD] : onCard() ? CARD : FLAGS);
 const ANEW = 'Run: orc doctor --install --again';
 const ENGINES_ANEW = 'Run: orc doctor --install --engines --again';
 // Silences real audio sinks in headless WPE WebKit on Linux while keeping OfflineAudioContext and software pipelines usable.
@@ -99,7 +100,7 @@ export async function launchPage({ ownEnd = false, card = false, port, viewport 
   let context;
   try {
     const { chromium } = await import(pathToFileURL(path.join(folderOf('playwright'), 'index.mjs')).href);
-    context = await chromium.launchPersistentContext(own.at, { executablePath: programOf('browser'), headless: true, args: [...(card || onCard() ? CARD : FLAGS), `--host-resolver-rules=MAP orc.localhost 127.0.0.1:${port}`, '--gpu-disk-cache-size-kb=262144'], viewport, deviceScaleFactor: 1, ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) });
+    context = await chromium.launchPersistentContext(own.at, { executablePath: programOf('browser'), headless: true, args: [...flagsFor(card), `--host-resolver-rules=MAP orc.localhost 127.0.0.1:${port}`, '--gpu-disk-cache-size-kb=262144'], viewport, deviceScaleFactor: 1, ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) });
   } catch { own.leave(); return plainly(); }      // and if nothing starts at all, that one says why
   const browser = context.browser(), blank = context.pages();
   return {
@@ -118,7 +119,7 @@ export async function launch({ ownEnd = false, card = false } = {}) {
   for (const part of ['playwright', 'browser']) { const w = wrong(part); if (w) throw stopped(`${PARTS[part].name} ${w}`, 'Run: orc doctor --install', part); }
   let chromium;
   try { ({ chromium } = await import(pathToFileURL(path.join(folderOf('playwright'), 'index.mjs')).href)); } catch (e) { throw stopped(`Playwright can't be read: ${e.message.split('\n')[0]}`, ANEW, 'playwright'); }
-  try { return await chromium.launch({ executablePath: programOf('browser'), headless: true, args: card || onCard() ? CARD : FLAGS, ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) }); } catch (e) {
+  try { return await chromium.launch({ executablePath: programOf('browser'), headless: true, args: flagsFor(card), ...(ownEnd && { handleSIGINT: false, handleSIGTERM: false }) }); } catch (e) {
     const library = /error while loading shared libraries: (\S+?):/.exec(e.message)?.[1];
     if (library) throw stopped(`the browser doesn't start: this computer has no ${library}`, bringsLibrary(library), 'browser');
     throw stopped(`the browser doesn't start: ${e.message.split('\n')[0]}`, ANEW, 'browser');

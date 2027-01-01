@@ -77,8 +77,8 @@ export function enrichMemoryProblem(p, { snapshot = null, game = null, level = '
 
 // Seconds for one answer: drawing in software on a busy computer takes its time.
 const PATIENCE = Number(process.env.ORC_PATIENCE) || 90;
-/** When others have taken nearly all of the processor meanwhile, the page gets the same time again, so often. */
-const AGAIN = 4, BUSY = 0.85;
+/** When others have taken nearly all of the processor meanwhile, the page gets the same time again, so often. Whoever names a time means just that. */
+const AGAIN = process.env.ORC_PATIENCE ? 1 : 4, BUSY = 0.85;
 const spent = () => os.cpus().reduce((n, { times: t }) => ({ idle: n.idle + t.idle, all: n.all + t.user + t.nice + t.sys + t.irq + t.idle }), { idle: 0, all: 0 });
 export class Stage {
   /** `anyEngine`: also a game whose engine draws differently, for laying an old one beside a new one. */
