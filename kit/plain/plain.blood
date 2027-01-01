@@ -737,7 +737,9 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         if !(l.at.is_finite() && l.reach.is_finite() && l.bright.is_finite() && l.clear.is_finite()) { p.says("Lamp number $i of the picture has a place, reach, brightness or `clear` that is infinite or none at all (NaN). Something was divided by 0.") }
     }
     choose_light<G, O>(mut p, others, picture.painted_light)
-    let (lit_by, lamp_count, all_lights, light_order) = ranked_lights(picture, p.shines, others.lights(), p.ease.lamps, p.want_inspect)
+    let limit = if G.indirect() { lamp_limit(picture, p.ease.lamps) } else { p.ease.lamps }
+    let (picked, lamp_count, all_lights, light_order) = ranked_lights(picture, p.shines, others.lights(), limit, p.want_inspect)
+    let lit_by = picked[0..std.num.min(picked.len(), p.ease.lamps)]
     p.lamp_count = lamp_count
     let lamps = floats_of(lit_by, picture.camera.at)
     let inner = p.ease.size(width, height)
@@ -755,7 +757,11 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     }
 
     if p.shared.want.motion || p.shared.want.history { p.shared.valid = p.shared.continues(picture.camera) }
-    if G.indirect() { p.set_bounce(picture) }
+    if G.indirect() {
+        let extra = picked[lit_by.len()..picked.len()]
+        p.set_bounce(picture, !extra.is_empty())
+        p.grid_lamps(extra, picture.camera.at)
+    }
     let mirrors = p.has_mirror(picture)
     p.fit_mirror(mirrors)
     let slots = p.lamp_slots(lit_by)
@@ -889,7 +895,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     p.thing_count = count_things(seen, whose, picture.things.len())
     if p.want_inspect {
         let inspected_actors = others.inspect_actors(picture.actors, picture.between, camera)
-        p.inspect_json = p.build_inspect_json(picture, aspect, all_lights, light_order, lit_by.len(), slots, blocks, whose, whose_mesh, seen, inspected_actors)
+        p.inspect_json = p.build_inspect_json(picture, aspect, all_lights, light_order, lamp_count.kept, slots, blocks, whose, whose_mesh, seen, inspected_actors)
     }
     let shown = if p.shared.want.motion {
         let list = compact_runs(draws, seen, bytes.view_of(), first, mut more, mut whose)

@@ -15,6 +15,7 @@ priv const BOUNCE_PASS: u32 = 98420
 priv const BOUNCE_BLOCKS: u64 = 48
 
 struct Bounce {
+    grid: LampGrid = LampGrid {}
     ready: bool = false
     wide: u32 = 0
     high: u32 = 0
@@ -37,6 +38,7 @@ fn Painter.needs_bounce(mut p: Painter) {
     p.require_frame(kit.FrameTargets { normal_rough: true })
 }
 
+fn bounce_screen() -> str { "$FRAME_WGSL$BOUNCE_HEAD_WGSL${lens.NORMAL_WGSL}$BOUNCE_SCREEN_WGSL$MIRROR_TRACE_WGSL" }
 priv fn Painter.prepare_bounce(mut p: Painter) {
     p.bounce.ready = true
     p.out.layout(FIELD_VIEW, [.Uniform])
@@ -47,8 +49,8 @@ priv fn Painter.prepare_bounce(mut p: Painter) {
     let common = "$FRAME_WGSL$BOUNCE_HEAD_WGSL"
     p.out.shader(BOUNCE_SHADER, "$common${sun.WGSL}$BOUNCE_FIELD_WGSL")
     p.out.pipeline(BOUNCE_PASS, render.Pipeline { shader: BOUNCE_SHADER, layouts: [FRAME_LAYOUT, p.light.layout(), FIELD_VIEW], targets: [.Rgba16Float], cull: 0 })
-    let screen = "$common${lens.NORMAL_WGSL}$BOUNCE_SCREEN_WGSL"
-    for (i, code) in [(1u32, "$MIRROR_TRACE_WGSL$BOUNCE_WGSL"), (2u32, BOUNCE_ON_WGSL.clone())] {
+    let screen = bounce_screen()
+    for (i, code) in [(1u32, BOUNCE_WGSL.clone()), (2u32, BOUNCE_ON_WGSL.clone())] {
         p.out.shader(BOUNCE_SHADER + i, "$screen$code")
         p.out.pipeline(BOUNCE_PASS + i, render.Pipeline { shader: BOUNCE_SHADER + i, layouts: [FRAME_LAYOUT, BOUNCE_LAYOUT, FIELD_VIEW], targets: [.Rgba16Float], cull: 0, blend: if i == 1 { 0 } else { 1 } })
     }
@@ -71,14 +73,14 @@ priv fn Painter.fit_bounce(mut p: Painter) {
     }
 }
 
-fn Painter.set_bounce(mut p: Painter, q: kit.Picture) {
+fn Painter.set_bounce(mut p: Painter, q: kit.Picture, extra: bool = false) {
     p.bounce.active = false
     let .Some(b) = q.indirect else { return }
     if !(b.bounce.is_finite() && b.corners.is_finite() && b.mirrors.is_finite()) {
         p.says("Give indirect light finite strengths from 0 to 2.")
         return
     }
-    if b.bounce <= 0.0 && b.corners <= 0.0 && b.mirrors <= 0.0 { return }
+    if !extra && b.bounce <= 0.0 && b.corners <= 0.0 && b.mirrors <= 0.0 { return }
     if b.blocks.len() > BOUNCE_BLOCKS {
         p.says("There are ${b.blocks.len()} boxes for indirect light. Keep at most $BOUNCE_BLOCKS near the camera.")
         return
@@ -109,8 +111,10 @@ fn Painter.paint_bounce(mut p: Painter, q: kit.Picture) {
         let target = if i == 0 { FIELD } else if i == 1 { BOUNCE_HALF } else { LIGHT }
         let group = if i == 0 { p.light.group() } else if i == 1 { BOUNCE_GROUP } else { BOUNCE_ON }
         let clear: Option<[f32; 4]> = if i == 2 { .None } else { .Some([0.0, 0.0, 0.0, 0.0]) }
-        p.out.pass(3, [render.ColorTarget { texture: target, clear }], .None)
-        p.out.use_pipeline(BOUNCE_PASS + i)
+        p.out.pass(5, [render.ColorTarget { texture: target, clear }], .None)
+        let clustered = i == 1 && p.bounce.grid.on
+        p.out.use_pipeline(if clustered { NEAR_PASS } else { BOUNCE_PASS + i })
+        if clustered { p.out.use_group(3, GRID_GROUP) }
         p.out.use_group(0, FRAME_GROUP)
         p.out.use_group(1, group)
         p.out.use_group(2, FIELD_GROUP)

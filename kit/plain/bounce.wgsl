@@ -2,7 +2,9 @@
 // Its nearest wall bounds the sphere it can see. Fade the rest across one cell to avoid a hard seam.
 fn from_field(place: vec3f, n: vec3f) -> vec4f {
   let q = (place - grid_start()) / local.work.z + n * 0.22;
-  let edge = min(q, vec3f(15.0, 7.0, 15.0) - q);
+  // Fade against the eye, one cell inside the snapped border. A step across a cell boundary
+  // then moves no sample and changes no weight for points that remain in range.
+  let edge = vec3f(6.5, 2.5, 6.5) - abs(place / local.work.z + n * 0.22);
   let share = smoothstep(0.0, 1.5, min(edge.x, min(edge.y, edge.z)));
   if (share <= 0.0 || local.work.w == 0.0) { return vec4f(0.0); }
   var sum = vec4f(0.0);
@@ -88,7 +90,8 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   // HDR is already lit. Estimate the paint from it without giving bright emitters any extra light.
   let tint = clamp(base / (0.20 + 1.7 * dot(base, vec3f(0.25, 0.65, 0.1))), vec3f(0.015), vec3f(0.7));
   let amount = local.amount.x;
-  let indirect = (close.rgb * 0.66 + world.rgb * (1.0 - close.a)) * tint * amount;
+  var indirect = (close.rgb * 0.66 + world.rgb * (1.0 - close.a)) * tint * amount;
+  // extra lamps
   let blocked = min(0.73, close.a * local.amount.y * mix(1.55, 0.80, surface.y) + world.a * 0.105 * amount);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
   let mirror = mirror_light(place, n, surface, far, world);
