@@ -271,7 +271,11 @@ export class Host {
   layer(id, layer, mip = 0) {
     const o = this.get(id, 'texture');
     if (!o.texture || layer >= o.texture.depthOrArrayLayers || mip >= o.texture.mipLevelCount) bad(`texture ${id} has no layer ${layer} of size ${mip}`);
-    return o.texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
+    // A pass often draws into the same layer every frame. Keep its view with
+    // the texture, so a resize can reuse the number without finding an old view.
+    if (o.own && o.texture.depthOrArrayLayers === 1 && o.texture.mipLevelCount === 1) return o.view;
+    const views = o.layers ??= [];
+    return views[layer * o.texture.mipLevelCount + mip] ??= o.texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
   }
   shader(id, code) {
     if (this.older) code = this.older.olderShader(code);
@@ -301,7 +305,11 @@ export class Host {
         p = a + n;
         const payload = (at) => { if (w[at] > (a + n - at - 1) * 4) bad('its bytes are cut off'); return stream.subarray((at + 1) * 4, (at + 1) * 4 + w[at]); };
         switch (op) {
-          case 1: this.put(id, { kind: 'buffer', buffer: device.createBuffer({ size: w[a + 1], usage: w[a + 2] | GPUBufferUsage.COPY_DST }), bytes: w[a + 1] }); break;
+          case 1: {
+            const usage = w[a + 2] | GPUBufferUsage.COPY_DST | (this.rays?.reads(w[a + 2]) ? GPUBufferUsage.COPY_SRC : 0);
+            this.put(id, { kind: 'buffer', buffer: device.createBuffer({ size: w[a + 1], usage }), bytes: w[a + 1] });
+            break;
+          }
           case 2: this.free(id); break;
           case 3: {
             const data = payload(a + 2), { buffer } = this.get(id, 'buffer');
@@ -461,6 +469,7 @@ export class Host {
     }
     device.queue.submit([encoder.finish()]);
     if (drawn.passes && this.surfaces) this.surfaces.tick();
+    this.rays?.record(stream);
     return drawn;
   }
   /** Sample a live frame without ever waiting for a readback in the animation loop. */

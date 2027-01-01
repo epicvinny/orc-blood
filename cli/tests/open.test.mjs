@@ -951,6 +951,15 @@ test('icons and images reuse DOM elements across text/order/type updates, handle
       });
       w.show('box tl 1 1 10 10 1 ffffffff\ntext tl 2 2 5 ffffffff one\nicon tl 3 3 5 ffffffff M0 0L10 10Z\nimage tl 4 4 8 6 ui/badge.png\n', 640, 360);
       const [b0, t0, s0, i0] = [...host.children];
+      // A changing counter leaves the box alone. A new size must still move it.
+      const changes = new MutationObserver(() => {});
+      changes.observe(b0, { attributes: true });
+      const counter = 'box tl 1 1 10 10 1 ffffffff\ntext tl 2 2 5 ffffffff next\n';
+      w.show(counter, 640, 360);
+      const still = !changes.takeRecords().length && t0.textContent === 'next';
+      changes.disconnect();
+      w.show(counter, 1280, 720);
+      const resized = b0.style.width === '72px';
       // Reorder and drop/re-add across types: every element keeps its DOM identity.
       w.show('text tl 2 2 5 ffffffff two\nimage tl 4 4 8 6 ui/badge.png\nicon tl 3 3 5 ffffffff M0 0L90 90Z\nbox tl 1 1 10 10 1 ff0000ff\n', 640, 360);
       const reordered = host.children[0] === t0 && host.children[1] === i0 && host.children[2] === s0 && host.children[3] === b0 && t0.textContent === 'two';
@@ -972,9 +981,9 @@ test('icons and images reuse DOM elements across text/order/type updates, handle
       rejectReset(new Error('stale'));
       await new Promise((r) => setTimeout(r, 20));
       host.remove();
-      return { reordered, replacedOk, bounded, notedCount: noted.length };
+      return { still, resized, reordered, replacedOk, bounded, notedCount: noted.length };
     });
-    assert.deepEqual(unit, { reordered: true, replacedOk: true, bounded: true, notedCount: 0 });
+    assert.deepEqual(unit, { still: true, resized: true, reordered: true, replacedOk: true, bounded: true, notedCount: 0 });
     await page.close();
   } finally { await browser.close(); await o.end(); g.end(); }
 

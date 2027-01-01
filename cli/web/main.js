@@ -180,6 +180,7 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
   };
   if (wantPrices) host.enablePrices();
   host.beside = !tool;      // whoever plays doesn't wait for a second set of pipelines; the tools do, or a film would change from run to run
+  if (dev && params.has('truth')) host.rays = (await import('./rays.js')).photographer(host, Number(params.get('truth') || 128));
   game.flush = (stream) => host.run(stream);
   device.lost.then(({ message, reason }) => {
     if (reason === 'destroyed' || o.over) return;
@@ -663,6 +664,12 @@ function live(o, cover, again = false) {
     }
   };
   let last = null, owed = 0;
+  if (host.rays) listen(window, 'keydown', (e) => {
+    if (e.code === 'F8' && !e.repeat && here() && !settings.open && !game.lacks()) {
+      e.preventDefault();
+      host.rays.toggle(words.place, wrong);
+    }
+  });
   // Whoever names a level gets that one, fixed. Else the game may choose by how long its pictures really take.
   const tells = game.i.has('orc_took') && !Object.hasOwn(LEVELS, params.get('level') ?? '');
   let work = 0, waiting = false, paused = false, pauses = 0;
@@ -757,6 +764,7 @@ function live(o, cover, again = false) {
     if (!here()) return;
     try {
       settings.poll();
+      if (host.rays?.paused) { last = null; requestAnimationFrame(frame); return; }
       if (settings.open) { requestAnimationFrame(frame); return; }
       // After a pause the game goes on where it was, it doesn't run after the clock.
       owed = Math.min(owed + (last === null ? 0 : (now - last) / 1000 * STEPS), 6);
@@ -1058,6 +1066,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
         if (await host.surfaces?.settle()) drawn = host.run(game.draw(width, height, 1));
         // Do not lay out text, inspect or copy pixels for an intervening picture.
         if (opts?.history) { await host.done(); return { step: game.steps }; }
+        if (host.rays) drawn.truth = await host.rays.picture();
         words.show(game.words(), width, height);
         await document.fonts.ready;      // a font comes only once a word uses it
         await words.ready();

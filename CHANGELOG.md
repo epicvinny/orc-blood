@@ -14,6 +14,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
+- `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
 - `orc bones` measures speed through the last key even when the clip ends between thirtieths of a second.
 - `orc bones` draws the recent paths of hands and weapon points, reports the peak angular jerk of each clip in `--json`, and checks a foot on its print with `--plant` and both wrists on a shaft with `--grip`.
 - `orc bones --allow-speed "Spin on hips up to 980 because the dancer turns on ice"` allows a measured turn up to that many degrees a second for this joint and clip. It reports the exception and its reason.
@@ -57,6 +58,16 @@ For those who change the engine: whoever changes something that a game notices w
 - Packed models and figures can bring in sharper pictures as they get nearer. Pass `?no-surfaces` to keep the small previews.
 
 - Run `orc pack` on a model, PNG or JPEG for a small preview and all the sizes in BC or ETC2 blocks. See [Pictures in blocks](docs/packed-pictures.md).
+- `orc see --truth` gathers a still from the visible kit surfaces. In `orc open` add `?truth=64` to the address and use F8 to stop and gather or to play on.
+- Stills include extra shadow casters of a known mesh, use the slope of the triangle to start rays and take sunlight through leaves.
+- A still follows the camera's subpixel shift, gathers without motion blur and keeps the game's moving light history separate.
+- Large stills gather in short passes. Their running averages no longer have to fit in a single storage binding.
+- A still can show water on the first picture after opening the game or changing the window size.
+- Stills read back the triangles and planted copies selected on the card, including matching shadow casters.
+- A still replaces the painter's local bounce and reflections with the light along its paths.
+
+- `orc see --json` reports whether a card or software drew a still or strip, including when the browser fell back to software.
+- A painter can build a triangle tree once with `plain.ray_tree`, update bounds on the card and look for hits in a shader. Nothing in the usual picture asks for a tree.
 - `Indirect.many_lamps` shares up to 512 lights across nearby surfaces. The strongest keep the usual shadow slots.
 - Smooth solid surfaces can reflect the current picture with `Indirect.mirrors`.
 - Reflections use the shared roughness and leave out leaves and distant crowd forms.
@@ -100,6 +111,14 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `orc speed --prices` can time a shared tile in metres and the layers over it separately.
 - Packed pictures follow live changes to the texture setting in a temporal game, including the filter when the size stays the same.
+- Cinema can keep 1000 MB of model and figure textures from the first load. This avoids loading a file twice when it fits at that level.
+
+- When a label moves, the page leaves the styles of unchanged words and boxes alone.
+
+- Drawing into the same texture layer again reuses its view on the card.
+
+- A quality menu now sees the same measured level as the picture behind it.
+
 - `orc make` and `orc move` keep the length of an `.Act` that ends between thirtieths of a second. Before, it ended up to one game step early or late and might miss its last pose. Make the figure again to get the change.
 - A late model now adds its own planted copies when it arrives. Other copies stay visible. `orc check` reports a short planting or a missing indirect draw, even in the first picture.
 - A distant crown casts with its branches whichever way the camera turns. Looking away no longer brings back all its fine twigs in the sun map. Distant crowns keep their history while the eye stays put.
@@ -130,6 +149,7 @@ For those who change the engine: whoever changes something that a game notices w
 - The height of the cloud layer and the detail of the water can be set independently.
 - A cluster of flames keeps a tall core while smaller tongues curl away from it.
 - Fog and lit particles follow the same overlapping shadows and distant ground as the surfaces.
+- At night the scattering sky shows fewer, fainter stars. The ordinary sky is unchanged.
 - Thin overcast moves with the lower clouds and fades into the distant haze.
 - Sky and fog now follow changes of the display preset unless the picture overrides their level.
 - The first lamp that casts a shadow can now light a scene with planted shapes without taking their buffer numbers.

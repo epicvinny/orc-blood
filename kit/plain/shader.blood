@@ -3328,6 +3328,93 @@ fn painted_over(light: vec3f, way: vec3f, fine: bool) -> vec3f {
 }
 "#
 
+pub const RAYS_WGSL: str = r#"// Use the exact binding sizes from ray_tree. Each skip goes to the next sibling or out of the tree.
+// A stack per lane spills on deep trees. This walk visits a fixed side first, even for rays from behind.
+struct RayBox { low: vec3f, skip: u32, high: vec3f, spare: u32 }
+struct RayTriangle { a: vec3f, id: u32, b: vec3f, pad: u32, c: vec3f, spare: u32 }
+struct RayHit { t: f32, id: u32, uv: vec2f, found: bool }
+@group(0) @binding(0) var<storage, read> ray_boxes: array<RayBox>;
+@group(0) @binding(1) var<storage, read> ray_faces: array<RayTriangle>;
+
+fn ray_hit(origin: vec3f, direction: vec3f, near: f32, far: f32) -> RayHit {
+  var hit = RayHit(far, 0u, vec2f(0.0), false);
+  let still = direction == vec3f(0.0);
+  let inverse = 1.0 / select(direction, vec3f(1.0), still);
+  let first = arrayLength(&ray_boxes) / 2u;
+  var i = 0u;
+  loop {
+    let box = ray_boxes[i];
+    let a = (box.low - origin) * inverse;
+    let b = (box.high - origin) * inverse;
+    // A parallel ray on a face is inside the slab, including one of zero width.
+    let lo = select(min(a, b), vec3f(near), still);
+    let hi = select(max(a, b), vec3f(hit.t), still);
+    let outside = any(still & ((origin < box.low) | (origin > box.high)));
+    if (!outside && max(max(lo.x, lo.y), max(lo.z, near)) <= min(min(hi.x, hi.y), min(hi.z, hit.t))) {
+      if (i < first) { i = 2u * i + 1u; continue; }
+      let start = 4u * (i - first);
+      let end = min(start + 4u, arrayLength(&ray_faces));
+      for (var j = start; j < end; j++) {
+        // Möller and Trumbore (1997), both sides. Keep the caller's id after sorting.
+        let tri = ray_faces[j];
+        let e = tri.b - tri.a;
+        let f = tri.c - tri.a;
+        let p = cross(direction, f);
+        let det = dot(e, p);
+        if (det == 0.0) { continue; }
+        let s = origin - tri.a;
+        let q = cross(s, e);
+        let uv = vec2f(dot(s, p), dot(direction, q)) / det;
+        let t = dot(f, q) / det;
+        if (min(uv.x, uv.y) >= 0.0 && uv.x + uv.y <= 1.0 && t >= near && t < hit.t) {
+          hit = RayHit(t, tri.id, uv, true);
+        }
+      }
+    }
+    i = box.skip;
+    if (i == 0u) { break; }
+  }
+  return hit;
+}
+"#
+
+pub const RAYS_REFIT_WGSL: str = r#"// For a moving mesh, keep faces in the original spatial order. Dispatch once per row, deepest first.
+// A dispatch boundary makes the children's writes visible even across workgroups. Rebuild the order
+// when parts change neighbours. Nodes and faces have exactly the layout of rays.wgsl.
+struct RayBox { low: vec3f, skip: u32, high: vec3f, spare: u32 }
+struct RayTriangle { a: vec3f, id: u32, b: vec3f, pad: u32, c: vec3f, spare: u32 }
+@group(0) @binding(0) var<storage, read_write> boxes: array<RayBox>;
+@group(0) @binding(1) var<storage, read> faces: array<RayTriangle>;
+@group(0) @binding(2) var<uniform> row_start: u32;
+
+@compute @workgroup_size(64)
+fn refit(@builtin(global_invocation_id) thread: vec3u) {
+  let i = row_start + thread.x;
+  if (thread.x > row_start || i >= arrayLength(&boxes)) { return; }
+  let first = arrayLength(&boxes) / 2u;
+  var lo: vec3f;
+  var hi: vec3f;
+  if (i >= first) {
+    let start = 4u * (i - first);
+    lo = faces[start].a;
+    hi = lo;
+    for (var j = start; j < min(start + 4u, arrayLength(&faces)); j++) {
+      let f = faces[j];
+      lo = min(lo, min(f.a, min(f.b, f.c)));
+      hi = max(hi, max(f.a, max(f.b, f.c)));
+    }
+  } else {
+    let l = boxes[2u * i + 1u];
+    let r = boxes[2u * i + 2u];
+    lo = min(l.low, r.low);
+    hi = max(l.high, r.high);
+  }
+  var next = i;
+  while (next != 0u && (next & 1u) == 0u) { next = (next - 1u) / 2u; }
+  boxes[i] = RayBox(lo, select(next + 1u, 0u, next == 0u), hi, 0u);
+}
+"#
+
 pub const RIVER_WGSL: str = r#"// Rivers: ribbons that lie over their beds (kit/river.blood). Behind water_light.wgsl. After a change: node kit/plain/make-shader.mjs
 
 struct Ribbon {
@@ -3891,7 +3978,9 @@ fn atmosphere(way: vec3f, fine: bool) -> vec3f {
   let clear = cloud.a * up;
   sky += frame.sun_color.rgb * (light * clear);
   if (fine && frame.more.x > 0.0) {
-    let stars = stars_on(way, 410.0, 0.09, 0.36, 0) + stars_on(way, 170.0, 0.06, 1.3, 1) + stars_on(way, 48.0, 0.025, 4.0, 2);
+    // About five hundred stars per cube face on a clear night. The
+    // atmosphere hides the faintest layer. Fade the same points at dusk.
+    let stars = stars_on(way, 170.0, 0.016, 0.37, 1) + stars_on(way, 48.0, 0.019, 1.9, 2);
     sky += stars * (frame.more.x * clear * (1.0 - disc) * smoothstep(0.0, 0.18, way.y));
   }
   return sky;

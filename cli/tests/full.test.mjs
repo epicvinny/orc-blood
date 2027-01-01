@@ -175,7 +175,10 @@ function trappingWorkerBytes(pages) {
 }
 
 test('CARD_LIMIT stays aligned with HEAVY thresholds in weight.mjs', () => {
-  assert.deepEqual(CARD_LIMIT, [HEAVY.low, HEAVY.medium, HEAVY.high]);
+  assert.deepEqual(CARD_LIMIT, [HEAVY.low, HEAVY.medium, HEAVY.high, HEAVY.cinema]);
+  const lost = (cardBytes) => stopScreen({ kind: 'lost', level: 3, href: 'http://127.0.0.1:4710/?level=cinema', cardBytes });
+  assert.equal(lost(999e6).link, null);
+  assert.equal(lost(1000e6).link.href, 'http://127.0.0.1:4710/?level=low');
 });
 
 test('endless WASM recursion throws RangeError inside call and is NOT classified as memory', () => {

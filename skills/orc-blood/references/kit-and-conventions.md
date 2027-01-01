@@ -11,6 +11,12 @@ In-game canonical docs: `engine/docs/first-page.md` and `engine/kit/README.md`.
 
 ## Coordinates, units, and rendering rules
 
+For a check on light in a plain game, compare `orc see --truth --samples 16` to a still at the same step with `--no-words`. Opaque meshes, cutouts and extra shadow instances of those meshes can block a ray. Later hits use a smaller colour sheet and face normals. Water, glass and the finish stay as drawn. Read `drawn.truth` and the kit guide for limits. Use F8 on an `orc open` page with `?truth=64` to gather or play on.
+
+A still uses the camera's current subpixel shift without mixing earlier pictures or motion blur into the gathered light. The game keeps its own history. `drawn.truth.indirectTriangles` counts the visible triangles selected on the card for planted copies and clustered models. Paths replace local bounce and mirrors and sample the main lamp list only.
+
+A custom painter can use `plain.ray_tree` and `plain.RAYS_WGSL` for opaque triangles, with `plain.RAYS_REFIT_WGSL` for moving corners. See the buffer layout and dispatch order in the kit guide. The ordinary game pays for none of these.
+
 | Rule | Exact convention |
 |---|---|
 | **Axes** | Right-handed: **`+Y` is up (`kit.UP`)**, **`-Z` is ahead (`kit.AHEAD`)**, **`+X` is right (`kit.RIGHT`)**. Yaw `0` looks ahead (`-Z`), positive `yaw` turns **left**, positive `tilt`/`pitch` looks **up**. |
@@ -126,6 +132,7 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 - **Saves:** `.saves("my-game", 1)` in `about()`, then `fn save(g: Self, mut s: kit.Save) { s.count("level", g.level.to_i64()) }` and `fn load(mut g: Self, s: kit.Saved) -> bool { g.level = (s.count("level", 1, 9) ?? 1).to_u32() ; true }`. The page keeps it in the player's browser, in two copies, and one tab at a time. `.save_link()` after `.saves(..)` lets the player copy their progress as a link (keep the save short). Never trust a save or a link: choose limits that the game can bear, and write values right after a restart too. Plays and all of `orc` begin without a save (`engine/kit/README.md`, "Saves").
 - **Diagnosing black frames:** run `orc see --json` first to inspect shader/GPU errors, missing files, camera pose, light counts (`drawn.lights`), and draw count.
 
+The texture allowance is 250 MB on Low, 450 MB on Medium, 750 MB on High and 1000 MB on Cinema. This is a limit on what the game keeps, with no memory set aside up front.
 When model and figure textures exceed the graphics budget, the least recently seen files keep only a copy up to 64 pixels across. Returning to a room brings the full textures back automatically. If a file can't be loaded then, its small copy stays, the game goes on, and it is tried again later.
 If the current picture alone goes over budget, the largest textures lose detail first, down to 512 pixels on the long side. A page at default quality may retry once at low before play if the card runs out of memory. It never restarts in play or with an explicit level.
 

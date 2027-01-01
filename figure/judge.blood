@@ -13,7 +13,7 @@ pub struct Fault { pub clip: str, pub rule: str, pub joint: str, pub second: f32
 @derive(std.Json)
 pub struct Blow { pub clip: str, pub load: str, pub second: f32, pub speed: f32, pub ahead: f32, pub beside: f32, pub high: f32, pub off: f32, pub thrust: bool, pub stretched: f32, pub hips: f32, pub chest: f32, pub lean: f32 }
 @derive(std.Json)
-pub struct Jerk { pub clip: str, pub joint: str, pub second: f32, pub degrees_per_second_cubed: f32 }
+pub struct Jerk { pub clip: str, pub joint: str, pub second: f32, pub degrees_per_second_cubed: f32, pub stop_from_limit: f32 }
 @derive(std.Json)
 pub struct Judged { pub person: bool, pub jerks: Vec<Jerk> = [], pub tall: f32, pub faults: Vec<Fault>, pub blows: Vec<Blow>, pub loose: Vec<str>, pub looked: Vec<str>, pub cut_short: Vec<str> }
 
@@ -392,7 +392,12 @@ priv fn Judge.speeds(j: Judge, b: Body, name: str, m: Moments, mut worst: Vec<(F
             else if speed > quickest(p.limb) { keep(mut worst, Found { rule: .Fast, of: i, other: NOWHERE, much: speed, least: 0.0, most: quickest(p.limb), at }, t) }
         }
     }
-    if full >= 3 { jerks.push(Jerk { clip: name.clone(), joint: b.model.nodes[j.who.pieces[which].node].name.clone(), second: when, degrees_per_second_cubed: peak }) }
+    if full >= 3 {
+        let piece = j.who.pieces[which]
+        // To compare like with like, take three speeds at the same rate: steady at the joint's limit, steady there, stopped.
+        let stop = quickest(piece.limb) * 30.0 * 30.0
+        jerks.push(Jerk { clip: name.clone(), joint: b.model.nodes[piece.node].name.clone(), second: when, degrees_per_second_cubed: peak, stop_from_limit: stop })
+    }
 }
 /// Whether it stands on its feet wherever both are down and it is still. Who sits or lies stands on something else.
 priv fn Judge.stands_well(j: Judge, m: Moments, mut worst: Vec<(Found, f32, f32, f32)>) {

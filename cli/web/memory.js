@@ -3,8 +3,8 @@
 /** Above this WASM heap size (MB = 1,000,000 bytes), Blood trap code 7 is treated as out of memory. */
 export const WASM_MEMORY_HIGH = 512e6;
 
-/** Live GPU memory thresholds by quality level (0 low, 1 medium, 2 high), matching HEAVY in cli/lib/weight.mjs. */
-export const CARD_LIMIT = [250e6, 450e6, 750e6];
+/** Live GPU memory thresholds by quality level, matching HEAVY in cli/lib/weight.mjs. */
+export const CARD_LIMIT = [250e6, 450e6, 750e6, 1000e6];
 
 const mb = (n) => Math.round((n || 0) / 1e6);
 

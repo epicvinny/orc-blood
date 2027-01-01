@@ -7,6 +7,7 @@ import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import readline from 'node:readline';
 import { Game, keyHints } from '../web/game.js';
+import { raysPage } from './rays.mjs';
 import { CLI } from './browser.mjs';
 import { ofWindows } from './find.mjs';
 import { inLine } from './line.mjs';
@@ -22,6 +23,8 @@ import { PROFILE, cannot, chromeHere, inWords, noWindow, switches } from './wind
 export const help = `orc open [FOLDER] [--scene NAME] [--no-browser | --window] [--port N] [--json]
   Play the game in your own browser: builds it, serves it on this computer only, and says its address.
   --scene NAME   open in one of the game's named scenes (only here, never on a published page)
+  For a still in a kit game, add ?truth=64 to the address (&truth=64 after another option).
+  F8 stops play and gathers 64 samples. F8 again plays on. See the kit guide for what is traced.
   At a terminal it also opens the browser. It doesn't when an agent or a script runs it, over SSH, with --json or
   --no-browser, or with ORC_NO_BROWSER set: then open the address yourself.
   --window       in a Chrome window of orc's own, for when the game can't start in your browser. WebGPU is switched
@@ -107,6 +110,7 @@ function serve(game, now, port, voice, hears) {
       return undefined;
     }
     if (name === 'orc-reload.js') return send(200, TYPES['.js'], RELOAD);
+    if (name === 'rays.js') return send(200, TYPES['.js'], raysPage());
     if (name === 'game.wasm') return send(200, TYPES['.wasm'], now.wasm);
     // Only what is in these two lists: no way leads out of them.
     const file = filesIn(web).includes(name) ? path.join(web, name) : name.startsWith('assets/') ? assetsOf(game).get(name.slice(7)) : null;
