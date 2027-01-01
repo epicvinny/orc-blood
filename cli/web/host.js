@@ -196,25 +196,25 @@ export class Host {
   enablePrices() { this.pricing = true; }
   /** Nonzero draw counts, submitted instances, and submitted triangles across all passes in `stream`, keyed by slot-0 vertex buffer ID. */
   bufferDraws(stream) { return streamBufferDraws(stream, (pid) => (this.objects.get(pid)?.slots ?? 1) > 0); }
-  freeTimer() {
-    if (!this.timer) return;
-    this.timer.querySet.destroy();
-    this.timer.resolveBuffer.destroy();
-    this.timer.readBuffer.destroy();
-    this.timer = null;
+  freeTimer(slot = this) {
+    if (!slot.timer) return;
+    slot.timer.querySet.destroy();
+    slot.timer.resolveBuffer.destroy();
+    slot.timer.readBuffer.destroy();
+    slot.timer = null;
   }
-  ensureTimer(passCount) {
+  ensureTimer(passCount, slot = this) {
     const count = Math.max(2, passCount * 2);
-    if (this.timer && this.timer.count >= count) return this.timer;
-    this.freeTimer();
+    if (slot.timer && slot.timer.count >= count) return slot.timer;
+    this.freeTimer(slot);
     const bytes = count * 8;
-    this.timer = {
+    slot.timer = {
       count,
       querySet: this.device.createQuerySet({ type: 'timestamp', count }),
       resolveBuffer: this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
       readBuffer: this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }),
     };
-    return this.timer;
+    return slot.timer;
   }
   keep(ticket, bytes) { this.results.set(ticket, bytes); }
   get(id, kind) {
@@ -434,7 +434,7 @@ export class Host {
             compute.setBindGroup(0, group);
             compute.dispatchWorkgroups(w[a + 1], w[a + 2], w[a + 3]);
             compute.end();
-            if (timer) (timer.compute ??= []).push(passIndex);
+            timer?.compute?.push(passIndex);
             if (timer?.labels) timer.labels[passIndex] = 5;
             passIndex += 1;
             drawn.passes += 1;
@@ -489,20 +489,27 @@ export class Host {
     }).catch(fail).finally(() => { this.reading = false; });
     return drawn;
   }
-  /** Runs one steady picture with GPU pass timestamp queries and returns validated total GPU milliseconds. */
-  async runTimed(stream, opts = null) {
-    const meta = streamInfo(stream);
+  /** Give each picture in flight a slot until its read finishes. Reusing a mapped buffer loses both pictures.
+   * The time from first pass to last includes gaps. The sum used for shader prices doesn't. */
+  async runTimed(stream, opts = null, slot = this) {
+    const meta = streamInfo(stream, true);
     if (!meta.passes) return { drawn: { passes: 0, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'no render passes' };
     if (meta.passes * 2 > 4096) return { drawn: { passes: meta.passes, draws: 0, instances: 0, triangles: 0 }, valid: false, ms: null, reason: 'too many render passes for GPU timestamp queries' };
-    const timer = this.ensureTimer(meta.passes);
-    timer.compute = [];
-    timer.labels = [];
+    const timer = this.ensureTimer(meta.passes, slot);
+    (timer.compute ??= []).length = 0;
+    (timer.labels ??= []).length = 0;
     const drawn = this.run(stream, { ...opts, timestamp: timer });
     const bytes = drawn.passes * 2 * 8;
     await timer.readBuffer.mapAsync(GPUMapMode.READ, 0, bytes);
     try {
-      const stamps = new BigUint64Array(timer.readBuffer.getMappedRange(0, bytes)).slice();
+      const stamps = new BigUint64Array(timer.readBuffer.getMappedRange(0, bytes));
       const result = sumTimestamps(stamps, drawn.passes);
+      if (result.valid && slot !== this) {
+        const first = stamps[0], last = stamps[stamps.length - 1];
+        if (last <= first || last - first > 60_000_000_000n) return { drawn, valid: false, reason: 'invalid time from first pass to last' };
+        result.span = Number(last - first) / 1e6;
+        result.end = last;
+      }
       if (result.valid && timer.compute.length) result.computeMs = timer.compute.reduce((ms, i) => ms + Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6, 0);
       return { drawn, ...result, ...(result.valid && { groups: passTimes(stamps, timer.labels) }) };
     } finally {

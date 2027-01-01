@@ -493,6 +493,27 @@ test('Host.runTimed creates timestamp querySet, resolves/copies/maps/unmaps, val
     host.clear();
     assert.equal(log.filter(([k]) => k === 'destroyQuerySet').length, 1);
     assert.equal(log.filter(([k]) => k === 'destroyBuffer').length, 2);
+
+    // Two pictures in flight, two passes each, with a gap between passes.
+    throwInRange = false;
+    nextStamps = new BigUint64Array([1_000_000n, 2_000_000n, 3_000_000n, 3_500_000n]);
+    const pair = new Uint8Array([...stream, ...stream]), slots = [{}, {}];
+    const pending = slots.map((slot) => host.runTimed(pair, null, slot));
+    assert.notEqual(slots[0].timer.readBuffer, slots[1].timer.readBuffer);
+    for (const t of await Promise.all(pending)) {
+      assert.equal(t.span, 2.5);
+      assert.equal(t.end, 3_500_000n);
+      assert.equal(t.ms, 1.5);
+      assert.deepEqual(t.groups, { 0: 1.5 });
+    }
+    const smaller = await host.runTimed(stream, null, slots[0]);
+    assert.deepEqual(smaller.groups, { 0: 1 });
+    assert.equal(log.filter(([k]) => k === 'createQuerySet').length, 3);
+    nextStamps = new BigUint64Array([3_000_000n, 3_500_000n, 1_000_000n, 2_000_000n]);
+    assert.equal((await host.runTimed(pair, null, slots[1])).valid, false);
+    for (const slot of slots) host.freeTimer(slot);
+    assert.equal(log.filter(([k]) => k === 'destroyQuerySet').length, 3);
+    assert.equal(log.filter(([k]) => k === 'destroyBuffer').length, 6);
   } finally {
     if (prev.gpu) Object.defineProperty(globalThis, 'navigator', prev.gpu); else Object.defineProperty(globalThis, 'navigator', { value: origNav, configurable: true });
     globalThis.GPUBufferUsage = prev.buf;

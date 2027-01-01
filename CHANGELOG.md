@@ -10,6 +10,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- The browser host can time several pictures in flight. It keeps the gaps between passes separate from the shader prices.
 - `orc pack --max` can leave out large levels. A single packed ground atlas can lend its colour and relief to models in metres with `SurfaceLayer.tile`.
 - ETC2 packing tests both block directions and keeps the closer colour of a four-bit and a five-bit pair.
 - `orc bones` compares peak angular jerk to a stop from that joint's usual speed limit at the same sampling rate.
