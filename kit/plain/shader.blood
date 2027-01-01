@@ -3251,6 +3251,505 @@ fn toned(c: vec3f, vivid: f32) -> vec3f {
 }
 "#
 
+pub const WATER_WGSL: str = r#"// The sheet of water, and its light. It is drawn over the finished picture, behind what stands before it: it knows how far away the ground under it is, and
+// sees a small copy of the picture for what shows through it and what it mirrors.
+// Behind frame.wgsl, the sun's functions, air.wgsl and waves.wgsl. After a change: node kit/plain/make-shader.mjs
+
+@group(2) @binding(1) var depth_picture: texture_depth_2d;
+// the picture without the water, half the size and smaller
+@group(2) @binding(2) var scene: texture_2d<f32>;
+@group(2) @binding(3) var maps: texture_2d_array<f32>;
+@group(2) @binding(4) var skins: texture_2d_array<f32>;
+@group(2) @binding(5) var lace: texture_2d<f32>;
+@group(2) @binding(6) var around: texture_2d<f32>;
+@group(2) @binding(7) var soft_: sampler;
+@group(2) @binding(8) var repeated: sampler;
+
+struct Sheet {
+  @builtin(position) at: vec4f,
+  // where this water would be at rest, and where it is
+  @location(0) rest: vec2f,
+  @location(1) place: vec3f,
+}
+
+// Rows round the camera, the farthest first, so that a near crest is laid over what is behind it.
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) strip: u32) -> Sheet {
+  let row = water.rows[strip + (v & 1u)];
+  let angle = water.sheet.x + water.sheet.y * f32(v >> 1u);
+  let rest = vec2f(cos(angle), sin(angle)) * row.x;
+  let moved = lifted(rest, u32(row.z), max(row.y, row.x * water.sheet.y));
+  let place = vec3f(rest.x + moved.x, water.rest.x + moved.y, rest.y + moved.z);
+  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place);
+}
+
+// The mean square slope of all waves shorter than so many metres.
+fn uneven_below(long: f32) -> f32 {
+  let x = clamp(log2(max(long, 0.0001) / 0.02), 0.0, 14.99);
+  let i = u32(x);
+  return mix(water.lost[i >> 2u][i & 3u], water.lost[(i + 1u) >> 2u][(i + 1u) & 3u], fract(x));
+}
+
+// The four things that the water takes from the rest of the picture. Each stands here once.
+
+// How many metres ahead of the camera the nearest solid thing is at a place of the picture.
+fn metres_ahead(uv: vec2f) -> f32 {
+  let at = vec2i(clamp(uv, vec2f(0.0), vec2f(0.9999)) * frame.size.xy);
+  return frame.matrix[3].z / max(textureLoad(depth_picture, at, 0), 0.0000001);
+}
+// The sun that comes to a place of the water.
+fn sun_on(place: vec3f, pixel: vec2f) -> vec3f { return sun.sun_light.rgb * (sun_shadow_by(place, vec3f(0.0, 1.0, 0.0), pixel, SHADOW_LOOKS) * cloud_shade(place)); }
+// The air between the eye and the water.
+fn through_air(color: vec3f, place: vec3f) -> vec3f { return in_haze(color, place); }
+// What a smooth or rough surface mirrors that way: the sky, and of the land and the things on it what stands in the picture. First they are looked for
+// as if they were endlessly far, then as far as they turn out to be there.
+fn mirrored(place: vec3f, way: vec3f, rough: f32) -> vec3f {
+  let blur = sqrt(rough);
+  let q = way.xz / (abs(way.x) + abs(way.y) + abs(way.z));
+  let sky = textureSampleLevel(around, soft_, q * 0.5 + 0.5, blur * f32(textureNumLevels(around) - 2u)).rgb;
+  let front = dot(way, frame.ahead.xyz);
+  let start = dot(place, frame.ahead.xyz);
+  var seen = way;
+  var at = on_picture(seen);
+  for (var i = 0; i < LOOKS; i++) {
+    if (at.z > 1.0 || front <= 0.01) { return sky; }
+    let far = (metres_ahead(at.xy) - start) / front;
+    // it stands before the water there and hides what the water sees
+    if (far <= 0.0) { return sky; }
+    seen = place + way * min(far, 50000.0);
+    at = on_picture(seen);
+  }
+  if (at.z > 1.0) { return sky; }
+  return mix(sky, textureSampleLevel(scene, soft_, at.xy, blur * 5.0).rgb, (1.0 - smoothstep(0.8, 1.0, at.z)) * water.paint.w);
+}
+// Where a way from the camera meets the picture, 0 to 1 from its top left, and how far outside it is.
+fn on_picture(way: vec3f) -> vec3f {
+  let front = dot(way, frame.ahead.xyz);
+  if (front <= 0.0001) { return vec3f(0.5, 0.5, 9.0); }
+  let p = vec2f(dot(way, frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), dot(way, frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz)) / front;
+  return vec3f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5, max(abs(p.x), abs(p.y)));
+}
+
+// Threads of foam with holes between them, 0 to 1. Their size goes with the distance, so that a pixel can show them; `fine`: metres that it covers.
+fn threads(world: vec2f, fine: f32) -> f32 {
+  let size = clamp(log2(max(fine, 0.0001) / 0.035) * 0.5, 0.0, 3.0);
+  let wide = 3.1 * exp2(2.0 * floor(size));
+  let small = textureSampleLevel(lace, repeated, world / wide, 0.0);
+  let large = textureSampleLevel(lace, repeated, world.yx / (wide * 4.0) + 0.3, 0.0).r;
+  return mix(small.r * 0.75 + small.g * 0.25, large, fract(size) * 0.8 + 0.2);
+}
+
+@fragment fn fs(s: Sheet) -> @location(0) vec4f {
+  let far = max(length(s.place), 0.0001);
+  let look = s.place / far;
+  let view = -look;
+  let here = dot(s.place, frame.ahead.xyz);
+  let world = s.rest + sun.eye.xz;
+  // one pixel covers more water the flatter one looks at it: so many metres across, and along the look
+  let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
+  let along = pixel / max(view.y, 0.012);
+  let right = dpdx(s.rest);
+  let down = dpdy(s.rest);
+
+  // How steep it is. The long waves stand in the maps: the finest one that reaches this far, and towards its end more and more of the next
+  var lean = vec2f(0.0);
+  var pushed = 0.0;
+  var white = 0.0;
+  var left_out = 0.0;
+  var rest_of = 1.0;
+  for (var i = 0u; i < 4u && rest_of > 0.0; i++) {
+    let map = water.maps[i];
+    let from_middle = (s.rest - map.xy) / map.z;
+    let edge = max(abs(from_middle.x), abs(from_middle.y));
+    let much = rest_of * (1.0 - smoothstep(0.36, 0.47, edge));
+    if (much > 0.0) {
+      let m = textureSampleGrad(maps, repeated, from_middle + 0.5, i, right / map.z, down / map.z);
+      lean += m.xy * much;
+      pushed += m.z * much;
+      white += m.w * much;
+      rest_of -= much;
+      if (i > 0u) { left_out += much; }
+    }
+  }
+  // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
+  let gone = water.wind.xy * water.rest.w;
+  let wide = textureSampleLevel(lace, repeated, (world - gone * 0.55) / 520.0, 0.0).b;
+  let narrow = textureSampleLevel(lace, repeated, (world - gone * 0.8).yx / 137.0, 0.0).a;
+  let gust = 1.0 + water.foam.y * (clamp(wide * 1.5 + narrow * 0.9 - 0.7, 0.0, 1.0) - 0.6);
+  // the short waves, each size only while a pixel can show it
+  var skin = vec2f(0.0);
+  var bent = vec2f(0.0);
+  let shares = vec4f(left_out, 1.0, 1.0, 1.0);
+  for (var i = 0u; i < 4u; i++) {
+    let k = water.skins[i];
+    let seen = shares[i] * (1.0 - smoothstep(0.03, 0.08, pixel * k.x));
+    if (seen > 0.0) {
+      let m = textureSampleGrad(skins, repeated, (s.rest + bent) * k.x + k.zw, i, right * k.x, down * k.x).xy;
+      skin += m * seen;
+      // each size is carried to and fro by the one above it. So no crest is a straight line, and the pictures don't repeat side by side
+      bent += m * 0.022 / k.x;
+    }
+  }
+  lean += skin * gust;
+
+  // what is finer than a pixel makes it rough (Bruneton, Neyret and Holzschuch, "Real-time Realistic Ocean Lighting", 2010)
+  let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
+  // of waves that one can't tell apart, those that face the eye are seen most
+  let toward = -normalize(s.place.xz + vec2f(0.0001, 0.0));
+  lean -= toward * sqrt(lost) * 0.55 * smoothstep(0.35, 0.02, view.y);
+  var n = normalize(vec3f(-lean.x, 1.0, -lean.y));
+  // and none that looks away from it is seen at all
+  let facing_raw = dot(n, view);
+  n = normalize(n + view * max(0.02 - facing_raw, 0.0));
+
+  // how much water lies between this point and the ground behind it, along the look
+  let uv = s.at.xy * frame.size.zw;
+  let behind = metres_ahead(uv);
+  let through = max((behind / here - 1.0) * far, 0.0);
+  let deep = through * view.y;
+
+  let sunny = sun_on(s.place, s.at.xy);
+  let risen = max(sun.to_sun.y, 0.0);
+  // what a white sheet on the water would give back
+  let day = sunny / PI * risen + ambient_from(vec3f(0.0, 1.0, 0.0));
+
+  // The ground, bent by the waves before it
+  let bend = vec2f(dot(vec3f(n.x, 0.0, n.z), frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), -dot(vec3f(n.x, 0.0, n.z), frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz));
+  var under = uv - bend * min(through, 3.0) * 0.16 / max(here, 0.5);
+  var path = (metres_ahead(under) / here - 1.0) * far;
+  // something before the water would show in it
+  if (path <= 0.0) { under = uv; path = through; }
+  let ground = textureSampleLevel(scene, soft_, under, 0.0).rgb;
+  // it is darker by the way that the light came down to it and by the way back up, each colour by its own share
+  let kept = exp(-water.absorbs.rgb * (path + path * view.y * 0.9));
+  let body = water.deep.rgb * day * (1.0 - kept);
+  // the low sun shines through the crests
+  let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
+  let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2);
+  let lit_through = pow(saturate(dot(look.xz, sunward)), 3.0) * crest * saturate(0.35 + dot(lean, sunward) * 2.5) * water.deep.w;
+  let glow = water.deep.rgb * vec3f(0.9, 1.6, 1.25) * sunny / PI * lit_through * (1.0 - risen * 0.6);
+  // where it has just broken it is full of air, and lighter
+  let much = saturate(mix(white, sqrt(water.foam.x) * (0.5 + gust * 0.5), rest_of));
+  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * 0.35;
+  let inside = ground * kept + body + glow + airy;
+
+  // what it mirrors
+  let rough = clamp(sqrt(0.0012 + lost), 0.03, 0.75);
+  var r = reflect(look, n);
+  r.y = max(r.y, 0.012 + 0.25 * max(-r.y, 0.0));
+  r = normalize(r);
+  let sky = mirrored(s.place, r, rough);
+  let facing = saturate(dot(n, view));
+  let uneven = sqrt(lost * 0.5);
+  let mirror = 0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * uneven)) / (1.0 + 22.7 * pow(uneven, 1.5));
+
+  // the sun in it
+  let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.0, 0.00001, 0.0));
+  let a2 = rough * rough;
+  let nh = saturate(dot(n, half_way));
+  let nl = saturate(dot(n, sun.to_sun.xyz));
+  let spread = nh * nh * (a2 - 1.0) + 1.0;
+  let vis = 0.5 / max(nl * sqrt(facing * facing * (1.0 - a2) + a2) + facing * sqrt(nl * nl * (1.0 - a2) + a2), 0.001);
+  let glint = sunny * min(a2 / (PI * spread * spread) * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
+
+  var color = mix(inside, sky, mirror) + glint;
+
+  // foam: thick it is white all over, and where it gets old only threads of it are left
+  let drift = water.wind.xy * 0.02 * water.rest.w;
+  let cover = smoothstep(1.0 - much, 1.3 - much, threads(world - drift, along)) * saturate(much * 3.0);
+  color = mix(color, water.paint.rgb * (sunny / PI * saturate(dot(n, sun.to_sun.xyz)) + ambient_from(n)), cover * 0.94);
+
+  // it goes out at the shore without an edge
+  let shown = smoothstep(0.0, water.absorbs.w, deep);
+  return vec4f(min(through_air(color, s.place), vec3f(20000.0)), shown);
+}
+"#
+
+pub const WATER_LACE_WGSL: str = r#"// What foam looks like from near: a picture that is made once and goes on without a seam. Red: rafts of bubbles with holes between them, as threads
+// round cells (Worley, "A Cellular Texture Basis Function", 1996); green: the fine bubbles; blue and alpha: soft patches, large and small.
+// After a change: node kit/plain/make-shader.mjs
+
+struct Spot {
+  @builtin(position) at: vec4f,
+  @location(0) uv: vec2f,
+}
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Spot {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return Spot(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+fn chances(c: vec2i, round_: i32, which: u32) -> vec2f {
+  let w = vec2u(((c % round_) + round_) % round_);
+  var h = w.x * 0x9e3779b1u + w.y * 0x85ebca77u + which * 0xc2b2ae3du;
+  h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+  h = (h ^ (h >> 12u)) * 0x297a2d39u;
+  h ^= h >> 15u;
+  return vec2f(f32(h & 0xffffu), f32(h >> 16u)) / 65536.0;
+}
+// How near the border between two cells is: 0 on it.
+fn border(uv: vec2f, round_: i32, which: u32) -> f32 {
+  let p = uv * f32(round_);
+  let c = vec2i(floor(p));
+  var near = 9.0; var next = 9.0;
+  for (var y = -1; y < 2; y++) {
+    for (var x = -1; x < 2; x++) {
+      let n = c + vec2i(x, y);
+      let d = length(vec2f(n) + 0.1 + 0.8 * chances(n, round_, which) - p);
+      if (d < near) { next = near; near = d; } else if (d < next) { next = d; }
+    }
+  }
+  return next - near;
+}
+fn soft(uv: vec2f, round_: i32, which: u32) -> f32 {
+  let p = uv * f32(round_);
+  let c = vec2i(floor(p));
+  let f = fract(p);
+  let k = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let a = mix(chances(c, round_, which).x, chances(c + vec2i(1, 0), round_, which).x, k.x);
+  let b = mix(chances(c + vec2i(0, 1), round_, which).x, chances(c + vec2i(1, 1), round_, which).x, k.x);
+  return mix(a, b, k.y);
+}
+fn patches(uv: vec2f, round_: i32, which: u32) -> f32 {
+  return soft(uv, round_, which) * 0.5 + soft(uv, round_ * 2, which + 1u) * 0.28 + soft(uv, round_ * 4, which + 2u) * 0.15 + soft(uv, round_ * 8, which + 3u) * 0.07;
+}
+@fragment fn fs(s: Spot) -> @location(0) vec4f {
+  // the cells are bent, for none in nature is round
+  let bent = s.uv + (vec2f(patches(s.uv, 6, 40u), patches(s.uv, 6, 50u)) - 0.5) * 0.10;
+  let large = 1.0 - smoothstep(0.0, 0.42, border(bent, 9, 1u));
+  let small = 1.0 - smoothstep(0.0, 0.5, border(bent, 23, 2u));
+  let fine = 1.0 - smoothstep(0.0, 0.7, border(s.uv, 61, 3u));
+  let raft = patches(s.uv, 5, 10u);
+  let web = clamp(large * 0.55 + small * 0.35 + fine * 0.18 + (raft - 0.5) * 0.9, 0.0, 1.0);
+  return vec4f(web, clamp(fine * 0.6 + soft(s.uv, 128, 60u) * 0.5, 0.0, 1.0), patches(s.uv, 4, 20u), patches(s.uv, 12, 30u));
+}
+"#
+
+pub const WATER_LESS_WGSL: str = r#"// Half the size of four pictures at once, for water that is far away. After a change: node kit/plain/make-shader.mjs
+
+@group(0) @binding(0) var one: texture_2d<f32>;
+@group(0) @binding(1) var two: texture_2d<f32>;
+@group(0) @binding(2) var three: texture_2d<f32>;
+@group(0) @binding(3) var four: texture_2d<f32>;
+@group(0) @binding(4) var soft_: sampler;
+
+struct Spot {
+  @builtin(position) at: vec4f,
+  @location(0) uv: vec2f,
+}
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Spot {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return Spot(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+struct Less {
+  @location(0) a: vec4f,
+  @location(1) b: vec4f,
+  @location(2) c: vec4f,
+  @location(3) d: vec4f,
+}
+@fragment fn fs(s: Spot) -> Less {
+  return Less(textureSampleLevel(one, soft_, s.uv, 0.0), textureSampleLevel(two, soft_, s.uv, 0.0), textureSampleLevel(three, soft_, s.uv, 0.0), textureSampleLevel(four, soft_, s.uv, 0.0));
+}
+"#
+
+pub const WATER_MAPS_WGSL: str = r#"// Four maps of how steep the waves make the water round the camera, each coarser and wider than the one before. A pixel looks here instead of adding up
+// a hundred waves. Behind water_terms.wgsl. After a change: node kit/plain/make-shader.mjs
+
+@group(0) @binding(1) var white_maps: texture_2d_array<f32>;
+@group(0) @binding(2) var soft_: sampler;
+
+// The slope of the surface along x and z, how much it is pushed together, and what is left of its foam.
+fn slope_of(layer: u32, uv: vec2f) -> vec4f {
+  let map = terms.maps[layer];
+  let p = map.xy + (uv - 0.5) * map.z;
+  var lean = vec2f(0.0);
+  var pushed = 0.0;
+  for (var i = 0u; i < u32(map.w); i++) {
+    let w = terms.waves[i];
+    let t = of_turn(dot(w.at.xy, p) + w.at.z) * w.seen[layer];
+    lean -= w.lean.xy * t.x;
+    pushed += w.at.w * t.y;
+  }
+  // where the crests have pushed the water together, its slopes are steeper by as much
+  return vec4f(lean / max(1.0 - pushed, 0.3), pushed, textureSampleLevel(white_maps, soft_, uv, layer, 0.0).r);
+}
+struct Maps {
+  @location(0) a: vec4f,
+  @location(1) b: vec4f,
+  @location(2) c: vec4f,
+  @location(3) d: vec4f,
+}
+@fragment fn fs(s: Spot) -> Maps { return Maps(slope_of(0u, s.uv), slope_of(1u, s.uv), slope_of(2u, s.uv), slope_of(3u, s.uv)); }
+"#
+
+pub const WATER_SKIN_WGSL: str = r#"// The short waves, from seven metres down to five centimetres, in four pictures that go on without a seam at their edges. Each is a sum of waves that fit
+// into it a whole number of times, and each wave runs at its own speed. After a change: node kit/plain/make-shader.mjs
+
+// how often it goes into the picture along x and z, where in its turn it is, and how steep it is
+@group(0) @binding(0) var<uniform> ripples: array<vec4f, 384>;
+
+struct Spot {
+  @builtin(position) at: vec4f,
+  @location(0) uv: vec2f,
+}
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Spot {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return Spot(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+fn steep(layer: u32, uv: vec2f) -> vec4f {
+  var out = vec4f(0.0);
+  for (var i = layer * 96u; i < layer * 96u + 96u; i++) {
+    let r = ripples[i];
+    let t = dot(r.xy, uv) + r.z;
+    let a = (t - round(t)) * 6.2831853;
+    // their crests are sharper than their troughs, too
+    out += vec4f(-normalize(r.xy + vec2f(0.0001, 0.0)) * r.w * sin(a), r.w * cos(a), 0.0);
+  }
+  return vec4f(out.xy * (1.0 + clamp(out.z, -0.5, 1.0)), out.z, 0.0);
+}
+struct Skins {
+  @location(0) a: vec4f,
+  @location(1) b: vec4f,
+  @location(2) c: vec4f,
+  @location(3) d: vec4f,
+}
+@fragment fn fs(s: Spot) -> Skins { return Skins(steep(0u, s.uv), steep(1u, s.uv), steep(2u, s.uv), steep(3u, s.uv)); }
+"#
+
+pub const WATER_TERMS_WGSL: str = r#"// The waves once more, for the maps that are made of them in each picture: what each of them gives to each map is worked out before, or every point
+// would do it again. Places are relative to the camera. After a change: node kit/plain/make-shader.mjs
+
+struct Term {
+  // turns a metre along x and z, where in its turn it is under the camera, how much it pushes the water together
+  at: vec4f,
+  // how steep it is along x and z; the cosine and sine of its turn from one moment to the one before it
+  lean: vec4f,
+  // how much of it each map shows, and how much it counts for the breaking in the first three
+  seen: vec4f,
+  breaks: vec4f,
+}
+struct Terms {
+  // for each map its middle (x, z), metres across, and how many waves are in it
+  maps: array<vec4f, 4>,
+  // for the first three maps: how much the water has to be pushed together to break, and by how much more it is all white
+  breaks: array<vec4f, 3>,
+  // what is left of foam from one moment to the next
+  foam: vec4f,
+  waves: array<Term, 294>,
+}
+@group(0) @binding(0) var<uniform> terms: Terms;
+
+// Sine and cosine of so many whole turns.
+fn of_turn(t: f32) -> vec2f {
+  let a = (t - round(t)) * 6.2831853;
+  return vec2f(sin(a), cos(a));
+}
+struct Spot {
+  @builtin(position) at: vec4f,
+  @location(0) uv: vec2f,
+}
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Spot {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return Spot(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
+}
+"#
+
+pub const WATER_WHITE_WGSL: str = r#"// Where the waves break, and the foam that is left of it. Foam has to be remembered; but where the water was a second ago is known as well as where it
+// is now. So each point looks back at the last seconds, and the same moment always has the same foam, in a film as in a single picture.
+// It breaks where the water is pushed together most (Tessendorf 2001), and as much of it as was seen from ships at that wind (Monahan and
+// O'Muircheartaigh 1980). Behind water_terms.wgsl. After a change: node kit/plain/make-shader.mjs
+
+fn whitened(layer: u32, uv: vec2f) -> f32 {
+  let map = terms.maps[layer];
+  let p = map.xy + (uv - 0.5) * map.z;
+  // how much it is pushed together now and at the moments before, four at a time
+  var a = vec4f(0.0); var b = vec4f(0.0); var c = vec4f(0.0); var d = vec4f(0.0);
+  for (var i = 0u; i < u32(map.w); i++) {
+    let w = terms.waves[i];
+    let much = w.breaks[layer];
+    if (much <= 0.0) { continue; }
+    let t = of_turn(dot(w.at.xy, p) + w.at.z);
+    // from one moment to the one before, every wave turns back by the same angle
+    let one = w.lean.zw;
+    let two = vec2f(one.x * one.x - one.y * one.y, 2.0 * one.x * one.y);
+    let four = vec2f(two.x * two.x - two.y * two.y, 2.0 * two.x * two.y);
+    let next = vec2f(t.y * one.x - t.x * one.y, t.x * one.x + t.y * one.y);
+    var along = vec4f(t.y, next.x, t.y * two.x - t.x * two.y, next.x * two.x - next.y * two.y) * much;
+    var beside = vec4f(t.x, next.y, t.x * two.x + t.y * two.y, next.y * two.x + next.x * two.y) * much;
+    a += along;
+    var turned = along * four.x - beside * four.y; beside = beside * four.x + along * four.y; along = turned;
+    b += along;
+    turned = along * four.x - beside * four.y; beside = beside * four.x + along * four.y; along = turned;
+    c += along;
+    d += along * four.x - beside * four.y;
+  }
+  let low = vec4f(terms.breaks[layer].x);
+  let high = vec4f(terms.breaks[layer].y);
+  let old = vec4f(1.0, terms.foam.x, terms.foam.x * terms.foam.x, terms.foam.x * terms.foam.x * terms.foam.x);
+  let later = old.w * terms.foam.x;
+  let left = dot(smoothstep(low, high, a) + later * (smoothstep(low, high, b) + later * (smoothstep(low, high, c) + later * smoothstep(low, high, d))), old);
+  return 1.0 - exp(-left * terms.foam.y);
+}
+struct Maps {
+  @location(0) a: vec4f,
+  @location(1) b: vec4f,
+  @location(2) c: vec4f,
+}
+@fragment fn fs(s: Spot) -> Maps { return Maps(vec4f(whitened(0u, s.uv)), vec4f(whitened(1u, s.uv)), vec4f(whitened(2u, s.uv))); }
+"#
+
+pub const WAVES_WGSL: str = r#"// Water: its numbers, and the sum of waves that lifts it. It is the sum of kit/water.blood with the same numbers, so a boat lies where its water is
+// seen. Places are relative to the camera. After a change: node kit/plain/make-shader.mjs
+
+struct Running {
+  // turns a metre along x and z, where in its turn it is under the camera, metres from rest to crest
+  at: vec4f,
+  // how far it pushes the water together along x and z, metres; radians a second; metres from crest to crest
+  by: vec4f,
+}
+struct Water {
+  // its level above the camera, metres from trough to crest, how many waves there are, seconds
+  rest: vec4f,
+  // the sheet that is drawn: radians of its first column and from one to the next, columns, rows
+  sheet: vec4f,
+  // four maps of the waves, each coarser: their middle (x, z), metres across, how many waves are in it
+  maps: array<vec4f, 4>,
+  // four pictures of the short waves: how many go on a metre, and where each begins under the camera
+  skins: array<vec4f, 4>,
+  // the share of all water that is white; how much the gusts change the short waves
+  foam: vec4f,
+  // how the wind blows (x, z), its speed, rain
+  wind: vec4f,
+  // what it takes of red, green and blue in a metre; metres until the shore's edge is water
+  absorbs: vec4f,
+  // what one sees where there is no ground; how much light comes through the crests
+  deep: vec4f,
+  // colour of foam; how much of the land is mirrored
+  paint: vec4f,
+  // how uneven all waves are that are shorter than 2 cm, 4 cm, 8 cm and so on: their mean square slope
+  lost: array<vec4f, 4>,
+  // for each row: metres from the camera, metres to the next, how many waves it can follow
+  rows: array<vec4f, 384>,
+  waves: array<Running, 294>,
+}
+@group(2) @binding(0) var<uniform> water: Water;
+
+const TURN = 6.2831853;
+// Sine and cosine of so many whole turns.
+fn of_turn(t: f32) -> vec2f {
+  let a = (t - round(t)) * TURN;
+  return vec2f(sin(a), cos(a));
+}
+// Where water goes that rests at p: aside along x, up, aside along z. Only the first `many` waves, and none that is shorter than a few cells of so many
+// metres, for it would only flicker.
+fn lifted(p: vec2f, many: u32, cell: f32) -> vec3f {
+  var out = vec3f(0.0);
+  for (var i = 0u; i < many; i++) {
+    let w = water.waves[i];
+    let t = of_turn(dot(w.at.xy, p) + w.at.z);
+    out += vec3f(-w.by.x * t.x, w.at.w * t.y, -w.by.y * t.x) * smoothstep(2.5, 5.0, w.by.w / cell);
+  }
+  return out;
+}
+"#
+
 pub const WIND_WGSL: str = r#"// Wind in plants, worked out for each corner: the same in the picture, in the depth before it and in the shadow, so that shadows
 // sway along. Behind frame.wgsl. kit/wind.blood has the same waves for the game, change both. After a change: node kit/plain/make-shader.mjs
 
