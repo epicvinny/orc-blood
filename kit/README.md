@@ -1089,6 +1089,26 @@ Choose `.Splat`, `.Footprint`, `.Tread`, `.Scorch`, `.Crack` or `.Puddle`. Set `
 - `m.mapping = .Some(.Layers(0, 3.0))` lays four tiles on the shape's x and z axes. Each repeats about every 3 metres here. Put them two by two in each picture, in reading order. Wrap a sixteenth of each tile's side round every edge inside its square. The data channels are slopes to the right and up, height (half at the surface) and roughness. Give `m.mapped` the shares of the first three as its last argument, all non-negative, together at most 1. The last tile gets the rest. Higher spots show through first. Give the corner the colour to see from far away.
 - `light` is linear, as for `painted`. The thing's own colour tints both kinds. Use `rough: 1.0` for the roughness in the picture. Neither takes harm. Keep the mapping unchanged in `update_mesh`. Wind works as before.
 
+**Planted shapes.** Give the graphics card copies of own meshes once, after start and before any scene. Leave them out of `draw`. Each frame the card finds which ones fit in the picture. Even a tree behind the eye can shade the ground.
+
+```blood
+fn clusters() -> bool { true }
+fn planted(g: Self) -> Vec<kit.Cluster> {
+    [kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.vec3(0.0, 0.0, -28.0) },
+        middle: .Some((1, 0.025)), far: .Some((2, 0.09)), shade: 60.0 }]
+}
+```
+
+Here meshes 1 and 2 show the same shape more cheaply. Give each its error in world metres after scaling, in increasing order. It takes over below one pixel at the near side of the bounding sphere. For a tuft use `fade: .Some((12.0, 24.0))` to lower it gradually on its own y axis. Both fade and shade are distances in horizontal metres. For a fixed scene with still occluders only, `occlusion: true` tests the previous picture's depth after the camera has stood still. Leave it off with moving occluders.
+
+Use plain, non-glowing, unharmed own shapes, fixed in size and geometry. A `.Model` with one solid part is also allowed, with no wind, opening or extra levels. Wind and mapped pictures work. Only mapped leaves can open. Main eye and sunlight only, no monitors, mirrors, lamp shadows or per-copy inspection. Up to 800,000 copies and 128 MiB of places on the card (80 bytes per copy per shape and again for casters). Requires compute and indexed indirect draws. Reported instances and triangles cover direct draws only.
+
+With outdoor shadows use `shadow_range: .Near` on blades that cast only in the first square. Other copies of that mesh may still cast further. The cached `.Ridge` map needs fixed ground, so leave its casters in the ordinary draw list.
+
+For a distant upright tree, set `crown` to its local height and give the last mesh a `.Foliage` sheet. Bake 64 views in an eight by eight square in a quarter of a sheet (four species). Put the mesh flat on xy about the centre of the tree in units of one height. Give it coordinates in the top left tile of its quarter. The view index uses the octahedral map of the direction to the eye in local x, z, y order, with up at the centre. Red and green store the normal as for foliage, blue is distance towards the eye in heights times 192 plus 128, alpha is roughness. Give the mesh enough corners for this depth to change its shape. Its shadow still uses the middle mesh.
+
+**One dense solid.** Run `orc model rock.glb --clusters stone.glb` and use the new model as usual, with `clusters()` on. Give it one node, one indexed opaque part with normals and no animation. The tool keeps a common border between groups and bounds how far the surface can move in metres. The card picks the cheapest groups that fit one internal pixel on high, two on medium or three on low. It skips groups outside the main view. In a scene with fixed occluders only, add `fn cluster_depth() -> bool { true }` to test the groups against the preceding depth ranges. Camera motion and a resize skip that test. This costs memory for the index tree and a second buffer of that size. Many distinct corners along seams can leave few points to combine. Several copies drawn together, openings, harm and shadows keep the full mesh. An ordinary host can still read the original geometry in the file.
+
 **Many small round things:** a `p.ball` has 224, 960 or 2,208 triangles on low, medium and high. For a hundred apples put `kit.ball_mesh(10)` into `meshes` and draw it as `.Own(0)`: 80 triangles each.
 
 **What it is made of:** `stuff` on a thing, or `p.of(.Stone)` right after `p.box(..)` and the like: `Stone`, `Brick`, `Tile`, `Wood`, `Metal`, `Rust`, `Sand`, `Earth`, `Grass`, `Snow`, `Cloth`, `Limestone` (pale and even, for paving and columns; also by the name sandstone), `Leaves` (treetops, bushes, hedges: green all round, while `Grass` is ground, green on top and earth on its sides). Cracks, joints, boards and scratches are worked out in metres; `color` stays the colour. In a model the material's name does it: anything with `stone`, `brick`, `wood`, `rust`, `steel` and so on in it, as long as the material has no pictures. On the low level the finest layers and the relief are left out. A `match` over `kit.Stuff` should have a line `_ => ..`: later versions bring more names.

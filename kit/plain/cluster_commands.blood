@@ -1,0 +1,32 @@
+/// These commands aren't in render yet. Keep their places as we go and put them into
+/// the caller's slice on the way out. No second copy of the shapes or the pictures.
+namespace plain
+
+fn Painter.extra(mut p: Painter, code: u32, words: [u32]) {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(code)
+    b.push_u32_le(words.len().to_u32())
+    for w in words { b.push_u32_le(w) }
+    p.clusters.added += b.len()
+    p.clusters.extra.push((p.out.bytes().len(), move b))
+}
+
+fn Clusters.clear(mut c: Clusters) {
+    c.extra.clear()
+    c.added = 0
+}
+
+fn Clusters.send(c: Clusters, mut out: [u8], src: [u8]) -> u32 {
+    let size = src.len() + c.added
+    if out.len() < size { return size.to_u32() }
+    let (read_at, written) = (0u64, 0u64)
+    for (at, b) in c.extra {
+        let end = written + at - read_at
+        let _ = std.slice.copy_bytes(mut out[written..end], src[read_at..at])
+        written = end + b.len()
+        let _ = std.slice.copy_bytes(mut out[end..written], b.view_of())
+        read_at = at
+    }
+    let _ = std.slice.copy_bytes(mut out[written..size], src[read_at..src.len()])
+    size.to_u32()
+}
