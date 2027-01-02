@@ -15,7 +15,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - A kept play now fails for a `jump` of over 0.25 m from one step to the next relative to the hips. Check the named joint in `orc bones --play NAME`. Translation of the figure does not count. Turning does.
 
-- `Actor.cut_to` now takes 0.15 to 0.35 seconds to settle, formerly 0.1 to 0.2. The default is still 0.16. Check short changes in play, including the knees when a recording takes over and the elbow when reaching. Calls and the time of the incoming clip stay the same.
+- `Actor.cut_to` now takes 0.15 to 0.35 seconds to settle, formerly 0.1 to 0.2. The default is still 0.16. Shorter requests settle sooner within those 0.15 seconds, keeping the same speed at the change. Check short changes in play, including the knees when a recording takes over and the elbow when reaching. Calls and the time of the incoming clip stay the same.
 
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 

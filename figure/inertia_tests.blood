@@ -31,6 +31,26 @@ test "the part held by a limb layer does not move with a cut underneath" {
     assert close(spot(f.place(j(3))), spot(here))
 }
 
+test "an early ease keeps the full duration and the same speed at the change" {
+    let pose = heron(crooked()).rest_pose()
+    let p = pose.local[0]
+    let d = drift(p, p, p, p)
+    d.at = v3(1.0, 0.0, 0.0)
+    d.speed = v3(0.0, 0.01, 0.0)
+    let shifts = [d for _ in pose.local]
+    for early in [0.0f32, 1.0] {
+        for age in [0.0f32, 0.0001, 0.075, 0.15] {
+            pose.local[0] = p
+            keep_drift(mut pose, shifts, age, 0.15, early, [])
+            let v = pose.local[0].move_by.minus(p.move_by)
+            if age == 0.0 { assert (v.x - 1.0).abs() < 0.00001 && v.y == 0.0 }
+            else if age < 0.001 { assert (v.y / age - 0.6).abs() < 0.01 }
+            else if age < 0.15 { assert (v.x - (0.50 - 0.390625 * early)).abs() < 0.00001 }
+            else { assert v.x == 0.0 && v.y == 0.0 }
+        }
+    }
+}
+
 test "two cuts at one instant leave the first pose intact" {
     let b = of(heron(crooked()))?
     let (f, g) = (Figure.new(b), Figure.new(b))

@@ -6,6 +6,7 @@ pub struct ClipCut {
     pub from: str, pub at: f64, pub before: f64
     pub to: str, pub start: f64, pub after: f64
     pub ago: f32, pub seconds: f32
+    pub early: f32 = 0.0
     /// Keep this sample at the instant the next cut took over.
     pub interrupted: bool = false
 }
@@ -40,7 +41,7 @@ fn Playing.age(mut p: Playing) {
     p.cuts.retain { c => c.seconds > 0.0 }
 }
 
-fn Playing.keep(mut p: Playing, clip: str, at: f64, jump: bool, rate: f64, seconds: f32) {
+fn Playing.keep(mut p: Playing, clip: str, at: f64, jump: bool, rate: f64, seconds: f32, early: f32) {
     p.age()
     if jump || p.clip != clip {
         // Restart from the pose that was showing, including an earlier change.
@@ -52,7 +53,7 @@ fn Playing.keep(mut p: Playing, clip: str, at: f64, jump: bool, rate: f64, secon
         let start = (at - rate / 60.0).max(0.0)
         let before = if p.first && !p.held { (p.at - p.rate / 60.0).max(0.0) } else { p.was }
         p.cuts.push(ClipCut { from: p.clip.clone(), at: p.at, before,
-            to: clip.clone(), start, after: at, ago: 0.0, seconds })
+            to: clip.clone(), start, after: at, ago: 0.0, seconds, early })
         p.was = start
         p.clip = clip.clone()
     } else { p.was = if at < p.at { (at - rate / 60.0).max(0.0) } else { p.at } }

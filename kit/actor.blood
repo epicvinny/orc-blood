@@ -505,7 +505,10 @@ pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.
     let long = if seconds.is_finite() { seconds.clamp(0.15, 0.35) } else { 0.16 }
     let p = std.mem.replace(mut a.playing, .None)
     if p is .Some(now) {
-        now.keep(clip, time, jump, speed, long)
+        // For a request shorter than the minimum, let the pose settle earlier
+        // within the change. Still give the joints time to come to rest.
+        let early = if seconds.is_finite() { ((long - seconds) / 0.05).clamp(0.0, 1.0) } else { 0.0 }
+        now.keep(clip, time, jump, speed, long, early)
         now.was_twist = now.twist
         let target = if twist.is_finite() { twist.clamp(-std.f32.PI / 6.0, std.f32.PI / 6.0) } else { 0.0 }
         now.twist += (target - now.twist) * 0.24
