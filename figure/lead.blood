@@ -6,9 +6,9 @@ namespace figure
 /// turned to the left from that, radians. `rise`: so many metres the ground under it is higher than under the figure, `up` the way out of it.
 @derive(Copy)
 pub struct Hold { pub at: model.Vec3, pub holds: f32, pub off: model.Vec3, pub turn: f32 = 0.0, pub rise: f32 = 0.0, pub up: model.Vec3 = model.Vec3 { y: 1.0 } }
-/// Both, how far all above the legs is tipped ahead, radians, and how many metres the hips are lower for a foot that stands. `steps`: how much each of the cues counts for where the
+/// Both, how far all above the legs is tipped ahead and how far it `banks` to the left, radians, and how many metres the hips are lower for a foot that stands. `steps`: how much each of the cues counts for where the
 /// feet are, all together 1; a new clip says sooner where he sets them than it has the rest of him. None: as much as for the rest.
-pub struct Lead { pub left: Hold, pub right: Hold, pub tip: f32 = 0.0, pub low: f32 = 0.0, pub steps: Vec<f32> = [] }
+pub struct Lead { pub left: Hold, pub right: Hold, pub tip: f32 = 0.0, pub banks: f32 = 0.0, pub low: f32 = 0.0, pub steps: Vec<f32> = [] }
 
 /// So far at most a heel comes up because a leg is too short for a foot that stands, radians. Then the foot is drawn along.
 priv const HEEL_UP: f32 = 0.35
@@ -33,10 +33,10 @@ pub fn Figure.led(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, l: Lead)
     let steps = if l.steps.len() == a.cues.len() { l.steps.clone() } else { [part(q.share) for q in a.cues] }
     let (left, right) = f.blends(b, a, steps, feet, w)
     f.squares(b, a.over)
-    if l.tip.abs() > 0.0002 || l.low > 0.0 {
+    if l.tip.abs() > 0.0002 || l.banks.abs() > 0.0002 || l.low > 0.0 {
         // about his hips, and his feet stay where they are
         let hips = spot_of(f.places[feet.legs[w.left.leg].hip]).lerp(spot_of(f.places[feet.legs[w.right.leg].hip]), 0.5)
-        let by = about_place(about(UPRIGHT.cross(f.fronts()), l.tip), hips, hips.minus(UPRIGHT.times(l.low / size)))
+        let by = about_place(about(f.fronts(), -l.banks).times(about(UPRIGHT.cross(f.fronts()), l.tip)), hips, hips.minus(UPRIGHT.times(l.low / size)))
         for i in 0..f.places.len() { f.places[i] = by.times(f.places[i]) }
     }
     f.tell("tipped about the hips, and down for a short leg")
@@ -235,9 +235,8 @@ priv fn Figure.holds_foot(mut f: Figure, b: Body, feet: Feet, s: Sole, shape: Sh
     // nor nearer to the hip than the clip has it, or than a knee can bend
     let (e, least) = (to.minus(hip), std.f32.min(ankle.minus(hip).length(), BENDS * reach))
     if e.length() < least { to = hip.plus((if is_way(e) { e.normalized() } else { ankle.minus(hip).normalized() }).times(least)) }
-    let way = to.minus(hip)
-    let pole = step_pole(ankle.minus(hip), knee.minus(hip), way, f.fronts(), 0.0)
-    if bend_leg(hip, knee, ankle, to, f.fronts(), .Some(pole)) is .Some(x) {
+    // the knee goes on to point where the clip has it, and that of a straight leg ahead
+    if bend_leg(hip, knee, ankle, to, f.fronts()) is .Some(x) {
         f.fold(b, l.hip, k, x, 1.0)
         let set = about_place(about(g.aside, lifts).times(g.turn), spot_of(shape.ankle), x.tip)
         // its toes stay on the ground when the heel comes up

@@ -10,6 +10,7 @@ export const help = `orc retarget PLAN.json --onto FIGURE.glb --out MOVES.glb [-
   Give a two-legged figure the movements of others. Makes a new file of joints and clips, without a mesh.
   Plan: {"fps":30,"clips":[{"file":"walk.bvh","name":"Walk"},{"file":"take.glb","clip":"Jump","name":"Hop","start":0.1,"end":0.9,"rate":1.2}]}
   Files in the plan are relative to it. Give start and end in source seconds. Choose 30 or 60 keys a second.
+  "arms":"bends" keeps the bends of the elbows instead of where the hands are from the hips.
   The path in each animation's extras.path is separate: [right, forward, turn left] from the start, metres and radians,
   every 1/60 second including zero and the very end. The pose stays in place. See docs/models.md for joint names.
   Use trusted files. The output must be new.`;

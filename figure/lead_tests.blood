@@ -49,6 +49,16 @@ test "feet may come from another mix of the clips than the rest" {
     g.f.act(g.b, Act { cues: [Cue { clip: "Stand", at: 0.0 }] })
     assert h.joint(RIGHT + 2).minus(g.joint(RIGHT + 2)).length() > 0.05
 }
+test "who leans into a bend leans to that side from the hips, and his feet stay" {
+    let (.Some(h), .Some(g)) = (him(of(sticks())?), him(of(sticks())?)) else { assert false ; return }
+    g.led(Lead { left: free(), right: free() })
+    h.led(Lead { left: free(), right: free(), banks: 0.2 })
+    // he looks along +z, so +x is his left
+    assert h.joint(HEAD).x - g.joint(HEAD).x > 0.1
+    assert (h.joint(HEAD).z - g.joint(HEAD).z).abs() < 0.001
+    // his legs are straight, so the foot on the outer side comes up as far as that hip does
+    for k in [LEFT + 3, RIGHT + 3] { assert h.joint(k).minus(g.joint(k)).length() < 0.021 }
+}
 test "a limb may look where its clip has it, however the hips are turned, and the joints before it share the turn" {
     let m = sticks()
     let half = 0.47942554f32

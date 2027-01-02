@@ -1111,7 +1111,7 @@ The samples are those of `add`, with the joints at the balls of his feet. Name t
 
 A foot stays where it came down until the recording lifts it, he is 35 cm away or has turned 45 degrees against it. If you know from the recording when each foot stands, give `leads` a `kit.MotionMark` for each sample. `even` in it is 1 where the clip may keep up with the walker and 0 where a start or a turn has a time of its own. Without marks slow and low counts as standing.
 
-`Leading` holds the rest: `fade` and `sudden` for how a new one comes, `ahead` to begin it a little later than it fits, `half` and `half_at_rest` for how he is drawn, `tip` for a further lean from the hips up. `actor.leads()` lists what has him now, and `actor.turns_yet()` how far it will still turn him, for a game that lets a turn end before it asks for something else.
+`Leading` holds the rest: `fade` and `sudden` for how a new one comes, `ahead` to begin it a little later than it fits, `half` and `half_at_rest` for how he is drawn, `tip` for a further lean from the hips up, `banks` for one into a bend, `high` for feet that go higher, as through water or snow. `actor.leads()` lists what has him now, and `actor.turns_yet()` how far it will still turn him, for a game that lets a turn end before it asks for something else.
 
 At rest he sets a foot right that stands more than 5 cm beside its place, one after the other.
 

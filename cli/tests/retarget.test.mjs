@@ -96,3 +96,18 @@ test('collar, twist, back and finger joints follow by name on both rigs', () => 
   const plain = person(1, false);
   assert.equal(fit(a, plain).joints.length, 15);
 });
+
+test('with arms of another length the elbows keep their bend when the plan says so', () => {
+  const a = person(1, false), b = person(1, false);
+  for (const i of [6, 7, 12, 13]) b.nodes[i].translation = b.nodes[i].translation.map((n) => n*0.9);
+  const short = { ...tree(b.nodes), end: 1 };
+  const bend = (rig, pose) => {
+    const [p, q, r] = [6, 7, 8].map((j) => pose[j].p);
+    const [u, v] = [q.map((n, k) => n - p[k]), r.map((n, k) => n - q[k])];
+    return Math.acos((u[0]*v[0] + u[1]*v[1] + u[2]*v[2])/Math.hypot(...u)/Math.hypot(...v));
+  };
+  const was = bend(a, a.sample(0));
+  assert.ok(Math.abs(bend(short, short.world(fit(a, short, { arms: 'bends' }).frames[0])) - was) < 1e-4);
+  assert.ok(Math.abs(bend(short, short.world(fit(a, short).frames[0])) - was) > 0.05);
+  assert.throws(() => fit(a, b, { arms: 'loose' }), /arms is/);
+});

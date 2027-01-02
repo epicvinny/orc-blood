@@ -500,7 +500,7 @@ priv fn Guest.treads(mut g: Guest, act: figure.Act, l: kit.SeenLegs, front: mode
 priv fn Guest.led(mut g: Guest, act: figure.Act, l: kit.SeenLead) -> bool {
     let .Some(feet) = g.feet else { return false }
     let .Some(w) = g.walks else { return false }
-    g.figure.led(g.body, act, feet, w, figure.Lead { left: hold_of(l.left), right: hold_of(l.right), tip: l.tip, low: l.low, steps: l.steps.clone() })
+    g.figure.led(g.body, act, feet, w, figure.Lead { left: hold_of(l.left), right: hold_of(l.right), tip: l.tip, banks: l.banks, low: l.low, steps: l.steps.clone() })
     true
 }
 priv fn hold_of(f: kit.SeenHold) -> figure.Hold { figure.Hold { at: m3(f.at), holds: f.holds, off: m3(f.off), turn: f.turn, rise: f.rise, up: m3(f.up) } }

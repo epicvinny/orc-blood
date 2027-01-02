@@ -37,6 +37,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `actor.square_on(joint, to, way)` after `play_on` lets a chest look where its clip looks, or any other way, however the hips are turned below it. So somebody steps aside behind a shield that stays ahead.
 
+- `kit.Leading` has `banks`, a lean into a bend for somebody whom his recordings lead, and `high` for feet that go higher through water or snow. The knee of a leg that is all but straight no longer rolls about it.
+
+- `orc retarget` takes `"arms": "bends"` in its plan. Elbows then bend as far as in the capture. Without it the hands stay where they are from the hips, and somebody with shorter arms has to stretch them.
+
 - `actor.clears(joint, end, over)` keeps the end of what a hand holds off the ground, such as the point of a sword in a deep step.
 
 - `actor.stride_on(joint, clip, long, land)` lays a repeated clip over an arm and keeps it in time with the feet of somebody whom his recordings lead.
