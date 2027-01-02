@@ -17,15 +17,8 @@ export function readPoses(bytes) {
     }
     return numbers;
   };
-  // somebody who is led by his recordings: where the walker is, what has him, and how his feet are held
-  const leading = () => {
-    const walker = floats(3), [low, tip, price] = floats(3), taken = count(), leads = [], feet = [], many = count();
-    for (let i = 0; i < many; i++) { const clip = text(), [second, length, rate, share, steps, since, seconds] = floats(7); leads.push({ clip, second, length, rate, share, steps, since, seconds, group: count() }); }
-    for (let i = 0; i < 2; i++) { const stands = count() > 0, at = floats(3), up = floats(3), [holds, off, turn, by] = floats(4); feet.push({ stands, at, up, holds, off, turn, by, why: text() }); }
-    return { walker, low, tip, price, taken, leads, feet };
-  };
   const version = count();
-  if (version < 1 || version > 4) bad();
+  if (version < 1 || version > 3) bad();
   const crowds = count(), actors = [], many = count();
   for (let index = 0; index < many; index++) {
     const file = text(), n = count();
@@ -35,7 +28,6 @@ export function readPoses(bytes) {
     const world = floats(12);
     if (screen < 0 || screen > 1) bad();
     const legs = count() ? { ...Object.fromEntries(['shows', 'much', 'aloft'].map((k) => [k, floats(1)[0]])), left: floats(9), right: floats(9) } : null;
-    const lead = version >= 4 && count() ? leading() : null;
     const clip = text(), [second, length, share, still] = floats(4), joints = [], held = [];
     for (let i = 0; i < n; i++) {
       const name = text(), parent = count() - 1;
@@ -43,7 +35,7 @@ export function readPoses(bytes) {
       joints.push({ name, parent, pose: floats(12), raw: floats(12) });
     }
     while (count()) held.push({ joint: text(), file: text(), at: floats(3), turn: floats(4), size: floats(3) });
-    actors.push({ index, file, place, yaw, size, low, tall, screen, support, world, legs, lead, clip, second, length, share, still, joints, held });
+    actors.push({ index, file, place, yaw, size, low, tall, screen, support, world, legs, clip, second, length, share, still, joints, held });
   }
   if (at !== bytes.length) bad();
   return { actors, crowds };
@@ -53,7 +45,7 @@ export function poses(game) {
   const bytes = game.hasInspect() && game.i.receive('orc_inspect', game.h, 3);
   if (bytes?.length) return readPoses(bytes);
   if (game.lacks()) return null;
-  throw new GameError('this game does not show the poses of its actors', 'Run orc upgrade and check orc_inspect in game/web.blood.', 'silent');
+  throw new GameError('this game does not show the poses of its actors', 'Run orc upgrade and check orc_inspect in game/web.blood.');
 }
 
 // Only for a close inspection. Read nine samples of the main eye, before adding the bones or text.

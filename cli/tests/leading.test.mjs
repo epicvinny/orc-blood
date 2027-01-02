@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { apartAt, feetAt, ledAt, ledIn, ledInWords, ledShort, legsOfLed, rowsOfLed } from '../lib/leading.mjs';
-import { readPoses } from '../web/poses.js';
+import { readMaking } from '../studio/making.js';
 
 const lead = (clip, second, more = {}) => ({ clip, second, length: 2, rate: 1, share: 1, steps: 1, since: 0, seconds: 0.5, group: 3, ...more });
 const foot = (stands, more = {}) => ({ stands, holds: +stands, off: 0.01, turn: 0, by: 0, why: 'lifted', ...more });
@@ -56,25 +56,30 @@ test('rows for below the curves begin anew when a recording is taken again', () 
 });
 
 test('the numbers are read as the game writes them, and an engine from before still is', () => {
-  const pack = (version) => {
-    const parts = [], count = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); parts.push(b); }, floats = (...all) => { const b = Buffer.alloc(4 * all.length); all.forEach((x, i) => b.writeFloatLE(x, 4 * i)); parts.push(b); }, text = (t) => { count(Buffer.byteLength(t)); parts.push(Buffer.from(t)); };
-    count(version); count(0); count(1); text('a.glb'); count(1);
-    floats(1, 2, 3, 0, 1, 0, 1.8, 0.5);
-    if (version >= 3) { count(0); floats(...Array(10).fill(0)); }
-    floats(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
-    count(0);
-    if (version >= 4) {
-      count(1); floats(4, 5, 6, 0.02, 0.1, 0.25); count(7); count(1);
-      text('Run'); floats(0.5, 2, 1.25, 0.75, 0.5, 0.1, 0.5); count(9);
-      count(1); floats(7, 8, 9, 0, 1, 0, 1, 0.02, 0.1, 0); text('lifted');
-      count(0); floats(1, 2, 3, 0, 1, 0, 0, 0.36, 0, 0.36); text('far');
+  const pack = (version, led) => {
+    const parts = [], count = (...all) => { for (const n of all) { const b = Buffer.alloc(4); b.writeUInt32LE(n); parts.push(b); } }, floats = (...all) => { const b = Buffer.alloc(4 * all.length); all.forEach((x, i) => b.writeFloatLE(x, 4 * i)); parts.push(b); }, text = (t) => { count(Buffer.byteLength(t)); parts.push(Buffer.from(t)); };
+    count(version); text('a.glb'); floats(1);
+    // no clips, no cuts, no reason to be low
+    count(0, 0, 0);
+    if (version > 1) {
+      count(led ? 1 : 0);
+      if (led) {
+        floats(4, 5, 6, 0.02, 0.1, 0.25); count(7, 1);
+        text('Run'); floats(0.5, 2, 1.25, 0.75, 0.5, 0.1, 0.5); count(9);
+        count(1); floats(7, 8, 9, 0, 1, 0, 1, 0.02, 0.1, 0); text('lifted');
+        count(0); floats(1, 2, 3, 0, 1, 0, 0, 0.36, 0, 0.36); text('far');
+      }
     }
-    text('Run'); floats(0.5, 2, 0.75, 0);
-    text('root'); count(0); floats(...Array(24).fill(0)); count(0);
+    count(1, 1); text('at last'); count(0); floats(...Array(12).fill(0));
     return new Uint8Array(Buffer.concat(parts));
   };
-  const [a] = readPoses(pack(4)).actors;
-  assert.deepEqual(a.lead, { walker: [4, 5, 6], low: Math.fround(0.02), tip: Math.fround(0.1), price: 0.25, taken: 7, leads: [{ clip: 'Run', second: 0.5, length: 2, rate: 1.25, share: 0.75, steps: 0.5, since: Math.fround(0.1), seconds: 0.5, group: 9 }],
-    feet: [{ stands: true, at: [7, 8, 9], up: [0, 1, 0], holds: 1, off: Math.fround(0.02), turn: Math.fround(0.1), by: 0, why: 'lifted' }, { stands: false, at: [1, 2, 3], up: [0, 1, 0], holds: 0, off: Math.fround(0.36), turn: 0, by: Math.fround(0.36), why: 'far' }] });
-  assert.equal(readPoses(pack(3)).actors[0].lead, null);
+  const m = readMaking(pack(2, true)), f = Math.fround;
+  assert.deepEqual(m.lead, { walker: [4, 5, 6], low: f(0.02), tip: f(0.1), price: 0.25, taken: 7, leads: [{ clip: 'Run', second: 0.5, length: 2, rate: 1.25, share: 0.75, steps: 0.5, since: f(0.1), seconds: 0.5, group: 9 }],
+    feet: [{ stands: true, at: [7, 8, 9], up: [0, 1, 0], holds: 1, off: f(0.02), turn: f(0.1), by: 0, why: 'lifted' }, { stands: false, at: [1, 2, 3], up: [0, 1, 0], holds: 0, off: f(0.36), turn: 0, by: f(0.36), why: 'far' }] });
+  assert.deepEqual([m.stages.length, m.stages[0].name], [1, 'at last']);
+  for (const other of [pack(2, false), pack(1)]) { const n = readMaking(other); assert.deepEqual([n.lead, n.stages[0].name], [null, 'at last']); }
+  assert.throws(() => readMaking(pack(3, false)), /different versions/);
+  // how a planned foot is told, so that the rings and the lanes of the feet need to know nothing of it
+  const legs = legsOfLed(m.lead);
+  assert.deepEqual([legs.left, legs.right], [[7, 8, 9, 0, 1, 0, 0.5, 1, 0], [1, 2, 3, 0, 1, 0, 1.5, 1, 0]]);
 });

@@ -48,7 +48,7 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
       t.files.set(a.file, (t.files.get(a.file) ?? 0) + 1);
       const joints = new Float32Array(a.joints.length * 12), raw = new Float32Array(a.joints.length * 12);
       a.joints.forEach((j, k) => { joints.set(j.pose, k * 12); raw.set(j.raw, k * 12); });
-      t.steps[i] = { world: a.world, feet: a.place, yaw: a.yaw, size: a.size, legs: a.legs ?? (a.lead && legsOfLed(a.lead)), ...(a.lead && { lead: a.lead }), clip: { name: a.clip, second: a.second, length: a.length, share: a.share, still: a.still > 0 }, joints, raw, held: a.held };
+      t.steps[i] = { world: a.world, feet: a.place, yaw: a.yaw, size: a.size, legs: a.legs, clip: { name: a.clip, second: a.second, length: a.length, share: a.share, still: a.still > 0 }, joints, raw, held: a.held };
     }
     if (makes) {
       // whom it is about is known from the first step on: the nearest to the player, or who was named
@@ -59,6 +59,8 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
         t.roles ??= rolesOf(a.joints.map((j) => j.name));
         // an engine from before it takes this number for something else: that is ended at once, and nobody asks again
         if (!m && !t.makes) { g.setInspect(false); makes = false; break; }
+        // an engine that tells who leads him and not yet how his feet stand
+        if (m?.lead) Object.assign(t.steps[i], { lead: m.lead, legs: a.legs ?? legsOfLed(m.lead) });
         if (!m || !isPerson(t.roles)) continue;
         said ??= readReasons(g.i.receive('orc_inspect', g.h, REASONS));
         // the game says them of its actors, and that is the one of the same file at the same place

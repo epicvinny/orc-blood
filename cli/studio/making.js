@@ -16,7 +16,8 @@ function reader(bytes) {
     many: (one) => Array.from({ length: r.count() }, one),
     pairs: () => Object.fromEntries(r.many(() => [r.word(), r.number()])),
   };
-  if (r.count() !== 1) throw Error('the game and this orc are of different versions: the making of a figure can\'t be read');
+  r.version = r.count();
+  if (r.version < 1 || r.version > 2) throw Error('the game and this orc are of different versions: the making of a figure can\'t be read');
   return r;
 }
 /** What `orc_inspect(REASONS)` wrote: [{ file, at, what, ago, ways: [{ name, sum, parts }] }], the first of the ways is the one that was taken. */
@@ -25,14 +26,21 @@ export function readReasons(bytes) {
   const r = reader(bytes);
   return r.many(() => ({ file: r.word(), at: [r.number(), r.number(), r.number()], what: r.word(), ago: r.count(), ways: r.many(() => { const name = r.word(), parts = r.pairs(); return { name, sum: Object.values(parts).reduce((a, b) => a + b, 0), parts }; }) }));
 }
-/** What `orc_inspect(MAKING + actor)` wrote: { file, size, clips, cuts, why, stages: [{ name, says, places }] }, or null while a file is missing. `places`: twelve numbers for each node, in
- *  the axes of the figure. */
+/** Somebody who is led by his recordings: where the walker is, what has him, and how his feet are held. Null for anybody else. */
+function leading({ count, number, word, many }) {
+  if (!count()) return null;
+  const three = () => [number(), number(), number()], walker = three(), low = number(), tip = number(), price = number(), taken = count();
+  return { walker, low, tip, price, taken, leads: many(() => ({ clip: word(), second: number(), length: number(), rate: number(), share: number(), steps: number(), since: number(), seconds: number(), group: count() })),
+    feet: [0, 1].map(() => ({ stands: count() > 0, at: three(), up: three(), holds: number(), off: number(), turn: number(), by: number(), why: word() })) };
+}
+/** What `orc_inspect(MAKING + actor)` wrote: { file, size, clips, cuts, why, lead, stages: [{ name, says, places }] }, or null while a file is missing. `places`: twelve numbers for each node,
+ *  in the axes of the figure. `lead`: see lib/leading.mjs. */
 export function readMaking(bytes) {
   if (!bytes?.length) return null;
-  const { count, number, word, many, pairs } = reader(bytes), file = word(), size = number();
+  const r = reader(bytes), { count, number, word, many, pairs } = r, file = word(), size = number();
   const clips = many(() => ({ clip: word(), second: number(), length: number(), share: number(), once: number() > 0, still: number() > 0 })), cuts = many(() => ({ from: word(), to: word(), ago: number(), seconds: number() })), why = pairs();
-  const stages = count(), nodes = count();
-  return { file, size, clips, cuts, why, stages: Array.from({ length: stages }, () => {
+  const lead = r.version > 1 ? leading(r) : null, stages = count(), nodes = count();
+  return { file, size, clips, cuts, why, lead, stages: Array.from({ length: stages }, () => {
     const name = word(), says = pairs(), places = new Float32Array(nodes * 12);
     for (let i = 0; i < places.length; i++) places[i] = number();
     return { name, says, places };
