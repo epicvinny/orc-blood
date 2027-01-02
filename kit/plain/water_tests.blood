@@ -324,6 +324,22 @@ test "numbers of half the length keep what the ground needs of them" {
     for x in [0.0f32, 1.0, -1.0, 0.1, -0.37, 7.113, -63.9, 499.9, 0.0009] { assert (unhalved(half_float(x)) - x).abs() <= x.abs() / 1900.0 }
     assert half_float(1.0e9) == 0x7BFF
 }
+test "a stone under forty centimetres of river keeps its red even at a grazing angle" {
+    let p = ready([])
+    let q = sea_picture(kit.Water { river_bed: .Some(kit.rgb(0xA5EBA2)) })
+    let sent = of(painted(mut p, q, 640, 360), 3).filter { w => w[0] == WATER_NUMBERS }
+    let red = std.f32.from_bits(sent[0][3 + 16 * 4])
+    let green = std.f32.from_bits(sent[0][3 + 16 * 4 + 1])
+    // The short path in water_light. A grey stone reflects red and
+    // green equally before the water takes its share of each.
+    for down in [0.15f32, 0.5, 1.0] {
+        let depth = 0.4f32
+        let sun = 0.6f32
+        let travel = depth / (0.4375 + 0.5625 * down * down).sqrt() + depth / (0.4375 + 0.5625 * sun * sun).sqrt()
+        let ratio = ((green - red) * travel).exp()
+        assert ratio > 0.69 && ratio < 0.77
+    }
+}
 /// What `lifted` in waves.wgsl makes of the numbers that the card gets: the same sum, written once more.
 priv fn lifted_by(words: [u32], first: u64, many: u64, x: f32, z: f32) -> kit.Vec3 {
     let out = kit.Vec3 {}

@@ -33,14 +33,19 @@ priv fn review_track(order: [u8], x: [f32], file: [u8], things: [u8]) -> str fai
     let samples: Vec<figure.Sample> = []
     let k = 0u64
     while k < x.len() {
-        if k + 26 > x.len() { fail bad_track() }
+        if k + 37 > x.len() { fail bad_track() }
         let s = figure.Sample {
             step: x[k].to_u64(), root: vector(x, k + 1), world: matrix(x, k + 4), size: x[k + 16], yaw: x[k + 17],
             cue: x[k + 18].to_u64(), second: x[k + 19], length: x[k + 20], still: x[k + 21] != 0.0,
             plant: x[k + 22], air: x[k + 23], screen: x[k + 25], feet: [], final_pose: [], recording: [], loads: []
         }
         let feet = x[k + 24].to_u64()
-        k += 26
+        s.support = x[k + 26].to_u64()
+        if s.support > 0 {
+            let turn = model.Quat { x: x[k + 30], y: x[k + 31], z: x[k + 32], w: x[k + 33] }
+            s.platform = .Some(model.Trs { move_by: vector(x, k + 27), turn }.to_affine())
+        } else { s.carried = vector(x, k + 34) }
+        k += 37
         if feet > 2 || k + 7 * feet + 24 * n >= x.len() { fail bad_track() }
         for _ in 0..feet {
             s.feet.push(figure.Support { at: vector(x, k), up: vector(x, k + 3), beat: x[k + 6] })

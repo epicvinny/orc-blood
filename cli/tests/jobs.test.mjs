@@ -23,6 +23,33 @@ function game() {
 }
 const picture = { length: WAITING / 4 };
 
+test('a large opening comes out one complete batch at a time and clears once', async () => {
+  const { g } = game(), calls = [];
+  let index;
+  g.i.has = (k) => k === 'orc_batch';
+  g.i.call = (k, h, i) => {
+    if (k === 'orc_commands') return WAITING;
+    if (k === 'orc_batch') { index = i; return picture.length; }
+    calls.push(k);
+  };
+  g.i.alloc = (n) => { assert.equal(n, picture.length); return 16; };
+  g.i.bytes = () => new Uint8Array([index]);
+  g.flush = async ([i]) => { calls.push(i); await Promise.resolve(); calls.push(-i - 1); };
+  g.handOver();
+  await g.flushing;
+  assert.deepEqual(calls, [...Array(4).fill('blood_free'), 'orc_clear', 0, -1, 1, -2, 2, -3, 3, -4]);
+});
+
+test('a short or overlong series of batches never reaches the card', () => {
+  for (const n of [0, WAITING + 1]) {
+    const { g } = game();
+    g.i.has = () => true;
+    g.i.call = (name) => name === 'orc_commands' ? WAITING : n;
+    g.flush = () => assert.fail('incomplete');
+    assert.throws(() => g.handOver(), /batches do not fit/);
+  }
+});
+
 test('many large pictures go to the card while the game still loads', () => {
   const { g, waits } = game(), flushed = [];
   g.flush = (stream) => flushed.push(stream[0]);

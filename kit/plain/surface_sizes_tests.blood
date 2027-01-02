@@ -1,5 +1,33 @@
 namespace plain
 
+test "a planting in its own batch has precisely the ordinary write buffer command" {
+    let cmd = render.Commands.new()
+    let row: [u8; 144] = [42; 144]
+    cmd.write_buffer(772, 0, row)
+    let batch = plant_bytes(772, row.len(), true)
+    batch.push_bytes(row)
+    let bytes = cmd.bytes()
+    assert bytes.len() == batch.len()
+    for i in 0..bytes.len() { assert bytes[i] == batch.view_of()[i] }
+}
+
+test "the opening batches joined together give exactly the ordinary stream, including the last requests" {
+    let p = Painter.new(2)
+    p.out.clear()
+    p.opening.push([1u8, 2, 3, 4])
+    p.opening.push([5u8, 6, 7, 8])
+    p.requests.push_u32_le(0x0C0B0A09)
+    let small: [u8; 4] = [0; 4]
+    assert p.commands(mut small, false) == 12 && small[0] == 0
+    let all: [u8; 12] = [0; 12]
+    assert p.commands(mut all, true) == 12
+    for i in 0..3u64 {
+        assert p.batch(i, mut small, true) == 4
+        for j in 0..4u64 { assert small[j] == all[i * 4 + j] && small[j].to_u64() == i * 4 + j + 1 }
+    }
+    assert p.batch(3, mut small, true) == 0
+}
+
 test "ordinary pictures add no request, a packed sheet appends a replayable one" {
     let p = Painter.new(2)
     p.out.clear()

@@ -52,6 +52,7 @@ pub struct Actor {
     pub lights: bool = true
     priv file: str
     priv tall: f32
+    priv support: SupportFrame = SupportFrame {}
     priv at: Vec3
     priv was_at: Vec3
     priv yaw: f32 = 0.0
@@ -246,6 +247,7 @@ priv fn around(way: Vec3) -> (f32, f32, f32) {
 
 /// Somewhere else at once: after a fall, at the start of a round. The way of the very next step it takes at once too; if that has none, it turns to the next one as ever.
 pub fn Actor.jump_to(mut a: Actor, place: Vec3) {
+    a.support = SupportFrame {}
     if !a.hanging.chains.is_empty() { a.settle() }
     a.playing = .None
     a.at = place
@@ -258,6 +260,7 @@ pub fn Actor.jump_to(mut a: Actor, place: Vec3) {
 /// One step on, after everything else: where its feet are, and which way it goes. Up and down in the way don't count, and with none it stays
 /// turned as it is.
 pub fn Actor.step(mut a: Actor, place: Vec3, way: Vec3) {
+    a.support = SupportFrame {}
     let dt = STEP
     a.was_at = if a.fresh { place } else { a.at }
     let ground = place.minus(a.was_at).level().length()
@@ -276,6 +279,7 @@ pub fn Actor.step(mut a: Actor, place: Vec3, way: Vec3) {
 /// In place of `step` or `treads` in a step in which it stands still as it is, such as the moment in which a blow meets it. Without either of them the pictures between
 /// two steps would go to and fro.
 pub fn Actor.halt(mut a: Actor) {
+    a.support.rides = Vec3 {}
     if !a.hanging.chains.is_empty() { a.hanging.held = true }
     if std.mem.replace(mut a.playing, .None) is .Some(p) {
         if !p.held { for c in mut p.cuts { c.ago += STEP } }
