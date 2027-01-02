@@ -37,6 +37,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `kit.WalkView` turns another walker's place, speed and facing into a smooth step for his figure when his keys are unknown.
 - `actor.led(..)` lets recordings lead a body, in place of `treads`. It goes the way of the recorded person and is softly drawn to the walker, so it falls into a run, and runs on and plants a foot before it turns round. `MotionSet.leads` and `MotionSet.group` take the recordings, several blend at once, and a foot stays where it came down. Actors without it are as before. See "When the recordings lead" in the kit guide.
 
 - `p.worn(actor, "chest", "hips", thing)` straps a shield or a pack to one joint and lays it along the line to another, so it stays at a back that bends. `kit.Handover` has `along` for the same.

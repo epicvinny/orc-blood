@@ -1,0 +1,60 @@
+namespace kit
+
+test "a steady walk keeps its time and its own pace" {
+    let v = WalkView.new()
+    let w = walker(Vec3 {})
+    w.steer.velocity = RIGHT.times(1.5)
+    for i in 0..60u32 {
+        w.at = RIGHT.times(i.to_f32() * 1.5 * STEP)
+        let step = v.step(w, 0.0)
+        assert step.put == (i == 0)
+        assert near3(step.body.at, w.at)
+        assert near3(step.wish, RIGHT)
+        assert near(step.body.steer.speed, 1.5)
+        assert w.steer.speed == 6.0
+    }
+}
+
+test "a fresh place and a jump keep their height and turn by the shorter way" {
+    let v = WalkView.new()
+    let w = walker(Vec3 {})
+    let _ = v.step(w, 3.1)
+    w.at = vec3(0.12, 0.1, 0.0)
+    w.steer.velocity = UP.times(4.0)
+    let a = v.step(w, -3.1)
+    assert a.body.at.x > 0.0 && a.body.at.x < 0.06
+    assert a.body.at.y == w.at.y && a.body.steer.velocity.y == 4.0
+    assert turn_between(3.1, a.yaw) > 0.0 && a.yaw.abs() > 3.1
+    w.at = RIGHT.times(9.0)
+    let b = v.step(w, 0.7)
+    assert b.put && b.body.at == w.at && b.yaw == 0.7
+}
+
+test "the last speed cannot keep him running on the spot" {
+    let v = WalkView.new()
+    let w = walker(Vec3 {})
+    w.steer.velocity = AHEAD.times(5.0)
+    for i in 0..30u32 {
+        let a = v.step(w, 0.0)
+        assert a.body.at.length() <= 0.181
+        if i < 6 { assert near3(a.wish, AHEAD) }
+        if i == 29 { assert a.wish == Vec3 {} && a.body.at.length() < 0.001 }
+    }
+    w.at = AHEAD.times(0.5)
+    let b = v.step(w, 0.0)
+    assert !b.put && near3(b.wish, AHEAD)
+}
+
+test "small changes of speed near rest do not keep starting and stopping him" {
+    let v = WalkView.new()
+    let w = walker(Vec3 {})
+    w.steer.velocity = RIGHT.times(0.18)
+    assert v.step(w, 0.0).wish == Vec3 {}
+    w.steer.velocity = RIGHT
+    let _ = v.step(w, 0.0)
+    w.steer.velocity = RIGHT.times(0.18)
+    for _ in 0..20u32 {
+        w.at.x += 0.003
+        assert near3(v.step(w, 0.0).wish, RIGHT)
+    }
+}

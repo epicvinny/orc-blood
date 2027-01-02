@@ -723,6 +723,8 @@ orc open               # and now they talk; each answer's cost stands in the ter
 
 A game that many play at once says so, and hands on what its host brings. The package `net` does the work; `engine/net/README.md` has the whole way, the server and an example.
 
+To dress a walker whose keys you don't have, keep a `kit.WalkView.new()` for each. Once a step, after the line has filled in the places between messages, call `let seen = view.step(walker, yaw)`. Use `seen.body`, `seen.wish` and `kit.way_of(seen.yaw, 0.0)` for his figure alone. The pace comes from his speed and small corrections in place fade away. Six identical places in a row after the last one bring him to rest. On first sight or a jump of more than three metres `seen.put` says to start the picture here. Keep the original walker for the rules.
+
 ```blood
 fn online() -> bool { true }
 fn wire(mut g: Self, how: kit.Wire) { g.us.wire(how) }                         // alone, a server is there, or the line broke
