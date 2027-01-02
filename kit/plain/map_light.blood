@@ -71,7 +71,7 @@ priv const LEAF_BACK: str = r#"let back = saturate(-dot(n, sun.to_sun.xyz));
     c += p.sky.y * (returned + s.albedo * filtered * (through * shade * mix(0.55, 1.0, more.r) / PI));
     // A shadow map knows only all or nothing. Of the sun that falls on a crown a part goes on from leaf to
     // leaf and comes out on its dark side: without it a bush against the sun is a black hole in a bright meadow.
-    if (told) { c += s.albedo * filtered * (0.30 * cloud / PI) * (p.sky.y * s.occlusion); }"#
+    if (told) { c += s.albedo * filtered * (0.14 * cloud / PI) * (p.sky.y * s.occlusion); }"#
 
 fn map_light(leaves: bool, triplanar: bool = false) -> str {
     // A whole spray can share one normal. Its broad reflection must follow the
