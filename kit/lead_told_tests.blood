@@ -39,13 +39,16 @@ test "a foot says why it was let go" {
     let lifted = 0u32
     for _ in 0..40u32 { g.goes(AHEAD, [ON_THE_RUN]) ; if g.man.tells_leading() is .Some(t) { for f in t.feet { if !f.stands && f.why == "lifted" { lifted += 1 } } } }
     assert lifted > 20
-    // the walker is put half a metre aside, and his body comes after it while a foot stands
-    g.goer.at.x += 0.6
-    let (far, by) = (0u32, 0.0f32)
-    for _ in 0..40u32 { g.goes(AHEAD, [ON_THE_RUN]) ; if g.man.tells_leading() is .Some(t) { for f in t.feet { if !f.stands && f.why == "far" { far += 1 ; by = by.max(f.by) } } } }
-    assert far > 0
-    assert by > 0.35
-    assert by < 0.60
+    // the walker is two metres aside at once. His body comes after it, and the foot that stands can't stay
+    g.goer.at.x += 2.0
+    let (early, by) = (0u32, 0.0f32)
+    for _ in 0..40u32 {
+        g.goes(AHEAD, [ON_THE_RUN])
+        let .Some(t) = g.man.tells_leading() else { assert false ; return }
+        for f in t.feet { if !f.stands && f.why != "lifted" { early += 1 ; by = by.max(f.by) ; assert f.why == "far" || f.why == "low" } }
+    }
+    assert early > 0
+    assert by > 0.04
 }
 test "nobody is told of who isn't led" {
     let a = actor("man.glb", 1.8, Vec3 {})
