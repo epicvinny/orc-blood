@@ -1595,14 +1595,6 @@ fn on_screen(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4))
 }
 "#
 
-pub const FOAM_WGSL: str = r#"// Foam shared by open water and running water.
-struct Foam { cover: f32, colour: vec3f, lean: vec2f, rough: f32, air: f32 }
-fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
-  return Foam(saturate(fresh), vec3f(1.0), vec2f(0.0), 0.4, 0.0);
-}
-fn milky(scatter: vec3f, air: f32) -> vec3f { return scatter; }
-"#
-
 pub const FOG_WGSL: str = r#"// A stack of sheets, one per depth slice. More close to the eye than far
 // away. All passes use these same boundaries, including the one at zero.
 struct Fog {
@@ -7039,11 +7031,14 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let vis = 0.5 / max(nl * sqrt(facing * facing * (1.0 - a2) + a2) + facing * sqrt(nl * nl * (1.0 - a2) + a2), 0.001);
   // Stretch the sun path by the unresolved slopes along the view.
   let tangent = normalize(cross(n, view) + vec3f(0.00001, 0.0, 0.0));
-  let axes = clamp(vec2f(across, along) + floor2, vec2f(0.00015), vec2f(0.5625));
+  // A veil of high cloud leaves no sharp image of the sun to mirror, only
+  // a halo some ten degrees wide with a small part of its light.
+  let veil = smoothstep(0.35, 0.92, frame.tone.z);
+  let axes = clamp(vec2f(across, along) + floor2 + 0.0076 * veil, vec2f(0.00015), vec2f(0.5625));
   let h = vec2f(dot(half_way, tangent), dot(half_way, cross(n, tangent)));
   let norm = nh * nh + dot(h * h, 1.0 / axes);
   let lobe = select(a2 / (spread * spread), 1.0 / max(0.00001, sqrt(axes.x * axes.y) * norm * norm), sea_water);
-  let glint = sunny * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
+  let glint = sunny * mix(1.0, 0.11, veil) * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), mix(400.0, 9.0, veil));
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
   let shaded = mix(vec3f(1.0), stones, bank);
@@ -7061,10 +7056,6 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));
 }
-"#
-
-pub const WATER_LIVE_WGSL: str = r#"struct Live { rise: f32, lean: vec2f, flow: vec2f, foam: f32, old: f32, air: f32, share: f32 }
-fn live_at(world: vec2f) -> Live { return Live(0.0, vec2f(0.0), vec2f(0.0), 0.0, 0.0, 0.0, 0.0); }
 "#
 
 pub const WATER_MAPS_WGSL: str = r#"// Four maps of how steep the waves make the water round the camera, each coarser and wider than the one before. A pixel looks here instead of adding up

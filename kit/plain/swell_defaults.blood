@@ -1,0 +1,13 @@
+namespace plain
+
+/// Standalone surface defaults. When a solver and foam material provide these shaders, omit this file.
+priv const FOAM_WGSL: str = r#"// Foam shared by open water and running water.
+struct Foam { cover: f32, colour: vec3f, lean: vec2f, rough: f32, air: f32 }
+fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
+  return Foam(saturate(fresh), vec3f(1.0), vec2f(0.0), 0.4, 0.0);
+}
+fn milky(scatter: vec3f, air: f32) -> vec3f { return scatter; }
+"#
+priv const WATER_LIVE_WGSL: str = r#"struct Live { rise: f32, lean: vec2f, flow: vec2f, foam: f32, old: f32, air: f32, share: f32 }
+fn live_at(world: vec2f) -> Live { return Live(0.0, vec2f(0.0), vec2f(0.0), 0.0, 0.0, 0.0, 0.0); }
+"#
