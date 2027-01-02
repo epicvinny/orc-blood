@@ -7,8 +7,9 @@ const WHY = {
   far: (by) => `let go: ${cm(by)} cm from where the recordings have it`,
   turned: (by) => `let go: he had turned ${Math.round(by * 180 / Math.PI)} degrees round it`,
   low: (by) => `let go: his hips would have had to go down ${cm(by)} cm for it`,
+  set: (by) => `set right at rest: it stood ${cm(by)} cm beside its place`,
 };
-const FEW = { far: 'too far', turned: 'turned', low: 'hips too low' };
+const FEW = { far: 'too far', turned: 'turned', low: 'hips too low', set: 'set right' };
 const cm = (x) => (x * 100).toFixed(0), at = (r) => `${r.clip} at ${r.second.toFixed(2)} s`;
 /** How far the body is from where the game has him, on the level. */
 export const apartAt = (s) => (s?.lead ? Math.hypot(s.lead.walker[0] - s.feet[0], s.lead.walker[2] - s.feet[2]) : null);
@@ -50,9 +51,10 @@ export function ledInWords(led, { most = 8, from = 0, to = Infinity } = {}) {
   const lines = [], { taken, apart, feet } = led, few = (all, say) => [...all.slice(0, most).map(say), ...(all.length > most ? [`  and ${all.length - most} more (--all)`] : [])];
   lines.push(`His recordings lead him in ${led.steps} steps, ${taken.length === 1 ? 'one of them' : `${taken.length} one after another`}. His body is ${cm(apart.mean)} cm from the walker on average, ${cm(apart.most)} at most (step ${apart.step}).`);
   lines.push(...few(taken, (t) => `  step ${String(t.step).padStart(4)}  ${at(t)}${t.was ? ` after ${at(t.was)}` : ''}${t.has === null ? `, has ${Math.round(t.share * 100)}% of him at most` : t.has > t.step ? `, has all of him from ${t.has} on` : ''}${t.rate ? `, ${t.rate[0].toFixed(2) === t.rate[1].toFixed(2) ? `${t.rate[0].toFixed(2)}` : `${t.rate[0].toFixed(2)} to ${t.rate[1].toFixed(2)}`} times as fast as recorded` : ''}`));
-  const stood = ['left', 'right'].flatMap((side) => feet[side].map((f) => ({ side, ...f }))).sort((a, b) => a.from - b.from), early = stood.filter((f) => f.why && f.why !== 'lifted');
+  const stood = ['left', 'right'].flatMap((side) => feet[side].map((f) => ({ side, ...f }))).sort((a, b) => a.from - b.from), set = stood.filter((f) => f.why === 'set'), early = stood.filter((f) => f.why && f.why !== 'lifted' && f.why !== 'set');
   if (stood.length) lines.push(`His feet stand ${stood.length} times, ${early.length ? `and ${early.length === 1 ? 'one of them is' : `${early.length} of them are`} let go though the recording has the foot down:` : 'and each until its recording lifts it.'}`);
   lines.push(...few(early, (f) => `  ${f.side} foot, steps ${f.from} to ${f.to}, ${WHY[f.why](f.by)}${f.without ? `; it stands again after ${f.without} steps` : ''}`));
+  if (set.length) lines.push(`At rest he sets ${set.length === 1 ? 'a foot' : `${set.length} feet`} right: ${set.slice(0, most).map((f) => `the ${f.side} one in step ${f.to + 1}, which stood ${cm(f.by)} cm beside its place`).join(', ')}.`);
   return lines;
 }
 /** One step of it with all that has him. */
@@ -70,7 +72,7 @@ export function ledShort(s) {
 /** How a led foot stands, in the form in which a planned one is told (kit/legs.blood): its beat is up to 1 on the ground and more in the air. */
 export const legsOfLed = ({ feet: [left, right] }) => { const one = (f) => [...f.at, ...f.up, f.stands ? 0.5 : 1.5, 1, 0]; return { shows: 1, much: 1, aloft: 0, left: one(left), right: one(right) }; };
 /** Which feet stand, in two letters, and which one is free though its recording has it down. */
-export const feetAt = (s) => ['L', 'R'].map((c, k) => { const f = s.lead.feet[k]; return f.stands ? c : f.why !== 'lifted' ? c.toLowerCase() : '.'; }).join('');
+export const feetAt = (s) => ['L', 'R'].map((c, k) => { const f = s.lead.feet[k]; return f.stands ? c : f.why !== 'lifted' && f.why !== 'set' ? c.toLowerCase() : '.'; }).join('');
 
 /** Rows for below the curves of orc pose: what leads him, and where a foot was let go though its recording has it down. [{ name, spans: [[i, text], ..] }]. */
 export function rowsOfLed(steps) {

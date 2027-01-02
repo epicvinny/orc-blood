@@ -68,6 +68,13 @@ priv fn fix_of(e: model.LoadError) -> str {
 
 /// A joint by its name in the file.
 pub fn Body.joint(b: Body, name: str) -> Joint { Joint { node: b.model.find_node(name) ?? NOWHERE } }
+/// Where a joint is while nobody has moved it, in the axes and the units of the file.
+pub fn Body.spot_at_rest(b: Body, joint: Joint) -> model.Vec3 {
+    let at = model.Vec3 {}
+    let next: Option<u64> = if joint.node < b.model.nodes.len() { .Some(joint.node) } else { .None }
+    while next is .Some(n) { at = b.model.nodes[n].rest.to_affine().point(at) ; next = b.model.nodes[n].parent }
+    at
+}
 /// Which of these joints aren't there: for one clear message at the start.
 pub fn Body.missing(b: Body, names: [str]) -> Vec<str> { [n.clone() for n in names if b.model.find_node(n).is_none()] }
 /// The names of all nodes, parents before their children: for a message when a name isn't there.

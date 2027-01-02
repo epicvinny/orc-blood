@@ -20,4 +20,4 @@ pub fn Actor.tells_leading(a: Actor) -> Option<ToldLeading> {
         feet: [ToldFoot { at: vec3(f.at.x, f.ground, f.at.z), up: f.up, stands: f.stands, holds: f.holds, off: f.off.length(), turn: f.turn, why: f.let_go.word(), by: f.by } for f in l.feet]
     })
 }
-fn LetsGo.word(w: LetsGo) -> str { match w { .Lifted => "lifted", .Far => "far", .Turned => "turned", .Low => "low" } }
+fn LetsGo.word(w: LetsGo) -> str { match w { .Lifted => "lifted", .Far => "far", .Turned => "turned", .Low => "low", .Set => "set" } }

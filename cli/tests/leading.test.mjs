@@ -41,6 +41,12 @@ test('the sentences name the recording, and the foot that was let go too early w
   assert.equal(ledShort(steps[2]), 'led by Start at 0.22 s (100%, 1.10 times as fast); 42 cm from the walker; left foot let go: 36 cm from where the recordings have it');
 });
 
+test('a foot that he sets right at rest is no fault', () => {
+  const rest = lead('Stand', 1), all = [step([rest], 1, [foot(true), foot(true)]), step([rest], 1, [foot(false, { why: 'set', by: 0.18 }), foot(true)]), step([rest], 1, [foot(true), foot(true)])], words = ledInWords(ledIn(all, 20)).join('\n');
+  assert.match(words, /His feet stand 3 times, and each until its recording lifts it\.\nAt rest he sets a foot right: the left one in step 21, which stood 18 cm beside its place\.$/);
+  assert.equal(feetAt(all[1]), '.R');
+});
+
 test('rows for below the curves begin anew when a recording is taken again', () => {
   const rows = rowsOfLed(steps);
   assert.deepEqual(rows.map((r) => r.name), ['led by', 'left let go']);

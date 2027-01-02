@@ -68,6 +68,35 @@ test "a foot stands where it is slow and low" {
     assert marks[12].left == 0.0
     assert marks[3].even == 1.0
 }
+test "the rounds of his feet are counted from where each comes down" {
+    let s = recordings()
+    let c = s.courses[0].clone()
+    // two rounds in the 1.2 seconds, and the left foot comes down at the beginning of each
+    assert c.rounds.len() == c.frames.len()
+    assert (c.rounds[36] - c.rounds[0] - 2.0).abs() < 0.01
+    assert (c.rounds[0] - c.rounds[0].round()).abs() < 0.06
+    assert (c.rounds[9] - c.rounds[0] - 0.5).abs() < 0.06
+    assert s.courses[1].rounds.is_empty()
+}
+test "arms that hold something swing in time with his feet" {
+    let g = led_man()
+    for _ in 0..120u32 { g.man.stride_on("arm.R", "Holds", 0.8, 0.2) ; g.goes(AHEAD, [ON_THE_RUN]) }
+    let (falls, stood) = (0u32, true)
+    for _ in 0..150u32 {
+        g.man.stride_on("arm.R", "Holds", 0.8, 0.2)
+        g.goes(AHEAD, [ON_THE_RUN])
+        let .Some(l) = g.man.seen(1.0).lead else { assert false ; return }
+        let stands = l.left.beat < 1.0
+        if stands && !stood {
+            // as his left foot comes down they are at the second that was told for it
+            let round = (g.man.seen(1.0).limbs[0].clips[0].at - 0.2) / 0.8
+            assert (round - round.round()).abs() < 0.1
+            falls += 1
+        }
+        stood = stands
+    }
+    assert falls >= 4
+}
 test "the body goes with its recording and is never far from who leads it at an even run" {
     let g = led_man()
     for _ in 0..180u32 { g.goes(AHEAD, [ON_THE_RUN]) }
@@ -150,13 +179,21 @@ test "a foot that his own legs had down stays there when his recordings take him
     let .Some(was) = g.man.seen(1.0).legs else { assert false ; return }
     assert was.much > 0.6
     assert was.aloft < 0.3
-    g.goes(Vec3 {}, [AT_REST])
+    for _ in 0..10u32 { g.goes(Vec3 {}, [AT_REST]) }
     let .Some(m) = g.man.seen(1.0).lead else { assert false ; return }
-    assert m.left.at.minus(was.left.at).level() == Vec3 {}
-    for _ in 0..30u32 { g.goes(Vec3 {}, [AT_REST]) }
+    assert m.left.at.minus(was.left.at).level().length() < 0.002
+    assert m.right.at.minus(was.right.at).level().length() < 0.002
+    // and when he has been at rest for a moment he sets one after the other right
+    let both = 0u32
+    for _ in 0..90u32 {
+        g.goes(Vec3 {}, [AT_REST])
+        let .Some(l) = g.man.seen(1.0).lead else { assert false ; return }
+        if l.left.holds < 0.5 && l.right.holds < 0.5 { both += 1 }
+    }
+    assert both == 0
     let .Some(l) = g.man.seen(1.0).lead else { assert false ; return }
-    assert l.left.at.minus(was.left.at).level().length() < 0.002
-    assert l.right.at.minus(was.right.at).level().length() < 0.002
+    assert l.left.at.minus(vec3(-0.15, 0.0, 0.1)).level().length() < 0.03
+    assert l.right.at.minus(vec3(0.15, 0.0, -0.1)).level().length() < 0.03
 }
 test "a wall is between him and nothing" {
     let g = led_man()
