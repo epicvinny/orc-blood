@@ -33,20 +33,22 @@ fn from_tile(p: vec2f) -> vec2f {
 
 struct Rafts {
     a: vec2f, b: vec2f, ja: vec2f, jb: vec2f,
-    dx: vec2f, dy: vec2f, weight: f32,
+    ax: vec2f, ay: vec2f, bx: vec2f, by: vec2f, weight: f32,
 }
 
 fn carried(tex: texture_2d<f32>, r: Rafts, scale: f32, swap: bool, sharp: f32) -> vec4f {
-    let x = r.dx * (sharp / scale);
-    let y = r.dy * (sharp / scale);
-    let a = textureSampleGrad(tex, repeated, r.a / scale + select(r.ja, r.ja.yx, swap), x, y);
-    let b = textureSampleGrad(tex, repeated, r.b / scale + select(r.jb, r.jb.yx, swap), x, y);
+    let k = sharp / scale;
+    let a = textureSampleGrad(tex, repeated, r.a / scale + select(r.ja, r.ja.yx, swap), r.ax * k, r.ay * k);
+    let b = textureSampleGrad(tex, repeated, r.b / scale + select(r.jb, r.jb.yx, swap), r.bx * k, r.by * k);
     return mix(a, b, r.weight);
 }
 
 // A current draws its foam out into strands. The caller shrinks p.y by this
 // much. Bubbles stay round.
 var<private> drawn_out: f32 = 1.0;
+// By how much the flow differs from one pixel to the next, to the right and
+// down. Where a current shears, it squeezes the foam it carries.
+var<private> shear: vec4f = vec4f(0.0);
 
 fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
     let supply = max(fresh, 0.0) + 0.68 * max(old, 0.0);
@@ -58,14 +60,21 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     var w = abs(age.x) * 2.0;
     w += w * (1.0 - w) * (0.5 - w);
     let gain = inverseSqrt(w * w + (1.0 - w) * (1.0 - w));
-    let step_ = flow * (0.625 / (1.0 + length(flow) * 0.095));
+    let reach = 0.625 / (1.0 + length(flow) * 0.095);
+    let step_ = flow * reach;
+    let ax = dx - shear.xy * (reach * age.x);
+    let ay = dy - shear.zw * (reach * age.x);
+    let bx = dx - shear.xy * (reach * age.y);
+    let by = dy - shear.zw * (reach * age.y);
+    let long = vec2f(1.0, drawn_out);
     let seed = vec2f(0.618, 0.755);
     let r = Rafts(across_tile(p - step_ * age.x), across_tile(p - step_ * age.y),
         fract(floor(cycle.x) * seed), fract(floor(cycle.y) * seed + 0.37),
-        across_tile(dx), across_tile(dy), w);
-    let round_ = Rafts(across_tile((p - step_ * age.x) / vec2f(1.0, drawn_out)), across_tile((p - step_ * age.y) / vec2f(1.0, drawn_out)),
-        r.ja, r.jb, across_tile(dx / vec2f(1.0, drawn_out)), across_tile(dy / vec2f(1.0, drawn_out)), w);
-    let blur = smoothstep(0.012, 0.15, max(length(dx), length(dy)));
+        across_tile(ax), across_tile(ay), across_tile(bx), across_tile(by), w);
+    let round_ = Rafts(across_tile((p - step_ * age.x) / long), across_tile((p - step_ * age.y) / long), r.ja, r.jb,
+        across_tile(ax / long), across_tile(ay / long), across_tile(bx / long), across_tile(by / long), w);
+    let seen = mix(max(length(ax), length(ay)), max(length(bx), length(by)), w);
+    let blur = smoothstep(0.012, 0.15, seen);
     let large = carried(lace, r, 2.9, false, 1.0);
     let fine = carried(lace, r, 1.05, true, 1.0);
     let heap = carried(stream, r, 2.4, true, 1.0);
@@ -114,7 +123,8 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
         opacity = mix(opacity, full, core);
         dense = mix(dense, full, core);
     }
-    let pixel = max(length(dx), length(dy)) * 68.0;
+    // The bubbles lie in metres, not in the strands' shrunk axis.
+    let pixel = mix(max(length(ax / long), length(ay / long)), max(length(bx / long), length(by / long)), w) * 68.0;
   let resolved = close * (1.0 - smoothstep(0.055, 0.21, pixel));
   if (resolved > 0.0 && opacity > 0.04) {
     // Advect the holes with the very same two rafts. They cluster

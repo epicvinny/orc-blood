@@ -51,6 +51,8 @@ fn toss(n: f32) -> vec3f {
     y = y * cos(angle) - across * sin(angle);
     fade *= drift.w * smoothstep(0.0, 0.56, clock) * (1.0 - smoothstep(period * 0.48, period, clock));
     fade *= 1.0 - smoothstep(1.35, 2.0, centre.y - root.y);
+    // Whoever stands in the mist sees through the puffs next to them.
+    fade *= smoothstep(1.0, 7.0, length(centre));
   } else if (ring) {
     kind = 2.0;
     centre.y = root.y + 0.008;

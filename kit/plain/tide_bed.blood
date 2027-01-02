@@ -25,9 +25,6 @@ fn Painter.prepare_tide_bed(mut p: Painter, n: u32) {
     p.out.buffer(TIDE_BASIN, 32, render.UNIFORM)
     p.out.layout(CHART_LAYOUT, [.Uniform])
     p.out.group(CHART_GROUP, CHART_LAYOUT, [(.Uniform, TIDE_GRID)])
-    p.out.shader(CHART_PASS + 100, "$TIDE_GRID_WGSL$TIDE_CHART_WGSL")
-    let slot = render.VertexSlot { stride: RIVER_BYTES, per_instance: false, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
-    p.out.pipeline(CHART_PASS, render.Pipeline { shader: CHART_PASS + 100, layouts: [CHART_LAYOUT], slots: [slot], targets: [.Rgba16Float, .R16Float], cull: 0 })
     p.out.layout(SOLID_LAYOUT, [.Uniform, .Texture])
     p.out.group(SOLID_GROUP, SOLID_LAYOUT, [(.Uniform, TIDE_GRID), (.Texture, CHANNEL)])
     p.out.shader(SOLID_PASS + 100, "$TIDE_GRID_WGSL$TIDE_SOLID_WGSL")
@@ -35,6 +32,13 @@ fn Painter.prepare_tide_bed(mut p: Painter, n: u32) {
     p.out.shader(TIDE_FILL + 100, "$TIDE_GRID_WGSL$TIDE_FILL_WGSL")
     let tex = 0x80000000u32
     p.extra(32, [TIDE_FILL, TIDE_FILL + 100, TIDE_GRID, tex | WATER_BED, tex | CHANNEL, tex | MOUTH, tex | SOLID_TOP, TIDE_FLOOR, TIDE_BASIN])
+}
+
+/// Comes after the rivers, for it reads the same maps of their current.
+fn Painter.prepare_tide_chart(mut p: Painter) {
+    p.out.shader(CHART_PASS + 100, "$TIDE_GRID_WGSL$TIDE_CHART_WGSL")
+    let slot = render.VertexSlot { stride: RIVER_BYTES, per_instance: false, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
+    p.out.pipeline(CHART_PASS, render.Pipeline { shader: CHART_PASS + 100, layouts: [CHART_LAYOUT, CURRENT_LAYOUT], slots: [slot], targets: [.Rgba16Float, .R16Float], cull: 0 })
 }
 
 @derive(Copy)
@@ -76,8 +80,6 @@ fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, ba
     p.out.write_buffer(TIDE_BASIN, 0, b.view_of())
     p.out.pass(1, [render.ColorTarget { texture: CHANNEL, clear: .Some([0.0,0.0,0.0,0.0]) },
         render.ColorTarget { texture: MOUTH, clear: .Some([1.0,0.0,0.0,0.0]) }], .None)
-    p.out.use_group(0, CHART_GROUP)
-    p.out.use_pipeline(CHART_PASS)
     let (low, high) = (level, level)
     let inland = false
     let mouth = false
@@ -90,6 +92,9 @@ fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, ba
             low = low.min(reach.middle.y - reach.half.y)
             high = high.max(reach.middle.y + reach.half.y)
             if !bound {
+                p.out.use_pipeline(CHART_PASS)
+                p.out.use_group(0, CHART_GROUP)
+                p.out.use_group(1, p.water.rivers[i].group)
                 p.out.vertices(0, id, 0)
                 p.out.indices(id + 1, 0)
                 bound = true

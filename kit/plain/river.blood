@@ -112,6 +112,7 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
     p.out.shader(WATER_SHADERS + 9, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$RIVER_BANK_WGSL")
     p.out.pipeline(RIVER_BANK, render.Pipeline { shader: WATER_SHADERS + 9, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     if p.shared.want.motion { p.water_travels(RIVER_TRAVEL, RIVER_WGSL, "Ribbon", [slot]) }
+    if p.water.tide.side > 0 { p.prepare_tide_chart() }
     for n in 0..p.water.waves.basin.rivers.len() {
         let across = p.water.waves.basin.rivers[n].across().to_u64()
         let points = p.water.waves.basin.rivers[n].points(RIVER_CLOSE)

@@ -1636,20 +1636,22 @@ fn from_tile(p: vec2f) -> vec2f {
 
 struct Rafts {
     a: vec2f, b: vec2f, ja: vec2f, jb: vec2f,
-    dx: vec2f, dy: vec2f, weight: f32,
+    ax: vec2f, ay: vec2f, bx: vec2f, by: vec2f, weight: f32,
 }
 
 fn carried(tex: texture_2d<f32>, r: Rafts, scale: f32, swap: bool, sharp: f32) -> vec4f {
-    let x = r.dx * (sharp / scale);
-    let y = r.dy * (sharp / scale);
-    let a = textureSampleGrad(tex, repeated, r.a / scale + select(r.ja, r.ja.yx, swap), x, y);
-    let b = textureSampleGrad(tex, repeated, r.b / scale + select(r.jb, r.jb.yx, swap), x, y);
+    let k = sharp / scale;
+    let a = textureSampleGrad(tex, repeated, r.a / scale + select(r.ja, r.ja.yx, swap), r.ax * k, r.ay * k);
+    let b = textureSampleGrad(tex, repeated, r.b / scale + select(r.jb, r.jb.yx, swap), r.bx * k, r.by * k);
     return mix(a, b, r.weight);
 }
 
 // A current draws its foam out into strands. The caller shrinks p.y by this
 // much. Bubbles stay round.
 var<private> drawn_out: f32 = 1.0;
+// By how much the flow differs from one pixel to the next, to the right and
+// down. Where a current shears, it squeezes the foam it carries.
+var<private> shear: vec4f = vec4f(0.0);
 
 fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
     let supply = max(fresh, 0.0) + 0.68 * max(old, 0.0);
@@ -1661,14 +1663,21 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     var w = abs(age.x) * 2.0;
     w += w * (1.0 - w) * (0.5 - w);
     let gain = inverseSqrt(w * w + (1.0 - w) * (1.0 - w));
-    let step_ = flow * (0.625 / (1.0 + length(flow) * 0.095));
+    let reach = 0.625 / (1.0 + length(flow) * 0.095);
+    let step_ = flow * reach;
+    let ax = dx - shear.xy * (reach * age.x);
+    let ay = dy - shear.zw * (reach * age.x);
+    let bx = dx - shear.xy * (reach * age.y);
+    let by = dy - shear.zw * (reach * age.y);
+    let long = vec2f(1.0, drawn_out);
     let seed = vec2f(0.618, 0.755);
     let r = Rafts(across_tile(p - step_ * age.x), across_tile(p - step_ * age.y),
         fract(floor(cycle.x) * seed), fract(floor(cycle.y) * seed + 0.37),
-        across_tile(dx), across_tile(dy), w);
-    let round_ = Rafts(across_tile((p - step_ * age.x) / vec2f(1.0, drawn_out)), across_tile((p - step_ * age.y) / vec2f(1.0, drawn_out)),
-        r.ja, r.jb, across_tile(dx / vec2f(1.0, drawn_out)), across_tile(dy / vec2f(1.0, drawn_out)), w);
-    let blur = smoothstep(0.012, 0.15, max(length(dx), length(dy)));
+        across_tile(ax), across_tile(ay), across_tile(bx), across_tile(by), w);
+    let round_ = Rafts(across_tile((p - step_ * age.x) / long), across_tile((p - step_ * age.y) / long), r.ja, r.jb,
+        across_tile(ax / long), across_tile(ay / long), across_tile(bx / long), across_tile(by / long), w);
+    let seen = mix(max(length(ax), length(ay)), max(length(bx), length(by)), w);
+    let blur = smoothstep(0.012, 0.15, seen);
     let large = carried(lace, r, 2.9, false, 1.0);
     let fine = carried(lace, r, 1.05, true, 1.0);
     let heap = carried(stream, r, 2.4, true, 1.0);
@@ -1717,7 +1726,8 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
         opacity = mix(opacity, full, core);
         dense = mix(dense, full, core);
     }
-    let pixel = max(length(dx), length(dy)) * 68.0;
+    // The bubbles lie in metres, not in the strands' shrunk axis.
+    let pixel = mix(max(length(ax / long), length(ay / long)), max(length(bx / long), length(by / long)), w) * 68.0;
   let resolved = close * (1.0 - smoothstep(0.055, 0.21, pixel));
   if (resolved > 0.0 && opacity > 0.04) {
     // Advect the holes with the very same two rafts. They cluster
@@ -3890,6 +3900,15 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   return go * p.y + vec2f(-go.y, go.x) * p.x;
 }
 
+// Small whirls that bend the strands. The straight blend between texels
+// would crease every strand at the same few centimetres, like a seam.
+fn eddies(uv: vec2f) -> vec2f {
+  let size = vec2f(textureDimensions(lace, 4));
+  let p = uv * size - 0.5;
+  let f = fract(p);
+  return textureSampleLevel(lace, repeated, (floor(p) + f * f * (3.0 - 2.0 * f) + 0.5) / size, 4.0).ba - 0.5;
+}
+
 @fragment fn fs(r: Ribbon) -> @location(0) vec4f {
   let far = max(length(r.place), 0.0001);
   let view = -r.place / far;
@@ -3936,7 +3955,7 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   let sx = dpdx(r.down.zw);
   let sy = dpdy(r.down.zw);
   if (mapped) {
-    let wobble = textureSampleLevel(lace, repeated, r.down.wz * vec2f(0.11, 0.09) + time * vec2f(0.021, -0.33), 2.5).ba - 0.5;
+    let wobble = eddies(r.down.wz * vec2f(0.11, 0.09) + time * vec2f(0.021, -0.33)) * 1.2;
     let shift = (ux * sx + uy * sy) / max(sx * sx + sy * sy, vec2f(0.0000001));
     let relief = textureSampleGrad(current, soft_, uv + shift * wobble * vec2f(0.34, 0.20) * saturate(speed), 1, ux, uy);
     let slope = relief.xy * 2.0 - 1.0;
@@ -3951,7 +3970,7 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   let grade = min(abs(dot(r.lies.xy, way)), 1.7);
   let falling = smoothstep(0.22, 0.94, grade);
   drawn_out = 0.19;
-  let sway = textureSampleLevel(lace, repeated, r.down.wz * vec2f(0.13, 0.071) + time * vec2f(0.017, -0.071 * clamp(speed, 0.2, 3.0) * 0.5), 2.0).ba - 0.5;
+  let sway = eddies(r.down.wz * vec2f(0.13, 0.071) + time * vec2f(0.017, -0.11)) * 1.1;
   let p = vec2f(r.down.w + sway.x * 0.85 * saturate(speed) * (1.0 - 0.9 * falling), (r.down.z - world.y) * drawn_out);
   let dx = dpdx(p);
   let dy = dpdy(p);
@@ -3966,7 +3985,9 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, wake_foam(ring.w)) + live.foam * live.share;
   // Once it falls, the water flies straight on.
   let goes = mix(flow, vec2f(max(r.runs.w, 1.0), flow.y * 0.15), falling * select(0.0, 1.0, mapped));
-  let foam = foam_at(p, goes.yx * vec2f(1.0, drawn_out * (1.0 + grade)), fresh, live.old * live.share, far, dx, dy);
+  let carries = goes.yx * vec2f(1.0, drawn_out * (1.0 + grade));
+  shear = vec4f(dpdx(carries), dpdy(carries));
+  let foam = foam_at(p, carries, fresh, live.old * live.share, far, dx, dy);
   let distance = saturate(far / 260.0);
   var slope = still + ripples * (1.0 - 0.7 * foam.rough) + stream_axes(foam.lean, go);
   slope *= mix(1.0, 0.55, distance);
@@ -3980,9 +4001,13 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
     n = normalize(view + ray);
   }
   // Small waves turn the mirrored ray further from one pixel to the next than the far bank is wide.
-  let ray_x = dpdx(ray);
-  let ray_y = dpdy(ray);
-  let turns = select(ray_x, ray_y, dot(ray_y, ray_y) > dot(ray_x, ray_x));
+  // Ask the water alone. The rim of a raft would make four pixels flash at once.
+  let bare = (still + ripples) * mix(1.0, 0.55, distance);
+  let swell = bare.x * way + bare.y * across;
+  let turn_x = dpdx(swell);
+  let turn_y = dpdy(swell);
+  let turn = select(turn_x, turn_y, dot(turn_y, turn_y) > dot(turn_x, turn_x));
+  let turns = vec3f(turn.x, 0.0, turn.y) * (-2.0 * min(1.0, 0.12 / max(length(turn), 0.0001))) * (1.0 - foam.rough);
   let churn = smoothstep(0.55, 2.3, speed) * saturate(deep * 9.0);
   let lost = smoothstep(0.03, 0.45, max(length(dx), length(dy))) * saturate(length(ripples) * 1.6);
   let rough = mix(min(mix(0.045, 0.16, distance) + rest * 0.25 + churn * 0.13 + lost * 0.12, 0.42), 0.55, foam.rough);
@@ -5017,6 +5042,8 @@ fn toss(n: f32) -> vec3f {
     y = y * cos(angle) - across * sin(angle);
     fade *= drift.w * smoothstep(0.0, 0.56, clock) * (1.0 - smoothstep(period * 0.48, period, clock));
     fade *= 1.0 - smoothstep(1.35, 2.0, centre.y - root.y);
+    // Whoever stands in the mist sees through the puffs next to them.
+    fade *= smoothstep(1.0, 7.0, length(centre));
   } else if (ring) {
     kind = 2.0;
     centre.y = root.y + 0.008;
@@ -6830,20 +6857,46 @@ fn light_at(p: Point) -> vec4f {
 
 pub const TIDE_CHART_WGSL: str = r#"// Look straight down through the river mesh. Keep the chart current in
 // world axes, including its cross-stream component at a bend.
+@group(1) @binding(0) var current: texture_2d_array<f32>;
 struct Course {
   @builtin(position) at: vec4f,
   @location(0) chart: vec4f,
   @location(1) sea: f32,
+  // Place in the map of a surveyed river, then one where there is a map.
+  @location(2) map: vec3f,
+  @location(3) down: vec2f,
 }
 @vertex fn vs(@location(0) at: vec4f, @location(1) down: vec4f,
               @location(2) runs: vec4f, @location(3) lies: vec4f) -> Course {
-  let flow = down.xy*down.w + vec2f(-down.y,down.x)*runs.x;
-  return Course(overhead(at.xz), vec4f(at.y-grid.sea,flow,lies.w), lies.z);
+  // A river with a map keeps times and places where the others keep their
+  // current. Read as metres a second they would tear the water apart.
+  let mapped = runs.w < 0.0;
+  let flow = select(down.xy*down.w + vec2f(-down.y,down.x)*runs.x, vec2f(0.0), mapped);
+  return Course(overhead(at.xz), vec4f(at.y-grid.sea,flow,lies.w), lies.z,
+                vec3f(runs.xy,select(0.0,1.0,mapped)), down.xy);
+}
+fn texel(p: vec2i) -> vec2f {
+  return textureLoad(current,clamp(p,vec2i(0),vec2i(textureDimensions(current))-1),0,0).xy;
+}
+fn measured(uv: vec2f) -> vec2f {
+  let p = uv*vec2f(textureDimensions(current))-0.5;
+  let i = vec2i(floor(p));
+  let f = fract(p);
+  let near = mix(texel(i),texel(i+vec2i(1,0)),f.x);
+  let other = mix(texel(i+vec2i(0,1)),texel(i+vec2i(1,1)),f.x);
+  return mix(near,other,f.y)*vec2f(10.0,8.0) - vec2f(2.0,4.0);
 }
 struct Chart { @location(0) river: vec4f, @location(1) sea: f32 }
 @fragment fn fs(c: Course) -> Chart {
   if (!new_ground(vec2i(c.at.xy))) { discard; }
-  return Chart(c.chart,c.sea);
+  var river = c.chart;
+  if (c.map.z > 0.5) {
+    let flow = measured(c.map.xy);
+    let way = c.down*inverseSqrt(max(dot(c.down,c.down),0.000001));
+    let world = way*flow.x + vec2f(-way.y,way.x)*flow.y;
+    river = vec4f(river.x,world,river.w);
+  }
+  return Chart(river,c.sea);
 }
 "#
 

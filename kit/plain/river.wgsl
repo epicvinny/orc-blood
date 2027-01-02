@@ -62,6 +62,15 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   return go * p.y + vec2f(-go.y, go.x) * p.x;
 }
 
+// Small whirls that bend the strands. The straight blend between texels
+// would crease every strand at the same few centimetres, like a seam.
+fn eddies(uv: vec2f) -> vec2f {
+  let size = vec2f(textureDimensions(lace, 4));
+  let p = uv * size - 0.5;
+  let f = fract(p);
+  return textureSampleLevel(lace, repeated, (floor(p) + f * f * (3.0 - 2.0 * f) + 0.5) / size, 4.0).ba - 0.5;
+}
+
 @fragment fn fs(r: Ribbon) -> @location(0) vec4f {
   let far = max(length(r.place), 0.0001);
   let view = -r.place / far;
@@ -108,7 +117,7 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   let sx = dpdx(r.down.zw);
   let sy = dpdy(r.down.zw);
   if (mapped) {
-    let wobble = textureSampleLevel(lace, repeated, r.down.wz * vec2f(0.11, 0.09) + time * vec2f(0.021, -0.33), 2.5).ba - 0.5;
+    let wobble = eddies(r.down.wz * vec2f(0.11, 0.09) + time * vec2f(0.021, -0.33)) * 1.2;
     let shift = (ux * sx + uy * sy) / max(sx * sx + sy * sy, vec2f(0.0000001));
     let relief = textureSampleGrad(current, soft_, uv + shift * wobble * vec2f(0.34, 0.20) * saturate(speed), 1, ux, uy);
     let slope = relief.xy * 2.0 - 1.0;
@@ -123,7 +132,7 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   let grade = min(abs(dot(r.lies.xy, way)), 1.7);
   let falling = smoothstep(0.22, 0.94, grade);
   drawn_out = 0.19;
-  let sway = textureSampleLevel(lace, repeated, r.down.wz * vec2f(0.13, 0.071) + time * vec2f(0.017, -0.071 * clamp(speed, 0.2, 3.0) * 0.5), 2.0).ba - 0.5;
+  let sway = eddies(r.down.wz * vec2f(0.13, 0.071) + time * vec2f(0.017, -0.11)) * 1.1;
   let p = vec2f(r.down.w + sway.x * 0.85 * saturate(speed) * (1.0 - 0.9 * falling), (r.down.z - world.y) * drawn_out);
   let dx = dpdx(p);
   let dy = dpdy(p);
@@ -138,7 +147,9 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, wake_foam(ring.w)) + live.foam * live.share;
   // Once it falls, the water flies straight on.
   let goes = mix(flow, vec2f(max(r.runs.w, 1.0), flow.y * 0.15), falling * select(0.0, 1.0, mapped));
-  let foam = foam_at(p, goes.yx * vec2f(1.0, drawn_out * (1.0 + grade)), fresh, live.old * live.share, far, dx, dy);
+  let carries = goes.yx * vec2f(1.0, drawn_out * (1.0 + grade));
+  shear = vec4f(dpdx(carries), dpdy(carries));
+  let foam = foam_at(p, carries, fresh, live.old * live.share, far, dx, dy);
   let distance = saturate(far / 260.0);
   var slope = still + ripples * (1.0 - 0.7 * foam.rough) + stream_axes(foam.lean, go);
   slope *= mix(1.0, 0.55, distance);
@@ -152,9 +163,13 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
     n = normalize(view + ray);
   }
   // Small waves turn the mirrored ray further from one pixel to the next than the far bank is wide.
-  let ray_x = dpdx(ray);
-  let ray_y = dpdy(ray);
-  let turns = select(ray_x, ray_y, dot(ray_y, ray_y) > dot(ray_x, ray_x));
+  // Ask the water alone. The rim of a raft would make four pixels flash at once.
+  let bare = (still + ripples) * mix(1.0, 0.55, distance);
+  let swell = bare.x * way + bare.y * across;
+  let turn_x = dpdx(swell);
+  let turn_y = dpdy(swell);
+  let turn = select(turn_x, turn_y, dot(turn_y, turn_y) > dot(turn_x, turn_x));
+  let turns = vec3f(turn.x, 0.0, turn.y) * (-2.0 * min(1.0, 0.12 / max(length(turn), 0.0001))) * (1.0 - foam.rough);
   let churn = smoothstep(0.55, 2.3, speed) * saturate(deep * 9.0);
   let lost = smoothstep(0.03, 0.45, max(length(dx), length(dy))) * saturate(length(ripples) * 1.6);
   let rough = mix(min(mix(0.045, 0.16, distance) + rest * 0.25 + churn * 0.13 + lost * 0.12, 0.42), 0.55, foam.rough);
