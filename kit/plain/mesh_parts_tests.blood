@@ -1,0 +1,71 @@
+namespace plain
+
+struct PartsGame {}
+impl kit.Game for PartsGame {
+    fn about() -> kit.About { kit.about("Parts").model("tile.glb") }
+    fn mapped_meshes() -> bool { true }
+    fn meshes(level: u32) -> Vec<kit.Mesh> {
+        let m = kit.Mesh.new()
+        m.mapping = .Some(.Layers(0, 1.25))
+        m.called("tile")
+        m.triplanar = true
+        for v in [kit.UP, kit.RIGHT, kit.AHEAD] { let _ = m.mapped(v, kit.UP, kit.UP, kit.UP) }
+        m.join(0, 1, 2)
+        [kit.box_mesh(), m, kit.Mesh.new()]
+    }
+    fn start(seed: u64, level: u32) -> Self { PartsGame {} }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {}
+    fn draw(g: Self, mut p: kit.Picture) {}
+    fn state(g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) {}
+    fn auto(g: Self) -> Option<kit.Moves> { .None }
+}
+
+priv fn receive_part(h: u64, which: u32) -> Vec<u8> {
+    let b: Vec<u8> = []
+    let n = read_part(h, which, mut b)
+    b = Vec.filled(n.to_u64(), 0u8)
+    assert read_part(h, which, mut b) == n
+    b
+}
+
+test "a worker gives the same mesh buffers and leaves the same slots for files" {
+    let shapes = PartsGame.meshes(2)
+    let last = mesh_part<PartsGame>(2, 1, shapes[1..].to_vec())
+    let first = mesh_part<PartsGame>(2, 0, [shapes[0].clone()])
+    let heads = std.bytes.Bytes.new()
+    let uploads = std.bytes.Bytes.new()
+    for h in [first, last] {
+        let b = receive_part(h, 0)
+        heads.push_u32_le(b.len().to_u32())
+        heads.push_bytes(b)
+        uploads.push_bytes(receive_part(h, 1))
+    }
+    let one = open<PartsGame>(7, 2)
+    let many = open<PartsGame>(7, 2, true)
+    assert many.painter.own == 0 && many.painter.out.bytes().len() > 0
+    many.painter.out.clear()
+    many.join_parts(heads.view_of())
+    assert one.painter.wrong.is_empty() && many.painter.wrong.is_empty()
+    assert many.painter.triplanar
+    assert many.painter.own == 3 && many.painter.own_names[1] == "tile"
+    assert many.painter.maps[5] is .Some(.Layers(0, _))
+    for j in 0..one.painter.counts.len() {
+        assert many.painter.counts[j] == one.painter.counts[j]
+        assert many.painter.vertex_caps[j] == one.painter.vertex_caps[j]
+        assert many.painter.index_caps[j] == one.painter.index_caps[j]
+        assert many.painter.boxes[j].0.x == one.painter.boxes[j].0.x
+        assert many.painter.blows[j] == one.painter.blows[j]
+    }
+    let reference = Painter.new(2)
+    reference.map_shapes(shapes, 1)
+    reference.prepare([])
+    reference.out.clear()
+    for i in 0..shapes.len() { reference.first_mesh(i, shapes[i]) }
+    let expected = reference.out.bytes()
+    assert expected.len() == uploads.len()
+    for i in 0..expected.len() { assert expected[i] == uploads.view_of()[i] }
+    let bad = Painter.new(2)
+    bad.from_parts(heads.view_of()[..heads.len() - 1], true, 1)
+    assert !bad.wrong.is_empty()
+}

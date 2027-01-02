@@ -20,7 +20,7 @@ priv const FIGURE_MIRROR_GROUP: u32 = 646
 priv const PAINTED_FIGURE: u32 = 647
 
 /// One of the game's files. `guest` has it once it has come, and nothing before.
-struct Role { file: str, guest: Vec<Guest> }
+struct Role { file: str, guest: Vec<Guest>, loans: Vec<Loan> = [] }
 struct Guest {
     body: figure.Body
     /// Posed anew for every actor: it keeps nothing.
@@ -123,11 +123,11 @@ priv fn Cast.group(c: Cast, mut p: Painter) {
 }
 
 /// The file with this number has come, or won't. `asker`: under which number the painter asks for its pictures.
-fn Cast.comes(mut c: Cast, n: u64, ok: bool, bytes: [u8], asker: u64, mut p: Painter) {
+fn Cast.comes(mut c: Cast, n: u64, ok: bool, bytes: [u8], asker: u64, mut p: Painter, baked: bool = false) {
     if n >= c.roles.len() || !c.roles[n].guest.is_empty() { return }
     let name = c.roles[n].file.clone()
     if !ok { p.says("The figure assets/$name didn't come. Put the file there, or take it out of `figures`.") ; return }
-    if (c.takes.view_of().find_index { t => t.index == n }) is .Some(k) { c.take_file(k, bytes, asker, mut p) ; return }
+    if (c.takes.view_of().find_index { t => t.index == n }) is .Some(k) { c.take_file(k, bytes, asker, mut p, baked) ; return }
     match try figure.load(bytes) {
         .Ok(b) => c.enters(n, move b, asker, mut p)
         .Err(t) => p.says("The figure assets/$name can't be used. ${t.what} ${t.fix}")
@@ -360,6 +360,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
     let s = a.seen(between)
     let .Some(r) = c.role(s.file) else { return .None }
     if c.roles[r].guest.is_empty() { return .None }
+    c.keys_for(r)
     let size = c.roles[r].guest[0].stands_for(s, a.front)
     let print = a.footprint(between)
     let straight = if print is .Some(f) { f.much <= 0.0 || kit.turn_between(f.yaw, s.yaw).abs() < TURNED } else { true }

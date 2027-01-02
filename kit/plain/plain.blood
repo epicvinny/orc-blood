@@ -102,7 +102,7 @@ priv const SPRITE_BYTES: u32 = 64
 /// More than this many sprites are left out, the last ones first.
 priv const MOST_SPRITES: u64 = 20000
 /// box, ball, cylinder, plane.
-priv const BUILT_IN: u32 = 4
+const BUILT_IN: u32 = 4
 
 struct Painter {
     shared: SharedFrame = SharedFrame {}
@@ -336,7 +336,7 @@ fn Painter.prepare(mut p: Painter, own: [kit.Mesh]) {
     for i in 0..own.len() { p.first_mesh(i, own[i]) }
     p.own = own.len().to_u32()
 }
-priv fn Painter.first_mesh(mut p: Painter, i: u64, m: kit.Mesh) {
+fn Painter.first_mesh(mut p: Painter, i: u64, m: kit.Mesh) {
     if m.mapping.is_some() && p.maps.is_empty() { p.says("Shape $i has a mapping. Say fn mapped_meshes() -> bool { true } in the game's impl.") }
     if m.mapping.is_none() && !m.coordinates.is_empty() { p.says("Shape $i has picture coordinates. Give the mesh a mapping.") }
     let broken = false
@@ -385,6 +385,11 @@ fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4], coat: u32 
 }
 /// Gives it to the card and says which one it is.
 priv fn Painter.mesh(mut p: Painter, corners: [u8], indices: [u32]) -> u32 {
+    let n = p.mesh_slot()
+    p.upload_mesh(n, corners, indices)
+    n
+}
+fn Painter.mesh_slot(mut p: Painter) -> u32 {
     let n = p.counts.len().to_u32()
     p.counts.push(0)
     p.vertex_caps.push(0)
@@ -398,7 +403,6 @@ priv fn Painter.mesh(mut p: Painter, corners: [u8], indices: [u32]) -> u32 {
     p.stuffs.push(0)
     p.leafy.push(false)
     p.forms.push(.None)
-    p.upload_mesh(n, corners, indices)
     n
 }
 
@@ -453,7 +457,7 @@ fn Painter.apply_mesh_updates(mut p: Painter, updates: [kit.MeshUpdate]) {
     }
 }
 
-priv fn number_at(b: [u8], i: u64) -> f32 { std.f32.from_bits(b[i].to_u32() | b[i + 1].to_u32() << 8 | b[i + 2].to_u32() << 16 | b[i + 3].to_u32() << 24) }
+fn number_at(b: [u8], i: u64) -> f32 { std.f32.from_bits(b[i].to_u32() | b[i + 1].to_u32() << 8 | b[i + 2].to_u32() << 16 | b[i + 3].to_u32() << 24) }
 /// Whether a corner says how the wind takes it: wind_mark in models.blood. It stands where its place in a picture would, or with pictures where its light would.
 priv fn has_marks(corners: [u8]) -> bool {
     let first: u64 = 28

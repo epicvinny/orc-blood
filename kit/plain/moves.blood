@@ -8,6 +8,49 @@ struct Take {
     needs: Vec<u64> = []
     model: Option<model.Model> = .None
     asker: u64 = 0
+    holder: Option<(u64, u64)> = .None
+}
+
+/// Each role has its own joint numbers. Keep its tracks here while
+/// another role uses the keys. The names and lengths stay on both bodies.
+struct Loan { library: u64, first: u64, tracks: Vec<Vec<model.Track>> = [] }
+
+priv fn pass_keys(mut from: model.Clip, mut to: model.Clip) {
+    to.times = std.mem.replace(mut from.times, [])
+    to.values = std.mem.replace(mut from.values, [])
+}
+
+priv fn Cast.take_back(mut c: Cast, j: u64) {
+    let .Some((n, k)) = c.takes[j].holder else { return }
+    let .Some(source) = std.mem.replace(mut c.takes[j].model, .None) else { return }
+    let first = c.roles[n].loans[k].first
+    for i in 0..source.clips.len() {
+        pass_keys(mut c.roles[n].guest[0].body.model.clips[first + i], mut source.clips[i])
+        let tracks = std.mem.replace(mut c.roles[n].guest[0].body.model.clips[first + i].tracks, [])
+        c.roles[n].loans[k].tracks.push(move tracks)
+    }
+    c.takes[j].model = .Some(move source)
+    c.takes[j].holder = .None
+}
+
+/// Pose one actor at a time. Only a change of body has to move anything,
+/// and even then none of the sample arrays is copied.
+fn Cast.keys_for(mut c: Cast, n: u64) {
+    for k in 0..c.roles[n].loans.len() {
+        let j = c.roles[n].loans[k].library
+        if c.takes[j].holder is .Some((r, _)) && r == n { continue }
+        c.take_back(j)
+        let .Some(source) = std.mem.replace(mut c.takes[j].model, .None) else { continue }
+        let first = c.roles[n].loans[k].first
+        for i in 0..source.clips.len() {
+            pass_keys(mut source.clips[i], mut c.roles[n].guest[0].body.model.clips[first + i])
+            let tracks = std.mem.replace(mut c.roles[n].loans[k].tracks[i], [])
+            c.roles[n].guest[0].body.model.clips[first + i].tracks = move tracks
+        }
+        c.roles[n].loans[k].tracks.clear()
+        c.takes[j].model = .Some(move source)
+        c.takes[j].holder = .Some((n, k))
+    }
 }
 
 fn Cast.borrows(mut c: Cast, pairs: [(str, str)], mut p: Painter) {
@@ -33,11 +76,24 @@ priv fn Cast.takes_from(mut c: Cast, n: u64, library: bool) -> u64 {
     c.takes.len() - 1
 }
 
-fn Cast.take_file(mut c: Cast, k: u64, bytes: [u8], asker: u64, mut p: Painter) {
+fn move_options(library: bool) -> model.LoadOptions {
+    model.LoadOptions { from_anywhere: !library, bake_fps: if library { 60.0 } else { 30.0 } }
+}
+
+fn Cast.take_file(mut c: Cast, k: u64, bytes: [u8], asker: u64, mut p: Painter, baked: bool = false) {
     let library = c.takes[k].library
     let file = c.roles[c.takes[k].index].file.clone()
-    let options = model.LoadOptions { from_anywhere: !library, bake_fps: if library { 60.0 } else { 30.0 } }
-    match try model.load(bytes, options) {
+    if baked && library {
+        let r = std.bytes.Reader.new(bytes)
+        let status = r.u32_le()
+        if status == .Some(1) && model.unpack(mut r) is .Some(m) && r.remaining() == 0 {
+            c.taken(k, move m, asker, mut p)
+        } else if status == .Some(0) && (try std.text.from_utf8_slice(bytes[4..bytes.len()])) is .Ok(why) {
+            p.says("Can't read assets/$file. $why")
+        } else { p.says("The moves in assets/$file came back broken.") }
+        return
+    }
+    match try model.load(bytes, move_options(library)) {
         .Err(e) => p.says("Can't read assets/$file. ${e.message()}")
         .Ok(m) => c.taken(k, move m, asker, mut p)
     }
@@ -59,29 +115,43 @@ fn Cast.taken(mut c: Cast, k: u64, move loaded: model.Model, asker: u64, mut p: 
         let .Some(m) = std.mem.replace(mut c.takes[i].model, .None) else { continue }
         let n = c.takes[i].index
         let name = c.roles[n].file.clone()
-        for j in c.takes[i].needs {
-            let .Some(source) = c.takes[j].model else { continue }
-            if borrow_clips(mut m, source) is .Some(problem) {
+        let needs = c.takes[i].needs.clone()
+        for j in needs {
+            c.take_back(j)
+            let .Some(source) = std.mem.replace(mut c.takes[j].model, .None) else { continue }
+            let first = m.clips.len()
+            if borrow_clips(mut m, mut source) is .Some(problem) {
                 let from = c.roles[c.takes[j].index].file.clone()
                 p.says("Can't give assets/$name the clips in assets/$from. $problem Make the moves again for this figure.")
                 return
             }
+            c.takes[j].model = .Some(move source)
+            c.roles[n].loans.push(Loan { library: j, first })
         }
         let own = c.takes[i].asker
         match try figure.of(move m) {
             .Err(t) => p.says("The figure assets/$name can't be used. ${t.what} ${t.fix}")
             .Ok(body) => c.enters(n, move body, own, mut p)
         }
+        if c.roles[n].guest.is_empty() { return }
+        for k in 0..c.roles[n].loans.len() {
+            let j = c.roles[n].loans[k].library
+            c.takes[j].holder = .Some((n, k))
+        }
     }
 }
 
 /// Mesh nodes and their order may differ. Joint names, parents and rest poses may not.
-fn borrow_clips(mut m: model.Model, source: model.Model) -> Option<str> {
+fn borrow_clips(mut m: model.Model, mut source: model.Model) -> Option<str> {
     let indices: Vec<Option<u64>> = []
     for n in source.nodes { indices.push(m.find_node(n.name)) }
-    for take in source.clips {
-        if m.find_clip(take.name).is_some() { return .Some("Two clips are called ${take.name}.") }
-        let clip = take.clone()
+    for i in 0..source.clips.len() {
+        if m.find_clip(source.clips[i].name).is_some() { return .Some("Two clips are called ${source.clips[i].name}.") }
+        let times = std.mem.replace(mut source.clips[i].times, [])
+        let values = std.mem.replace(mut source.clips[i].values, [])
+        let clip = source.clips[i].clone()
+        clip.times = move times
+        clip.values = move values
         for track in mut clip.tracks {
             if track.path is .Morph(_) { return .Some("A clip changes the shape of a mesh.") }
             let n = source.nodes[track.node]

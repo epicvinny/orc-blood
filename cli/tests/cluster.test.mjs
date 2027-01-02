@@ -30,6 +30,27 @@ test('compute counts as a timed pass and a steady dispatch can replay', () => {
   assert.throws(() => Host.prototype.run.call({ device: { createCommandEncoder: () => ({}) } }, words([34, 2, 31, 4])), /outside a pass/);
 });
 
+test('replacing the inputs keeps the compute pipeline until the shader goes', () => {
+  const groups = [], made = [];
+  const device = {
+    createCommandEncoder: () => ({ finish() {} }), queue: { submit() {} },
+    createComputePipeline: ({ compute }) => {
+      made.push(compute.module);
+      return { getBindGroupLayout: () => compute.module };
+    },
+    createBindGroup: ({ layout, entries }) => groups.push([layout, entries[0].resource.buffer]),
+  };
+  const host = Object.assign(Object.create(Host.prototype), { device, objects: new Map() });
+  host.put(40, { kind: 'shader', module: 'first' });
+  for (const id of [1, 2]) host.put(id, { kind: 'buffer', buffer: id });
+  host.run(words([32, 3, 70, 40, 1], [2, 1, 70], [32, 3, 70, 40, 2]));
+  host.free(40);
+  host.put(40, { kind: 'shader', module: 'next' });
+  host.run(words([32, 3, 71, 40, 1]));
+  assert.deepEqual(made, ['first', 'next']);
+  assert.deepEqual(groups, [['first', 1], ['first', 2], ['next', 1]]);
+});
+
 test('the card picks detail, rejects hidden, tiny and off-screen copies and keeps sun casters', async () => {
   const browser = await launch();
   try {
@@ -81,7 +102,9 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       }
       const plants = buffer(2, data.byteLength, s, data);
       // The argument rows can be in a different order from the mesh slots.
-      const bins = buffer(3, 96, s, new Uint32Array([0, 2, 0, 1, 1, 3, 0, 1, 2, 1, 0, 1, 3, 0, 0, 1, 5, 4, 0, 1, 6, 5, 0, 1]));
+      // The last word carries the seats in each list above the number of lists.
+      const seats = (count, lists = 1) => (count << 3) | lists;
+      const bins = buffer(3, 96, s, new Uint32Array([0, 2, 0, seats(1), 1, 3, 0, seats(1), 2, 1, 0, seats(1), 3, 0, 0, seats(2), 5, 4, 0, seats(1), 6, 5, 0, seats(1)]));
       buffer(4, 16 * 80, s | GPUBufferUsage.VERTEX);
       const args = buffer(5, 200, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
       const sides = new Float32Array(32);
@@ -113,7 +136,7 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       sides.set([0, 0, 1, 5, 1, 0, 0, 0.02], 24);
       device.queue.writeBuffer(plants, 0, data);
       device.queue.writeBuffer(control, 0, sides);
-      device.queue.writeBuffer(bins, 0, new Uint32Array([0, 0, 0, 1, 1, 1, 1, 3, 4, 4, 0, 1, 5, 5, 3, 3, 14, 8, 0, 1, 15, 9, 0, 1]));
+      device.queue.writeBuffer(bins, 0, new Uint32Array([0, 0, 0, seats(1), 1, 1, 1, seats(1, 3), 4, 4, 0, seats(1), 5, 5, 3, seats(3, 3), 14, 8, 0, seats(1), 15, 9, 0, seats(1)]));
       device.queue.writeBuffer(args, 0, new Uint32Array(50));
       host.run(new Uint8Array(new Uint32Array([33, 4, 12, Math.ceil(n / 64), 1, 1]).buffer));
       const read = device.createCommandEncoder();

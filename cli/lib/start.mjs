@@ -37,18 +37,24 @@ function listen() {
   if (!navigator.gpu) return;
   const pending = new WeakMap();
   wrap(Worker.prototype, 'postMessage', function (call, message) {
-    if (message?.job) {
-      if (!pending.has(this)) {
-        const jobs = [];
-        pending.set(this, jobs);
-        this.addEventListener('message', ({ data }) => {
-          if (data.init) return;
-          const job = jobs.shift();
-          if (!job) return;
-          row('worker', job.at, job.bytes).result = data.result?.byteLength;
-        });
-      }
-      pending.get(this).push({ at: now(), bytes: message.job.byteLength });
+    const work = message?.job || message?.part !== undefined || message?.file && message?.bytes;
+    // On the module message we can listen before the game. Its last
+    // result can start a long chain of file deliveries in microtasks.
+    if ((message?.module || work) && !pending.has(this)) {
+      const jobs = [];
+      pending.set(this, jobs);
+      this.addEventListener('message', ({ data }) => {
+        if (data.init) return;
+        const job = jobs.shift();
+        if (!job) return;
+        const item = row(job.name, job.at, job.bytes, job.file);
+        item.result = (data.result ?? (data.file ? data.head : data.commands))?.byteLength;
+        if (data.part !== undefined) item.part = data.part;
+      });
+    }
+    if (work) {
+      pending.get(this).push({ at: now(), name: message.job ? 'worker' : message.file ? 'opening file' : 'opening part',
+        file: message.file, bytes: (message.job ?? message.bytes)?.byteLength ?? 0 });
     }
     return call();
   });
@@ -92,7 +98,7 @@ function listen() {
       if (item) item.id = id;
       return call();
     });
-    wrap(Host.prototype, 'pipelineBeside', (call, id) => {
+    for (const method of ['startPipeline', 'pipelineBeside']) wrap(Host.prototype, method, (call, id) => {
       beside = id;
       try { return call(); } finally { beside = undefined; }
     });

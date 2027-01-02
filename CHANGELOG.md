@@ -10,6 +10,13 @@ For those who change the engine: whoever changes something that a game notices w
 
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
 - `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.
+- Figures that share a moves file keep one set of sample arrays. A game opening in parts may also give `orc_open_bake` to read those files on the workers.
+
+- Games can build large fixed meshes while files load and the driver compiles pipelines. The optional `orc_open_` exports are in `kit/README.md`. In `orc speed --start --json`, workers report `opening part` and `opening file`.
+
+- The page keeps the compute pipeline when a change in size gives it new buffers or textures.
+
+- With diving on at the start, both views of the water surface are ready before the camera gets there.
 
 - Games can export `orc_command_slice` to give the page even one large first upload with only a few megabytes of temporary room in the game.
 - Put a still with the game's name in `assets/orc-title.jpg` to show it with the loading line until the game begins. Leave buttons out of the picture. The page keeps the ordinary title if the file is absent or unreadable.

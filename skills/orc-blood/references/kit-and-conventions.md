@@ -134,6 +134,8 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 ## Models, figures, and sound pitfalls
 
+- For expensive fixed meshes give the same list in consecutive ranges with `plain.opening_plan`, `plain.mesh_part`, `plain.read_part`, `plain.new_in_parts` and `plain.join_parts`. Keep `meshes` for the tools. Add `orc_open_bake` with `plain.move_part` to read moves on the same workers. See the kit README.
+
 - Large mesh uploads can use the optional `orc_batch(h: u64, index: u32, mut out: [u8]) -> u32` export calling `plain.batch<Play>(h, index, mut out)`. Keep `orc_commands` too. The page reads the same bytes in smaller parts and clears them together.
 - For a large first picture, export `orc_command_slice(h: u64, offset: u32, mut out: [u8]) -> u32` calling `plain.command_slice<Play>(h, offset, mut out)`. This lets the page collect even a single large upload with little temporary memory in the game.
 - For a large static planting, `plant_parts(g: Self) -> Option<kit.PlantParts>` can name the number of parts, room in copies, models and use of near shadows, crowns or occlusion. Return copies from `planted_part(g: Self, part: u32) -> Vec<kit.Cluster>` in order at first draw. Put every assembly in part zero. Use only data unchanged by scenes and steps.

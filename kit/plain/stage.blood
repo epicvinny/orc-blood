@@ -17,6 +17,8 @@ struct Stage<G> {
     drawn_bars: Vec<kit.WorldBar>
     /// The files of its models, in their order.
     files: Vec<str>
+    /// A page that takes uploads in parts can plant once the models are in.
+    before_plant: u64 = 0
     /// Its figures: one, or none for a game that names none.
     cast: Vec<Cast>
     order: Order
@@ -32,11 +34,11 @@ priv fn Stage.scan_first<G: kit.Game>(mut s: Stage<G>) {
     s.painter.wants_pictured(first.pictured)
     if G.monitors() && !first.screens.is_empty() { s.painter.prepare_screens() }
     if G.decals() && !first.decals.is_empty() && !s.painter.decal_room { s.painter.prepare_decals() }
-    if G.waters() && first.water.is_some() { s.painter.prepare_water(G.basin(), if first.water is .Some(w) { w.level } else { 0.0 }) }
+    if G.waters() && first.water is .Some(w) { s.painter.prepare_water(G.basin(), w.level, w.dive) }
     if first.pictured { for t in first.things { if look_of(t) == t.stuff.code() { s.painter.needs(t.stuff) } } }
 }
 
-fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
+fn open<G: kit.Game>(seed: u64, level: u32, parts: bool = false) -> Stage<G> {
     let l = std.num.min(level, 2)
     let run = kit.run<G>(seed, if G.temporal() { std.num.min(level, 3) } else { l })
     let painter = Painter.new(l, G.shadows(level))
@@ -60,9 +62,17 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let about = G.about()
     let coats = G.surface_layers()
     if !coats.is_empty() { painter.coatings(move coats, about.models(), G.figures()) }
-    let shapes = G.meshes(l)
-    if G.mapped_meshes() { painter.map_shapes(shapes, about.models().len()) }
-    painter.first_meshes(move shapes)
+    if parts {
+        // Reserve the two extra uniform rows until the workers can tell
+        // us whether any mapped shape uses them. Shaders can start now.
+        painter.blades = G.mapped_meshes()
+        painter.prepare([])
+        painter.blades = false
+    } else {
+        let shapes = G.meshes(l)
+        if G.mapped_meshes() { painter.map_shapes(shapes, about.models().len()) }
+        painter.first_meshes(move shapes)
+    }
     // The mesh lists and their planted copies need not live together.
     if G.clusters() {
         painter.clusters.built = run.game.assemblies()
@@ -74,9 +84,9 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
             painter.range_pipelines()
         }
         if plan is .Some(parts) { painter.wait_for_parts(parts, about.models().len()) }
-        else { painter.roots(mut roots, about.models().len()) }
+        else { painter.roots(mut roots, about.models().len(), parts) }
     }
-    if G.mapped_meshes() { painter.map_pipelines() }
+    if G.mapped_meshes() && !parts { painter.map_pipelines() }
     painter.reflections_are(about.reflections())
     painter.skies_are(about.skies())
     let cast: Vec<Cast> = []
@@ -105,6 +115,9 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     if G.clusters() && !later.is_empty() { later = [n for n in later if !painter.clusters.sources.contains(n)] }
     let order = order_of(files.len() + figures.len() + painter.reflections.files.len() + painter.skies.files.len(), later)
     let s = Stage { run, painter, level: l, aspect: 16.0 / 9.0, has_drawn: false, drawn_camera: kit.Camera { at: kit.UP }, drawn_labels: [], drawn_bars: [], files, cast, order }
+    if G.clusters() && parts && s.painter.clusters.parts.is_some() && later.is_empty() {
+        s.before_plant = s.files.len()
+    }
     s.scan_first()
     s
 }
@@ -252,7 +265,15 @@ pub fn file<G: kit.Game + std.Storable>(h: u64, i: u32, ok: u32, bytes: [u8]) {
     if i.to_u64() < s.order.asked.len() {
         let n = s.order.asked[i.to_u64()]
         s.order.came(i.to_u64())
-        s.file(n, ok != 0, bytes)
+        s.file(n, ok != 0, bytes, ok == 2)
+        if kit.Game.clusters<G>() && s.before_plant > 0 && n < s.files.len() {
+            s.before_plant -= 1
+            // Reuse the space for the figures and their clips. A missing
+            // model still follows the ordinary retry path at the first draw.
+            if s.before_plant == 0 && s.painter.wrong.is_empty() && s.painter.clusters.absent.is_empty() {
+                s.painter.grow_parts(s.run.game)
+            }
+        }
         s.looks_at(n)
     }
     std.hot.box_put(h, move s)
@@ -287,7 +308,7 @@ pub fn job_done<G: kit.Game + std.Storable>(h: u64, result: [u8]) {
     }
     std.hot.box_put(h, move s)
 }
-fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8]) {
+fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8], baked: bool = false) {
     let models = s.files.len()
     if i < s.painter.store.rooms.len() && s.painter.store.rooms[i].loading {
         // a line that is gone, or a game that was put online anew: nobody should lose a game for sharper pictures
@@ -312,7 +333,7 @@ fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8]) {
         return
     }
     if i >= models {
-        if !G.figures().is_empty() { s.cast[0].comes(i - models, ok, bytes, i, mut s.painter) }
+        if !G.figures().is_empty() { s.cast[0].comes(i - models, ok, bytes, i, mut s.painter, baked) }
         return
     }
     let name = s.files[i].clone()

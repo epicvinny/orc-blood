@@ -167,6 +167,7 @@ fn Cast.march(mut c: Cast, mut q: kit.Picture, mut p: Painter, only_actors: bool
         c.marches[k].far = 0
         let r = c.marches[k].role
         if c.roles[r].guest.is_empty() { continue }
+        c.keys_for(r)
         let indices = c.crew.indices(c.roles[r].guest[0].kind)
         c.marches[k].bake(c.roles[r].guest[0], c.roles[r].file, indices, mut p)
     }

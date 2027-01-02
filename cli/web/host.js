@@ -345,8 +345,9 @@ export class Host {
   /** During loading let the driver make pipelines alongside the file workers.
    *  Keep the order of the streams: the next one can use the last one's layouts.
    *  Once play starts the host no longer needs the extra references. */
-  loading(here, wrong) {
+  loading(here, wrong, parts = false) {
     this.kept = new Map();
+    if (parts) return this.uploading(here, wrong);
     let last = Promise.resolve();
     return {
       send: (stream) => {
@@ -364,6 +365,39 @@ export class Host {
         }
       },
     };
+  }
+  /** Submit uploads in order while the driver works. Some make textures
+   *  with a render pass. Compile what those passes need on the spot. */
+  uploading(here, wrong) {
+    const pipes = new Map();
+    return {
+      send: (stream) => {
+        if (!here()) return;
+        const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), used = new Set();
+        for (let p = 0; p + 2 <= w.length; p += 2 + w[p + 1]) if (w[p] === 13) used.add(w[p + 2]);
+        this.starting = { pipes, used };
+        try { this.run(stream); } catch (e) { wrong(e); } finally { this.starting = null; }
+      },
+      end: async () => {
+        for (const work of pipes.values()) await work;
+      },
+    };
+  }
+  startPipeline(id, w) {
+    const words = this.madeOf(w), kept = this.kept;
+    const spec = this.pipelineSpec(w);
+    let work = this.starting.pipes.get(words);
+    if (!work) {
+      work = this.device.createRenderPipelineAsync(spec).catch(() => this.device.createRenderPipeline(spec)).then((made) => {
+        kept.set(words, { made, key: kept.size + 1 });
+        return made;
+      });
+      this.starting.pipes.set(words, work);
+    }
+    // A later upload can use an earlier pipeline before the driver replies.
+    const o = { kind: 'pipeline', pipeline: null, ready: work, now: () => o.pipeline ??= this.device.createRenderPipeline(spec) };
+    this.put(id, o);
+    work.then((made) => { o.pipeline = made; o.ready = o.now = null; }, () => {});
   }
   /** Has the pipelines of a stream made side by side before it runs, where they are kept. Each takes the driver long, and `run` would have them one after the other. What can't be made is
    *  left to `run`, which says why. */
@@ -468,6 +502,7 @@ export class Host {
           case 11: {
             const spec = w.subarray(a + 1, p), { meanwhile, stands } = this.get(spec[0], 'shader'), instead = stands ? stands.get(id) : meanwhile && id + meanwhile;
             if (instead && this.beside) this.pipelineBeside(id, instead, spec, stands);
+            else if (this.starting && !this.starting.used.has(id)) this.startPipeline(id, spec);
             else this.put(id, { kind: 'pipeline', pipeline: this.pipeline(spec), ...(this.pricing && { spec: spec.slice(), shader: spec[0], slots: spec[11] }) });
             break;
           }
@@ -502,7 +537,7 @@ export class Host {
             const po = this.get(id, 'pipeline');
             hasSlot0 = (po.slots ?? 1) > 0;
             stands = po.pipeline ? null : po.stands;
-            pass.setPipeline(overrides?.get(id) ?? po.pipeline ?? po.instead);
+            pass.setPipeline(overrides?.get(id) ?? po.pipeline ?? po.instead ?? po.now?.());
             break;
           }
           case 14: pass.setBindGroup(id, this.get(stands?.get(w[a + 1]) ?? w[a + 1], 'group').group); break;
@@ -532,8 +567,10 @@ export class Host {
           }
           case 22: this.results.delete(id); break;
           case 32: {
-            const { module } = this.get(w[a + 1], 'shader');
-            const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'cs' } });
+            // A resize replaces the bindings. The entry point and its
+            // automatic layout stay the same for the life of the shader.
+            const shader = this.get(w[a + 1], 'shader');
+            const pipeline = shader.compute ??= device.createComputePipeline({ layout: 'auto', compute: { module: shader.module, entryPoint: 'cs' } });
             const entries = Array.from(w.subarray(a + 2, p), (key, binding) => {
               const item = this.get(key & 0x7fffffff, key & 0x80000000 ? 'texture' : 'buffer');
               return { binding, resource: item.view ?? { buffer: item.buffer } };
@@ -719,6 +756,11 @@ export class Host {
     // that one may still be on its way itself: then what stands for it stands for this one, too, with the groups that go with it
     const other = this.get(instead, 'pipeline');
     const o = { kind: 'pipeline', pipeline: null, instead: other.pipeline ?? other.instead, stands: stands ?? (other.pipeline ? null : other.stands) };
+    if (other.ready) {
+      o.ready = other.ready;
+      o.now = other.now;
+      other.ready.then((made) => { o.instead = made; o.ready = o.now = null; }, () => {});
+    }
     this.put(id, o);
     const gen = this.runId;
     this.later.push(o);

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { launch } from '../lib/browser.mjs';
-import { Game, WAITING } from '../web/game.js';
+import { Game, WAITING, openingParts } from '../web/game.js';
 import { game as folder } from './kit.mjs';
 
 /** A game whose module only keeps what it is given, until `orc_clear`. */
@@ -49,6 +49,87 @@ test('a single large write leaves the game in slices and is read as one command 
   assert.throws(() => g.draw(320, 180), /wrong size/);
   assert.equal(free, 2);
   assert.equal(cleared, 1);
+});
+
+test('the page starts files once and delivers opening parts in order, even when the first comes last', async () => {
+  const requests = [], workers = [];
+  const make = () => {
+    const w = { postMessage({ part }) {
+      if (part === undefined) return;
+      const give = () => w.onmessage({ data: { part, head: Uint8Array.of(part), commands: Uint8Array.of(10 + part) } });
+      if (part === 0) setImmediate(give); else queueMicrotask(give);
+    }, terminate() { w.closed = true; } };
+    workers.push(w);
+    return w;
+  };
+  const result = await openingParts({}, 2, { parts: 3, files: ['one', 'one', 'two'] }, make, (file) => requests.push(file), 2);
+  assert.equal(workers.length, 2);
+  assert.ok(workers.every((w) => w.closed));
+  assert.deepEqual(requests, ['one', 'two']);
+  assert.deepEqual([...result.heads], [1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 2]);
+  const { g } = game(), sent = [];
+  g.uploads = result.uploads;
+  g.flush = (b) => sent.push(b[0]);
+  g.handOver();
+  g.handOver();
+  assert.deepEqual(sent, [0, 10, 11, 12]);
+});
+
+test('a worker bakes a file already here and leaves late and missing files alone', async () => {
+  const sent = [];
+  const make = () => {
+    const w = { postMessage({ part, file, bytes, module }) {
+      if (module) return;
+      if (file) sent.push([file, ...bytes]);
+      setImmediate(() => w.onmessage({ data: { part, file, head: Uint8Array.of(7), commands: new Uint8Array() } }));
+    }, terminate() {} };
+    return w;
+  };
+  let late;
+  const files = ['a', 'b', 'c'];
+  const read = (file) => file === 'c' ? new Promise((resolve) => { late = resolve; }) : Promise.resolve(file === 'a' ? Uint8Array.of(1) : null);
+  const { early, uploads } = await openingParts({}, 2, { parts: 2, files, bake: files }, make, read, 1);
+  late(Uint8Array.of(3));
+  assert.deepEqual(sent, [['a', 1]]);
+  assert.deepEqual(await early.get('a'), { baked: Uint8Array.of(7) });
+  assert.equal(await early.get('b'), null);
+  assert.deepEqual(await early.get('c'), Uint8Array.of(3));
+  assert.equal(uploads.length, 2);
+  await assert.rejects(openingParts({}, 2, { parts: 1, files, bake: ['d'] }, make, read, 1), /unknown file/);
+});
+
+test('an opening with a broken file name or a failed part leaves no worker behind', async () => {
+  let closed = 0;
+  const make = () => {
+    const w = { postMessage({ part }) { if (part === 0) queueMicrotask(() => w.onmessage({ data: { error: 'broken part' } })); },
+      terminate() { closed++; } };
+    return w;
+  };
+  const open = (files) => openingParts({}, 1, { parts: 3, files }, make, assert.fail, 2);
+  await assert.rejects(open(['../out']), /broken plan/);
+  assert.equal(closed, 0);
+  await assert.rejects(open([]), /broken part/);
+  assert.equal(closed, 2);
+});
+
+test('a large second batch takes slices starting after the first', () => {
+  const { g } = game(), block = new Uint8Array(4 << 20);
+  let next = 32;
+  g.i.has = (k) => k === 'orc_batch' || k === 'orc_command_slice';
+  g.i.alloc = (n) => { assert.ok(n <= block.length); return 16; };
+  g.i.memoryBytes = () => WAITING + 32;
+  g.i.bytes = (at, n) => block.subarray(0, n);
+  g.i.call = (k, h, index, at, n) => {
+    if (k === 'orc_commands') return WAITING + 32;
+    if (k === 'orc_batch') return index === 0 ? 32 : WAITING;
+    if (k === 'blood_free') return;
+    assert.equal(k, 'orc_command_slice');
+    assert.equal(index, next);
+    next += n;
+    return n;
+  };
+  assert.deepEqual(g.batches().map((b) => b.length), [32, WAITING]);
+  assert.equal(next, WAITING + 32);
 });
 
 test('a large opening comes out one complete batch at a time and clears once', async () => {

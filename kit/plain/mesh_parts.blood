@@ -1,0 +1,189 @@
+/// Build independent ranges of fixed shapes beside the page. Only a small
+/// description of each shape goes back into the game's memory. The bytes
+/// for the card travel from the worker straight to the host.
+namespace plain
+
+struct MeshPart { head: std.bytes.Bytes, commands: render.Commands }
+
+/// While the workers are busy the browser can already fetch models
+/// and figures. Never bring forward a file that the game put off.
+pub fn opening_plan<G: kit.Game>(parts: u32, mut out: [u8]) -> u32 {
+    if parts == 0 { return 0 }
+    let about = G.about()
+    let later = about.may_come_later()
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("parts", parts.to_u64())
+    w.key("files")
+    w.begin_array()
+    for file in about.models() { if !later.contains(file) { w.str(file) } }
+    for file in G.figures() { if !later.contains(file) { w.str(file) } }
+    w.end_array()
+    w.key("bake")
+    w.begin_array()
+    let found: Vec<str> = []
+    for (_, file) in G.moves() {
+        if !later.contains(file) && !found.contains(file) && G.figures().contains(file) {
+            found.push(file.clone())
+            w.str(file)
+        }
+    }
+    w.end_array()
+    w.end_object()
+    give(mut out, std.bytes.of_str(w.finish()))
+}
+
+fn packed_part<G: kit.Game>(level: u32, first: u32, move shapes: Vec<kit.Mesh>) -> MeshPart {
+    let p = Painter.new(std.num.min(level, 2))
+    p.out.clear()
+    if G.mapped_meshes() { p.map_shapes(shapes, G.about().models().len(), first) }
+    // Buffer numbers must agree with a single call of meshes, even
+    // when parts arrive in another order.
+    let start = BUILT_IN.to_u64() + first.to_u64()
+    for _ in 0..start { let _ = p.mesh_slot() }
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(first)
+    b.push_u32_le(shapes.len().to_u32())
+    b.push_u32_le(if p.blades { 1 } else { 0 })
+    b.push_u32_le(if p.triplanar { 1 } else { 0 })
+    for i in 0..shapes.len() {
+        p.first_mesh(first.to_u64() + i, shapes[i])
+        let j = start + i
+        b.push_u32_le(p.counts[j])
+        b.push_u32_le(p.vertex_caps[j].to_u32())
+        b.push_u32_le(if p.blows[j] { 1 } else { 0 })
+        let (kind, file, width) = match shapes[i].mapping {
+            .None => (0u32, 0u32, 0.0f32)
+            .Some(.Foliage(f)) => (1u32, f, 0.0f32)
+            .Some(.Layers(f, size)) => (2u32, f, size)
+        }
+        b.push_u32_le(kind)
+        b.push_u32_le(file)
+        b.push_u32_le(width.to_bits())
+        let (lo, hi) = p.boxes[j]
+        for v in [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z] { b.push_u32_le(v.to_bits()) }
+        let name = std.bytes.of_str(shapes[i].name)
+        b.push_u32_le(name.len().to_u32())
+        b.push_bytes(name)
+        shapes[i] = kit.Mesh.new()
+    }
+    if !p.wrong.is_empty() {
+        b = std.bytes.Bytes.new()
+        b.push_u32_le(std.u32.MAX)
+        b.push_str(p.wrong)
+        p.out.clear()
+    }
+    MeshPart { head: move b, commands: move p.out }
+}
+
+pub fn mesh_part<G: kit.Game>(level: u32, first: u32, move shapes: Vec<kit.Mesh>) -> u64 {
+    std.hot.box_new(packed_part<G>(level, first, move shapes))
+}
+
+/// Same load and options as for a file that came after the workers left.
+/// Hand back just bytes here. The figure that takes the clips owns its uploads.
+pub fn move_part(bytes: [u8]) -> u64 {
+    let b = std.bytes.Bytes.with_capacity(bytes.len())
+    match try model.load(bytes, move_options(true)) {
+        .Ok(m) => { b.push_u32_le(1) ; model.pack(m, mut b) }
+        .Err(e) => { b.push_u32_le(0) ; b.push_str(e.message()) }
+    }
+    std.hot.box_new(MeshPart { head: move b, commands: render.Commands.new() })
+}
+
+/// Read the head first. Taking the commands lets the worker reuse the space.
+pub fn read_part(h: u64, commands: u32, mut out: [u8]) -> u32 {
+    let part = std.hot.box_take<MeshPart>(h)
+    let n = if commands == 0 { give(mut out, part.head.view_of()) } else { give(mut out, part.commands.bytes()) }
+    std.hot.box_put(h, move part)
+    if commands != 0 && n.to_u64() <= out.len() { std.hot.box_drop<MeshPart>(h) }
+    n
+}
+
+pub fn new_in_parts<G: kit.Game + std.Storable>(seed: u64, level: u32) -> u64 {
+    std.hot.box_new(open<G>(seed, level, true))
+}
+
+fn Stage.join_parts<G: kit.Game>(mut s: Stage<G>, heads: [u8]) {
+    s.painter.from_parts(heads, G.mapped_meshes(), s.files.len())
+    if !s.painter.wrong.is_empty() { return }
+    if G.clusters() {
+        s.painter.plant_files(s.files.len())
+        if s.painter.clusters.sources.is_empty() { s.painter.loaded_roots() }
+    }
+    if G.mapped_meshes() { s.painter.map_pipelines() }
+}
+
+pub fn join_parts<G: kit.Game + std.Storable>(h: u64, heads: [u8]) {
+    let s = std.hot.box_take<Stage<G>>(h)
+    s.join_parts(heads)
+    std.hot.box_put(h, move s)
+}
+
+struct ReadyShape {
+    count: u32, bytes: u64, blows: bool, mapping: Option<kit.MeshMap>
+    bounds: (kit.Vec3, kit.Vec3), name: str
+}
+
+priv fn point_in(b: [u8], i: u64) -> kit.Vec3 {
+    kit.vec3(number_at(b, i), number_at(b, i + 4), number_at(b, i + 8))
+}
+
+// Each head is preceded by its size. Keep the flags for the whole list
+// before building the mapped pipelines, just as in map_shapes.
+fn Painter.from_parts(mut p: Painter, b: [u8], mapped: bool, files: u64) {
+    let ready: Vec<ReadyShape> = []
+    let at: u64 = 0
+    let bad = "The opening parts do not match. Give the shapes of meshes in order, once each."
+    while at < b.len() {
+        if at + 8 > b.len() { p.says(bad) ; return }
+        let end = at + 4 + std.bytes.load_u32_le(b, at).to_u64()
+        at += 4
+        if end > b.len() || end < at + 4 { p.says(bad) ; return }
+        let first = std.bytes.load_u32_le(b, at)
+        if first == std.u32.MAX {
+            if (try std.text.from_utf8_slice(b[at + 4..end])) is .Ok(why) && !why.is_empty() { p.says(why) } else { p.says(bad) }
+            return
+        }
+        if first.to_u64() != ready.len() || at + 16 > end { p.says(bad) ; return }
+        let count = std.bytes.load_u32_le(b, at + 4)
+        p.blades = p.blades || std.bytes.load_u32_le(b, at + 8) != 0
+        p.triplanar = p.triplanar || std.bytes.load_u32_le(b, at + 12) != 0
+        at += 16
+        for _ in 0..count {
+            if at + 52 > end { p.says(bad) ; return }
+            let kind = std.bytes.load_u32_le(b, at + 12)
+            let file = std.bytes.load_u32_le(b, at + 16)
+            if kind > 2 || (kind > 0 && (!mapped || file.to_u64() >= files)) { p.says(bad) ; return }
+            let map: Option<kit.MeshMap> = match kind {
+                0 => .None, 1 => .Some(.Foliage(file)), _ => .Some(.Layers(file, number_at(b, at + 20)))
+            }
+            let next = at + 52 + std.bytes.load_u32_le(b, at + 48).to_u64()
+            if next > end { p.says(bad) ; return }
+            let .Ok(name) = try std.text.from_utf8_slice(b[at + 52..next]) else { p.says(bad) ; return }
+            ready.push(ReadyShape {
+                count: std.bytes.load_u32_le(b, at), bytes: std.bytes.load_u32_le(b, at + 4).to_u64()
+                blows: std.bytes.load_u32_le(b, at + 8) != 0, mapping: map
+                bounds: (point_in(b, at + 24), point_in(b, at + 36)), name
+            })
+            at = next
+        }
+        if at != end { p.says(bad) ; return }
+    }
+    if (ready.any { s => s.mapping.is_some() }) {
+        p.maps = Vec.filled(BUILT_IN.to_u64(), Option<kit.MeshMap>.None)
+        for s in ready { p.maps.push(s.mapping) }
+    }
+    for s in ready {
+        let j = p.mesh_slot().to_u64()
+        p.counts[j] = s.count
+        p.vertex_caps[j] = s.bytes
+        p.index_caps[j] = s.count.to_u64() * 4
+        p.blows[j] = s.blows
+        p.boxes[j] = s.bounds
+        p.own_names.push(s.name.clone())
+        p.mesh_versions.push(0)
+        p.mesh_sent.push(0)
+    }
+    p.own = ready.len().to_u32()
+}

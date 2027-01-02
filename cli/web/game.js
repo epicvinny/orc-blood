@@ -8,7 +8,8 @@ import { Talks, VOICES } from './voice.js';
 export const ABI = 1;
 export const STEPS = 60;      // steps in a second of game time
 export const MUST = ['orc_abi', 'orc_about', 'orc_new', 'orc_step', 'orc_draw', 'orc_commands', 'orc_clear', 'orc_numbers', 'orc_camera', 'orc_problem', 'orc_free'];
-export const MAY = ['orc_batch', 'orc_command_slice', 'orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_first_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
+const PARTS = ['orc_open_plan', 'orc_open_part', 'orc_open_read', 'orc_open_new', 'orc_open_join'];
+export const MAY = [...PARTS, 'orc_open_bake', 'orc_batch', 'orc_command_slice', 'orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_first_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
 const PAIRS = [['orc_want', 'orc_file'], ['orc_job', 'orc_run_job'], ['orc_run_job', 'orc_job_done'], ['orc_job_done', 'orc_job'], ['orc_file', 'orc_want'], ['orc_sounds', 'orc_sound'], ['orc_sound', 'orc_heard'], ['orc_heard', 'orc_sounds'], ['orc_save', 'orc_load'], ['orc_load', 'orc_save'], ['orc_tell', 'orc_asks'], ['orc_asks', 'orc_tell'], ['orc_wire', 'orc_receive'], ['orc_receive', 'orc_send'], ['orc_send', 'orc_wire']];
 /** So many bytes a message between a game and its server may have, as in kit/game.blood. */
 export const MOST_MESSAGE = 1100;
@@ -40,6 +41,7 @@ export function lacks(module) {
   if (imports.length) wrong.push({ what: `the game asks its host for ${imports.map((i) => i.name).slice(0, 4).join(', ')}, and there is nobody to answer`, fix: 'Take the `extern service` or the host access out of the game: it gets everything through the functions in web.blood.' });
   for (const name of MUST) if (!has.has(name)) wrong.push({ what: `the game does not export ${name}`, fix: 'Add it to game/web.blood. A new game has that file complete: compare with `orc new`.' });
   for (const [a, b] of PAIRS) if (has.has(a) && !has.has(b)) wrong.push({ what: `the game exports ${a} without ${b}`, fix: `Add ${b} to game/web.blood, or take ${a} out.` });
+  if ((has.has('orc_open_bake') || PARTS.some((key) => has.has(key))) && !PARTS.every((key) => has.has(key))) wrong.push({ what: 'the opening in parts is incomplete', fix: 'Give all five orc_open_ exports or leave them all out.' });
   return wrong;
 }
 
@@ -371,19 +373,21 @@ export function soundWhere(name, why) {
 /** A running game. */
 export class Game {
   /** `voice`: who speaks for its people, a name of VOICES, or a voice itself. The tools only pretend, so nothing they do needs a key, the net or money. */
-  constructor(module, { seed = 1n, level = 1, scene = null, voice = 'pretend', diary = null } = {}) {
+  constructor(module, { seed = 1n, level = 1, scene = null, voice = 'pretend', diary = null, opening = null } = {}) {
     const wrong = lacks(module);
     if (wrong.length) throw new GameError(wrong[0].what, wrong[0].fix);
     this.module = module;
     /** What goes into it is written down here, if somebody wants that: a Diary (diary.js). */
     this.diary = diary;
-    this.i = new Instance(module);
+    this.i = opening?.instance ?? new Instance(module);
     const abi = this.i.call('orc_abi') >>> 0;
     if (abi !== ABI) throw new GameError(`the game was made for version ${abi} of the contract, and this orc knows ${ABI}`, 'Use the engine copy and the orc of the same version.');
     this.about = this.readAbout();
     this.scene = null;
     this.hasScene(scene);
-    this.h = this.i.call('orc_new', BigInt.asUintN(64, BigInt(seed)), level);
+    const start = BigInt.asUintN(64, BigInt(seed));
+    this.h = this.i.call(opening ? 'orc_open_new' : 'orc_new', start, level);
+    this.opening = opening?.pending;
     this.enter(scene);
     this.steps = 0;
     this.speaks(voice);
@@ -489,7 +493,7 @@ export class Game {
   }
   /** A large first picture may be a single upload. Only the host needs
    *  a second copy. Keep the temporary room in the game small. */
-  slices(n) {
+  slices(n, start = 0) {
     if (n > this.i.memoryBytes()) throw new GameError('the first picture is larger than the game', 'Check the length from orc_commands.');
     const size = Math.min(n, 4 << 20), at = this.i.alloc(size);
     try {
@@ -500,7 +504,7 @@ export class Game {
       }
       for (let offset = 0; offset < n; offset += size) {
         const count = Math.min(size, n - offset);
-        const got = this.i.call('orc_command_slice', this.h, offset, at, count) >>> 0;
+        const got = this.i.call('orc_command_slice', this.h, start + offset, at, count) >>> 0;
         if (got !== count) throw new GameError('a slice of the first picture has the wrong size', 'Give exactly the requested bytes of orc_commands until orc_clear.');
         out.set(this.i.bytes(at, count), offset);
       }
@@ -681,12 +685,12 @@ export class Game {
   }
   /** How many files the last picture lacked that may come later. Until they are here no step is made and nothing is drawn. */
   lacks() { return this.i.has('orc_waits') ? this.i.call('orc_waits', this.h) >>> 0 : 0; }
-  give(i, bytes) {
+  give(i, bytes, baked = false) {
     const file = this.asked?.get(i) ?? this.files?.[i] ?? null;
     this.asked?.delete(i);
     this.loadingFile = bytes ? file : null;
     try {
-      this.i.send('orc_file', bytes ?? new Uint8Array(0), this.h, i, bytes ? 1 : 0);
+      this.i.send('orc_file', bytes ?? new Uint8Array(0), this.h, i, bytes ? (baked ? 2 : 1) : 0);
     } catch (e) {
       if (bytes && file && e && typeof e === 'object' && !e.file) e.file = file;
       this.loadingFile = null;
@@ -718,12 +722,16 @@ export class Game {
   }
   // The shapes of models and decoded pictures wait among the commands for the next picture. Many large ones would outgrow the memory
   // a game can have, so whoever has a card (`flush`) takes them on the way, and whoever has none and looks at no picture lets them go (`drops`).
-  handOver() {
+  handOver(force = false) {
     if (!(this.flush || this.drops)) return;
     // Leave little waiting beside the first picture's own uploads.
     const limit = this.steps === 0 && this.i.has?.('orc_batch') ? 1048576 : WAITING;
-    if (this.waits() < limit) return;
+    if (!force && !this.uploads && this.waits() < limit) return;
     const streams = this.drops ? [] : this.batches();
+    if (this.uploads) {
+      if (!this.drops) streams.push(...this.uploads);
+      this.uploads = null;
+    }
     this.clear();
     // whoever takes it may need a moment for it, and `settle` waits for that
     let work;
@@ -733,11 +741,11 @@ export class Game {
   /** Complete streams in their original order. No second copy of the whole scene in the game. */
   batches() {
     if (!this.i.has?.('orc_batch')) return [this.taken()];
-    const streams = [];
-    for (let left = this.long(), index = 0; left || !index; index++) {
+    const streams = [], total = this.long();
+    for (let left = total, index = 0; left || !index; index++) {
       const n = this.i.call('orc_batch', this.h, index, 16, 0) >>> 0;
       if ((!n && left) || n > left || index >= 4096) throw new GameError('the batches do not fit the drawing commands', 'orc_batch must give orc_commands in order, in at most 4096 complete streams.');
-      streams.push(this.taken(n, index));
+      streams.push(n >= WAITING && this.i.has('orc_command_slice') ? this.slices(n, total - left) : this.taken(n, index));
       left -= n;
     }
     return streams;
@@ -784,6 +792,80 @@ export class Game {
   calm(on) { this.i.call('orc_calm', this.h, on ? 1 : 0); }
   memory() { return this.i.memoryBytes(); }
   free() { this.talks?.end(); this.i.call('orc_free', this.h); }
+}
+
+/** Only a game with independent opening work needs extra workers. Start
+ *  its files at the same time, but leave delivery to the usual wants. */
+export function prepareOpening(module, level, makeWorker, fetchFile, most) {
+  if (!WebAssembly.Module.exports(module).some((e) => e.name === 'orc_open_plan')) return null;
+  const instance = new Instance(module), text = instance.text('orc_open_plan', level);
+  if (!text) return null;
+  let plan;
+  try { plan = JSON.parse(text); } catch { /* the same message as a plan of the wrong shape */ }
+  if (plan && !instance.has('orc_open_bake')) plan = { ...plan, bake: [] };
+  const pending = openingParts(module, level, plan, makeWorker, fetchFile, most);
+  // The page takes the result after setting up the host. A save may
+  // replace this game in the meantime.
+  pending.catch(() => {});
+  return { instance, pending };
+}
+
+export async function openingParts(module, level, plan, makeWorker, fetchFile, most) {
+  const { parts, files = [], bake = [] } = plan ?? {};
+  if (!Number.isInteger(parts) || parts < 1 || parts > 256 || !Array.isArray(files) || files.length > 10000 ||
+      files.some((f) => typeof f !== 'string' || !f || !inside(f)) || !Array.isArray(bake) || bake.length > files.length) {
+    throw new GameError('orc_open_plan gave a broken plan', 'Give 1 to 256 parts and file names below assets/.');
+  }
+  const early = new Map(), workers = [], headers = [], uploads = [], ready = [];
+  const names = new Set(files), baking = new Set(bake);
+  for (const f of baking) if (!names.has(f)) throw new GameError('orc_open_plan gave an unknown file to bake', 'Include it in files.');
+  // A file still on its way when the workers leave comes through as usual.
+  // Of the ones already here do the largest first.
+  for (const f of new Set([...baking, ...names])) {
+    const pending = fetchFile(f);
+    early.set(f, pending);
+    if (baking.has(f)) pending.then((bytes) => {
+      if (bytes) ready.push({ file: f, bytes });
+    }, () => {});
+  }
+  let next = 0;
+  const fill = () => new Promise((done, fail) => {
+    const worker = makeWorker('worker');
+    workers.push(worker);
+    const take = () => {
+      if (ready.length) {
+        ready.sort((a, b) => a.bytes.length - b.bytes.length);
+        const item = ready.pop();
+        worker.postMessage(item, [item.bytes.buffer]);
+        return;
+      }
+      if (next === parts) { done(); return; }
+      worker.postMessage({ part: next++, level });
+    };
+    worker.onerror = (e) => fail(Error(e.message || 'an opening worker failed'));
+    worker.postMessage({ module });
+    worker.onmessage = ({ data }) => {
+      if (data.error) { fail(Object.assign(Error(data.error), { kind: 'trap', memory: data.memory, wasmBytes: data.wasmBytes })); return; }
+      if (data.file) early.set(data.file, Promise.resolve({ baked: data.head }));
+      else {
+        headers[data.part] = data.head;
+        uploads[data.part] = data.commands;
+      }
+      take();
+    };
+    take();
+  });
+  try {
+    await Promise.all(Array.from({ length: Math.min(parts, most) }, fill));
+  } finally { for (const w of workers) w.terminate(); }
+  const heads = new Uint8Array(headers.reduce((sum, b) => sum + 4 + b.length, 0)), view = new DataView(heads.buffer);
+  let at = 0;
+  for (const b of headers) {
+    view.setUint32(at, b.length, true);
+    heads.set(b, at + 4);
+    at += b.length + 4;
+  }
+  return { early, heads, uploads };
 }
 
 /** One job in an instance that knows nothing of the game. */
