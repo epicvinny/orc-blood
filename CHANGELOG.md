@@ -8,6 +8,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Running water draws its foam into strands along the current. A long fall leaps clear of the rock in straight threads, and waves narrower than a pixel blur what they mirror.
 - `River.charted` takes measured flow, relief and drift from linear maps. The rules follow the triangles of the near ribbon.
 - **Breaks**. Wind seas have a new directional spectrum. Waves from 0.38 m lift bodies, with four shorter bands drawn by compute. Recheck boats and swimming in saved plays. No change to game code is needed.
 - With `fn tides() -> bool { true }`, nearby water runs over the bed,

@@ -41,9 +41,10 @@ fn heave(far: f32, side: f32) -> f32 {
   return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old, runs.w);
 }
 
-fn coverage(r: Ribbon) -> f32 {
-  return smoothstep(0.0, min(0.10, water.absorbs.w), r.lies.w) * (1.0 - smoothstep(0.55, 1.0, r.lies.z));
+fn covers(r: Ribbon, deep: f32) -> f32 {
+  return smoothstep(0.0, min(0.10, water.absorbs.w), deep) * (1.0 - smoothstep(0.55, 1.0, r.lies.z));
 }
+fn coverage(r: Ribbon) -> f32 { return covers(r, r.lies.w); }
 
 fn crossing(r: Ribbon, view: vec3f) -> f32 {
   return abs(dot(view, normalize(vec3f(-r.lies.x, 1.0, -r.lies.y))));
@@ -85,7 +86,7 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
     lines = textureSampleLevel(drift_lines, soft_, uv, 0.0);
   }
   let live = live_at(world.xz);
-  flow = mix(flow, vec2f(dot(live.flow, way), dot(live.flow, across)), live.share);
+  flow += vec2f(dot(live.flow, way), dot(live.flow, across)) * live.share;
   let speed = length(flow);
   let direction = mix(vec2f(1.0, 0.0), flow / max(speed, 0.05), saturate(speed * 3.0));
   let go = direction / max(length(direction), 0.0001);
@@ -120,19 +121,25 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   // Count the drop as well as horizontal travel over a steep lip.
   // Stretch the rafts along the run. Count the vertical drop as well as
   // the distance downstream so a steep face does not smear into a curtain.
-  let p = vec2f(r.down.w, r.down.z * 0.56 - world.y * 0.56);
+  let grade = min(abs(dot(r.lies.xy, way)), 1.7);
+  let falling = smoothstep(0.22, 0.94, grade);
+  drawn_out = 0.19;
+  let sway = textureSampleLevel(lace, repeated, r.down.wz * vec2f(0.13, 0.071) + time * vec2f(0.017, -0.071 * clamp(speed, 0.2, 3.0) * 0.5), 2.0).ba - 0.5;
+  let p = vec2f(r.down.w + sway.x * 0.85 * saturate(speed) * (1.0 - 0.9 * falling), (r.down.z - world.y) * drawn_out);
   let dx = dpdx(p);
   let dy = dpdy(p);
   let ring = stirred(r.place.xz);
   // At the lip the water is still clear. A broken sheet picks up air
   // as it drops, then the air remains in the returning water at its foot.
-  let grade = min(abs(dot(r.lies.xy, way)), 1.7);
-  let falling = smoothstep(0.22, 0.94, grade);
+  // Behind a stone a fall has fewer threads, never none.
+  white = max(white * mix(1.0, 0.74, falling), 0.36 * falling);
   let torn = smoothstep(0.28, 0.73, white) * falling;
   let boiled = smoothstep(0.66, 1.20, air) * smoothstep(0.68, 1.08, white);
-  let rafts = white * mix(0.58, 0.96, smoothstep(0.10, 0.62, white));
-  let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, max(wake_foam(ring.w), live.foam * live.share));
-  let foam = foam_at(p, flow.yx * vec2f(1.0, 0.56 * (1.0 + grade)), fresh, live.old * live.share, far, dx, dy);
+  let rafts = white * mix(0.82, 0.96, smoothstep(0.10, 0.62, white));
+  let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, wake_foam(ring.w)) + live.foam * live.share;
+  // Once it falls, the water flies straight on.
+  let goes = mix(flow, vec2f(max(r.runs.w, 1.0), flow.y * 0.15), falling * select(0.0, 1.0, mapped));
+  let foam = foam_at(p, goes.yx * vec2f(1.0, drawn_out * (1.0 + grade)), fresh, live.old * live.share, far, dx, dy);
   let distance = saturate(far / 260.0);
   var slope = still + ripples * (1.0 - 0.7 * foam.rough) + stream_axes(foam.lean, go);
   slope *= mix(1.0, 0.55, distance);
@@ -145,16 +152,24 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
     ray = normalize(ray);
     n = normalize(view + ray);
   }
+  // Small waves turn the mirrored ray further from one pixel to the next than the far bank is wide.
+  let ray_x = dpdx(ray);
+  let ray_y = dpdy(ray);
+  let turns = select(ray_x, ray_y, dot(ray_y, ray_y) > dot(ray_x, ray_x));
   let churn = smoothstep(0.55, 2.3, speed) * saturate(deep * 9.0);
   let lost = smoothstep(0.03, 0.45, max(length(dx), length(dy))) * saturate(length(ripples) * 1.6);
   let rough = mix(min(mix(0.045, 0.16, distance) + rest * 0.25 + churn * 0.13 + lost * 0.12, 0.42), 0.55, foam.rough);
   let bubbles = saturate(max(air, live.air * live.share) * select(0.85, foam.air, foam.air > 0.0));
-  let colour = river_light(r, view, n, ray, rough, bubbles * bubbles, foam, far, down);
-  return vec4f(colour.rgb, colour.a * coverage(r) * step(-1.0, ring.w));
+  let colour = river_light(r, view, n, ray, rough, bubbles * bubbles * bubbles, foam, far, down, turns);
+  // Where a fall runs thin it tears into threads over the wet rock.
+  let sheet = r.lies.w + falling * (0.02 + 0.16 * foam.cover);
+  return vec4f(colour.rgb, colour.a * covers(r, sheet) * step(-1.0, ring.w));
 }
 
+fn above(ray: vec3f) -> vec3f { return normalize(vec3f(ray.x, max(ray.y, 0.012), ray.z)); }
+
 // Coefficients per metre. The same light illuminates the milk and the raft.
-fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f32, foam: Foam, far: f32, down: f32) -> vec4f {
+fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f32, foam: Foam, far: f32, down: f32, turns: vec3f) -> vec4f {
   let uv = r.at.xy * frame.size.zw;
   let here = max(dot(r.place, frame.ahead.xyz), 0.0001);
   let path = max((metres_ahead(uv) / here - 1.0) * far, 0.0);
@@ -170,7 +185,7 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let nl = saturate(dot(n, sun.to_sun.xyz));
   let sky = ambient_from(vec3f(0.0, 1.0, 0.0));
   let lit = day * (max(sun.to_sun.y, 0.0) / PI) + sky;
-  let scatter = milky(vec3f(0.008, 0.0125, 0.0095), air);
+  let scatter = milky(vec3f(0.0042, 0.0070, 0.0056), air);
   let absorb = vec3f(0.80, 0.45, 0.57) * mix(1.0, 0.40, air);
   let extinction = scatter + absorb;
   let travel = min(path, min(depth, max(r.lies.w, 0.0)) * inverseSqrt(0.4375 + 0.5625 * down * down));
@@ -179,14 +194,22 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let facing = saturate(dot(view, n));
   let spec = 0.255 * (1.0 - 0.75 * foam.rough);
   let fresnel = mix(0.08 * spec, 1.0, pow(1.0 - facing, 5.0));
-  let mirror = mirrored(uv, here, ray, rough * rough) * 0.85;
+  // Waves narrower than a pixel cut what it mirrors into slivers. Look from three places of the pixel.
+  let bluntness = max(rough * rough, min(length(turns), 0.5) * 0.35);
+  var mirror = mirrored(uv, here, ray, bluntness);
+  if (dot(turns, turns) > 0.00002) {
+    mirror += mirrored(uv, here, above(ray + turns * 0.33), bluntness) + mirrored(uv, here, above(ray - turns * 0.33), bluntness);
+    mirror /= 3.0;
+  }
+  mirror *= 0.85;
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.00001));
   let nh = saturate(dot(n, half_way));
   // A veil of high cloud leaves only a broad dim halo to mirror, as on the sea.
   let veil = smoothstep(0.35, 0.92, frame.tone.z);
   let a2 = max(rough * rough * rough * rough, 0.00004) + 0.015 * veil;
   let spread = nh * nh * (a2 - 1.0) + 1.0;
-  let glint = day * mix(0.6, 0.11, veil) * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), mix(32.0, 3.0, veil));
+  let halo = mix(day, dot(day, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.90, 0.99, 1.10), veil);
+  let glint = halo * mix(0.6, 0.11, veil) * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), mix(32.0, 3.0, veil));
   let clear = mix(inside, mirror, fresnel * (1.0 - rough * 0.60) * saturate(3.0 * water.paint.w)) + glint;
   // Inside deep foam light also arrives through the adjacent crests.
   // Only scatter incident light, including under an overhang or after dark.
@@ -195,5 +218,7 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let white = vec3f(0.86, 0.92, 0.95) * mix(foam.colour, vec3f(0.94), pile * 0.36)
     * (day * (nl / PI) + bounce);
   let result = mix(clear, white, foam.cover);
-  return vec4f(min(through_air(result, r.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, depth));
+  // A thin fall ends in threads at the rock and not in a shade.
+  let steep = smoothstep(0.22, 0.94, length(r.lies.xy));
+  return vec4f(min(through_air(result, r.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w * mix(1.0, 0.15, steep), depth + steep * 0.05 * (foam.cover - 0.3)));
 }

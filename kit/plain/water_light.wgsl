@@ -66,7 +66,8 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   let blur = sqrt(rough);
   let front = dot(way, frame.ahead.xyz);
   if (front <= 0.01 || water.more.w <= 0.0) { return sky_along(way, blur); }
-  var size = blur * 5.0;
+  // A rough surface gathers a cone. The smaller copies of the picture already hold the mean over so many of its pixels.
+  var size = max(blur * 5.0, min(log2(1.0 + rough * f32(textureDimensions(scene).y)), 6.0));
   // The reflected ray projects to a line between this pixel and the vanishing point.
   // At depth d the weight of this pixel on that line is start / d.
   let p = vec2f(dot(way, frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), dot(way, frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz)) / front;
@@ -296,7 +297,9 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let h = vec2f(dot(half_way, tangent), dot(half_way, cross(n, tangent)));
   let norm = nh * nh + dot(h * h, 1.0 / axes);
   let lobe = select(a2 / (spread * spread), 1.0 / max(0.00001, sqrt(axes.x * axes.y) * norm * norm), sea_water);
-  let glint = sunny * mix(1.0, 0.11, veil) * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), mix(400.0, 9.0, veil));
+  // That halo has the pale colour of the cloud and not the sun's.
+  let halo = mix(sunny, dot(sunny, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.90, 0.99, 1.10), veil);
+  let glint = halo * mix(1.0, 0.11, veil) * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), mix(400.0, 9.0, veil));
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
   let shaded = mix(vec3f(1.0), stones, bank);

@@ -59,6 +59,20 @@ priv fn wash(points: [kit.RiverPoint], across: u64) -> Vec<f32> {
     out
 }
 
+// Over a long drop the water leaps clear of the rock. What its level
+// loses over some metres tells a fall from the pillow before a boulder.
+priv const LEAP: f32 = 0.17
+fn leap(points: [kit.RiverPoint], across: u64, i: u64) -> f32 {
+    if points[i].cell.deep <= 0.0 { return 0.0 }
+    let (from, to) = (i, i)
+    for _ in 0..4u64 {
+        if from >= across { from -= across }
+        if to + across < points.len() { to += across }
+    }
+    let (a, b) = (points[from], points[to])
+    LEAP * kit.soft(0.34, 0.74, (a.at.y - b.at.y) / (b.far - a.far).max(0.5))
+}
+
 // A cut belongs to two faces. Looking up the slope of just one of them
 // leaves a crease across the whole fall. Let the nearby wet points share
 // their slopes and foam, without moving the surface or changing the flow.
@@ -120,6 +134,7 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
         let trail: Vec<f32> = if chart.is_none() { wash(points, across) } else { [] }
         for i in 0..points.len() {
             let q = points[i]
+            let high = q.at.y + leap(points, across, i)
             if chart.is_some() {
                 let line = p.water.waves.basin.rivers[n].drift[i / across]
                 // A negative second speed marks the mapped cuts. Use the
@@ -127,14 +142,14 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
                 let u = ((i / across).to_f32() + 0.25) / (points.len() / across).to_f32()
                 let v = ((i % across).to_f32() + 0.25) / across.to_f32()
                 let _ = put(mut b, [
-                    q.at.x, q.at.y, q.at.z, q.far, q.down.x, q.down.z, q.side, line.beat,
+                    q.at.x, high, q.at.z, q.far, q.down.x, q.down.z, q.side, line.beat,
                     u, v, line.first, -line.second, q.lean_x, q.lean_z, kit.sea_share(q.at.y, level), q.cell.deep,
                 ])
                 continue
             }
             let (x, z, white) = river_surface(points, trail, across, i)
             let _ = put(mut b, [
-                q.at.x, q.at.y, q.at.z, q.far, q.down.x, q.down.z, q.side, q.cell.along,
+                q.at.x, high, q.at.z, q.far, q.down.x, q.down.z, q.side, q.cell.along,
                 q.cell.aside, q.cell.white, q.cell.uneven, white, x, z, kit.sea_share(q.at.y, level), q.cell.deep,
             ])
         }
@@ -147,7 +162,7 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
             let (low, high) = (points[first * across].at, points[first * across].at)
             for q in points[first * across..(last + 1) * across] {
                 low = kit.vec3(low.x.min(q.at.x), low.y.min(q.at.y), low.z.min(q.at.z))
-                high = kit.vec3(high.x.max(q.at.x), high.y.max(q.at.y), high.z.max(q.at.z))
+                high = kit.vec3(high.x.max(q.at.x), high.y.max(q.at.y + LEAP), high.z.max(q.at.z))
             }
             let near_from = corners.len() / 4
             river_rows(mut corners, first, last, 1, across, 1)
