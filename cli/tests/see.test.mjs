@@ -354,7 +354,8 @@ async function whiteFlashAtMs(webmBytes) {
       for (let f = 0; f <= total; f++) {
         const ms = Math.round(f * 1000 / 30);
         v.currentTime = Math.min(v.duration, (f + 0.25) / 30);
-        await new Promise((ok) => { v.onseeked = ok; });
+        // the picture itself comes a little later than the word that it is there
+        await new Promise((ok) => { v.requestVideoFrameCallback(ok); });
         c.drawImage(v, 0, 0);
         const [r, g, b] = c.getImageData(Math.floor(v.videoWidth * 0.9), Math.floor(v.videoHeight * 0.2), 1, 1).data;
         if (r > 230 && g > 230 && b > 230) return ms;

@@ -38,7 +38,7 @@ const greys = (bytes, seconds, wide) => page.evaluate(async ({ b64, seconds, wid
   v.muted = true;
   await new Promise((done, fail) => { v.onloadeddata = done; v.onerror = () => fail(Error(v.error.message)); v.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'video/webm' })); });
   const g = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext('2d'), out = [];
-  for (const t of seconds) { await new Promise((done) => { v.onseeked = done; v.currentTime = t + 0.002; }); g.drawImage(v, 0, 0); out.push(g.getImageData(Math.round(wide / 4), Math.round(v.videoHeight / 2), 1, 1).data[1]); }
+  for (const t of seconds) { await new Promise((done) => { v.requestVideoFrameCallback(done); v.currentTime = t + 0.002; }); g.drawImage(v, 0, 0); out.push(g.getImageData(Math.round(wide / 4), Math.round(v.videoHeight / 2), 1, 1).data[1]); }
   return { out, size: [v.videoWidth, v.videoHeight], long: v.duration };
 }, { b64: bytes.toString('base64'), seconds, wide });
 

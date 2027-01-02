@@ -33,8 +33,16 @@ async function opened(url) {
   await new Promise((done, fail) => { v.onloadeddata = done; v.onerror = () => fail(Error(v.error?.message || 'this browser doesn\'t know the kind of film')); v.src = url; });
   return v;
 }
-/** The film stands at a second. A little behind it, or the picture before would be taken for the one that begins there. */
-const standsAt = (v, second) => new Promise((done, fail) => { v.onseeked = done; v.onerror = () => fail(Error(v.error?.message || 'the film can\'t be read there')); v.currentTime = Math.max(0, Math.min(v.duration - 0.001, second + 0.0005)); });
+/** The film stands at a second, and its picture is up: that comes a little after the browser says that it is there, and much later on a busy computer. A little behind the second, or the
+ *  picture before would be taken for the one that begins there. */
+const standsAt = (v, second) => new Promise((done, fail) => {
+  let there = false, up = false;
+  const over = () => { if (there && up) done(); };
+  v.requestVideoFrameCallback(() => { up = true; over(); });
+  v.onseeked = () => { there = true; over(); setTimeout(done, 5000); };
+  v.onerror = () => fail(Error(v.error?.message || 'the film can\'t be read there'));
+  v.currentTime = Math.max(0, Math.min(v.duration - 0.001, second + 0.0005));
+});
 
 /** Codes pictures of a size, and gives { add(canvas, seconds, key), end() }. */
 function coder(width, height, rate) {
