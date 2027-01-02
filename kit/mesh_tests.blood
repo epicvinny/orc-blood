@@ -36,6 +36,34 @@ test "the box is a closed cube of one metre" {
     let m = box_mesh()
     assert m.triangles() == 12 && near(closed(m), 1.0)
 }
+test "a straight tube is closed and has flat ends" {
+    let m = Mesh.new()
+    m.tube([UP.times(-1.0), UP], 0.5, RIGHT, 4)
+    assert m.triangles() == 12 && near(closed(m), 1.0)
+    assert normal(m, 8) == UP.times(-1.0) && normal(m, 12) == UP
+}
+test "a tube shares one ring across a bend and keeps its spokes through vertical" {
+    let m = Mesh.new()
+    let _ = m.corner(RIGHT, UP)
+    m.tube([AHEAD, Vec3 {}, Vec3 {}, UP, UP.plus(AHEAD)], 0.04, RIGHT)
+    assert m.corners.len() == 37 && m.paints.len() == 37
+    assert m.paints[0] == vec3(1.0, 1.0, 1.0) && m.paints[1] == RIGHT
+    assert m.triangles() == 44
+    for i in 0..4u32 { assert normal(m, 1 + i * 6).dot(normal(m, 1)) > 0.999 }
+    for t in 0..m.triangles() {
+        let (a, b, c) = (m.indices[t * 3], m.indices[t * 3 + 1], m.indices[t * 3 + 2])
+        assert a > 0 && b > 0 && c > 0
+        let out = place(m, b).minus(place(m, a)).cross(place(m, c).minus(place(m, a)))
+        for k in [a, b, c] { assert normal(m, k).dot(out) > 0.0 }
+    }
+}
+test "a tube without length or width leaves the mesh alone" {
+    let m = Mesh.new()
+    m.tube([RIGHT, RIGHT], 0.05, UP)
+    m.tube([RIGHT, UP], 0.0, UP)
+    m.tube([], 0.05, UP)
+    assert m.corners.len() == 0 && m.indices.len() == 0
+}
 test "ball and cylinder are closed at any roundness, and as big as they should be" {
     for sides in [0u32, 3, 4, 5, 12, 24, 48] {
         assert closed(ball_mesh(sides)) > 0.0 && closed(cylinder_mesh(sides)) > 0.0
