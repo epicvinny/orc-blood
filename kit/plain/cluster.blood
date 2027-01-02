@@ -488,6 +488,7 @@ priv fn Painter.start_plant(mut p: Painter, all: [kit.Cluster], room: u64, near:
 }
 
 priv fn Painter.plant_rows(mut p: Painter, mut work: PlantWork, all: [kit.Cluster]) -> bool {
+    p.tide_plants(all)
     if work.count + all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return false }
     for c in all {
         if !p.plant_one(c, work.built, mut work.b, mut work.seats, mut work.endings, mut work.stood, mut work.wants) {

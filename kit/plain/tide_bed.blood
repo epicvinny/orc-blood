@@ -1,0 +1,130 @@
+/// Project the same triangles that draw the river and its obstacles.
+/// Retain a cell until it leaves the square. The two scratch pictures
+/// need only cover the strips that are coming in.
+namespace plain
+
+priv const CHANNEL: u32 = TIDE + 40
+priv const MOUTH: u32 = TIDE + 41
+priv const SOLID_TOP: u32 = TIDE + 42
+priv const SOLID_DEPTH: u32 = TIDE + 43
+priv const SOLID_ROWS: u32 = TIDE + 44
+priv const TIDE_BASIN: u32 = TIDE + 45
+priv const CHART_LAYOUT: u32 = TIDE + 46
+priv const CHART_GROUP: u32 = TIDE + 47
+priv const CHART_PASS: u32 = TIDE + 48
+priv const SOLID_LAYOUT: u32 = TIDE + 49
+priv const SOLID_GROUP: u32 = TIDE + 50
+priv const SOLID_PASS: u32 = TIDE + 51
+
+fn Painter.prepare_tide_bed(mut p: Painter, n: u32) {
+    let use = render.TARGET | render.SAMPLED
+    p.out.texture(CHANNEL, n, n, 1, 1, .Rgba16Float, use)
+    p.out.texture(MOUTH, n, n, 1, 1, .R16Float, use)
+    p.out.texture(SOLID_TOP, n, n, 1, 1, .R16Float, use)
+    p.out.texture(SOLID_DEPTH, n, n, 1, 1, .Depth32, render.TARGET)
+    p.out.buffer(TIDE_BASIN, 32, render.UNIFORM)
+    p.out.layout(CHART_LAYOUT, [.Uniform])
+    p.out.group(CHART_GROUP, CHART_LAYOUT, [(.Uniform, TIDE_GRID)])
+    p.out.shader(CHART_PASS + 100, "$TIDE_GRID_WGSL$TIDE_CHART_WGSL")
+    let slot = render.VertexSlot { stride: RIVER_BYTES, per_instance: false, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
+    p.out.pipeline(CHART_PASS, render.Pipeline { shader: CHART_PASS + 100, layouts: [CHART_LAYOUT], slots: [slot], targets: [.Rgba16Float, .R16Float], cull: 0 })
+    p.out.layout(SOLID_LAYOUT, [.Uniform, .Texture])
+    p.out.group(SOLID_GROUP, SOLID_LAYOUT, [(.Uniform, TIDE_GRID), (.Texture, CHANNEL)])
+    p.out.shader(SOLID_PASS + 100, "$TIDE_GRID_WGSL$TIDE_SOLID_WGSL")
+    p.out.pipeline(SOLID_PASS, render.Pipeline { shader: SOLID_PASS + 100, layouts: [SOLID_LAYOUT], slots: [corner_slot(), thing_slot()], targets: [.R16Float], depth: .Some(.Greater), depth_write: true, cull: 0 })
+    p.out.shader(TIDE_FILL + 100, "$TIDE_GRID_WGSL$TIDE_FILL_WGSL")
+    let tex = 0x80000000u32
+    p.extra(32, [TIDE_FILL, TIDE_FILL + 100, TIDE_GRID, tex | WATER_BED, tex | CHANNEL, tex | MOUTH, tex | SOLID_TOP, TIDE_FLOOR, TIDE_BASIN])
+}
+
+@derive(Copy)
+struct TideRock { thing: kit.Thing, mesh: u32, middle: kit.Vec3, half: kit.Vec3 }
+
+fn Painter.tide_rocks(p: Painter, t: kit.Thing, mut list: Vec<TideRock>) {
+    if t.sway != 0.0 || t.thin || t.stuff == .Leaves || t.stuff == .Grass || t.glow != 0.0 { return }
+    for i in 0..p.mesh_count(t.shape) {
+        let mesh = p.mesh_at(t.shape, i)
+        if p.leafy[mesh.to_u64()] || p.glassy[mesh.to_u64()] { continue }
+        let box = block_of(t, p.boxes[mesh.to_u64()])
+        let zero = kit.Vec3 {}
+        let half = kit.vec3(box.goes(zero, kit.RIGHT), box.goes(zero, kit.UP), box.goes(zero, kit.AHEAD))
+        if half.x < 0.04 && half.z < 0.04 { continue }
+        list.push(TideRock { thing: t, mesh, middle: box.middle, half })
+    }
+}
+
+fn Painter.tide_plants(mut p: Painter, all: [kit.Cluster]) {
+    if p.water.tide.side == 0 { return }
+    let rocks: Vec<TideRock> = []
+    for c in all { p.tide_rocks(c.thing, mut rocks) }
+    for rock in rocks { p.water.tide.rocks.push(rock) }
+    if !rocks.is_empty() { p.water.tide.ready = false }
+}
+
+priv fn TideMove.touches(a: TideMove, middle: kit.Vec3, half: kit.Vec3) -> bool {
+    let x = middle.x - a.x.to_f32() * a.cell
+    let z = middle.z - a.z.to_f32() * a.cell
+    if (x - 24.0).abs() > 24.0 + half.x || (z - 24.0).abs() > 24.0 + half.z { return false }
+    let old_x = x + a.dx.to_f32() * a.cell
+    let old_z = z + a.dz.to_f32() * a.cell
+    (old_x - 24.0).abs() + half.x >= 24.0 || (old_z - 24.0).abs() + half.z >= 24.0
+}
+
+fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, basin: [f32; 5]) {
+    let b = std.bytes.Bytes.new()
+    let _ = put(mut b, basin)
+    p.out.write_buffer(TIDE_BASIN, 0, b.view_of())
+    p.out.pass(1, [render.ColorTarget { texture: CHANNEL, clear: .Some([0.0,0.0,0.0,0.0]) },
+        render.ColorTarget { texture: MOUTH, clear: .Some([1.0,0.0,0.0,0.0]) }], .None)
+    p.out.use_group(0, CHART_GROUP)
+    p.out.use_pipeline(CHART_PASS)
+    let (low, high) = (level, level)
+    for i in 0..p.water.rivers.len() {
+        let id = RIVER_BUFFERS + 2 * i.to_u32()
+        let bound = false
+        for reach in p.water.rivers[i].stretches {
+            if !at.touches(reach.middle, reach.half) { continue }
+            low = low.min(reach.middle.y - reach.half.y)
+            high = high.max(reach.middle.y + reach.half.y)
+            if !bound {
+                p.out.vertices(0, id, 0)
+                p.out.indices(id + 1, 0)
+                bound = true
+            }
+            p.out.draw_indexed(reach.count, 1, reach.first, 0, 0)
+        }
+    }
+    p.out.end_pass()
+    let things: Vec<TideRock> = []
+    for t in q.things { p.tide_rocks(t, mut things) }
+    let groups: Vec<Vec<kit.Thing>> = Vec.filled(p.counts.len(), [])
+    let rows = 0u64
+    for list in [p.water.tide.rocks.view_of(), things.view_of()] {
+        for r in list {
+            if r.middle.y - r.half.y > high + 0.4 || r.middle.y + r.half.y < low - 3.0 || !at.touches(r.middle, r.half) { continue }
+            groups[r.mesh.to_u64()].push(r.thing)
+            rows += 1
+        }
+    }
+    let bytes = std.bytes.Bytes.with_capacity(rows * THING_BYTES.to_u64())
+    for group in groups { for t in group { let _ = thing_bytes(mut bytes, t, kit.Vec3 {}) } }
+    if bytes.len() > p.water.tide.room {
+        if p.water.tide.room > 0 { p.out.free(SOLID_ROWS) }
+        p.water.tide.room = std.num.max(16384u64, bytes.len() * 2)
+        p.out.buffer(SOLID_ROWS, p.water.tide.room, render.VERTEX)
+    }
+    if rows > 0 { p.out.write_buffer(SOLID_ROWS, 0, bytes.view_of()) }
+    p.out.pass(1, [render.ColorTarget { texture: SOLID_TOP, clear: .Some([-60000.0,0.0,0.0,0.0]) }],
+        .Some(render.DepthTarget { texture: SOLID_DEPTH, clear: .Some(0.0) }))
+    if rows > 0 {
+        p.out.use_pipeline(SOLID_PASS)
+        p.out.use_group(0, SOLID_GROUP)
+        p.out.vertices(1, SOLID_ROWS, 0)
+        let first = 0u32
+        for i in 0..groups.len() {
+            let count = groups[i].len().to_u32()
+            if count > 0 { p.mesh_draw(i.to_u32(), count, first) ; first += count }
+        }
+    }
+    p.out.end_pass()
+}

@@ -1,0 +1,31 @@
+@group(0) @binding(1) var ground: texture_2d<f32>;
+@group(0) @binding(2) var channel: texture_2d<f32>;
+@group(0) @binding(3) var mouth: texture_2d<f32>;
+@group(0) @binding(4) var solid: texture_2d<f32>;
+@group(0) @binding(5) var<storage,read_write> floor_: array<Floor>;
+struct Basin { bed: vec4f, lift: f32 }
+@group(0) @binding(6) var<uniform> basin: Basin;
+
+fn under(p: vec2i) -> vec2f {
+  return textureLoad(ground,clamp(p,vec2i(0),vec2i(textureDimensions(ground))-1),0).xy;
+}
+@compute @workgroup_size(8,8)
+fn cs(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2i(id.xy);
+  if (!new_ground(p)) { return; }
+  let uv = basin.bed.xy + (world_at(p)-grid.eye)*basin.bed.zw;
+  let xy = uv*vec2f(textureDimensions(ground))-0.5;
+  let q = vec2i(floor(xy));
+  let a = fract(xy);
+  let g = mix(mix(under(q),under(q+vec2i(1,0)),a.x),
+              mix(under(q+vec2i(0,1)),under(q+vec2i(1)),a.x),a.y);
+  let river = textureLoad(channel,p,0);
+  let sea = textureLoad(mouth,p,0).x;
+  let height = textureLoad(solid,p,0).x;
+  let base = select(river.x - river.w, g.x - basin.lift, sea >= 1.0);
+  // Keep only the active layer of deep water. The long waves beyond
+  // it are supplied by the sea. Dry cells retain their true elevation.
+  let bottom = max(max(base,height),river.x-1.8);
+  let known = select(0.0,1.0,bottom < river.x+0.4);
+  floor_[home(p)] = Floor(bottom,river.x,sea,g.y,river.yz,known,1.0);
+}

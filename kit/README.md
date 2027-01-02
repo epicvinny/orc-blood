@@ -357,6 +357,20 @@ fn brook() -> kit.River {                                           // cuts from
 - From measured numbers or from a simulation of your own, `kit.river_of(cuts, across, cells)` takes height, depth, current and foam for each point.
   Bubbles from each wet cell travel with the current into the rows below, fading faster in slow water. A dry row stops the trail. This changes only the picture. Set `river_foam` to zero for clear water and `riffles` to zero to keep just the measured surface and wakes.
 
+**Water round the camera.** Alongside `waters`, give the game
+`fn tides() -> bool { true }` to let waves run up the shore and the
+current part round solid things. Supply the ground in `basin`. The
+picture looks down at that ground, river cuts and solid triangles,
+including planted copies. A deck over 40 cm clear lets water through.
+These obstacles stay put. For a moving body use `p.stirs`.
+
+The square is 48 m across. It has 384 cells across at cinema, 256 at
+high and 192 at medium. Low leaves it out. The last four metres fade
+back to the waves and river. Give `p.time` in seconds, including the
+part of a step drawn. A first view or a cut warms up 100 steps. The
+water runs on the card and leaves the answers of `Waves.at` alone.
+Run `node tools/test-tide.mjs` in the engine to test the card.
+
 **What goes through water:** each foot, swimmer and keel gets a `kit.Wake`.
 
 ```blood

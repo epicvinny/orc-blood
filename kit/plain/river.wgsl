@@ -32,6 +32,8 @@ fn heave(far: f32, side: f32) -> f32 {
     place = mix(place, vec3f(place.x + sea.x, water.rest.x + sea.y + surf_at(under.y, at.xz).x, place.z + sea.z), lies.z);
   }
   place.y += stirred(place.xz).z;
+  let local = live_at(at.xz);
+  place.y += local.rise * local.share;
   let goes = vec2f(down.x * down.w - down.y * runs.x, down.y * down.w + down.x * runs.x);
   let old = then_at(place - vec3f(goes.x, dot(goes, lies.xy), goes.y) * water.past.w);
   return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old, runs.w);
@@ -95,6 +97,8 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
       + (crests.xy - 0.5) * vec2f(2.3, 1.74) * (0.4 + current)) * wild;
   let way = normalize(r.down.xy + vec2f(0.00001, 0.0));
   var slope = way * lean.x + vec2f(-way.y, way.x) * lean.y + r.lies.xy;
+  let local = live_at(r.place.xz + sun.eye.xz);
+  slope += local.lean * local.share;
   // the waves that it makes by itself
   // Differentiate all three waves at the same point. A forward
   // difference both shifted the crest and evaluated each wave thrice.

@@ -48,6 +48,8 @@ pub trait Game {
     fn monitors() -> bool { false }
     /// ... for water that the wind moves (`Picture.water`), ...
     fn waters() -> bool { false }
+    /// Simulate the nearby water over the bed and around solid things, from medium up.
+    fn tides() -> bool { false }
     /// The ground that this water lies in and the rivers that run into it. Asked for once. Without it there is open water everywhere. See `kit.Basin`.
     fn basin() -> Basin { Basin {} }
     /// False when the ground hides the whole sea from this camera, including

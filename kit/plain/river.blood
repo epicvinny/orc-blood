@@ -86,7 +86,7 @@ priv fn river_surface(points: [kit.RiverPoint], trail: [f32], across: u64, i: u6
 
 fn Painter.prepare_rivers(mut p: Painter, level: f32) {
     if p.water.waves.basin.rivers.is_empty() { return }
-    p.shader(WATER_SHADERS + 7, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$RIVER_WGSL")
+    p.shader(WATER_SHADERS + 7, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$WATER_LIGHT_WGSL$RIVER_WGSL")
     let slot = render.VertexSlot { stride: RIVER_BYTES, per_instance: false, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
     p.out.pipeline(RIVER_PIPELINE, render.Pipeline { shader: WATER_SHADERS + 7, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     p.out.shader(WATER_SHADERS + 9, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$RIVER_BANK_WGSL")

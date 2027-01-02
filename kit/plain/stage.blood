@@ -44,6 +44,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     painter.require_frame(G.frame_targets())
     if G.indirect() { painter.needs_bounce(level) }
     if G.temporal() { painter.start_image(level) }
+    if G.waters() && G.tides() { painter.water.tide.side = tide_side(level) }
     if G.clusters() {
         painter.clusters.motion = painter.shared.want.motion
         painter.clusters.fixed = G.cluster_depth()
@@ -400,14 +401,14 @@ pub fn draw<G: kit.Game + std.Storable>(h: u64, width: u32, height: u32, between
 }
 pub fn commands<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     let s = std.hot.box_take<Stage<G>>(h)
-    let n = s.painter.commands(mut out, kit.Game.clusters<G>())
+    let n = s.painter.commands(mut out, kit.Game.clusters<G>() || kit.Game.tides<G>())
     std.hot.box_put(h, move s)
     n
 }
 /// The same commands in complete batches, for hosts with little space.
 pub fn batch<G: kit.Game + std.Storable>(h: u64, index: u32, mut out: [u8]) -> u32 {
     let s = std.hot.box_take<Stage<G>>(h)
-    let n = s.painter.batch(index.to_u64(), mut out, kit.Game.clusters<G>())
+    let n = s.painter.batch(index.to_u64(), mut out, kit.Game.clusters<G>() || kit.Game.tides<G>())
     std.hot.box_put(h, move s)
     n
 }
@@ -415,7 +416,7 @@ pub fn batch<G: kit.Game + std.Storable>(h: u64, index: u32, mut out: [u8]) -> u
 /// puts them back together before reading any commands.
 pub fn command_slice<G: kit.Game + std.Storable>(h: u64, offset: u32, mut out: [u8]) -> u32 {
     let s = std.hot.box_take<Stage<G>>(h)
-    let n = s.painter.command_slice(offset.to_u64(), mut out, kit.Game.clusters<G>())
+    let n = s.painter.command_slice(offset.to_u64(), mut out, kit.Game.clusters<G>() || kit.Game.tides<G>())
     std.hot.box_put(h, move s)
     n
 }
@@ -424,7 +425,7 @@ pub fn clear<G: kit.Game + std.Storable>(h: u64) {
     s.painter.out.clear()
     if !s.painter.opening.is_empty() { s.painter.opening.clear() }
     if !s.painter.sheets.is_empty() { s.painter.requests.clear() }
-    if kit.Game.clusters<G>() { s.painter.clusters.clear() }
+    if kit.Game.clusters<G>() || kit.Game.tides<G>() { s.painter.clusters.clear() }
     std.hot.box_put(h, move s)
 }
 pub fn numbers<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
