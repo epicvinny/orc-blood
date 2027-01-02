@@ -29,6 +29,15 @@ const shelf = (all = {}, room = Infinity) => ({
 const toy = (more = {}) => ({ i: { dead: null }, steps: 0, text: '', freed: 0, got: [], load(t) { this.got.push(t); return t.startsWith('good'); }, save() { return { text: this.text }; }, free() { this.freed += 1; }, ...more });
 const visit = (store, one = toy()) => { const said = [], fresh = toy(), k = new Keeper('square', { store, say: (t) => said.push(t) }); return { k, said, fresh, one, on: k.begin(one, () => fresh) }; };
 
+test('a page can wait for a fresh game before trying the older save', async () => {
+  const store = shelf({ [SLOTS[0]]: wrapped(7, 'good 7'), [SLOTS[1]]: wrapped(8, 'bad 8') });
+  const first = toy(), fresh = toy(), keeper = new Keeper('square', { store });
+  assert.equal(await keeper.begin(first, async () => fresh), fresh);
+  assert.deepEqual(first.got, ['bad 8']);
+  assert.equal(first.freed, 1);
+  assert.deepEqual(fresh.got, ['good 7']);
+});
+
 test('a good save is given once, and written again only when it changed, once a second or at once', () => {
   const store = shelf({ [KEY]: 'good 1' }), { k, on, one, said } = visit(store);
   assert.ok(on === one && one.got.join() === 'good 1' && !said.length);

@@ -181,6 +181,19 @@ test('CARD_LIMIT stays aligned with HEAVY thresholds in weight.mjs', () => {
   assert.equal(lost(1000e6).link.href, 'http://127.0.0.1:4710/?level=low');
 });
 
+test('a page can start and copy a game with synchronous instantiation disabled', async () => {
+  const module = trappingGameModule(2);
+  const original = WebAssembly.Instance;
+  try {
+    WebAssembly.Instance = class { constructor() { throw new RangeError('synchronous startup disabled'); } };
+    const first = new Instance(module, await Instance.prepare(module));
+    first.bytes(345, 1)[0] = 7;
+    const next = first.twin(module, await Instance.prepare(module));
+    first.bytes(345, 1)[0] = 8;
+    assert.equal(next.bytes(345, 1)[0], 7);
+  } finally { WebAssembly.Instance = original; }
+});
+
 test('endless WASM recursion throws RangeError inside call and is NOT classified as memory', () => {
   const inst = new Instance(recursionModule());
   assert.throws(() => inst.call('recurse'), (e) => {
