@@ -1,0 +1,33 @@
+namespace plain
+
+test "no whitecaps in a calm or a breeze, then the observed white share" {
+    let p = ready([])
+    for speed in [0.0f32, 5.0, 8.0, 20.0] {
+        let w = kit.Water { wind: kit.vec3(speed, 0.0, 0.0), fetch: 80000.0 }
+        let commands = painted(mut p, sea_picture(w), 640, 360)
+        let maps = of(commands, 3).filter { words => words[0] == BREAKERS }
+        if speed < 6.0 {
+            assert p.water.white == 0.0 && maps.is_empty()
+        } else {
+            assert maps.len() == 1
+            let share: f32 = if speed == 8.0 { 0.00461 } else { 0.10494 }
+            assert (p.water.white - share).abs() < 0.0001
+        }
+    }
+}
+
+test "the map remembers whole steps and a still picture never ages it" {
+    let p = ready([])
+    let q = sea_picture(kit.Water.storm())
+    for (sample, expected) in [(2.0f32, -1.0f32), (2.005, 0.0), (2.02, 1.0), (2.02, 0.0), (1.0, -1.0)] {
+        q.time = sample
+        let commands = painted(mut p, q, 640, 360)
+        let maps = of(commands, 3).filter { words => words[0] == BREAKERS }
+        assert maps.len() == 1
+        // The map holds the two samples either side of the drawing time.
+        assert std.f32.from_bits(maps[0][3]) == (sample * 60.0).floor() + 1.0
+        let steps = std.f32.from_bits(maps[0][4])
+        // Both a new view and a backwards jump need a warm start.
+        if expected < 0.0 { assert steps < 0.0 } else { assert steps == expected }
+    }
+}

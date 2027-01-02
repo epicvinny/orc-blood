@@ -8,8 +8,6 @@ priv const WATER: u32 = 80000
 priv const WATER_NUMBERS: u32 = WATER
 priv const WATER_TERMS: u32 = WATER + 1
 priv const WATER_RIPPLES_GROUP: u32 = WATER + 3
-priv const WATER_MAPS_LAYOUT: u32 = WATER + 4
-priv const WATER_MAPS_GROUP: u32 = WATER + 5
 priv const WATER_LESS_LAYOUT: u32 = WATER + 6
 priv const WATER_LAYOUT: u32 = WATER + 7
 priv const WATER_GROUP: u32 = WATER + 8
@@ -69,17 +67,15 @@ struct WaterWork {
 }
 priv fn water_work(level: u32) -> WaterWork {
     match level {
-        0 => WaterWork { side: 256, white_side: 128, skin_side: 128, stir_side: 256, sizes: 4, sharp: 2, pixels: 8.0, looks: 1, shadow_looks: 2 }
+        0 => WaterWork { side: 256, white_side: 80, skin_side: 128, stir_side: 256, sizes: 4, sharp: 2, pixels: 8.0, looks: 1, shadow_looks: 2 }
         // The grid doubles at the highest level to keep the smallest crests round.
-        1 => WaterWork { side: 384, white_side: 160, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
-        2 => WaterWork { side: 448, white_side: 192, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.5, looks: 2, shadow_looks: 4 }
-        _ => WaterWork { side: 512, white_side: 224, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
+        1 => WaterWork { side: 384, white_side: 96, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
+        2 => WaterWork { side: 448, white_side: 128, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.5, looks: 2, shadow_looks: 4 }
+        _ => WaterWork { side: 512, white_side: 160, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
     }
 }
 /// Metres across each map of slopes at 512 cells. Waves of eight cells and more are whole in it.
 priv const MAP_CELLS: [f32; 4] = [0.066, 0.27, 1.14, 4.8]
-/// A point looks for its foam at sixteen moments, so many seconds apart.
-priv const FOAM_GAP: f32 = 0.27
 struct WaterRoom {
     tide: Tide = Tide {}
     patch: RippleRoom = RippleRoom {}
@@ -95,7 +91,7 @@ struct WaterRoom {
     seeded: bool = false
     lost: Vec<f32> = []
     /// How much the waves have to push it together until it breaks.
-    breaks: Vec<(f32, f32)> = []
+    caps: Caps = Caps {}
     /// The length below which a wave counts for less in this.
     least: f32 = 1.0
     /// The share of it that is white.
@@ -136,9 +132,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32, dive
     p.out.group(WATER_TERMS_GROUP, FRAME_LAYOUT, [(.Uniform, WATER_TERMS)])
     p.out.texture(WATER_MAPS, work.side, work.side, 4, work.sizes, .Rgba16Float, use)
     p.out.texture(WATER_SKINS, work.skin_side, work.skin_side, 4, work.sizes, .Rgba16Float, use)
-    p.out.texture(WATER_WHITE, work.white_side, work.white_side, 4, 1, .R8, use)
-    p.out.layout(WATER_MAPS_LAYOUT, [.Uniform, .TextureArray, .Sampler])
-    p.out.group(WATER_MAPS_GROUP, WATER_MAPS_LAYOUT, [(.Uniform, WATER_TERMS), (.TextureArray, WATER_WHITE), (.Sampler, SMOOTH)])
+    p.prepare_caps(work.white_side)
     p.out.layout(WATER_LESS_LAYOUT, [.Texture, .Texture, .Texture, .Texture, .Sampler])
     for (which, texture) in [(0u32, WATER_MAPS), (1u32, WATER_SKINS)] {
         for size in 0..work.sizes - 1 {
@@ -149,11 +143,9 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32, dive
     }
     let four: Vec<render.Format> = [.Rgba16Float, .Rgba16Float, .Rgba16Float, .Rgba16Float]
     p.out.shader(WATER_SHADERS, "$WATER_TERMS_WGSL$WATER_MAPS_WGSL")
-    p.out.shader(WATER_SHADERS + 1, "$WATER_TERMS_WGSL$WATER_WHITE_WGSL")
     p.prepare_swell(work.skin_side)
     p.out.shader(WATER_SHADERS + 3, WATER_LESS_WGSL)
-    p.out.pipeline(WATER_PIPELINES, render.Pipeline { shader: WATER_SHADERS, layouts: [WATER_MAPS_LAYOUT], targets: four.clone(), cull: 0 })
-    p.out.pipeline(WATER_PIPELINES + 1, render.Pipeline { shader: WATER_SHADERS + 1, layouts: [FRAME_LAYOUT], targets: [.R8, .R8, .R8], cull: 0 })
+    p.out.pipeline(WATER_PIPELINES, render.Pipeline { shader: WATER_SHADERS, layouts: [FRAME_LAYOUT], targets: four.clone(), cull: 0 })
     p.out.pipeline(WATER_PIPELINES + 3, render.Pipeline { shader: WATER_SHADERS + 3, layouts: [WATER_LESS_LAYOUT], targets: four.clone(), cull: 0 })
     if p.water.charts.is_empty() { p.make_lace() }
     p.out.sampler(WATER_SHARP, true, true, .None, work.sharp)
@@ -171,7 +163,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32, dive
     p.out.texture(WATER_BED, wide, high, 1, 1, .Rgba16Float, render.SAMPLED)
     p.out.write_texture(WATER_BED, 0, 0, wide, high, wide * 8, bed.view_of())
     p.water.waves.basin = basin
-    let slots: Vec<render.Binding> = [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler, .Texture, .Texture, .TextureArray, .Uniform, .TextureArray]
+    let slots: Vec<render.Binding> = [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler, .Texture, .Texture, .TextureArray, .Uniform, .TextureArray, .TextureArray]
     if p.water.tide.side > 0 { p.prepare_tide() ; slots.push(.Storage) }
     p.out.layout(WATER_LAYOUT, slots)
     p.shader(WATER_SHADERS + 5, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
@@ -200,8 +192,8 @@ priv fn sea_blocks() -> std.bytes.Bytes {
     }
     corners
 }
-priv const WATER_BYTES: u64 = 16000
-priv const TERMS_BYTES: u64 = 18944
+priv const WATER_BYTES: u64 = 16048
+priv const TERMS_BYTES: u64 = 14192
 
 /// What the picture's mark for its group was made with may be gone: the depth and the small copy of the light are as large as the light.
 priv fn Painter.fit_water(mut p: Painter) {
@@ -210,7 +202,7 @@ priv fn Painter.fit_water(mut p: Painter) {
     p.water.wide = p.inner.0
     p.water.high = p.inner.1
     let (lace, torn) = if p.water.charts.is_empty() { (WATER_LACE, WATER_STREAM) } else { (CURRENT_LACE, CURRENT_TORN) }
-    let items: Vec<(render.Binding, u32)> = [(.Uniform, WATER_NUMBERS), (.DepthTexture, DEPTH), (.Texture, GLOW), (.TextureArray, WATER_MAPS), (.TextureArray, WATER_SKINS), (.Texture, lace), (.Texture, AROUND), (.Sampler, SMOOTH), (.Sampler, WATER_SHARP), (.Texture, WATER_BED), (.Texture, torn), (.TextureArray, WATER_STIRS), (.Uniform, if p.shared.want.motion { OLD_FRAME } else { FRAME }), (.TextureArray, SWELL_FIELDS)]
+    let items: Vec<(render.Binding, u32)> = [(.Uniform, WATER_NUMBERS), (.DepthTexture, DEPTH), (.Texture, GLOW), (.TextureArray, WATER_MAPS), (.TextureArray, WATER_SKINS), (.Texture, lace), (.Texture, AROUND), (.Sampler, SMOOTH), (.Sampler, WATER_SHARP), (.Texture, WATER_BED), (.Texture, torn), (.TextureArray, WATER_STIRS), (.Uniform, if p.shared.want.motion { OLD_FRAME } else { FRAME }), (.TextureArray, SWELL_FIELDS), (.TextureArray, WATER_WHITE)]
     if p.water.tide.side > 0 { items.push((.Storage, TIDE_VIEW)) }
     p.out.group(WATER_GROUP, WATER_LAYOUT, items)
 }
@@ -237,27 +229,12 @@ priv fn WaterRoom.learn(mut r: WaterRoom, w: kit.Water, white_side: u32) {
     // As much of it is white as was seen from ships at that wind: 3.84e-6 of its speed to the power of 3.41.
     let much = (0.00000384 * w.wind.level().length().min(40.0).pow(3.41) * w.foam.clamp(0.0, 4.0)).clamp(0.0, 0.5)
     r.white = if sea.strength > 0.0 { much * softly(5.9, 6.4, w.wind.level().length()) } else { 0.0 }
-    r.breaks.clear()
-    // Each crest that breaks leaves its foam for a while, so fewer of them break at one moment; the two numbers were found by counting white points.
-    let breaking = 2.05 * r.white.pow(0.82) / (1.0 + 1.6 * w.foam_lasts.clamp(0.2, 20.0))
     let long = if sea.peak > 0.0 { std.f32.TAU * 9.81 / (sea.peak * sea.peak) } else { 1.0 }
     r.least = (long / 8.0).clamp(2.5, 8.0)
-    for n in 0..3u64 {
-        let sum = 0.0f32
-        for one in r.waves.list() {
-            let push = pushes(one) * r.breaking(one, n, white_side)
-            sum += push * push * 0.5
-        }
-        r.breaks.push(if breaking > 0.000001 && sum > 0.0 { (above(breaking * 1.5) * sum.sqrt(), above(breaking * 0.25) * sum.sqrt()) } else { (9.0f32, 10.0f32) })
-    }
+    r.breakers(w, white_side)
 }
 /// How much a wave pushes the water together under its crest: 1 is all of it.
 priv fn pushes(w: kit.Running) -> f32 { (w.push_x * w.push_x + w.push_z * w.push_z).sqrt() * (w.x * w.x + w.z * w.z).sqrt() * std.f32.TAU }
-/// How much of that counts where a map of foam tells whether it breaks: what the map can show of it, and ripples on a great wave don't break by themselves.
-priv fn WaterRoom.breaking(r: WaterRoom, w: kit.Running, n: u64, white_side: u32) -> f32 {
-    let long = 1.0 / (w.x * w.x + w.z * w.z).sqrt()
-    softly(3.0, 6.0, long * white_side.to_f32() / (MAP_CELLS[n] * 512.0)) / (1.0 + r.least * r.least / (long * long))
-}
 /// How many mean swings above its middle something has to be that is so high only for a share of all time (Abramowitz and Stegun, 26.2.23).
 priv fn above(share: f32) -> f32 {
     let t = (-2.0 * share.clamp(0.0000001, 0.5).ln()).sqrt()
@@ -380,8 +357,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         // their middle goes on by whole cells of their smallest size, or they would crawl
         let cell = MAP_CELLS[i]
         let (step, wide) = (cell * 32.0, cell * 512.0)
-        // The foam needs three of its own, larger cells.
-        let least = (3.2 / maps_at.side.to_f32()).min(3.0 / maps_at.white_side.to_f32())
+        let least = 3.2 / maps_at.side.to_f32()
         maps.push([(c.at.x / step).round() * step - c.at.x, (c.at.z / step).round() * step - c.at.z, wide, counted(reach.view_of(), least * wide)])
     }
     for map in maps { let _ = put(mut b, map) }
@@ -420,23 +396,17 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         let (d, cell) = if i < rows.len() { rows[rows.len() - 1 - i] } else { rows[0] }
         let _ = put(mut b, [d, cell, counted(reach.view_of(), 2.5 * cell.max(d * round / columns.to_f32())), 0.0])
     }
+    p.caps(mut b, c.at, w, time, maps_at.white_side, !diving && view.is_some())
     let terms = std.bytes.Bytes.with_capacity(TERMS_BYTES)
     for map in maps { let _ = put(mut terms, map) }
-    for (from, to) in p.water.breaks { let _ = put(mut terms, [from, to, 0.0, 0.0]) }
-    let _ = put(mut terms, [(-FOAM_GAP / w.foam_lasts.clamp(0.2, 20.0)).exp(), FOAM_GAP * 3.0, first + round * 0.5, round * 0.5])
+    let _ = put(mut terms, [0.0, 0.0, first + round * 0.5, round * 0.5])
     for one in list {
         let t = one.turn.to_f64() + one.x.to_f64() * c.at.x.to_f64() + one.z.to_f64() * c.at.z.to_f64()
         let (turn, long) = ((t - t.floor()).to_f32(), 1.0 / (one.x * one.x + one.z * one.z).sqrt())
         let _ = put(mut b, [one.x, one.z, turn, one.high, one.push_x, one.push_z, one.fast, long])
-        // foam drifts with the wind, two hundredths as fast
-        let back = (one.fast - std.f32.TAU * (one.x * wind.x + one.z * wind.z) * 0.02) * FOAM_GAP
         let (push, cells) = (pushes(one), maps_at.side.to_f32() * long)
-        let _ = put(mut terms, [one.x, one.z, turn, push * long * long, one.lean_x, one.lean_z, back.cos(), back.sin()])
+        let _ = put(mut terms, [one.x, one.z, turn, push * long * long, one.lean_x, one.lean_z, 0.0, one.high])
         for n in 0..4u64 { let _ = put(mut terms, [softly(3.2, 5.0, cells / (MAP_CELLS[n] * 512.0))]) }
-        for n in 0..3u64 { let _ = put(mut terms, [push * p.water.breaking(one, n, maps_at.white_side)]) }
-        // The fourth word lets the near map give wet surfaces their
-        // local waterline without adding up the waves a second time.
-        let _ = put(mut terms, [one.high])
     }
     p.out.write_buffer(WATER_NUMBERS, 0, b.view_of())
     p.out.write_buffer(WATER_TERMS, 0, terms.view_of())
@@ -560,14 +530,7 @@ priv fn Painter.paint_rings(mut p: Painter, r: Rings, patch: u32 = 0) {
 priv fn Painter.paint_water_maps(mut p: Painter, round: f32, ripples: bool) {
     let work = water_work(p.water.level)
     let black: Option<[f32; 4]> = .Some([0.0, 0.0, 0.0, 0.0])
-    if p.water.white > 0.0 {
-        p.out.pass(2, [render.ColorTarget { texture: WATER_WHITE, layer: n, clear: black } for n in 0..3u32], .None)
-        p.out.use_pipeline(WATER_PIPELINES + 1)
-        p.out.use_group(0, WATER_TERMS_GROUP)
-        p.out.draw(if round < 4.8 { 24 } else { 3 }, 1, 0, 0)
-        p.out.end_pass()
-    }
-    for (which, texture, group) in [(0u32, WATER_MAPS, WATER_MAPS_GROUP), (1u32, WATER_SKINS, WATER_RIPPLES_GROUP)] {
+    for (which, texture, group) in [(0u32, WATER_MAPS, WATER_TERMS_GROUP), (1u32, WATER_SKINS, WATER_RIPPLES_GROUP)] {
         if which == 1 && !ripples { continue }
         for size in 0..work.sizes {
             p.out.pass(2, [render.ColorTarget { texture, layer: n, mip: size, clear: black } for n in 0..4u32], .None)

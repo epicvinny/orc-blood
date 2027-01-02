@@ -1,42 +1,64 @@
-// Where the waves break, and the foam that is left of it. Foam has to be remembered; but where the water was a second ago is known as well as where it
-// is now. So each point looks back at the last seconds, and the same moment always has the same foam, in a film as in a single picture.
-// It breaks where the water is pushed together most (Tessendorf 2001), and as much of it as was seen from ships at that wind (Monahan and
-// O'Muircheartaigh 1980). Behind water_terms.wgsl. After a change: node kit/plain/make-shader.mjs
+// Each address follows a water parcel. The origin moves by whole cells
+// and the current scrolls under it. One texel holds two consecutive ticks.
+// For a jump, replay the finite lifetime of the bubbles at just this place.
+struct Ridge {
+  // cycles per metre, phase at the origin at tick zero, cycles per tick
+  phase: vec4f,
+  // negative displacement gradient along xx, zz, xz
+  change: vec4f,
+}
+struct Breakers {
+  // seconds in ticks, ticks since the previous draw, fresh and old lifetime
+  beat: vec4f,
+  // world cell at the centre and its offset from the last centre
+  centre: array<vec4f, 2>,
+  // cell width, start and end of breaking, number of contributing waves
+  band: array<vec4f, 2>,
+  waves: array<Ridge, 48>,
+}
+@group(0) @binding(0) var<uniform> breakers: Breakers;
+@group(0) @binding(1) var fine: texture_2d<f32>;
+@group(0) @binding(2) var wide: texture_2d<f32>;
+@group(0) @binding(3) var near_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(4) var far_out: texture_storage_2d<rgba16float, write>;
 
-fn whitened(layer: u32, uv: vec2f) -> f32 {
-  let map = terms.maps[layer];
-  let p = map.xy + (uv - 0.5) * map.z;
-  // how much it is pushed together now and at the moments before, four at a time
-  var a = vec4f(0.0); var b = vec4f(0.0); var c = vec4f(0.0); var d = vec4f(0.0);
-  for (var i = 0u; i < u32(map.w); i++) {
-    let w = terms.waves[i];
-    let much = w.breaks[layer];
-    if (much <= 0.0) { continue; }
-    let t = of_turn(dot(w.at.xy, p) + w.at.z);
-    // from one moment to the one before, every wave turns back by the same angle
-    let one = w.lean.zw;
-    let two = vec2f(one.x * one.x - one.y * one.y, 2.0 * one.x * one.y);
-    let four = vec2f(two.x * two.x - two.y * two.y, 2.0 * two.x * two.y);
-    let next = vec2f(t.y * one.x - t.x * one.y, t.x * one.x + t.y * one.y);
-    var along = vec4f(t.y, next.x, t.y * two.x - t.x * two.y, next.x * two.x - next.y * two.y) * much;
-    var beside = vec4f(t.x, next.y, t.x * two.x + t.y * two.y, next.y * two.x + next.x * two.y) * much;
-    a += along;
-    var turned = along * four.x - beside * four.y; beside = beside * four.x + along * four.y; along = turned;
-    b += along;
-    turned = along * four.x - beside * four.y; beside = beside * four.x + along * four.y; along = turned;
-    c += along;
-    d += along * four.x - beside * four.y;
+// A single steep slope is not a breaker. Look for area lost where
+// several waves crowd together, using the same shift as the sheet.
+fn birth(at: vec2f, tick: f32, layer: u32, band: vec4f) -> f32 {
+  if (band.w < 0.5) { return 0.0; }
+  var gradient = vec3f(0.0);
+  for (var n = 0u; n < u32(band.w); n++) {
+    let wave = breakers.waves[24u * layer + n];
+    let a = wave.phase;
+    let q = dot(at, a.xy) + (a.z - tick * a.w);
+    gradient += wave.change.xyz * cos((q - round(q)) * 6.283185307);
   }
-  let low = vec4f(terms.breaks[layer].x);
-  let high = vec4f(terms.breaks[layer].y);
-  let old = vec4f(1.0, terms.foam.x, terms.foam.x * terms.foam.x, terms.foam.x * terms.foam.x * terms.foam.x);
-  let later = old.w * terms.foam.x;
-  let left = dot(smoothstep(low, high, a) + later * (smoothstep(low, high, b) + later * (smoothstep(low, high, c) + later * smoothstep(low, high, d))), old);
-  return 1.0 - exp(-left * terms.foam.y);
+  let area = (1.0 - gradient.x) * (1.0 - gradient.y) - gradient.z * gradient.z;
+  return smoothstep(band.y, band.z, 1.0 - area);
 }
-struct Maps {
-  @location(0) a: vec4f,
-  @location(1) b: vec4f,
-  @location(2) c: vec4f,
+
+@compute @workgroup_size(8, 8)
+fn cs(@builtin(global_invocation_id) p: vec3u) {
+  let side = i32(textureDimensions(fine).x);
+  let cell = breakers.centre[p.z];
+  let band = breakers.band[p.z];
+  let at = (cell.xy + vec2f(p.xy) - 0.5 * f32(side)) * band.x;
+  let was = vec2i(p.xy) + vec2i(cell.zw);
+  let beat = breakers.beat;
+  var steps = i32(beat.w) + 1;
+  var left = vec4f(0.0);
+  if (beat.y >= 0.0 && beat.y < f32(steps) && all(was >= vec2i(0)) && all(was < vec2i(side))) {
+    if (p.z == 0u) { left = textureLoad(fine, was, 0); }
+    else { left = textureLoad(wide, was, 0); }
+    steps = i32(beat.y);
+  }
+  // Integer lifetimes are exact in half precision, including after a
+  // cold start. A second front can renew lace without turning it solid.
+  for (var i = steps - 1; i >= 0; i--) {
+    let born = birth(at, beat.x - f32(i), p.z, band);
+    let age = max(left.xy - 1.0, round(born * beat.zw));
+    left = vec4f(age, left.xy);
+  }
+  if (p.z == 0u) { textureStore(near_out, p.xy, left); }
+  else { textureStore(far_out, p.xy, left); }
 }
-@fragment fn fs(s: Spot) -> Maps { return Maps(vec4f(whitened(0u, s.uv)), vec4f(whitened(1u, s.uv)), vec4f(whitened(2u, s.uv))); }

@@ -18,6 +18,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - A moving patch of ripples can follow two objects through a current. Lit cards take light from six sides, with motion between frames. Droplets and mist share a draw.
   A river keeps its chart at rest, and the wash leaves damp sand.
+- Offshore whitecaps form at compressing crests in winds above about 6 m/s. They drift, fade over 0.2 to 4 seconds and start with the same history in still pictures as in play. Breakers run up the beach in patches.
 
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
 - `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.

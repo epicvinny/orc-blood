@@ -153,6 +153,8 @@ struct Point {
   // metres to the ground that it knows of, and how hard it breaks on what stands in it
   bed: f32,
   wild: f32,
+  // how much foam of earlier waves still lies there
+  old: f32,
 }
 fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let far = max(length(p.place), 0.0001);
@@ -303,10 +305,11 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // Fresh crests and last turn's lace have the same substance as a river.
   let local = live_at(p.place.xz + sun.eye.xz);
   let fresh_foam = max(much, local.foam * local.share);
-  if (fresh_foam + local.old * local.share > 0.01) {
+  let old_foam = max(p.old, local.old * local.share);
+  if (fresh_foam + old_foam > 0.01) {
     let drift = mix(water.wind.xy * 0.02, local.flow, local.share);
     let width = max(p.web.z, 0.0001);
-    let froth = foam_at(p.web.xy, drift, fresh_foam, local.old * local.share, far, vec2f(width, 0.0), vec2f(0.0, width));
+    let froth = foam_at(p.web.xy, drift, fresh_foam, old_foam, far, vec2f(width, 0.0), vec2f(0.0, width));
     let top = normalize(n - vec3f(froth.lean.x, 0.0, froth.lean.y));
     let air = max(local.air * local.share, froth.air * froth.cover);
     let milk = milky(vec3f(0.0), air * air);

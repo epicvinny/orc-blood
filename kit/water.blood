@@ -31,7 +31,7 @@ pub struct Water {
     pub swell: f32 = 0.0
     pub swell_way: Vec3 = Vec3 { x: 0.5, y: 0.0, z: 1.0 }
     pub swell_long: f32 = 90.0
-    /// How white a wind makes it: 0 not at all, 1 as seen from ships, up to 4. And after how many seconds a third of the foam is left.
+    /// How white a wind makes it, from 0 to 4. At 1 it follows the observed share. Whitecaps last 0.2 to 4 seconds.
     pub foam: f32 = 1.0
     pub foam_lasts: f32 = 1.8
     pub foam_color: Color = Color { r: 214, g: 222, b: 224 }
@@ -413,16 +413,24 @@ pub fn Waves.surf(w: Waves) -> Surf {
 fn Surf.at(s: Surf, shore: f32, x: f32, z: f32) -> f32 {
     if s.high <= 0.0 || shore >= 9.0 { return 0.0 }
     // No beach is straight, and no wave comes to all of it at once.
-    let turn = s.beat + shore * s.rate + 0.25 * (0.11 * x + 0.07 * z).sin() + 0.2 * (0.13 * z - 0.06 * x + 1.7).sin()
+    // The chart uses still depth. In a breaker the crest travels on top of the water it has lifted.
+    let faster = (s.high / (s.high + 0.55)).min(0.40)
+    let travel = shore - faster * shore.min(3.0)
+    let turn = s.beat + travel * s.rate + 0.25 * (0.11 * x + 0.07 * z).sin() + 0.2 * (0.13 * z - 0.06 * x + 1.7).sin()
     let (k, f) = (turn.floor(), turn - turn.floor())
     // Change to the next breaker's height in the trough. Its two faces meet at one height.
     let wave = k + smooth(0.55, 0.90, f)
     let many = 0.72 + 0.28 * ((wave * 0.3876953125 + 0.011 * x - 0.017 * z) * std.f32.TAU).sin()
-    // steep before its crest and long behind it
+    // Each crest breaks in different places. Under a fresh wind these
+    // gaps open wider. The phase still joins at the top of the wave.
+    let rough = smooth(0.20, 0.42, s.high)
+    let piece = 0.5 + 0.5 * (std.f32.TAU * (wave * 0.345703125) + 0.37 * x + 0.19 * z + 1.4 * (0.21 * z - 0.08 * x).sin()).sin()
+    // Pieces lose height as they fall over. Keep the face moving even on the last metre of beach.
+    let part = 1.0 - 0.43 * smooth(1.6, 3.4, shore) * (1.0 - piece)
     let (behind, before) = (f / 0.20, (1.0 - f) / 0.085)
     let crest = (-behind * behind).exp() + (-before * before).exp()
     let climb = (std.f32.PI * f.sqrt()).sin()
-    many * (s.high * smooth(9.0, 3.0, shore) * smooth(0.0, 1.2, shore) * crest + s.up * smooth(2.0, 0.2, shore) * climb * climb)
+    many * (s.high * smooth(9.0, 3.0, shore) * smooth(0.0, 1.2, shore) * part * crest + s.up * smooth(2.0, 0.2, shore) * climb * climb)
 }
 
 /// The water at a place; how high that lies doesn't matter. Where a river runs it is the river's, and at its mouth it goes over into the sea's.

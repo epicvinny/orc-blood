@@ -8,7 +8,7 @@ struct LiveMap {
   cell: f32,
   field: array<vec4u>,
 }
-@group(2) @binding(14) var<storage,read> live: LiveMap;
+@group(2) @binding(15) var<storage,read> live: LiveMap;
 
 fn live_row(i: i32, f: f32) -> Live {
   let a = live.field[i];
