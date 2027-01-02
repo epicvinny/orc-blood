@@ -155,6 +155,57 @@ priv fn most_near(all: [kit.Cluster], reach: [f32]) -> Vec<u32> {
     }
     most
 }
+/// Copies that end at a distance, for each shape they begin with: how far the last of them is seen, the squares they stand in, and the
+/// lists they can be drawn from with how many of them may ask for each.
+priv struct Ending { reach: f32 = 0.0, x0: f32 = 1.0e30, z0: f32 = 1.0e30, x1: f32 = -1.0e30, z1: f32 = -1.0e30, lists: Vec<(u64, u32)> = [] }
+priv const ENDING_SIDE: u64 = 128
+/// Where a copy ends, if that distance is in metres. With `grow` each picture stretches it.
+priv fn ends_at(c: kit.Cluster) -> Option<f32> { if c.grow.is_some() { .None } else if c.fade is .Some(f) { .Some(f.1) } else { .None } }
+priv fn Ending.hold(mut e: Ending, at: kit.Vec3, reach: f32) {
+    e.reach = e.reach.max(reach)
+    e.x0 = e.x0.min(at.x)
+    e.x1 = e.x1.max(at.x)
+    e.z0 = e.z0.min(at.z)
+    e.z1 = e.z1.max(at.z)
+}
+priv fn Ending.ask(mut e: Ending, list: u64) {
+    for k in 0..e.lists.len() { if e.lists[k].0 == list { e.lists[k] = (list, e.lists[k].1 + 1) ; return } }
+    e.lists.push((list, 1))
+}
+/// How wide a square is: a third of the reach, so that all within reach of an eye stand in its square or in the three rings round it.
+priv fn Ending.square(e: Ending) -> f32 {
+    (e.reach / 3.0).max((e.x1 - e.x0).max(e.z1 - e.z0) / (ENDING_SIDE - 1).to_f32()).max(0.001)
+}
+/// Gives each list room for the most copies that can be near one eye at once, where that is less than all of them.
+priv fn seat_endings(all: [kit.Cluster], begins: [u32], endings: [Ending], mut seats: [u32]) {
+    let used = [k for k in 0..endings.len() if !endings[k].lists.is_empty()]
+    let (row_of, side, wide) = (Vec.filled(endings.len(), 0u64), ENDING_SIDE + 1, [e.square() for e in endings])
+    for k in 0..used.len() { row_of[used[k]] = k }
+    // sums of all squares to the left and above, one table after the other
+    let sums = Vec.filled(used.len() * side * side, 0u32)
+    for i in 0..all.len() {
+        if ends_at(all[i]).is_none() { continue }
+        let n = begins[i].to_u64()
+        let at = all[i].thing.at
+        let (x, z) = (((at.x - endings[n].x0) / wide[n]).to_u64(), ((at.z - endings[n].z0) / wide[n]).to_u64())
+        sums[(row_of[n] * side + std.num.min(z, ENDING_SIDE - 1) + 1) * side + std.num.min(x, ENDING_SIDE - 1) + 1] += 1
+    }
+    for k in 0..used.len() {
+        let from = k * side * side
+        for z in 1..side { for x in 1..side { sums[from + z * side + x] += sums[from + z * side + x - 1] } }
+        for z in 1..side { for x in 1..side { sums[from + z * side + x] += sums[from + (z - 1) * side + x] } }
+        let most = 0u32
+        for z in 0..ENDING_SIDE {
+            for x in 0..ENDING_SIDE {
+                let (a, b) = (if x > 3 { x - 3 } else { 0 }, if z > 3 { z - 3 } else { 0 })
+                let (c, d) = (std.num.min(x + 4, ENDING_SIDE), std.num.min(z + 4, ENDING_SIDE))
+                most = std.num.max(most, sums[from + d * side + c] + sums[from + b * side + a] - sums[from + d * side + a] - sums[from + b * side + c])
+            }
+        }
+        for (list, many) in endings[used[k]].lists { seats[list] += std.num.min(most, many) }
+    }
+}
+
 /// A metre of error in a piece is seen from this many metres away, on 1440 lines and the usual lens. With more lines or a longer lens a
 /// list of the finer shapes can run full. Then the next cheaper one takes the piece (cull_apart.wgsl).
 priv const SEEN_FROM: f32 = 1250.0
@@ -247,7 +298,7 @@ priv fn Painter.take_apart(mut p: Painter, all: [kit.Cluster], first: u32, near:
 }
 
 /// Bounds include all cheaper shapes and all positions between the full shape and its foot.
-priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b: std.bytes.Bytes, mut seats: [u32], mut wants: [Wants]) -> bool {
+priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b: std.bytes.Bytes, mut seats: [u32], mut endings: [Ending], mut begins: Vec<u32>, mut wants: [Wants]) -> bool {
     let t = c.thing
     let first = 0u32
     let model_shape = false
@@ -289,6 +340,10 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b:
     let centre = t.at
     let radius = 0.0f32
     let wind = wind_reach(kit.Wind { strong: 4.0 }, t.sway)
+    let ending = ends_at(c)
+    begins.push(first)
+    if first.to_u64() >= endings.len() { return false }
+    if ending is .Some(reach) { endings[first.to_u64()].hold(t.at, reach) }
     let previous = std.u32.MAX
     for mesh in [first, middle, last] {
         if !model_shape && mesh >= p.own { return false }
@@ -303,11 +358,12 @@ priv fn Painter.plant_one(mut p: Painter, c: kit.Cluster, built: [Apart], mut b:
         let span = (h[0].dot(h[0]) + h[1].dot(h[1]) + h[2].dot(h[2])).sqrt()
         let margin = if p.blades && i < p.maps.len() && p.maps[i] is .Some(.Foliage(_)) { 0.254f32 } else { 0.0 }
         radius = radius.max(box.middle.minus(centre).length() + span + margin + if p.blows[i] { wind } else { 0.0 })
-        seats[mesh.to_u64() * 2] += 1
+        let list = mesh.to_u64() * 2
+        if ending.is_some() { endings[first.to_u64()].ask(list) } else { seats[list] += 1 }
         wants[mesh.to_u64() * 2].always = true
         // The sun sees branches, never a card which faces the eye. A whole with pieces throws the shadow of its second shape.
         if shade > 0.0 && (c.crown == 0.0 || mesh != last) && (c.assembly.is_none() || mesh == middle) {
-            seats[mesh.to_u64() * 2 + 1 + near] += 1
+            if ending.is_some() { endings[first.to_u64()].ask(list + 1 + near) } else { seats[list + 1 + near] += 1 }
             wants[mesh.to_u64() * 2 + 1 + near].always = true
         }
     }
@@ -404,15 +460,18 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
         built = p.take_apart(all, seats.len().to_u32(), if split { slots } else { 0 }, mut rows, mut seats, mut wants)
         if built.is_empty() { return }
     }
+    let endings: Vec<Ending> = Vec.filled(slots / 2, Ending {})
+    let begins: Vec<u32> = Vec.with_capacity(all.len())
     let bytes = 144 * all.len()
     let alone = bytes >= 1048576 && p.clusters.extra.is_empty()
     let b = plant_bytes(base + CULL_INPUT, bytes, alone)
     for i in 0..all.len() {
-        if !p.plant_one(all[i], built, mut b, mut seats, mut wants) {
+        if !p.plant_one(all[i], built, mut b, mut seats, mut endings, mut begins, mut wants) {
             p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Use grow only before fade and without crown. Only mapped foliage can open. Use All or Near for shadows. A copy with an assembly can't fade or grow, and its assembly has to be there.")
             return
         }
     }
+    seat_endings(all, begins, endings, mut seats)
     let (size, casters) = (0u64, 0u64)
     for i in 0..seats.len() {
         let bytes = seats[i].to_u64() * THING_BYTES.to_u64()

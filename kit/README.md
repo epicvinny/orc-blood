@@ -1309,7 +1309,7 @@ fn planted(g: Self) -> Vec<kit.Cluster> {
 }
 ```
 
-Here meshes 1 and 2 show the same shape more cheaply. Give each its error in world metres after scaling, in increasing order. It takes over below one pixel at the near side of the bounding sphere. For a tuft use `fade: .Some((12.0, 24.0))` to lower it gradually on its own y axis. Both fade and shade are distances in horizontal metres. For a fixed scene with still occluders only, `occlusion: true` tests the previous picture's depth after the camera has stood still. Leave it off with moving occluders.
+Here meshes 1 and 2 show the same shape more cheaply. Give each its error in world metres after scaling, in increasing order. It takes over below one pixel at the near side of the bounding sphere. For a tuft use `fade: .Some((12.0, 24.0))` to lower it gradually on its own y axis. Both fade and shade are distances in horizontal metres. A `fade` also saves memory on the card: room is kept only for as many copies as can stand that near to one eye, not for all of them. Copies with `grow` keep room for all. For a fixed scene with still occluders only, `occlusion: true` tests the previous picture's depth after the camera has stood still. Leave it off with moving occluders.
 
 For a sparse layer beyond the near blades, give a copy `grow: .Some((8.0, 14.0))` and `fade: .Some((20.0, 38.0))`. It rises from its foot between 8 and 14 m, then sinks between 20 and 38 m. Finish growing before or at the start of the fade. Leave `crown` at zero. In draw, `p.grow_range` multiplies both pairs of distances for copies with `grow`. It starts at 1. Use 0 to hide the layer. The shadow distance stays in metres.
 
