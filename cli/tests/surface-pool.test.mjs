@@ -56,6 +56,15 @@ test('surface hints can be replayed and the same distance keeps the same size', 
   assert.equal(wanted(1800, 128, 128), 128);
 });
 
+test('the largest packed level waits for a full view and stays through a small retreat', () => {
+  assert.equal(wanted(1600, 128, 4096), 2048);
+  assert.equal(wanted(2048, 2048, 4096), 2048);
+  assert.equal(wanted(2049, 2048, 4096), 4096);
+  assert.equal(wanted(1900, 4096, 4096), 4096);
+  assert.equal(wanted(1600, 4096, 4096), 2048);
+  assert.equal(wanted(3000, 2048, 2048), 2048);
+});
+
 test('the four levels stop at different sizes and need no second download for a smaller view', async () => {
   globalThis.GPUTextureUsage = { TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2 };
   for (const level of [0, 1, 2, 3]) {

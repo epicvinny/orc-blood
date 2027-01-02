@@ -49,7 +49,13 @@ export function wanted(pixels, current, cap) {
   // An ordinary material may borrow the atlas without having any larger sizes of its own.
   if (pixels <= 0 || cap <= 128) return 128;
   let n = 256;
-  while (n < cap && pixels > n * (current > n ? 0.46 : 0.75)) n *= 2;
+  while (n < cap) {
+    // One more level on a 2048 square costs 16 MiB per map. Wait until
+    // the view fills it, then keep the larger one through small changes.
+    const threshold = n >= 2048 ? (current > n ? 0.8 : 1) : (current > n ? 0.46 : 0.75);
+    if (pixels <= n * threshold) break;
+    n *= 2;
+  }
   return n;
 }
 
