@@ -117,6 +117,7 @@ priv fn Painter.send_drops(mut p: Painter, q: kit.Picture) -> u32 {
     let bytes = std.bytes.Bytes.new()
     for s in q.sprays {
         let at = s.at.minus(q.camera.at)
+        if s.steady && at.length() > 54.0 + s.radius { continue }
         if s.count == 0 || s.opacity <= 0.0 || s.age < 0.0 || at.dot(q.camera.ahead) < -4.0 - s.radius { continue }
         let n = std.num.min(s.count, 60).to_f32()
         if !put(mut bytes, [at.x, at.y, at.z, s.age, s.speed.x, s.speed.y, s.speed.z, s.spread,
