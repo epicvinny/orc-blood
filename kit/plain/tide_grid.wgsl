@@ -11,6 +11,19 @@ struct TideGrid {
   first: f32,
   bodies: u32,
 }
+
+// The chart stores velocities. Recover the same momenta in every pass,
+// even at a stone where a positive velocity meets zero depth.
+fn charted(b: Floor) -> vec4f {
+  let h = max(0.0,b.level-b.bottom);
+  return vec4f(h,select(vec2f(0.0),b.runs*h,h >= 0.004),b.bottom);
+}
+
+fn extra_flow(q: vec4f,b: Floor) -> vec2f {
+  let chart = charted(b);
+  let u = chart.yz/max(0.004,chart.x);
+  return q.yz/max(0.004,q.x) - u*(1.0-b.sea);
+}
 @group(0) @binding(0) var<uniform> grid: TideGrid;
 
 fn home(p: vec2i) -> u32 {

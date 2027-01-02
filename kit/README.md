@@ -396,13 +396,17 @@ picture looks down at that ground, river cuts and solid triangles,
 including planted copies. A deck over 40 cm clear lets water through.
 These obstacles stay put. For a moving body use `p.stirs`, or
 `p.hollows` for a boat. Where the water breaks it carries foam and
-air downstream, even after the rush is over.
+air downstream, even after the rush is over. A charted current already
+includes a steady fall and its foam. Only a change from that current
+adds lift, slope, speed, foam or air. A receding wave leaves a wet
+line that fades as the grains dry.
 
 The square is 48 m across. It has 384 cells across at cinema, 256 at
 high and 192 at medium. Low leaves it out. The last four metres fade
 back to the waves and river. Give `p.time` in seconds, including the
-part of a step drawn. A first view or a cut warms up 100 steps. The
-water runs on the card and leaves the answers of `Waves.at` alone.
+part of a step drawn. A first view or a cut warms up 100 steps.
+A quiet inland reach can start straight from its chart. The water
+runs on the card and leaves the answers of `Waves.at` alone.
 Run `node tools/test-tide.mjs` in the engine to test the card.
 
 **What goes through water:** each foot, swimmer and keel gets a `kit.Wake`.

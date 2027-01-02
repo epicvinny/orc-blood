@@ -17,8 +17,12 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let xy = uv*vec2f(textureDimensions(ground))-0.5;
   let q = vec2i(floor(xy));
   let a = fract(xy);
-  let g = mix(mix(under(q),under(q+vec2i(1,0)),a.x),
-              mix(under(q+vec2i(0,1)),under(q+vec2i(1)),a.x),a.y);
+  // Follow the two triangles of the ground. A bilinear patch cuts
+  // diagonally across a bar and can bury the last centimetre of wash.
+  let nw = under(q);
+  let se = under(q+vec2i(1));
+  let side = select(under(q+vec2i(1,0)),under(q+vec2i(0,1)),a.y > a.x);
+  let g = nw*(1.0-max(a.x,a.y)) + side*abs(a.x-a.y) + se*min(a.x,a.y);
   let river = textureLoad(channel,p,0);
   let sea = textureLoad(mouth,p,0).x;
   let height = textureLoad(solid,p,0).x;

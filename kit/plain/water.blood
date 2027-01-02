@@ -177,7 +177,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32, dive
     p.shader(WATER_SHADERS + 5, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
     p.out.pipeline(WATER_SHEET, render.Pipeline { shader: WATER_SHADERS + 5, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     if p.shared.want.motion { p.water_travels(SHEET_TRAVEL, WATER_WGSL, "Sheet", []) }
-    p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_WET_WGSL")
+    p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_WET_WGSL")
     p.out.pipeline(WATER_PIPELINES + 6, render.Pipeline { shader: WATER_SHADERS + 6, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     let corners = sea_blocks()
     p.out.buffer(WATER_ROWS, corners.len(), render.INDEX)

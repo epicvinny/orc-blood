@@ -5,6 +5,7 @@
 @group(0) @binding(5) var<storage,read_write> drawn: LiveMap;
 @group(0) @binding(6) var<storage,read> trail: array<u32>;
 @group(0) @binding(7) var<storage,read_write> clock_: TideClock;
+@group(0) @binding(8) var<storage,read> pour: array<vec2f>;
 
 // The field is a correction to what the rules say. Give the thin
 // sheet washing up the beach room to run. Keep deeper water within
@@ -12,9 +13,13 @@
 fn rise(j: u32) -> f32 {
   let q = state[j];
   let h = mix(last[j].w,q.x,grid.blend);
-  let limit = mix(0.24,0.05,smoothstep(0.04,0.15,max(h,rim[j].x)));
-  let d = mix(last[j].x,(q.x-rim[j].x)*smoothstep(0.0,0.004,max(q.x,rim[j].x)),grid.blend);
-  return d*inverseSqrt(1.0+(d/limit)*(d/limit));
+  let wet = smoothstep(0.0,0.004,max(q.x,rim[j].x));
+  let d = mix(last[j].x,(q.x-rim[j].x)*wet,grid.blend);
+  // Only a shallow film can overtake the contour in the chart. Never
+  // compress a few millimetres of run-up back into the ground.
+  let deep = smoothstep(0.045,0.15,h);
+  let bounded = d*inverseSqrt(1.0+400.0*d*d);
+  return mix(clamp(d,-0.4,0.4),bounded,deep);
 }
 
 @compute @workgroup_size(8,8)
@@ -29,7 +34,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let x = vec2i(1,0);
   let y = vec2i(0,1);
   let slope = vec2f(rise(within(p+x))-rise(within(p-x)),rise(within(p+y))-rise(within(p-y)))/(2.0*grid.cell);
-  let flow = mix(last[j].yz,state[j].yz/max(0.004,state[j].x),grid.blend);
+  let flow = mix(last[j].yz,extra_flow(state[j],floor_[j]),grid.blend);
   // A camera can move between two steps. Do not show the column
   // that used this address at the opposite edge in the meantime.
   let known = floor_[j].known * (1.0-floor_[j].fresh);
@@ -43,7 +48,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     let now = froth(trail[4u*j + k + layer]);
     let then = froth(trail[4u*j + k + span-layer]);
     let amount = select(mix(then,now,grid.blend),now,clock_.tick == 1u && new_ground(p));
-    white[k] = pack4x8unorm(vec4f(amount/1.5,0.0));
+    white[k] = pack4x8unorm(vec4f(amount/1.5,pour[j].y));
   }
   drawn.field[(grid.side+p.y)*grid.side+p.x] = white;
 }
