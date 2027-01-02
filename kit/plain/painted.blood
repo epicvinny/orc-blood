@@ -32,7 +32,7 @@ fn Painter.skies_are(mut p: Painter, files: [str]) {
     p.out.layout(SKY_LAYOUT, [.Texture, .Sampler])
     let heavens = HEAVENS_WGSL.replace("// painted sky here", "light = painted_over(light, way, with_stars);")
     p.out.shader(PAINTED_SKY_SHADER, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL${PAINTED_SKY_WGSL.replace("GROUP", "2")}$heavens$SKY_WGSL")
-    p.out.shader(PAINTED_AROUND_SHADER, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL${PAINTED_SKY_WGSL.replace("GROUP", "3")}$heavens$AROUND_WGSL")
+    p.out.shader(PAINTED_AROUND_SHADER, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL${PAINTED_SKY_WGSL.replace("GROUP", "3")}$heavens${p.around_text()}")
     p.out.pipeline(PAINTED_SKY, render.Pipeline { shader: PAINTED_SKY_SHADER, layouts: [FRAME_LAYOUT, p.light.layout(), SKY_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Equal), depth_write: false, cull: 0 })
     p.out.pipeline(PAINTED_AROUND, render.Pipeline { shader: PAINTED_AROUND_SHADER, layouts: [FRAME_LAYOUT, p.light.layout(), REFLECT_LAYOUT, SKY_LAYOUT], targets: [.Rgba16Float], cull: 0 })
 }

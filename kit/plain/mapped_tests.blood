@@ -275,3 +275,12 @@ test "a point that holds many leaves has no mirror, a leaf close by keeps its ow
     assert light.contains("point_ = sqrt(length(face));") && light.contains("select(0.77, $LEAF_DULL, told)")
     assert !map_light(false).contains("point_")
 }
+
+test "a mapped spray scatters sky and sunlight without a second contact shadow" {
+    let leaf = outdoor_shader(map_light(true), SHADOW_WGSL, SHADOW_LAMP_WGSL, SHADOW_CONTACT_WGSL)
+    let soil = outdoor_shader(map_light(false), SHADOW_WGSL, SHADOW_LAMP_WGSL, SHADOW_CONTACT_WGSL)
+    assert leaf.contains("p.sky.y * (returned +") && leaf.contains("through * shade")
+    assert leaf.contains("min(light.r, light.g)") && leaf.contains("shade = sun_shadow_by(")
+    assert !leaf.contains("ground_cover(") && !leaf.contains("contact_light(")
+    assert soil.contains("ground_cover(") && !soil.contains("through * shade")
+}

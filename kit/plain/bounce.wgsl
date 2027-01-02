@@ -78,10 +78,13 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       if (fresh == 0u) { continue; }
       mask |= bands;
       let weight = f32(fresh) * (1.0 - smoothstep(0.03, 3.24, r2));
-      covered += weight;
       let other = textureLoad(form, p, 0);
+      // A spray returns light from both sides. Only part of its silhouette
+      // hides the sky from the ground, even between two close sprays.
+      let opaque = 1.0 - 0.72 * other.y;
+      covered += weight * opaque;
       let raised = smoothstep(0.009, 0.078, dot(delta, n));
-      contact = max(contact, raised * (1.0 - 0.36 * other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
+      contact = max(contact, raised * opaque * (1.0 - smoothstep(0.03, 0.30, r2)));
       if (local.amount.x > 0.0) {
         let facing = saturate(-dot(towards, unpack_normal(other.zw)));
         let colour = textureSampleLevel(lit, soft_, (vec2f(p) + 0.5) * frame.size.zw, 0.0).rgb;
@@ -135,7 +138,9 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   // extra lamps
   // The roof masks sky, not the fire below it. Leave more of a bright surface in the light.
   let roof = world.a * (0.24 + 0.38 * dark) * (0.65 + 0.35 * saturate(n.y));
-  let blocked = min(0.76, (close.a * mix(1.66, 1.36, surface.y) + roof) * local.amount.y);
+  // The roof and nearby surfaces can hide the same part of the sky.
+  let contact = saturate(close.a * mix(1.66, 0.48, surface.y));
+  let blocked = min(0.76, (contact + roof * (1.0 - contact)) * local.amount.y);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
   let mirror = mirror_light(place, normal, finish, far, world.rgb);
   let paint = 1.0 - 0.34 * damp;

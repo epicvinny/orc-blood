@@ -53,7 +53,7 @@ fn Painter.fill_air(mut p: Painter, level: u32) {
         p.out.group(MANY_READ, FINISH_LAYOUT, [(.Texture, CLEAR_SUN), (.Texture, MANY), (.Sampler, SMOOTH)])
         let base = "$FRAME_WGSL${sun.WGSL}$HEAVENS_WGSL"
         p.out.shader(AIR_TEXT + 5, "$base${SKY2_WGSL.replace("SKY_GROUP", "2")}${SKY_WGSL.replace("heavens(", "atmosphere(")}")
-        p.out.shader(AIR_TEXT + 6, "$base${SKY2_WGSL.replace("SKY_GROUP", "3")}${AROUND_WGSL.replace("heavens(", "atmosphere(")}")
+        p.out.shader(AIR_TEXT + 6, "$base${SKY2_WGSL.replace("SKY_GROUP", "3")}${p.around_text().replace("heavens(", "atmosphere(")}")
         p.out.pipeline(AIR_SKY, render.Pipeline { shader: AIR_TEXT + 5, layouts: [FRAME_LAYOUT, p.light.layout(), ONE_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Equal), depth_write: false, cull: 0 })
         p.out.pipeline(AIR_AROUND, render.Pipeline { shader: AIR_TEXT + 6, layouts: [FRAME_LAYOUT, p.light.layout(), REFLECT_LAYOUT, ONE_LAYOUT], targets: [.Rgba16Float], cull: 0 })
         p.fill_sky(CLEAR_SUN, [])
