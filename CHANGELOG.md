@@ -13,6 +13,8 @@ For those who change the engine: whoever changes something that a game notices w
 - Planted copies that end with `fade` take room on the card only for those that can be near one eye at once. In a valley with 444,529 such tufts their lists went from 97 to 6 MB. What is free again gives every square of sunlight its own list, which saves it the casters of the others.
 - A copy with `crown` may be its picture from the start, if it throws no shadow. When planted copies ask for too much room, the message says how much.
 - `Mesh.leaf(corner, open, thin)` tells how much of the sky a leaf sees past its own plant and how much light goes through it. The depth of such a plant mirrors less sky, its leaves are read a little sharper, and the rim of a round twig no longer counts as the back of a leaf.
+- The play judge knows the ground under both feet of an actor whom his recordings lead. It took the level of his body for it, and on a slope found feet in the ground that stood on it.
+- Somebody whom his recordings lead and who has come to rest sets a foot right that stands beside its place, one after the other.
 - On a descent the swinging foot follows the ground as soon as it clears the edge. The share of bend in `Legs.give` applies to slopes as well.
 - On a slope a foot that has just landed bears the runner before it lifts again. With little `Legs.give` its leg counted as stretched at once, and he floated for a few steps.
 - During a pivot a swinging heel gives the standing shin room to pass. The foot carrying the weight stays put.
@@ -26,6 +28,10 @@ For those who change the engine: whoever changes something that a game notices w
 ### New
 
 - `actor.led(..)` lets recordings lead a body, in place of `treads`. It goes the way of the recorded person and is softly drawn to the walker, so it falls into a run, and runs on and plants a foot before it turns round. `MotionSet.leads` and `MotionSet.group` take the recordings, several blend at once, and a foot stays where it came down. Actors without it are as before. See "When the recordings lead" in the kit guide.
+
+- `p.worn(actor, "chest", "hips", thing)` straps a shield or a pack to one joint and lays it along the line to another, so it stays at a back that bends. `kit.Handover` has `along` for the same.
+
+- `actor.stride_on(joint, clip, long, land)` lays a repeated clip over an arm and keeps it in time with the feet of somebody whom his recordings lead.
 
 - `orc bones --play` and `orc check` rank faults by the time, size of the error and height on screen at each bad step. Earlier games give every figure the same weight until `orc upgrade`.
 

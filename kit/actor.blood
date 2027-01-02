@@ -214,6 +214,13 @@ priv fn Actor.lay_on(mut a: Actor, joint: str, clip: str, once: bool) {
     a.limbs[k].voices.ask(clip, once, false)
 }
 
+/// For `stride_on` (lead.blood).
+fn Actor.lay_stride(mut a: Actor, joint: str, clip: str, long: f32, land: f32) {
+    a.lay_on(joint, clip, false)
+    let stride = Stride { speed: 1.0 / long.to_f64(), long: long.to_f64(), land: land.to_f64() }
+    for i in 0..a.limbs.len() { if a.limbs[i].joint == joint { a.limbs[i].voices.wish = .Some(Wish { clip: clip.clone(), once: false, anew: false, stride: .Some(stride) }) } }
+}
+
 /// Turns a joint's front towards a place: a neck, a head. It comes softly, lets go when the place is behind its back, and stays on it until
 /// `look_away`. Call it again when the place moves.
 pub fn Actor.look(mut a: Actor, joint: str, place: Vec3) {
@@ -320,6 +327,7 @@ fn Actor.goes_on(mut a: Actor, put: bool, ground: f64) {
     a.land()
     for i in 0..a.limbs.len() {
         a.limbs[i].voices.step(share, 1.0, 0.0, 0.0)
+        a.limbs[i].voices.strides(if a.lead is .Some(l) { .Some((l.was_round, l.round)) } else { .None })
         a.limbs[i].was_shows = a.limbs[i].shows
         a.limbs[i].shows = (a.limbs[i].shows + (if a.limbs[i].goes { -share } else { share })).clamp(0.0, 1.0)
     }
@@ -447,6 +455,14 @@ priv fn Voices.step(mut v: Voices, more: f32, pace: f32, first: f32, ground: f64
             // the newest is where the game's count is; one that fades away goes on by itself
             v.all[i].at = if i == n - 1 { v.all[i].due } else { v.all[i].at + STEP.to_f64() * v.all[i].rate }
         } else if v.all[i].still is .None { v.all[i].at += STEP.to_f64() * (if v.all[i].once { 1.0 } else { pace.to_f64() }) }
+    }
+}
+
+/// Limbs that go in time with his feet.
+priv fn Voices.strides(mut v: Voices, rounds: Option<(f64, f64)>) {
+    for o in mut v.all {
+        let .Some(s) = o.stride else { continue }
+        if rounds is .Some((was, now)) { o.was_at = was * s.long + s.land ; o.at = now * s.long + s.land } else { o.at = o.was_at + STEP.to_f64() }
     }
 }
 

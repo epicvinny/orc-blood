@@ -191,8 +191,10 @@ fn Cast.names(c: Cast, picture: kit.Picture, mut p: Painter) {
     }
     for a in picture.actors { c.knows(a, [], mut p) }
     for h in picture.held {
-        if h.from is .Some(f) { c.knows(h.by, [h.joint.clone(), f.joint.clone()], mut p) }
-        else { c.knows(h.by, [h.joint.clone()], mut p) }
+        let names: Vec<str> = [h.joint.clone()]
+        if !h.along.is_empty() { names.push(h.along.clone()) }
+        if h.from is .Some(f) { names.push(f.joint.clone()) ; if !f.along.is_empty() { names.push(f.along.clone()) } }
+        c.knows(h.by, names, mut p)
     }
     for b in picture.borne { c.knows(b.by, [b.joint.clone()], mut p) }
     for s in picture.sweeps { c.knows(s.by, [s.joint.clone()], mut p) }
@@ -290,12 +292,12 @@ priv fn Cast.end(mut c: Cast, e: kit.End, between: f32) -> Option<kit.Vec3> {
 }
 /// Both joints come from the same pose, including what the feet and hands have just done.
 fn Cast.carried(c: Cast, r: u64, h: kit.Held, between: f32) -> Option<kit.Thing> {
-    let .Some((place, turn)) = c.reached(r, h.by, h.joint, h.hangs, between) else { return .None }
+    let .Some((place, turn)) = c.reached(r, h.by, h.joint, h.hangs, between, h.along) else { return .None }
     let t = h.thing
     t.at = place.plus(turn.apply(h.thing.at))
     t.turn = h.thing.turn.then(turn)
     if h.from is .Some(f) {
-        let .Some((start, facing)) = c.reached(r, h.by, f.joint, false, between) else { return .None }
+        let .Some((start, facing)) = c.reached(r, h.by, f.joint, false, between, f.along) else { return .None }
         let k = f.part.clamp(0.0, 1.0)
         let bow = kit.turn_about(kit.UP, h.by.seen(between).yaw).apply(f.via)
         t.at = start.plus(facing.apply(f.at)).mix(t.at, k).plus(bow.times(4.0 * k * (1.0 - k)))
@@ -308,8 +310,8 @@ fn Cast.hand(mut c: Cast, by: kit.Actor, name: str, hangs: bool, between: f32) -
     let .Some(r) = c.stand_up(by, between) else { return .None }
     c.reached(r, by, name, hangs, between)
 }
-/// The same of a figure that stands as `by` already.
-priv fn Cast.reached(c: Cast, r: u64, by: kit.Actor, name: str, hangs: bool, between: f32) -> Option<(kit.Vec3, kit.Turn)> {
+/// The same of a figure that stands as `by` already. `along`: a second joint, towards which it lies, or none.
+priv fn Cast.reached(c: Cast, r: u64, by: kit.Actor, name: str, hangs: bool, between: f32, along: str = "") -> Option<(kit.Vec3, kit.Turn)> {
     let g = c.roles[r].guest[0]
     let joint = g.body.joint(name)
     if !joint.is_there() { return .None }
@@ -317,7 +319,16 @@ priv fn Cast.reached(c: Cast, r: u64, by: kit.Actor, name: str, hangs: bool, bet
     // the hand's axes are the figure's at rest; ahead is -z in the kit, and the file's front there
     // what hangs has the figure's way and is upright
     let turn = if hangs { kit.turn_about(kit.UP, by.seen(between).yaw) } else { file_way(by.front).then(turn_of(m)) }
-    .Some((kit.vec3(m[3], m[7], m[11]), turn))
+    let place = kit.vec3(m[3], m[7], m[11])
+    if !along.is_empty() && !hangs {
+        let other = g.body.joint(along)
+        if !other.is_there() { return .None }
+        // where the joint alone would have the other one, and where that is
+        let (rest, n) = (g.body.spot_at_rest(other).minus(g.body.spot_at_rest(joint)), g.figure.holds(g.body, other).m)
+        let (had, is) = (turn_of(m).apply(kit.vec3(rest.x, rest.y, rest.z)), kit.vec3(n[3], n[7], n[11]).minus(place))
+        turn = turn.then(kit.turn_from_to(had, is))
+    }
+    .Some((place, turn))
 }
 /// The pose of an actor in this moment. Which role it has, unless its file isn't there.
 fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
