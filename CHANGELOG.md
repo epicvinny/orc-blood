@@ -8,6 +8,16 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `Actor.brisk_entry()` takes up an already turning clip earlier when leaving led steps. A toe follows its lifted heel as it leaves the ground.
+
+- `Actor.clears` can also turn a branch to keep a held segment away from the actor's `Avoid` capsules and an optional extra stop on the other arm.
+
+- `Actor.cut_to` can take a pair of foot corrections for a travelling clip. The ground under the shifted heel and toes counts on a slope too.
+
+- When `Actor.led` gives way to a planned walk or a single clip, the foot that changes places lifts and a shared footprint stays on the ground. The same applies on the way back.
+
+- A fifth argument to `Actor.reach_on`, `.Some(k)`, times the grip to a handover. The elbow can follow the same joint. Use `Handover.turned` to finish turning a tool once the hand has it.
+
 - Games can export `orc_command_slice` to give the page even one large first upload with only a few megabytes of temporary room in the game.
 - Put a still with the game's name in `assets/orc-title.jpg` to show it with the loading line until the game begins. Leave buttons out of the picture. The page keeps the ordinary title if the file is absent or unreadable.
 - `Game.plant_parts` and `planted_part` let a large planting give its copies a part at a time. The renderer can keep one list of packed rows without keeping every copy beside it.
@@ -26,6 +36,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 ### Breaks
+
+- `Actor.cut_to` takes 0.15 to 0.35 seconds to settle, formerly 0.1 to 0.2. The default is still 0.16. Shorter requests settle sooner within those 0.15 seconds. An interruption carries on from the pose already on its way. Check short changes in play. Calls and the time of the incoming clip stay the same.
 
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 

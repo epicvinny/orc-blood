@@ -6,35 +6,70 @@ pub struct ClipCut {
     pub from: str, pub at: f64, pub before: f64
     pub to: str, pub start: f64, pub after: f64
     pub ago: f32, pub seconds: f32
+    pub early: f32 = 0.0
+    /// Keep this sample at the instant the next cut took over.
+    pub interrupted: bool = false
 }
 
 @derive(Eq)
 struct Playing {
+    shifts: Option<[Vec3; 2]> = .None
+    was_shifts: Option<[Vec3; 2]> = .None
     clip: str, at: f64, was: f64, rate: f64, cuts: Vec<ClipCut> = []
     ready: bool = true
+    first: bool = true
     held: bool = false
     twist: f32 = 0.0, was_twist: f32 = 0.0
+}
+
+/// The plan already places a foot for the share of the step it owns.
+fn Playing.shifted(p: Playing, k: f32, yaw: f32, share: f32) -> Option<[Vec3; 2]> {
+    if p.shifts.is_none() && p.was_shifts.is_none() { return .None }
+    let none = [Vec3 {}, Vec3 {}]
+    let a = p.was_shifts ?? none
+    let b = p.shifts ?? none
+    .Some([a[0].mix(b[0], k).turned(yaw).times(share), a[1].mix(b[1], k).turned(yaw).times(share)])
 }
 
 fn Playing.seen(p: Playing, k: f32) -> (Vec<SeenClip>, Vec<ClipCut>) {
     let at = p.was + (p.at - p.was) * k.to_f64()
     let cuts = p.cuts.clone()
-    if !p.held { for c in mut cuts { c.ago += k * STEP } }
+    if !p.held { for c in mut cuts { if !c.interrupted { c.ago += k * STEP } } }
     ([SeenClip { clip: p.clip.clone(), at, share: 1.0, once: true }], cuts)
 }
 
-fn Playing.keep(mut p: Playing, clip: str, at: f64, jump: bool, rate: f64, seconds: f32) {
-    // A second change does not throw away what was left of the first one.
-    if !p.held { for c in mut p.cuts { c.ago += STEP } }
-    p.cuts.retain { c => c.ago < c.seconds }
+fn Playing.age(mut p: Playing) {
+    // A cut and the samples needed to reconstruct its start retire together.
+    let done = false
+    for n in 0..p.cuts.len() {
+        let i = p.cuts.len() - 1 - n
+        if !p.cuts[i].interrupted {
+            if !p.held { p.cuts[i].ago += STEP }
+            done = p.cuts[i].ago >= p.cuts[i].seconds
+        }
+        if done { p.cuts[i].seconds = 0.0 }
+    }
+    p.cuts.retain { c => c.seconds > 0.0 }
+}
+
+fn Playing.keep(mut p: Playing, clip: str, at: f64, jump: bool, rate: f64, seconds: f32, early: f32) {
+    p.age()
     if jump || p.clip != clip {
+        // Restart from the pose that was showing, including an earlier change.
+        // In a stream of cuts let each group of four finish under the next one.
+        let n = p.cuts.len()
+        if n > 0 && (n < 4 || !p.cuts[n - 4].interrupted || !p.cuts[n - 3].interrupted || !p.cuts[n - 2].interrupted) {
+            p.cuts[n - 1].interrupted = true
+        }
         let start = (at - rate / 60.0).max(0.0)
-        p.cuts.push(ClipCut { from: p.clip.clone(), at: p.at, before: (p.at - p.rate / 60.0).max(0.0),
-            to: clip.clone(), start, after: start + rate / 60.0, ago: 0.0, seconds })
+        let before = if p.first && !p.held { (p.at - p.rate / 60.0).max(0.0) } else { p.was }
+        p.cuts.push(ClipCut { from: p.clip.clone(), at: p.at, before,
+            to: clip.clone(), start, after: at, ago: 0.0, seconds, early })
         p.was = start
         p.clip = clip.clone()
     } else { p.was = if at < p.at { (at - rate / 60.0).max(0.0) } else { p.at } }
     p.at = at
+    p.first = false
     p.rate = rate
     p.held = false
     p.ready = true

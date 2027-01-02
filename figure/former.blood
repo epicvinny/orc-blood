@@ -3,7 +3,7 @@
 namespace figure
 
 /// How a figure stood.
-pub struct Former { priv own: Vec<model.Affine>, priv mark: u64 }
+pub struct Former { priv own: Vec<model.Affine>, priv mark: u64, priv feet: Vec<model.Vec3> = [] }
 
 /// An affine as one sees it from another. None for one that is squeezed flat.
 priv fn seen_out_of(above: model.Affine, a: model.Affine) -> Option<model.Affine> {
@@ -14,15 +14,20 @@ priv fn seen_out_of(above: model.Affine, a: model.Affine) -> Option<model.Affine
     near.m[11] -= above.m[11]
     .Some(back.times(near))
 }
-pub fn Figure.former(f: Figure, b: Body) -> Former {
+pub fn Figure.former(f: Figure, b: Body, feet: Option<Feet> = .None, walks: Option<Walks> = .None) -> Former {
     let (own, here): (Vec<model.Affine>, model.Affine) = ([], f.stands())
     for i in 0..f.places.len() {
         own.push(if b.model.nodes[i].parent is .Some(p) { seen_out_of(f.places[p], f.places[i]) ?? model.Affine.identity() } else { here.times(f.places[i]) })
     }
-    Former { own: move own, mark: f.mark }
+    let prints: Vec<model.Vec3> = []
+    if feet is .Some(pair) && walks is .Some(w) && pair.mark == b.mark && f.mark == b.mark {
+        prints.push(f.print_of(pair, w.left))
+        prints.push(f.print_of(pair, w.right))
+    }
+    Former { own: move own, mark: f.mark, feet: move prints }
 }
 /// Stands between the two, `left` of the first, 0 to 1: what `former` said of them, when it stood as the one and as the other.
-pub fn Figure.goes_over(mut f: Figure, b: Body, from: Former, to: Former, left: f32) {
+pub fn Figure.goes_over(mut f: Figure, b: Body, from: Former, to: Former, left: f32, feet: Option<Feet> = .None, walks: Option<Walks> = .None) {
     let n = b.model.nodes.len()
     if from.mark != f.mark || to.mark != f.mark || from.own.len() != n || to.own.len() != n { return }
     let (here, k) = (f.stands(), part(left))
@@ -30,6 +35,12 @@ pub fn Figure.goes_over(mut f: Figure, b: Body, from: Former, to: Former, left: 
     for i in 0..n {
         let own = between(to.own[i], from.own[i], k)
         f.places.push(if b.model.nodes[i].parent is .Some(p) { f.places[p].times(own) } else { seen_out_of(here, own) ?? model.Affine.identity() })
+    }
+    // Two bent legs can blend to one that goes through the floor. Finish
+    // with the two world contacts, after the root and the hips have moved.
+    if k > 0.0 && k < 1.0 && from.feet.len() == 2 && to.feet.len() == 2 && feet is .Some(pair) && walks is .Some(w) && pair.mark == b.mark && f.sized() > 0.000001 {
+        f.between_prints(b, pair, w.left, to.feet[0], from.feet[0], k)
+        f.between_prints(b, pair, w.right, to.feet[1], from.feet[1], k)
     }
     f.tell("what he did before goes")
     f.say("left", k)

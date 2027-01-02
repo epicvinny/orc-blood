@@ -31,6 +31,20 @@ test "a limb brings its tip within a millimetre of every place it can reach" {
     assert tried == 4000
 }
 
+test "a fading foot plan turns the knee only as far as its share" {
+    let (hip, knee, heel) = (v3(0.0, 1.0, 0.0), v3(0.3, 0.6, 0.0), v3(0.0, 0.2, 0.0))
+    let ahead = v3(0.0, 0.0, 1.0)
+    let last = knee
+    for k in 0..11u32 {
+        let pole = step_pole(heel.minus(hip), knee.minus(hip), heel.minus(hip), ahead, k.to_f32() * 0.1)
+        let .Some(t) = bend_leg(hip, knee, heel, heel, ahead, .Some(pole)) else { assert false ; return }
+        assert t.tip.minus(heel).length() < 0.0001
+        assert t.mid.minus(last).length() < 0.05
+        last = t.mid
+    }
+    assert last.minus(v3(0.0, 0.6, 0.3)).length() < 0.0001
+}
+
 test "too far away it stretches softly, never all the way, and too near it folds" {
     let (root, mid, tip) = (v3(0.0, 1.4, 0.0), v3(0.0, 1.1, 0.0), v3(0.0, 0.8, 0.05))
     let (last, step): (f32, f32) = (0.0, 0.0)
@@ -80,6 +94,21 @@ test "a hand led over the head and down again never tips its elbow over" {
     }
     // a degree of the way each time; no joint may turn by more than six
     assert most < 0.105
+}
+
+test "a half reach keeps an elbow folded across a half turn" {
+    let b = of(heron(STRAIGHT))?
+    let f = Figure.new(b)
+    let last = model.Vec3 {}
+    for k in 0..=10u64 {
+        f.act(b, Act { cues: [] })
+        let axis = v3(1.0, 0.0, 0.0)
+        let q = about(axis, 3.09 + k.to_f32() * 0.01)
+        f.fold(b, 1, 2, LimbTurn { upper: about(axis, 2.95), lower: q, mid: model.Vec3 {}, tip: model.Vec3 {} }, 0.5)
+        let hand = spot(f.place(j(3)))
+        if k > 0 { assert hand.minus(last).length() < 0.015 }
+        last = hand
+    }
 }
 
 test "a reach follows the mixed pose, respects world size and leaves a hand holding itself alone" {

@@ -76,6 +76,35 @@ test "a hanging branch follows gravity in world space and leaves its neighbours 
 }
 priv const DT: f64 = 1.0 / 60.0
 
+test "a narrow rail under the middle of a held rod tips the whole boom up" {
+    for turns in [STRAIGHT, crooked()] {
+        let b = of(heron(turns))?
+        let f = Figure.new(b)
+        f.at = v3(10.0, 0.0, -5.0)
+        f.turn = facing(v3(1.0, 0.0, 0.0))
+        f.size = 2.0
+        let rail = Capsule { a: v3(-1.0, 1.95, 1.5), b: v3(1.0, 1.95, 1.5), radius: 0.09 }
+        let (a, z) = (spot(f.place(j(3))), v3(14.0, 4.0, -5.0))
+        f.sweeps(b, j(2), a, z, 0.02, [rail], 0.0)
+        assert close(spot(f.place(j(3))), a)
+        f.sweeps(b, j(2), a, z, 0.02, [rail], 1.0)
+        assert (spot(f.place(j(3))).y - 4.0667).abs() < 0.001
+        assert close(spot(f.place(j(4))), v3(10.0, 5.0, -5.0))
+    }
+}
+
+test "turning a rod out of a corner clears both rails together" {
+    let b = of(heron(STRAIGHT))?
+    let under = Capsule { a: v3(-1.0, 1.95, 1.5), b: v3(1.0, 1.95, 1.5), radius: 0.09 }
+    let side = Capsule { a: v3(-0.05, 1.0, 1.5), b: v3(-0.05, 3.0, 1.5), radius: 0.09 }
+    for pair in [[under, side], [side, under]] {
+        let f = Figure.new(b)
+        f.sweeps(b, j(2), spot(f.place(j(3))), v3(0.0, 2.0, 2.0), 0.01, pair, 1.0)
+        let p = spot(f.place(j(3)))
+        assert (p.y - 2.0333).abs() < 0.001 && (p.x - 0.0333).abs() < 0.001
+    }
+}
+
 test "a figure at rest stands as it was made, and a thing in its claw is upright" {
     for turns in [STRAIGHT, crooked()] {
         let b = of(heron(turns))?

@@ -19,6 +19,38 @@ test "a cut starts where the previous body was, without having to draw that pict
     assert b.lacks(Act { cues: [], cuts: [cut.clone()] }, "bird").is_some()
 }
 
+test "the part held by a limb layer does not move with a cut underneath" {
+    let b = of(heron(crooked()))?
+    let f = Figure.new(b)
+    let layer = Over { from: "boom", cues: [Cue { clip: "lift", at: 0.7 }] }
+    let act = Act { cues: [Cue { clip: "lift", at: 0.4 }], over: [layer] }
+    f.act(b, act)
+    let here = f.place(j(3))
+    act.cuts.push(Cut { from: "lift", before: 0.25, at: 0.25, to: "lift", start: 0.4, after: 0.4, ago: 0.0, seconds: 0.2 })
+    f.act(b, act)
+    assert close(spot(f.place(j(3))), spot(here))
+}
+
+test "an early ease keeps the full duration and the same speed at the change" {
+    let pose = heron(crooked()).rest_pose()
+    let p = pose.local[0]
+    let d = drift(p, p, p, p)
+    d.at = v3(1.0, 0.0, 0.0)
+    d.speed = v3(0.0, 0.01, 0.0)
+    let shifts = [d for _ in pose.local]
+    for early in [0.0f32, 1.0] {
+        for age in [0.0f32, 0.0001, 0.075, 0.15] {
+            pose.local[0] = p
+            keep_drift(mut pose, shifts, age, 0.15, early, [])
+            let v = pose.local[0].move_by.minus(p.move_by)
+            if age == 0.0 { assert (v.x - 1.0).abs() < 0.00001 && v.y == 0.0 }
+            else if age < 0.001 { assert (v.y / age - 0.6).abs() < 0.01 }
+            else if age < 0.15 { assert (v.x - (0.50 - 0.390625 * early)).abs() < 0.00001 }
+            else { assert v.x == 0.0 && v.y == 0.0 }
+        }
+    }
+}
+
 test "two cuts at one instant leave the first pose intact" {
     let b = of(heron(crooked()))?
     let (f, g) = (Figure.new(b), Figure.new(b))
@@ -27,4 +59,18 @@ test "two cuts at one instant leave the first pose intact" {
     f.act(b, Act { cues: [Cue { clip: "bow", at: 0.5 }], cuts: [x, y] })
     g.act(b, Act { cues: [Cue { clip: "sway", at: 0.4 }] })
     for k in 0..6u64 { assert close(spot(f.place(j(k))), spot(g.place(j(k)))) }
+}
+
+test "a second change starts on the moving first one and finishes on its own recording" {
+    let b = of(heron(crooked()))?
+    let (f, g) = (Figure.new(b), Figure.new(b))
+    let first = Cut { from: "sway", before: 0.3833333, at: 0.4, to: "lift", start: 0.1, after: 0.1166667, ago: 0.05, seconds: 0.18 }
+    let second = Cut { from: "lift", before: 0.1333333, at: 0.15, to: "bow", start: 0.25, after: 0.2666667, ago: 0.0, seconds: 0.25 }
+    for when in [0.0f32, 0.25, 0.0] {
+        let next = Cue { clip: "bow", at: 0.25 + when.to_f64(), once: true }
+        f.act(b, Act { cues: [next.clone()], cuts: [Cut { interrupted: true, ..first.clone() }, Cut { ago: when, ..second.clone() }] })
+        if when == 0.0 { g.act(b, Act { cues: [Cue { clip: "lift", at: 0.15 }], cuts: [first.clone()] }) }
+        else { g.act(b, Act { cues: [next] }) }
+        for k in 0..6u64 { for i in 0..12u64 { assert (f.place(j(k)).m[i] - g.place(j(k)).m[i]).abs() < 0.0001 } }
+    }
 }

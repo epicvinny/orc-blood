@@ -301,7 +301,8 @@ fn Cast.carried(c: Cast, r: u64, h: kit.Held, between: f32) -> Option<kit.Thing>
         let k = f.part.clamp(0.0, 1.0)
         let bow = kit.turn_about(kit.UP, h.by.seen(between).yaw).apply(f.via)
         t.at = start.plus(facing.apply(f.at)).mix(t.at, k).plus(bow.times(4.0 * k * (1.0 - k)))
-        t.turn = f.turn.then(facing).mix(t.turn, k)
+        let angle = if f.turned is .Some(a) && a.is_finite() { a.clamp(0.0, 1.0) } else { k }
+        t.turn = f.turn.then(facing).mix(t.turn, angle)
     }
     .Some(t)
 }
@@ -367,7 +368,7 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
     let clearings = a.clearings(between)
     if !c.alone && clearings.is_empty() && straight && c.roles[r].guest[0].tall * size < s.at.minus(c.eye).dot(c.ahead).abs() * c.high * SMALL && a.chains().is_empty() && c.roles[r].guest[0].shares(s) { return .Some(r) }
     c.roles[r].guest[0].does(s, a.front, print)
-    for x in clearings { c.roles[r].guest[0].clears(s, a.front, x) }
+    for x in clearings { c.roles[r].guest[0].clears(s, a, x) }
     if !a.chains().is_empty() { c.roles[r].guest[0].hang(a, between, c.wind, s.at.y) }
     .Some(r)
 }
@@ -392,11 +393,12 @@ priv fn Guest.does(mut g: Guest, s: kit.Seen, front: kit.Vec3, print: Option<kit
         floors: surfaces(s)
         reaches: [figure.Reach {
             root: r.root.clone(), tip: r.tip.clone(), on: r.on.clone(), much: r.much
+            local_pole: r.local_pole
             to: m3(if r.on.is_some() { axes.apply(r.to) } else { r.to })
             pole: if r.pole is .Some(d) { .Some(m3(axes.apply(d))) } else { .None }
         } for r in s.reaches]
         cues: cues_of(s.clips)
-        cuts: [figure.Cut { from: d.from.clone(), at: d.at, before: d.before, to: d.to.clone(), start: d.start, after: d.after, ago: d.ago, seconds: d.seconds } for d in s.cuts]
+        cuts: [figure.Cut { from: d.from.clone(), at: d.at, before: d.before, to: d.to.clone(), start: d.start, after: d.after, ago: d.ago, seconds: d.seconds, early: d.early, interrupted: d.interrupted } for d in s.cuts]
         over: [figure.Over { from: l.joint.clone(), cues: cues_of(l.clips), shows: l.shows, fade: s.fade.to_f64(), square: l.square.clone(), turned: l.turned } for l in s.limbs]
         gazes: [figure.Gaze { joint: l.joint.clone(), tip: l.tip.clone(), most: if l.tip.is_some() { std.f32.PI } else { 1.2 }, to: m3(l.to), much: l.much } for l in s.looks]
         morphs: [figure.Morph { name: m.name.clone(), weight: m.weight } for m in s.morphs]
@@ -405,20 +407,27 @@ priv fn Guest.does(mut g: Guest, s: kit.Seen, front: kit.Vec3, print: Option<kit
     if !placed { g.pose(act, print) }
     if s.former.is_empty() { return }
     // the same figure stands as the one and then as the other: nothing of the first is kept but this
-    let (now, left) = (g.figure.former(g.body), s.former[0].1)
+    let (now, left) = (g.figure.former(g.body, g.feet, g.walks), s.former[0].1)
     let _ = g.stands_for(s.former[0].0, front)
     g.does(s.former[0].0, front, .None)
-    let was = g.figure.former(g.body)
+    let was = g.figure.former(g.body, g.feet, g.walks)
     let _ = g.stands_for(s, front)
-    g.figure.goes_over(g.body, was, now, left)
+    g.figure.goes_over(g.body, was, now, left, g.feet, g.walks)
 }
 
 /// The end of a blade, kept off the ground.
-priv fn Guest.clears(mut g: Guest, s: kit.Seen, front: kit.Vec3, c: kit.SeenClearing) {
+priv fn Guest.clears(mut g: Guest, s: kit.Seen, a: kit.Actor, c: kit.SeenClearing) {
     let joint = g.body.joint(c.joint)
     if !joint.is_there() || !(c.much > 0.0) { return }
+    if c.sweep is .Some(w) {
+        let m = g.figure.holds(g.body, joint).m
+        let (at, way) = (kit.vec3(m[3], m[7], m[11]), file_way(a.front).then(turn_of(m)))
+        let stops = g.stops(a)
+        if w.extra is .Some(x) && g.figure.capsule(g.body.joint(x.from), g.body.joint(x.to), x.radius) is .Some(stop) { stops.push(stop) }
+        g.figure.sweeps(g.body, g.body.joint(w.root), m3(at.plus(way.apply(w.start))), m3(at.plus(way.apply(c.end))), w.radius, stops.view_of(), c.much)
+    }
     let m = g.figure.holds(g.body, joint).m
-    let end = kit.vec3(m[3], m[7], m[11]).plus(file_way(front).then(turn_of(m)).apply(c.end))
+    let end = kit.vec3(m[3], m[7], m[11]).plus(file_way(a.front).then(turn_of(m)).apply(c.end))
     let (high, over) = (end.y - ground_by_feet(s, end), c.over.max(0.001))
     // it comes down ever more slowly, and no further than that
     if high >= 2.0 * over { return }
@@ -439,11 +448,15 @@ priv fn ground_by_feet(s: kit.Seen, p: kit.Vec3) -> f32 {
     sum / all
 }
 
-priv fn Guest.hang(mut g: Guest, a: kit.Actor, between: f32, wind: kit.Wind, floor: f32) {
+priv fn Guest.stops(g: Guest, a: kit.Actor) -> Vec<figure.Capsule> {
     let stops: Vec<figure.Capsule> = []
     for s in a.avoids() {
         if g.figure.capsule(g.body.joint(s.from), g.body.joint(s.to), s.radius) is .Some(stop) { stops.push(stop) }
     }
+    stops
+}
+priv fn Guest.hang(mut g: Guest, a: kit.Actor, between: f32, wind: kit.Wind, floor: f32) {
+    let stops = g.stops(a)
     for c in a.chains() {
         let joint = g.body.joint(c.soft.joint)
         let long: f32 = 0.0
@@ -493,7 +506,8 @@ priv fn Guest.treads(mut g: Guest, act: figure.Act, l: kit.SeenLegs, front: mode
     let .Some(feet) = g.feet else { return false }
     let .Some(w) = g.walks else { return false }
     let own = figure.facing(front).inverse()
-    g.figure.treading(g.body, act, feet, w, figure.Treads { left: tread_of(l.left, own), right: tread_of(l.right, own), gaits: l.gaits.clone(), much: l.much, aloft: l.aloft, lift: l.lift, lean: m3(l.lean), low: l.low, twist: l.twist })
+    let shifts: Option<[model.Vec3; 2]> = if l.shifts is .Some(d) { .Some([m3(d[0]), m3(d[1])]) } else { .None }
+    g.figure.treading(g.body, act, feet, w, figure.Treads { left: tread_of(l.left, own), right: tread_of(l.right, own), gaits: l.gaits.clone(), much: l.much, aloft: l.aloft, lift: l.lift, lean: m3(l.lean), low: l.low, twist: l.twist, shifts })
     true
 }
 /// Feet as his recordings have them, and where they stand.

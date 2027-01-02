@@ -1090,7 +1090,7 @@ pub struct SeenFoot { pub at: Vec3, pub yaw: f32, pub up: Vec3, pub beat: f32, p
 /// `shows`: how much of all that he does is on feet of his own. `gaits`: the clips that say how the feet go, with their shares, together 1. `much`: how much the feet are where they are told here, and not where the clips have them.
 /// `aloft`: from 0 on the ground to 1 in the air, where no leg has to reach it. `lift`: so many metres a foot is lifted at least. `lean`: the way it leans, as long as the angle
 /// in radians. `low`: so many metres its hips are lower. `twist`: so far they are turned to the left against what is above them, radians.
-pub struct SeenLegs { pub left: SeenFoot, pub right: SeenFoot, pub shows: f32, pub gaits: Vec<(str, f32)>, pub much: f32, pub aloft: f32, pub lift: f32, pub lean: Vec3, pub low: f32, pub twist: f32 }
+pub struct SeenLegs { pub left: SeenFoot, pub right: SeenFoot, pub shows: f32, pub gaits: Vec<(str, f32)>, pub much: f32, pub aloft: f32, pub lift: f32, pub lean: Vec3, pub low: f32, pub twist: f32, pub shifts: Option<[Vec3; 2]> = .None }
 priv fn Foot.seen(f: Foot, k: f32, back: bool, flat: f32) -> SeenFoot {
     let beat = mid(f.was_beat, f.beat, k)
     if beat < 0.0 { beat += 2.0 }

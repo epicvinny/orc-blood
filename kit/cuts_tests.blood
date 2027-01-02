@@ -1,5 +1,19 @@
 namespace kit
 
+test "foot shifts follow the actor and stop with the clock of a cut" {
+    let a = actor("fox.glb", 1.0, Vec3 {})
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Run", 0.0, true, 1.0, 0.16, 0.0, .Some([RIGHT, UP]))
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Run", 0.1, false, 1.0, 0.16, 0.0, .Some([UP, RIGHT]))
+    let .Some(p) = a.playing else { assert false ; return }
+    let .Some(d) = p.shifted(0.5, std.f32.HALF_PI, 0.4) else { assert false ; return }
+    assert d[0].minus(vec3(0.0, 0.2, -0.2)).length() < 0.0001
+    a.halt()
+    let .Some(paused) = a.playing else { assert false ; return }
+    assert paused.shifted(0.0, 0.0, 1.0) == .Some([UP, RIGHT])
+}
+
 test "a cut keeps one body and the speed of the moment it came from" {
     let a = actor("fox.glb", 1.0, Vec3 {})
     a.step(Vec3 {}, AHEAD)
@@ -22,4 +36,39 @@ test "a cut keeps one body and the speed of the moment it came from" {
     a.cut_to("Run", 0.0, false)
     a.jump_to(UP)
     assert a.seen(1.0).cuts.is_empty()
+}
+
+test "a change uses the two moments actually played, even across a pause" {
+    let a = actor("fox.glb", 1.0, Vec3 {})
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Run", 0.5, false)
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Run", 0.501, false)
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Bow", 0.0, false, 1.0, 0.05)
+    let c = a.seen(1.0).cuts[0]
+    assert c.before == 0.5 && c.start == 0.0 && c.after == 0.0 && c.seconds == 0.15
+    assert c.early == 1.0
+    a.halt()
+    a.step(Vec3 {}, AHEAD)
+    a.cut_to("Walk", 0.4, false, 1.0, 0.5)
+    let s = a.seen(0.0)
+    assert s.cuts[0].interrupted && s.cuts[0].ago == STEP
+    assert s.cuts[1].before == s.cuts[1].at && s.cuts[1].seconds == 0.35
+    assert s.cuts[1].early == 0.0
+    for _ in 0..12 { a.step(Vec3 {}, AHEAD) ; a.cut_to("Walk", 0.4, false, 0.0) }
+    assert a.seen(1.0).cuts[0].ago == STEP
+    for _ in 0..10 { a.step(Vec3 {}, AHEAD) ; a.cut_to("Walk", 0.4, false, 0.0) }
+    assert a.seen(0.0).cuts.is_empty()
+}
+
+test "a new choice on every step keeps a bounded history" {
+    let a = actor("fox.glb", 1.0, Vec3 {})
+    for n in 0..120u32 {
+        a.step(Vec3 {}, AHEAD)
+        a.cut_to("Walk", (n % 4).to_f64(), true, 1.0, 0.35)
+        assert a.seen(1.0).cuts.len() <= 25
+    }
+    for _ in 0..22 { a.step(Vec3 {}, AHEAD) ; a.cut_to("Walk", 3.0, false, 0.0) }
+    assert a.seen(0.0).cuts.is_empty()
 }

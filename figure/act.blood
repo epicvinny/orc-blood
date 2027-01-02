@@ -44,6 +44,8 @@ fn Figure.clips_of(mut f: Figure, b: Body, a: Act, later: bool = false) {
     }
     // what hangs further out is laid on later
     let order: Vec<(u64, u64)> = []
+    let body: Vec<f32> = []
+    if !a.cuts.is_empty() && !a.over.is_empty() { body = Vec.filled(b.model.nodes.len(), 1.0) }
     for i in 0..a.over.len() { if b.model.find_node(a.over[i].from) is .Some(j) { order.push((j, i)) } }
     order.sort_by { (p: (u64, u64), q: (u64, u64)) -> std.Ordering => if p.0 < q.0 || (p.0 == q.0 && p.1 < q.1) { .Less } else if p == q { .Equal } else { .Greater } }
     for (j, i) in order {
@@ -51,12 +53,17 @@ fn Figure.clips_of(mut f: Figure, b: Body, a: Act, later: bool = false) {
         // what is over doesn't count any more, so the next one comes over the body and not over a pose that stands still
         let (parts, shows) = a.over[i].seen(b)
         for k in 0..parts.len() { if parts[k] > 0.0 { f.cue(b, a.over[i].cues[k], parts[k]) } }
-        if f.mix.count() > first { f.mix.over(0, first, shows, b.model.branch(j)) }
+        if f.mix.count() > first {
+            let mask = b.model.branch(j)
+            f.mix.over(0, first, shows, mask)
+            // A held limb does not inherit an offset from a change under it.
+            for n in 0..body.len() { if mask[n] { body[n] *= 1.0 - shows } }
+        }
     }
     f.mix.apply(b.model, .Sum, mut f.pose)
     if !a.over.is_empty() { f.tell_pose(b, "limbs over it") }
     if !a.cuts.is_empty() {
-        f.carry(b, a.cuts)
+        f.carry(b, a.cuts, body)
         f.tell_pose(b, "what is left of a cut")
     }
     for (at, much) in f.shapes { f.pose.morphs[at] = much }

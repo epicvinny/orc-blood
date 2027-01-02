@@ -1,0 +1,60 @@
+namespace figure
+
+// Closest places on two finite segments. Project onto the first line
+// perpendicular to the second. When the second ends first, project that
+// endpoint back onto the first. A point or a parallel pair works too.
+priv fn nearest_pair(a: model.Vec3, b: model.Vec3, c: model.Vec3, d: model.Vec3) -> (model.Vec3, model.Vec3) {
+    let (u, v, w) = (b.minus(a), d.minus(c), a.minus(c))
+    let (uu, vv, uv) = (u.dot(u).max(0.00000001), v.dot(v).max(0.00000001), u.dot(v))
+    let (uw, vw) = (u.dot(w), v.dot(w))
+    let x = ((uv * vw - vv * uw) / (uu * vv - uv * uv).max(0.00000001)).clamp(0.0, 1.0)
+    let y = ((uv * x + vw) / vv).clamp(0.0, 1.0)
+    (a.plus(u.times(((uv * y - uw) / uu).clamp(0.0, 1.0))), c.plus(v.times(y)))
+}
+
+/// A small turn about the shoulder keeps a held segment away from
+/// the body. The ends and radius are in world metres, the stops as
+/// returned by capsule. Do this before the final lift above the ground.
+pub fn Figure.sweeps(mut f: Figure, b: Body, root: Joint, start: model.Vec3, end: model.Vec3, radius: f32, stops: [Capsule], much: f32) {
+    if root.node >= f.places.len() || f.mark != b.mark || stops.is_empty() || !(much > 0.0) || !(f.sized() > 0.0) { return }
+    let back = f.turned().inverse()
+    let unit = 1.0 / f.sized()
+    let a = back.turned(start.minus(f.stood())).times(unit)
+    let z = back.turned(end.minus(f.stood())).times(unit)
+    let pin = spot_of(f.places[root.node])
+    let (axis, angle) = (model.Vec3 {}, 0.0f32)
+    let (second, need) = (model.Vec3 {}, 0.0f32)
+    let soft = 0.035 * unit
+    for s in stops {
+        let (near, on) = nearest_pair(a, z, s.a, s.b)
+        let out = near.minus(on)
+        let gap = out.length() - (s.radius + radius * unit)
+        if gap >= soft || !is_way(out) { continue }
+        // The cross product gives both the axis and the metres of
+        // separation gained per radian. Ease in over the last few cm.
+        let lever = near.minus(pin).cross(out.normalized())
+        let by = if gap < -soft { -gap } else { (soft - gap) * (soft - gap) / (4.0 * soft) }
+        let turn = by / lever.length().max(0.20 * unit)
+        if !is_way(lever) { continue }
+        if turn > angle {
+            second = axis
+            need = angle
+            axis = lever.normalized()
+            angle = turn
+        } else if turn > need { second = lever.normalized() ; need = turn }
+    }
+    // At a corner keep the clearance already won. Use only the part
+    // of the next turn perpendicular to the first. Bound the gain when
+    // the stops face one another and there is no room between them.
+    if need > 0.0 {
+        let along = second.dot(axis)
+        let left = need - angle * along
+        if left > 0.0 {
+            let across = second.minus(axis.times(along))
+            let both = axis.times(angle).plus(across.times(left / across.dot(across).max(0.12)))
+            angle = both.length()
+            axis = both.normalized()
+        }
+    }
+    if angle > 0.0001 { f.turns_branch(b, root.node, about(axis, angle.min(0.32) * much)) }
+}

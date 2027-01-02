@@ -6,8 +6,10 @@ struct Grip {
     root: str, tip: str = "", on: Option<str> = .None, pole: Option<Vec3> = .None
     was: Vec3 = Vec3 {}, now: Vec3 = Vec3 {}, to: Vec3 = Vec3 {}
     was_much: f32 = 0.0, much: f32 = 0.0, goes: bool = false
+    share: Option<f32> = .None
+    local_pole: bool = false
 }
-pub struct SeenReach { pub root: str, pub tip: str, pub on: Option<str>, pub pole: Option<Vec3>, pub to: Vec3, pub much: f32 }
+pub struct SeenReach { pub root: str, pub tip: str, pub on: Option<str>, pub pole: Option<Vec3>, pub local_pole: bool = false, pub to: Vec3, pub much: f32 }
 @derive(Copy, Eq)
 pub struct Slope { pub place: Vec3, pub up: Vec3 }
 
@@ -26,15 +28,31 @@ priv fn Actor.take_hold(mut a: Actor, root: str, tip: str, on: Option<str>, to: 
     a.grips[k].on = on.clone()
     a.grips[k].to = to
     a.grips[k].goes = false
+    a.grips[k].share = .None
+    if a.grips[k].local_pole { a.grips[k].pole = .None ; a.grips[k].local_pole = false }
 }
 /// Bring a hand to a place in the world. The joint between root and tip bends.
 pub fn Actor.reach(mut a: Actor, root: str, tip: str, place: Vec3) { a.take_hold(root, tip, .None, place) }
 /// Bring it to an offset in metres on another joint, as for a thing held there.
-pub fn Actor.reach_on(mut a: Actor, root: str, tip: str, joint: str, offset: Vec3) { a.take_hold(root, tip, .Some(joint.clone()), offset) }
+/// Give the share each step to time the grip to a handover. Otherwise it fades in as usual.
+/// An elbow direction here turns with the joint being reached for.
+pub fn Actor.reach_on(mut a: Actor, root: str, tip: str, joint: str, offset: Vec3, share: Option<f32> = .None, elbow: Option<Vec3> = .None) {
+    a.take_hold(root, tip, .Some(joint.clone()), offset)
+    if share is .Some(k) && k.is_finite() {
+        let i = a.grip(root)
+        a.grips[i].share = .Some(k.clamp(0.0, 1.0))
+    }
+    if elbow is .Some(d) {
+        let i = a.grip(root)
+        a.grips[i].local_pole = true
+        a.grips[i].pole = .Some(d)
+    }
+}
 /// Where the elbow should point, in the actor's axes. Zero leaves it to the clip.
 pub fn Actor.bend(mut a: Actor, root: str, way: Vec3) {
     let k = a.grip(root)
     a.grips[k].pole = if way.length() == 0.0 { .None } else { .Some(way) }
+    a.grips[k].local_pole = false
 }
 pub fn Actor.stop_reach(mut a: Actor, root: str) {
     note(mut a.joints, root)
@@ -47,26 +65,36 @@ fn Actor.step_grips(mut a: Actor, put: bool) {
         r.was = if put || r.much == 0.0 { r.to } else { r.now }
         r.now = r.to
         r.was_much = r.much
-        r.much = if r.goes { std.f32.max(0.0, r.much - LOOKS) } else if put { 1.0 } else { std.f32.min(1.0, r.much + LOOKS) }
+        r.much = if r.goes { std.f32.max(0.0, r.much - LOOKS) } else if r.share is .Some(k) { k } else if put { 1.0 } else { std.f32.min(1.0, r.much + LOOKS) }
         if put { r.was_much = r.much }
         a.grips[i] = move r
     }
     a.grips.retain { r => !(r.goes && r.much == 0.0 && r.was_much == 0.0) }
 }
 
+/// The part from start to end sweeps past the actor's Avoid capsules.
+/// Turn the branch at root, usually the upper arm, to make room for it.
+/// An extra stop can protect a load on the other arm independently of cloth.
+@derive(Eq)
+pub struct Shaft { pub root: str, pub start: Vec3 = Vec3 {}, pub radius: f32 = 0.0, pub extra: Option<Avoid> = .None }
 /// The end of what a joint holds, which isn't to touch the ground.
 @derive(Eq)
-struct Clearing { joint: str, end: Vec3, over: f32, was: f32 = 0.0, now: f32 = 0.0, goes: bool = false }
+struct Clearing { joint: str, end: Vec3, over: f32, sweep: Option<Shaft> = .None, was: f32 = 0.0, now: f32 = 0.0, goes: bool = false }
 /// At one moment, and how much it counts.
-pub struct SeenClearing { pub joint: str, pub end: Vec3, pub over: f32, pub much: f32 }
+pub struct SeenClearing { pub joint: str, pub end: Vec3, pub over: f32, pub much: f32, pub sweep: Option<Shaft> = .None }
 /// Keeps the end of what a joint holds off the ground: `g.man.clears("hand.R", kit.vec3(0.0, -0.1, -1.1), 0.08)` for a blade that is 1.1 m long. `end` is by the axes of `p.held`. Where
 /// it would be lower than `over` metres the hand turns up, and only so far. It lasts until `stop_clearing`. The ground is that under his feet.
-pub fn Actor.clears(mut a: Actor, joint: str, end: Vec3, over: f32) {
+pub fn Actor.clears(mut a: Actor, joint: str, end: Vec3, over: f32, sweep: Option<Shaft> = .None) {
     note(mut a.joints, joint)
+    if sweep is .Some(s) {
+        note(mut a.joints, s.root)
+        if s.extra is .Some(x) { note(mut a.joints, x.from) ; note(mut a.joints, x.to) }
+    }
     let k = a.clearing.view_of().find_index { c => c.joint == joint } ?? a.clearing.len()
     if k == a.clearing.len() { a.clearing.push(Clearing { joint: joint.clone(), end, over }) }
     a.clearing[k].end = end
     a.clearing[k].over = over
+    a.clearing[k].sweep = sweep.clone()
     a.clearing[k].goes = false
 }
 pub fn Actor.stop_clearing(mut a: Actor, joint: str) {
@@ -82,7 +110,7 @@ fn Actor.step_clearing(mut a: Actor, put: bool) {
     a.clearing.retain { c => !(c.goes && c.now == 0.0 && c.was == 0.0) }
 }
 /// What he keeps off the ground, for the painter.
-pub fn Actor.clearings(a: Actor, k: f32) -> Vec<SeenClearing> { [SeenClearing { joint: c.joint.clone(), end: c.end, over: c.over, much: c.was + (c.now - c.was) * k } for c in a.clearing] }
+pub fn Actor.clearings(a: Actor, k: f32) -> Vec<SeenClearing> { [SeenClearing { joint: c.joint.clone(), end: c.end, over: c.over, much: c.was + (c.now - c.was) * k, sweep: c.sweep.clone() } for c in a.clearing] }
 
 /// The nearest 32 solids by their bounds. Replaces the last ground, including any slopes.
 pub fn Actor.ground(mut a: Actor, solids: [Solid]) {
