@@ -9,7 +9,9 @@ pub struct Cue { pub clip: str, pub at: f64, pub share: f32 = 1.0, pub once: boo
 /// Clips on a joint and all that hangs on it. Their shares may add up to less than 1: the rest is what the body does. So a clip comes by a share that
 /// grows, and goes by `shows`, how much of all of them there is, 0 to 1. A cue that plays once goes by itself in the last `fade` seconds of its clip,
 /// and if that is short, it also comes faster than its share, so that it is seen in full.
-pub struct Over { pub from: str, pub cues: Vec<Cue>, pub shows: f32 = 1.0, pub fade: f64 = 0.2 }
+/// `square`: a joint further out, or `from` itself, that looks in the figure where its clip has it, and `turned` so many radians further to the left, however the hips beneath are
+/// turned. The joints from the one to the other share the turn: a chest stays towards somebody while the legs go sideways. Empty: each joint is only turned against the one before it.
+pub struct Over { pub from: str, pub cues: Vec<Cue>, pub shows: f32 = 1.0, pub fade: f64 = 0.2, pub square: str = "", pub turned: f32 = 0.0 }
 /// A joint whose front goes towards a place in the world, `most` radians at most away from the clip, and only so `much` of the way, 0 to 1.
 /// With a tip, turns the limb so that this joint further out points that way.
 pub struct Gaze { pub joint: str, pub tip: Option<str> = .None, pub to: model.Vec3, pub much: f32 = 1.0, pub most: f32 = 1.2 }
@@ -23,7 +25,12 @@ pub struct Act { pub cues: Vec<Cue>, pub cuts: Vec<Cut> = [], pub over: Vec<Over
 /// Poses it. `at`, `turn` and `size` are the figure's, as ever. What isn't in the file is left out: `Body.lacks` says what.
 pub fn Figure.act(mut f: Figure, b: Body, a: Act) {
     if f.mark != b.mark { return }
-    f.clips_of(b, a)
+    let squares = a.over.any { o => !o.square.is_empty() }
+    f.clips_of(b, a, squares)
+    if squares {
+        f.squares(b, a.over)
+        if a.floors.is_empty() { f.gazing(b, a.gazes) }
+    }
     if !a.floors.is_empty() { f.grounded(b, a, b.feet()) }
     f.reaching(b, a.reaches)
 }

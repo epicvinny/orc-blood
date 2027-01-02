@@ -49,6 +49,25 @@ test "feet may come from another mix of the clips than the rest" {
     g.f.act(g.b, Act { cues: [Cue { clip: "Stand", at: 0.0 }] })
     assert h.joint(RIGHT + 2).minus(g.joint(RIGHT + 2)).length() > 0.05
 }
+test "a limb may look where its clip has it, however the hips are turned, and the joints before it share the turn" {
+    let m = sticks()
+    let half = 0.47942554f32
+    m.clips.push(model.Clip { name: "Aside", length: 1.0, loops: true, times: [0.0, 1.0], values: [0.0, half, 0.0, 0.87758256, 0.0, half, 0.0, 0.87758256], tracks: [model.Track { node: HIPS, path: .Turn, step: false, first_key: 0, keys: 2, first_value: 0 }], bounds: model.Box3 {} })
+    let .Some(h) = him(of(m)?) else { assert false ; return }
+    let looks: fn(Him, u64) -> model.Vec3 = { h, n => h.f.place(Joint { node: n }).point(AHEAD).minus(spot(h.f.place(Joint { node: n }))) }
+    let over: fn(str, f32) -> Act = { square, turned => Act { cues: [Cue { clip: "Aside", at: 0.0 }], over: [Over { from: "back", cues: [Cue { clip: "Stand", at: 0.0 }], square: square.clone(), turned }] } }
+    let lead = Lead { left: free(), right: free() }
+    // the hips look a radian to the left, and by itself all above them does
+    h.f.led(h.b, over("", 0.0), h.feet, h.w, lead)
+    assert looks(h, HEAD).minus(v3(0.84147098, 0.0, 0.54030231)).length() < 0.001
+    h.f.led(h.b, over("head", 0.0), h.feet, h.w, lead)
+    assert looks(h, HEAD).minus(AHEAD).length() < 0.001
+    assert looks(h, 1).minus(v3(0.47942554, 0.0, 0.87758256)).length() < 0.001
+    assert looks(h, HIPS).minus(v3(0.84147098, 0.0, 0.54030231)).length() < 0.001
+    // so many radians further, and the same without feet of his own
+    h.f.act(h.b, over("back", 0.3))
+    assert looks(h, 1).minus(v3(0.29552021, 0.0, 0.95533649)).length() < 0.001
+}
 test "who leans further leans from the hips, and his feet stay" {
     let (.Some(h), .Some(g)) = (him(of(sticks())?), him(of(sticks())?)) else { assert false ; return }
     h.led(Lead { left: free(), right: free(), tip: 0.2 }, 0.25)

@@ -68,6 +68,8 @@ priv fn fix_of(e: model.LoadError) -> str {
 
 /// A joint by its name in the file.
 pub fn Body.joint(b: Body, name: str) -> Joint { Joint { node: b.model.find_node(name) ?? NOWHERE } }
+/// The joint that it hangs on.
+pub fn Body.parent_of(b: Body, joint: Joint) -> Option<Joint> { if joint.node < b.model.nodes.len() { if b.model.nodes[joint.node].parent is .Some(p) { .Some(Joint { node: p }) } else { .None } } else { .None } }
 /// Where a joint is while nobody has moved it, in the axes and the units of the file.
 pub fn Body.spot_at_rest(b: Body, joint: Joint) -> model.Vec3 {
     let at = model.Vec3 {}

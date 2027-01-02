@@ -23,7 +23,9 @@ struct Sole { leg: u64, toes: u64, heel: model.Vec3, ball: model.Vec3, tip: mode
 /// When each foot is down in a clip: from when and for how long, as parts of its round.
 struct Span { clip: u64, left: (f32, f32), right: (f32, f32) }
 
-priv const UPRIGHT: model.Vec3 = model.Vec3 { y: 1.0 }
+const UPRIGHT: model.Vec3 = model.Vec3 { y: 1.0 }
+/// So far a hand turns up at most to keep what it holds off the ground.
+priv const MOST_LIFT: f32 = 0.9
 /// A leg is never quite straight, and a heel lifts by so much before the hips give way, radians.
 priv const NEARLY: f32 = 0.992
 priv const HEEL: f32 = 1.05
@@ -51,7 +53,7 @@ fn turning(a: model.Affine) -> model.Quat {
     let s = (1.0 + c0 - a0 - b0).sqrt() * 2.0
     model.Quat { x: (f.x + x.z) / s, y: (f.y + u.z) / s, z: 0.25 * s, w: (x.y - u.x) / s }
 }
-priv fn about(axis: model.Vec3, angle: f32) -> model.Quat { let h = angle * 0.5 ; model.Quat { x: axis.x * h.sin(), y: axis.y * h.sin(), z: axis.z * h.sin(), w: h.cos() } }
+fn about(axis: model.Vec3, angle: f32) -> model.Quat { let h = angle * 0.5 ; model.Quat { x: axis.x * h.sin(), y: axis.y * h.sin(), z: axis.z * h.sin(), w: h.cos() } }
 priv fn soft(from: f32, to: f32, x: f32) -> f32 { let t = part((x - from) / (to - from)) ; t * t * (3.0 - 2.0 * t) }
 
 /// Which way is its left, for a figure that looks along `front`.
@@ -174,6 +176,7 @@ fn knee_way(way: model.Vec3, front: model.Vec3) -> model.Vec3 { if is_way(way) {
 pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: Treads) {
     if f.mark != b.mark || feet.mark != b.mark { return }
     f.clips_of(b, a, true)
+    f.squares(b, a.over)
     let (size, much) = (f.sized(), part(t.much))
     let back = f.turned().inverse()
     if size > 0.000001 { f.sways(b, w, back.turned(t.lean), t.low / size, t.twist) }
@@ -267,6 +270,22 @@ fn Figure.turns_branch(mut f: Figure, b: Body, joint: u64, by: model.Quat) {
     let at = spot_of(f.places[joint])
     let (turn, all) = (about_place(by, at, at), b.model.branch(joint))
     for j in joint..all.len() { if all[j] { f.places[j] = turn.times(f.places[j]) } }
+}
+
+/// Turns a joint up about itself, with all that hangs on it, until a place that goes with it is so many metres higher: the end of a blade in a hand. `end` is that place in the
+/// world. It goes up in the way that it points, and what hangs straight down goes up to the outside.
+pub fn Figure.lifts(mut f: Figure, b: Body, joint: Joint, end: model.Vec3, by: f32) {
+    let i = joint.node
+    if i >= f.places.len() || f.mark != b.mark || !(by > 0.0001) { return }
+    let at = f.stands().point(spot_of(f.places[i]))
+    let (v, out) = (end.minus(at), at.minus(f.stood()))
+    let flat = model.Vec3 { x: v.x + 0.2 * out.x, z: v.z + 0.2 * out.z }
+    if !(flat.length() > 0.0001) { return }
+    let way = flat.normalized()
+    let (ahead, long) = (v.dot(way), std.f32.hypot(v.dot(way), v.y))
+    if !(long > 0.01) { return }
+    let angle = (((v.y + by) / long).clamp(-1.0, 0.95).asin() - std.f32.atan2(v.y, ahead)).clamp(0.0, MOST_LIFT)
+    f.turns_branch(b, i, about(f.turned().inverse().turned(way.cross(UPRIGHT)), angle))
 }
 
 /// The foot out of the gaits, at the moment in each that its beat means.

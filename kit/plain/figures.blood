@@ -326,9 +326,33 @@ priv fn Cast.reached(c: Cast, r: u64, by: kit.Actor, name: str, hangs: bool, bet
         // where the joint alone would have the other one, and where that is
         let (rest, n) = (g.body.spot_at_rest(other).minus(g.body.spot_at_rest(joint)), g.figure.holds(g.body, other).m)
         let (had, is) = (turn_of(m).apply(kit.vec3(rest.x, rest.y, rest.z)), kit.vec3(n[3], n[7], n[11]).minus(place))
-        turn = turn.then(kit.turn_from_to(had, is))
+        let gives = kit.turn_from_to(had, is)
+        turn = turn.then(gives)
+        place = place.plus(g.bulges(joint, other, place, turn_of(m).then(gives)))
     }
     .Some((place, turn))
+}
+/// A back may bend out between the two joints of what is worn on it. So far that gives way: no joint on the way from the one to the other comes nearer to it than at rest. `turned`: how the
+/// thing is turned, from the axes of the file.
+priv fn Guest.bulges(g: Guest, joint: figure.Joint, other: figure.Joint, place: kit.Vec3, turned: kit.Turn) -> kit.Vec3 {
+    let (start, size) = (g.body.spot_at_rest(joint), g.figure.size)
+    let line = g.body.spot_at_rest(other).minus(start).normalized()
+    let (out, push) = (kit.Vec3 {}, 0.0f32)
+    let at = g.body.parent_of(joint)
+    while at is .Some(j) {
+        if j == other { break }
+        let rest = g.body.spot_at_rest(j).minus(start)
+        if out.length() < 0.5 {
+            let off = rest.minus(line.times(rest.dot(line)))
+            if !(off.length() * size > 0.01) { return kit.Vec3 {} }
+            out = kit.vec3(-off.x, -off.y, -off.z).unit()
+        }
+        let m = g.figure.holds(g.body, j).m
+        push = push.max(kit.vec3(m[3], m[7], m[11]).minus(place).dot(turned.apply(out)) - kit.vec3(rest.x, rest.y, rest.z).dot(out) * size)
+        at = g.body.parent_of(j)
+    }
+    if at.is_none() { return kit.Vec3 {} }
+    turned.apply(out).times(push)
 }
 /// The pose of an actor in this moment. Which role it has, unless its file isn't there.
 fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
@@ -340,8 +364,10 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
     let print = a.footprint(between)
     let straight = if print is .Some(f) { f.much <= 0.0 || kit.turn_between(f.yaw, s.yaw).abs() < TURNED } else { true }
     // not every number is one: only a clear yes makes it small
-    if !c.alone && straight && c.roles[r].guest[0].tall * size < s.at.minus(c.eye).dot(c.ahead).abs() * c.high * SMALL && a.chains().is_empty() && c.roles[r].guest[0].shares(s) { return .Some(r) }
+    let clearings = a.clearings(between)
+    if !c.alone && clearings.is_empty() && straight && c.roles[r].guest[0].tall * size < s.at.minus(c.eye).dot(c.ahead).abs() * c.high * SMALL && a.chains().is_empty() && c.roles[r].guest[0].shares(s) { return .Some(r) }
     c.roles[r].guest[0].does(s, a.front, print)
+    for x in clearings { c.roles[r].guest[0].clears(s, a.front, x) }
     if !a.chains().is_empty() { c.roles[r].guest[0].hang(a, between, c.wind, s.at.y) }
     .Some(r)
 }
@@ -371,7 +397,7 @@ priv fn Guest.does(mut g: Guest, s: kit.Seen, front: kit.Vec3, print: Option<kit
         } for r in s.reaches]
         cues: cues_of(s.clips)
         cuts: [figure.Cut { from: d.from.clone(), at: d.at, before: d.before, to: d.to.clone(), start: d.start, after: d.after, ago: d.ago, seconds: d.seconds } for d in s.cuts]
-        over: [figure.Over { from: l.joint.clone(), cues: cues_of(l.clips), shows: l.shows, fade: s.fade.to_f64() } for l in s.limbs]
+        over: [figure.Over { from: l.joint.clone(), cues: cues_of(l.clips), shows: l.shows, fade: s.fade.to_f64(), square: l.square.clone(), turned: l.turned } for l in s.limbs]
         gazes: [figure.Gaze { joint: l.joint.clone(), tip: l.tip.clone(), most: if l.tip.is_some() { std.f32.PI } else { 1.2 }, to: m3(l.to), much: l.much } for l in s.looks]
         morphs: [figure.Morph { name: m.name.clone(), weight: m.weight } for m in s.morphs]
     }
@@ -385,6 +411,32 @@ priv fn Guest.does(mut g: Guest, s: kit.Seen, front: kit.Vec3, print: Option<kit
     let was = g.figure.former(g.body)
     let _ = g.stands_for(s, front)
     g.figure.goes_over(g.body, was, now, left)
+}
+
+/// The end of a blade, kept off the ground.
+priv fn Guest.clears(mut g: Guest, s: kit.Seen, front: kit.Vec3, c: kit.SeenClearing) {
+    let joint = g.body.joint(c.joint)
+    if !joint.is_there() || !(c.much > 0.0) { return }
+    let m = g.figure.holds(g.body, joint).m
+    let end = kit.vec3(m[3], m[7], m[11]).plus(file_way(front).then(turn_of(m)).apply(c.end))
+    let (high, over) = (end.y - ground_by_feet(s, end), c.over.max(0.001))
+    // it comes down ever more slowly, and no further than that
+    if high >= 2.0 * over { return }
+    let lift = over + (if high > 0.0 { high * high / (4.0 * over) } else { 0.0 }) - high
+    g.figure.lifts(g.body, joint, m3(end), lift * c.much)
+}
+/// How high the ground is at a place, by what he knows of it under his feet. The nearer foot counts for more.
+priv fn ground_by_feet(s: kit.Seen, p: kit.Vec3) -> f32 {
+    let feet: [(kit.Vec3, kit.Vec3); 2] = if s.lead is .Some(l) { [(kit.vec3(l.left.at.x, s.at.y + l.left.rise, l.left.at.z), l.left.up), (kit.vec3(l.right.at.x, s.at.y + l.right.rise, l.right.at.z), l.right.up)] }
+        else if s.legs is .Some(l) { [(l.left.at, l.left.up), (l.right.at, l.right.up)] } else { return s.at.y }
+    let (sum, all) = (0.0f32, 0.0f32)
+    for (at, up) in feet {
+        let d = p.minus(at).level()
+        let much = 1.0 / (d.dot(d) + 0.05)
+        sum += much * (at.y - (up.x * d.x + up.z * d.z) / up.y.max(0.3))
+        all += much
+    }
+    sum / all
 }
 
 priv fn Guest.hang(mut g: Guest, a: kit.Actor, between: f32, wind: kit.Wind, floor: f32) {

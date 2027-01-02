@@ -25,7 +25,8 @@ priv struct Wish { clip: str, once: bool, goes: bool = false, afoot: bool = fals
 @derive(Eq)
 priv struct Voices { all: Vec<Voice> = [], wish: Option<Wish> = .None, paused: bool = true }
 @derive(Eq)
-priv struct Limb { joint: str, voices: Voices, shows: f32 = 1.0, was_shows: f32 = 1.0, goes: bool = false }
+/// `square`: the joint that looks where the clip has it, and the yaw that is ahead for the clip: see `square_on`.
+priv struct Limb { joint: str, voices: Voices, shows: f32 = 1.0, was_shows: f32 = 1.0, goes: bool = false, square: str = "", to_face: Option<f32> = .None, faces: f32 = 0.0, was_faces: f32 = 0.0 }
 /// Where a joint looks, seen from the actor's eyes: round, up, and how far.
 @derive(Eq)
 priv struct Glance { joint: str, tip: Option<str> = .None, yaw: f32, tilt: f32, far: f32, was: Vec3, now: Vec3, to: Vec3, much: f32 = 0.0, was_much: f32 = 0.0, goes: bool = false }
@@ -71,6 +72,7 @@ pub struct Actor {
     priv limbs: Vec<Limb> = []
     priv looks: Vec<Glance> = []
     priv grips: Vec<Grip> = []
+    priv clearing: Vec<Clearing> = []
     priv floors: Vec<Solid> = []
     priv slopes: Vec<Slope> = []
     priv bad_ground: bool = false
@@ -214,6 +216,18 @@ priv fn Actor.lay_on(mut a: Actor, joint: str, clip: str, once: bool) {
     a.limbs[k].voices.ask(clip, once, false)
 }
 
+/// Has what plays on a joint look where its clip looks, however the hips are turned below it: `g.man.square_on("back.1", "chest")` after `play_on("back.1", "Guard")` keeps his chest
+/// and his shield ahead while his legs go sideways. `to` is a joint further out, or the same, and the joints up to it share the turn. `way`: what is ahead for the clip, in the world.
+/// None: what is ahead for him. It lasts as long as what plays there.
+pub fn Actor.square_on(mut a: Actor, joint: str, to: str, way: Vec3 = Vec3 {}) {
+    note(mut a.joints, to)
+    for l in mut a.limbs {
+        if l.joint != joint { continue }
+        l.square = to.clone()
+        l.to_face = if way.is_finite() && way.level().length() > 0.0001 { .Some(yaw_of(way)) } else { .None }
+    }
+}
+
 /// For `stride_on` (lead.blood).
 fn Actor.lay_stride(mut a: Actor, joint: str, clip: str, long: f32, land: f32) {
     a.lay_on(joint, clip, false)
@@ -308,6 +322,7 @@ pub fn Actor.halt(mut a: Actor) {
     for i in 0..a.limbs.len() { a.limbs[i].voices.halts() ; a.limbs[i].was_shows = a.limbs[i].shows }
     for i in 0..a.looks.len() { a.looks[i].was = a.looks[i].now ; a.looks[i].was_much = a.looks[i].much }
     for i in 0..a.grips.len() { a.grips[i].was = a.grips[i].now ; a.grips[i].was_much = a.grips[i].much }
+    for c in mut a.clearing { c.was = c.now }
     for i in 0..a.morphs.len() { a.morphs[i].was = a.morphs[i].now }
     if std.mem.replace(mut a.strider, .None) is .Some(s) { s.halts() ; a.strider = .Some(move s) }
     if std.mem.replace(mut a.lead, .None) is .Some(l) { l.halts() ; a.lead = .Some(move l) }
@@ -321,6 +336,7 @@ fn Actor.goes_on(mut a: Actor, put: bool, ground: f64) {
         a.playing = .Some(move p)
     }
     a.step_grips(put)
+    a.step_clearing(put)
     a.fresh = false
     let share: f32 = if a.fade > 0.0 { STEP / a.fade } else { 1.0 }
     a.body.step(share, paced(a.pace), 1.0, ground)
@@ -329,6 +345,11 @@ fn Actor.goes_on(mut a: Actor, put: bool, ground: f64) {
         a.limbs[i].voices.step(share, 1.0, 0.0, 0.0)
         a.limbs[i].voices.strides(if a.lead is .Some(l) { .Some((l.was_round, l.round)) } else { .None })
         a.limbs[i].was_shows = a.limbs[i].shows
+        if a.limbs[i].to_face is .Some(y) {
+            // one that has only begun is there at once
+            a.limbs[i].was_faces = if a.limbs[i].was_shows > 0.0 { a.limbs[i].faces } else { y }
+            a.limbs[i].faces = y
+        }
         a.limbs[i].shows = (a.limbs[i].shows + (if a.limbs[i].goes { -share } else { share })).clamp(0.0, 1.0)
     }
     a.limbs.retain { l => !(l.goes && l.shows <= 0.0 && l.was_shows <= 0.0) }
@@ -507,7 +528,7 @@ pub fn Actor.footprint(a: Actor, between: f32) -> Option<Print> {
 
 @derive(Eq)
 pub struct SeenClip { pub clip: str, pub at: f64, pub share: f32, pub once: bool, pub still: bool = false }
-pub struct SeenLimb { pub joint: str, pub clips: Vec<SeenClip>, pub shows: f32 }
+pub struct SeenLimb { pub joint: str, pub clips: Vec<SeenClip>, pub shows: f32, pub square: str = "", pub turned: f32 = 0.0 }
 pub struct SeenLook { pub joint: str, pub tip: Option<str> = .None, pub to: Vec3, pub much: f32 }
 pub struct SeenMorph { pub name: str, pub weight: f32 }
 /// What an actor does at one moment between two steps.
@@ -553,7 +574,7 @@ pub fn Actor.seen(a: Actor, between: f32) -> Seen {
     } else { .None }
     Seen {
         file: a.file.clone(), tall: a.tall, at, lead, former: a.seen_before(k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips, cuts, fade: a.fade
-        limbs: [SeenLimb { joint: l.joint.clone(), clips: l.voices.seen(k, 0.0, .None), shows: mid(l.was_shows, l.shows, k) } for l in a.limbs]
+        limbs: [SeenLimb { joint: l.joint.clone(), clips: l.voices.seen(k, 0.0, .None), shows: mid(l.was_shows, l.shows, k), square: l.square.clone(), turned: if l.to_face.is_some() { turn_between(a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, l.was_faces + turn_between(l.was_faces, l.faces) * k) } else { 0.0 } } for l in a.limbs]
         looks: [SeenLook { joint: l.joint.clone(), tip: l.tip.clone(), to: l.was.mix(l.now, k), much: mid(l.was_much, l.much, k) } for l in a.looks]
         reaches: [SeenReach { root: r.root.clone(), tip: r.tip.clone(), on: r.on.clone(), pole: r.pole, to: r.was.mix(r.now, k), much: mid(r.was_much, r.much, k) } for r in a.grips if !r.tip.is_empty()]
         floors: a.floors.clone()
@@ -602,6 +623,7 @@ pub fn Actor.odd(a: Actor) -> str {
         if !r.to.is_finite() || !r.now.is_finite() || !r.was.is_finite() { return "reaches for a place that is infinite or no number" }
         if r.pole is .Some(p) { if !p.is_finite() { return "bends towards a direction that is infinite or no number" } }
     }
+    for c in a.clearing { if !(c.end.is_finite() && c.over.is_finite()) { return "keeps something off the ground whose end is infinite or no number" } }
     if !(a.at.is_finite() && a.was_at.is_finite()) { return "stands at a place that is infinite or no number" }
     if !a.glow.is_finite() { return "has a `glow` that is infinite or no number" }
     if !a.front.is_finite() || a.front.level().length() < 0.001 { return "has a `front` that points nowhere on the ground" }

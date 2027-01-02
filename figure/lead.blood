@@ -32,6 +32,7 @@ pub fn Figure.led(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, l: Lead)
     if !(size > 0.000001) { f.clips_of(b, a, true) ; return }
     let steps = if l.steps.len() == a.cues.len() { l.steps.clone() } else { [part(q.share) for q in a.cues] }
     let (left, right) = f.blends(b, a, steps, feet, w)
+    f.squares(b, a.over)
     if l.tip.abs() > 0.0002 || l.low > 0.0 {
         // about his hips, and his feet stay where they are
         let hips = spot_of(f.places[feet.legs[w.left.leg].hip]).lerp(spot_of(f.places[feet.legs[w.right.leg].hip]), 0.5)
@@ -119,6 +120,29 @@ priv fn Figure.lays_over(mut f: Figure, b: Body, over: [Over]) {
         }
     }
     if !over.is_empty() { f.tell_pose(b, "limbs over it") }
+}
+/// Turns the limbs that look where their clips have them, when all joints have their places.
+fn Figure.squares(mut f: Figure, b: Body, over: [Over]) {
+    let pose = b.model.rest_pose()
+    for o in over {
+        if o.square.is_empty() { continue }
+        let .Some(from) = b.model.find_node(o.from) else { continue }
+        let .Some(to) = b.model.find_node(o.square) else { continue }
+        let (parts, shows) = o.seen(b)
+        f.mix.clear(b.model)
+        for k in 0..parts.len() { if parts[k] > 0.0 { f.cue(b, o.cues[k], parts[k]) } }
+        if f.mix.count() == 0 || !(shows > 0.0) { continue }
+        f.mix.apply(b.model, .Sum, mut pose)
+        // from the joint further out back to where the limb begins
+        let (chain, at): (Vec<u64>, u64) = ([to], to)
+        while at != from { let .Some(up) = b.model.nodes[at].parent else { break } ; at = up ; chain.push(at) }
+        if at != from { continue }
+        let by = about(UPRIGHT, o.turned).times(turning(b.place_in(pose, to))).times(turning(f.places[to]).inverse()).normalized()
+        // all of them about the same axis: the last one has the whole turn
+        let share = model.Quat {}.slerp(by, shows / chain.len().to_f32())
+        for k in 0..chain.len() { f.turns_branch(b, chain[chain.len() - 1 - k], share) }
+        f.tell("limb square to the figure")
+    }
 }
 /// A foot as the figure stands.
 priv fn Figure.shape_of(f: Figure, ankle: u64, tail: [u64]) -> Shape { Shape { ankle: f.places[ankle], tail: [f.places[j] for j in tail] } }

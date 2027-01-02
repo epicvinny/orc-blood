@@ -31,6 +31,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `p.worn(actor, "chest", "hips", thing)` straps a shield or a pack to one joint and lays it along the line to another, so it stays at a back that bends. `kit.Handover` has `along` for the same.
 
+- `actor.square_on(joint, to, way)` after `play_on` lets a chest look where its clip looks, or any other way, however the hips are turned below it. So somebody steps aside behind a shield that stays ahead.
+
+- `actor.clears(joint, end, over)` keeps the end of what a hand holds off the ground, such as the point of a sword in a deep step.
+
 - `actor.stride_on(joint, clip, long, land)` lays a repeated clip over an arm and keeps it in time with the feet of somebody whom his recordings lead.
 
 - `orc bones --play` and `orc check` rank faults by the time, size of the error and height on screen at each bad step. Earlier games give every figure the same weight until `orc upgrade`.

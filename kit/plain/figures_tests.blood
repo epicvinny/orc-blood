@@ -266,6 +266,47 @@ test "what somebody wears lies along the line to a second joint, and turns about
     s.cast.pose(mut q, mut s.p)
     assert s.p.wrong.contains("\"hands\"")
 }
+test "what is worn gives way where a joint between its two comes out towards it" {
+    let s = a_stage(0)
+    let a = post(2.0, kit.Vec3 {})
+    a.step(kit.Vec3 {}, kit.AHEAD)
+    // from the hand to the root, and the arm's joint is between them, 0.447 m beside that line
+    let far: fn(mut Set2, kit.Actor) -> f32 = { s, a =>
+        let q = kit.Picture.new()
+        q.worn(a, "hand", "root", kit.Thing { shape: .Box, at: kit.Vec3 {} })
+        s.cast.pose(mut q, mut s.p)
+        let line = s.spot(0, "root", model.Vec3 {}).minus(s.spot(0, "hand", model.Vec3 {})).unit()
+        let gap = s.spot(0, "arm", model.Vec3 {}).minus(q.things[0].at)
+        gap.minus(line.times(gap.dot(line))).length()
+    }
+    assert (far(mut s, a) - 0.44721).abs() < 0.001
+    // the arm goes up, and all three are in one line
+    for _ in 0..90u32 { a.play_once("Raise") ; a.step(kit.Vec3 {}, kit.AHEAD) }
+    assert (far(mut s, a) - 0.44721).abs() < 0.001
+}
+test "the end of what a hand holds stays off the ground, and the hand where it is" {
+    let s = a_stage(0)
+    let a = post(2.0, kit.Vec3 {})
+    a.step(kit.Vec3 {}, kit.AHEAD)
+    // the hand is 1.1 m up, so this end would be 20 cm in the ground
+    let (low, short) = (kit.vec3(0.0, -1.3, -0.3), kit.vec3(0.0, -0.7, -0.3))
+    let free = s.held(a, kit.Thing { shape: .Box, at: short })
+    assert (s.held(a, kit.Thing { shape: .Box, at: low }).at.y + 0.2).abs() < 0.001
+    for _ in 0..30u32 { a.clears("hand", low, 0.1) ; a.step(kit.Vec3 {}, kit.AHEAD) }
+    let end = s.held(a, kit.Thing { shape: .Box, at: low })
+    assert (end.at.y - 0.1).abs() < 0.001
+    // it goes up in the way that it points
+    assert end.at.z < free.at.z && (end.at.x - free.at.x).abs() < 0.2
+    assert close_to(s.held(a, kit.Thing { shape: .Box, at: kit.Vec3 {} }).at, kit.vec3(0.5, 1.1, 0.0))
+    // one that is high enough is left alone
+    for _ in 0..30u32 { a.clears("hand", short, 0.1) ; a.step(kit.Vec3 {}, kit.AHEAD) }
+    assert close_to(s.held(a, kit.Thing { shape: .Box, at: short }).at, free.at)
+    // and at the end it is as before
+    for _ in 0..30u32 { a.clears("hand", low, 0.1) ; a.step(kit.Vec3 {}, kit.AHEAD) }
+    a.stop_clearing("hand")
+    for _ in 0..30u32 { a.step(kit.Vec3 {}, kit.AHEAD) }
+    assert (s.held(a, kit.Thing { shape: .Box, at: low }).at.y + 0.2).abs() < 0.001
+}
 test "a look aims the front that the file has, whichever that is" {
     for front in [kit.vec3(0.0, 0.0, 1.0), kit.vec3(0.0, 0.0, -1.0), kit.vec3(1.0, 0.0, 0.0), kit.vec3(-3.0, 0.5, 2.0)] {
         for (to, turned) in [(kit.vec3(0.0, 2.1, -50.0), kit.AHEAD), (kit.vec3(50.0, 2.1, -50.0), kit.vec3(0.7071, 0.0, -0.7071))] {

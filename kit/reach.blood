@@ -54,6 +54,36 @@ fn Actor.step_grips(mut a: Actor, put: bool) {
     a.grips.retain { r => !(r.goes && r.much == 0.0 && r.was_much == 0.0) }
 }
 
+/// The end of what a joint holds, which isn't to touch the ground.
+@derive(Eq)
+struct Clearing { joint: str, end: Vec3, over: f32, was: f32 = 0.0, now: f32 = 0.0, goes: bool = false }
+/// At one moment, and how much it counts.
+pub struct SeenClearing { pub joint: str, pub end: Vec3, pub over: f32, pub much: f32 }
+/// Keeps the end of what a joint holds off the ground: `g.man.clears("hand.R", kit.vec3(0.0, -0.1, -1.1), 0.08)` for a blade that is 1.1 m long. `end` is by the axes of `p.held`. Where
+/// it would be lower than `over` metres the hand turns up, and only so far. It lasts until `stop_clearing`. The ground is that under his feet.
+pub fn Actor.clears(mut a: Actor, joint: str, end: Vec3, over: f32) {
+    note(mut a.joints, joint)
+    let k = a.clearing.view_of().find_index { c => c.joint == joint } ?? a.clearing.len()
+    if k == a.clearing.len() { a.clearing.push(Clearing { joint: joint.clone(), end, over }) }
+    a.clearing[k].end = end
+    a.clearing[k].over = over
+    a.clearing[k].goes = false
+}
+pub fn Actor.stop_clearing(mut a: Actor, joint: str) {
+    note(mut a.joints, joint)
+    for c in mut a.clearing { if c.joint == joint { c.goes = true } }
+}
+fn Actor.step_clearing(mut a: Actor, put: bool) {
+    for c in mut a.clearing {
+        c.was = c.now
+        c.now = if c.goes { (c.now - LOOKS).max(0.0) } else if put { 1.0 } else { (c.now + LOOKS).min(1.0) }
+        if put { c.was = c.now }
+    }
+    a.clearing.retain { c => !(c.goes && c.now == 0.0 && c.was == 0.0) }
+}
+/// What he keeps off the ground, for the painter.
+pub fn Actor.clearings(a: Actor, k: f32) -> Vec<SeenClearing> { [SeenClearing { joint: c.joint.clone(), end: c.end, over: c.over, much: c.was + (c.now - c.was) * k } for c in a.clearing] }
+
 /// The nearest 32 solids by their bounds. Replaces the last ground, including any slopes.
 pub fn Actor.ground(mut a: Actor, solids: [Solid]) {
     a.floors.clear()
