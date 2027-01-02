@@ -416,7 +416,7 @@ export class Stage {
       const config = { codec: 'vp8', width, height, bitrate: Math.max(1e6, width * height * rate * 0.15), framerate: rate };
       if (!globalThis.VideoEncoder || !(await VideoEncoder.isConfigSupported(config)).supported) return false;
       const film = { out: [], n: 0, wrong: null };
-      film.coder = new VideoEncoder({ output: (chunk) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); film.out.push({ at: Math.round(chunk.timestamp / 1000), key: chunk.type === 'key', data: btoa(s) }); }, error: (e) => { film.wrong = e.message; } });
+      film.coder = new VideoEncoder({ output: (chunk, about) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); const colour = about?.decoderConfig?.colorSpace; film.out.push({ at: Math.round(chunk.timestamp / 1000), key: chunk.type === 'key', data: btoa(s), ...(colour && { colour: colour.toJSON?.() ?? colour }) }); }, error: (e) => { film.wrong = e.message; } });
       film.coder.configure(config);
       globalThis.film = Object.assign(film, { rate });
       return true;

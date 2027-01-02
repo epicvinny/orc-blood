@@ -21,12 +21,22 @@ export function opusHead(channels = 2, rate = 48000, preSkip = 312) {
   return b;
 }
 
-/** `pictures`: [{ at (milliseconds), key, data }], the first one a key picture. `long`: milliseconds.
+/** How the numbers of a picture become colours, by the codes of H.273. A player that isn't told takes them for a television's, from 16 to 235: what was written from 0 to 255 gets
+ *  black shadows and burnt lights. */
+const MATRIX = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, 'bt2020-ncl': 9 }, LIGHT = { bt709: 1, smpte170m: 6, linear: 8, 'iec61966-2-1': 13, pq: 16, hlg: 18 }, GROUND = { bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 };
+function coloured(c) {
+  if (!c) return [];
+  const one = (id, code) => (code === undefined ? [] : [element(id, number(code, 1))]);
+  return [element('55b0', [...one('55b1', MATRIX[c.matrix]), ...one('55b9', c.fullRange === undefined || c.fullRange === null ? undefined : c.fullRange ? 2 : 1), ...one('55ba', LIGHT[c.transfer]), ...one('55bb', GROUND[c.primaries])])];
+}
+
+/** `pictures`: [{ at (milliseconds), key, data, colour? }], the first one a key picture. `colour`: what the coder said of its colours (VideoColorSpace).
+ *  `long`: milliseconds.
  *  Optional `audio`: { packets: [{ at (milliseconds), data }], rate?, channels?, codec?, codecPrivate? }. */
 export function webm(pictures, { width, height, long, codec = 'V_VP8', audio = null }) {
   const blocks = pictures.map((p, i) => ({ track: 1, at: p.at, key: p.key, data: p.data, order: i }));
   let tracks = [
-    element('ae', [element('d7', number(1, 1)), element('73c5', number(1, 1)), element('83', number(1, 1)), element('86', Buffer.from(codec)), element('e0', [element('b0', number(width, 2)), element('ba', number(height, 2))])]),
+    element('ae', [element('d7', number(1, 1)), element('73c5', number(1, 1)), element('83', number(1, 1)), element('86', Buffer.from(codec)), element('e0', [element('b0', number(width, 2)), element('ba', number(height, 2)), ...coloured(pictures.find((p) => p.colour)?.colour)])]),
   ];
   if (audio) {
     const rate = audio.rate ?? 48000, channels = audio.channels ?? 2;
