@@ -192,6 +192,8 @@ pub struct Handover {
     pub at: Vec3
     pub turn: Turn
     pub part: f32
+    /// How far the turn has gone if it finishes before or after the grip.
+    pub turned: Option<f32> = .None
     pub via: Vec3 = Vec3 {}
     /// It was worn there: see `Held.along`.
     pub along: str = ""

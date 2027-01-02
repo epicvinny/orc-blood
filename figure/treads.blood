@@ -14,7 +14,7 @@ pub struct Tread { pub at: model.Vec3, pub turn: model.Quat, pub up: model.Vec3 
 /// the feet. `aloft`: from 0 on the ground to 1 in the air, where no leg has to reach what is under it. `lift`: so many metres a foot goes up at least. `lean`: the way the
 /// trunk leans in the world, as long as the angle in radians. `low`: so many metres the hips are lower. `twist`: so far they are turned to their
 /// left, and the back turns what is above them to the front again, radians.
-pub struct Treads { pub left: Tread, pub right: Tread, pub gaits: Vec<(str, f32)>, pub much: f32 = 1.0, pub aloft: f32 = 0.0, pub lift: f32 = 0.0, pub lean: model.Vec3 = model.Vec3 {}, pub low: f32 = 0.0, pub twist: f32 = 0.0 }
+pub struct Treads { pub left: Tread, pub right: Tread, pub gaits: Vec<(str, f32)>, pub much: f32 = 1.0, pub aloft: f32 = 0.0, pub lift: f32 = 0.0, pub lean: model.Vec3 = model.Vec3 {}, pub low: f32 = 0.0, pub twist: f32 = 0.0, pub shifts: Option<[model.Vec3; 2]> = .None }
 
 /// What of a body bears planned feet: once for a body. `left` and `right` are places in `Feet.legs`.
 pub struct Walks { priv left: Sole, priv right: Sole, priv hips: u64, priv spine: Vec<u64>, priv neck: Vec<u64>, priv spans: Vec<Span> }
@@ -221,6 +221,10 @@ pub fn Figure.treading(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, t: 
         f.stands_on(b, feet, w.right, two, goals[1], much)
         f.tell("right foot")
         f.say("beat", t.right.beat)
+    }
+    if t.shifts is .Some(d) && size > 0.000001 && stands > 0.0 {
+        f.shift_sole(b, feet, w.left, t.left, d[0], stands)
+        f.shift_sole(b, feet, w.right, t.right, d[1], stands)
     }
     f.gazing(b, a.gazes)
     if !a.gazes.is_empty() { f.tell("looks") }

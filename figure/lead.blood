@@ -203,6 +203,52 @@ priv fn Figure.held(f: Figure, feet: Feet, s: Sole, x: Shape, h: Hold, size: f32
     let ahead = if is_way(sole) { sole.normalized() } else { f.fronts() }
     Held { ankle: to.plus(turn.turned(ankle.minus(ball))), ball: to, turn, near: near * part(h.holds), aside: turn.turned(UPRIGHT.cross(ahead)) }
 }
+/// The ball in the horizontal plane and the lowest point of the sole.
+fn Figure.print_of(f: Figure, feet: Feet, s: Sole) -> model.Vec3 {
+    let foot = f.places[s.toes]
+    let ankle = f.places[feet.legs[s.leg].ankle]
+    let at = foot.point(s.ball)
+    at.y = at.y.min(ankle.point(s.heel).y).min(foot.point(s.tip).y)
+    f.stands().point(at)
+}
+
+fn Figure.between_prints(mut f: Figure, b: Body, feet: Feet, s: Sole, start: model.Vec3, end: model.Vec3, k: f32) {
+    let size = f.sized()
+    let tall = feet.tall * size
+    let distance = end.minus(start).slide(UPRIGHT).length()
+    // Feet standing together keep their common mark. To change places a
+    // sole lifts before it travels and lands after it has stopped moving.
+    let step = soft(0.025 * tall, 0.13 * tall, distance)
+    // The blend already eases in and out. Easing it twice forces the
+    // knee to swing faster at the middle of a long change of stance.
+    let target = start.lerp(end, k)
+    let lift = (0.04 * tall - (start.y - end.y).abs() * 0.5).max(0.0)
+    target.y += lift * step * (4.0 * k * (1.0 - k))
+    f.move_print(b, feet, s, target.minus(f.print_of(feet, s)))
+}
+
+/// The toe can be a long way uphill of the ankle during a lunge. Test
+/// each end on its own side of the contact plane, after the shift.
+fn Figure.shift_sole(mut f: Figure, b: Body, feet: Feet, s: Sole, t: Tread, shift: model.Vec3, stands: f32) {
+    let by = shift.slide(UPRIGHT)
+    let ankle = f.places[feet.legs[s.leg].ankle]
+    let toes = f.places[s.toes]
+    let here = f.stands()
+    let lowest = std.f32.MAX
+    for p in [ankle.point(s.heel), toes.point(s.ball), toes.point(s.tip)] {
+        lowest = lowest.min(here.point(p).plus(by).minus(t.at).dot(t.up))
+    }
+    by.y = (shift.y.max(0.0) - lowest).max(0.0) / t.up.y.max(0.3)
+    if by.length() > 0.00001 { f.move_print(b, feet, s, by.times(stands)) }
+}
+
+priv fn Figure.move_print(mut f: Figure, b: Body, feet: Feet, s: Sole, delta: model.Vec3) {
+    let by = f.turned().inverse().turned(delta).over(f.sized())
+    let shape = f.shape_of(feet.legs[s.leg].ankle, s.tail)
+    let goal = Held { ankle: spot_of(shape.ankle).plus(by), ball: spot_of(f.places[s.toes]).plus(by), turn: model.Quat {}, near: 0.0, aside: UPRIGHT.cross(f.fronts()) }
+    f.holds_foot(b, feet, s, shape, goal)
+}
+
 /// How long this leg may be from the hip to the ankle.
 priv fn Figure.most_of(f: Figure, feet: Feet, s: Sole) -> f32 {
     let l = feet.legs[s.leg]
@@ -242,11 +288,18 @@ priv fn Figure.holds_foot(mut f: Figure, b: Body, feet: Feet, s: Sole, shape: Sh
     if bend_leg(hip, knee, ankle, to, f.fronts()) is .Some(x) {
         f.fold(b, l.hip, k, x, 1.0)
         let set = about_place(about(g.aside, lifts).times(g.turn), spot_of(shape.ankle), x.tip)
-        // its toes stay on the ground when the heel comes up
+        // A planted toe stays on the ground as the heel comes up. An
+        // airborne toe goes with the ankle so it needn't undo the heel
+        // lift in one step when the recording picks the foot up.
+        let toes = g.turn
+        if lifts > 0.0 {
+            let off = spot_of(s.toes_in(shape)).y - feet.low
+            toes = about(g.aside, lifts * soft(0.0, 0.02, off / feet.tall.max(0.000001))).times(g.turn)
+        }
         f.places[l.ankle] = set.times(shape.ankle)
         for i in 0..s.tail.len() {
             let from = spot_of(shape.tail[i])
-            f.places[s.tail[i]] = if lifts > 0.0 && b.model.branch(s.toes)[s.tail[i]] && s.toes != l.ankle { about_place(g.turn, from, set.point(from)).times(shape.tail[i]) } else { set.times(shape.tail[i]) }
+            f.places[s.tail[i]] = if lifts > 0.0 && b.model.branch(s.toes)[s.tail[i]] && s.toes != l.ankle { about_place(toes, from, set.point(from)).times(shape.tail[i]) } else { set.times(shape.tail[i]) }
         }
     }
 }

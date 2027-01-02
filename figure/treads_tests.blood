@@ -302,3 +302,30 @@ test "each step of its making is told to whoever asks, and asking changes nothin
     h.treads(plan)
     assert h.f.told().is_empty()
 }
+
+test "a change of footing keeps a common print in the world and lifts a travelling sole" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    let fixed = v3(0.10, 0.0, 0.10)
+    h.treads(both(stands(fixed), stands(v3(-0.1, 0.0, -0.10))))
+    let was = h.f.former(h.b, .Some(h.feet.clone()), .Some(h.w.clone()))
+    h.f.at = v3(0.0, 0.0, 0.10)
+    h.treads(both(stands(fixed), stands(v3(-0.1, 0.0, 0.30))))
+    let now = h.f.former(h.b, .Some(h.feet.clone()), .Some(h.w.clone()))
+    h.f.goes_over(h.b, was, now, 0.5, .Some(h.feet.clone()), .Some(h.w.clone()))
+    assert h.ball(LEFT).minus(fixed).length() < 0.002
+    assert h.ball(RIGHT).y > 0.025
+    assert (h.ball(RIGHT).z - 0.10).abs() < 0.005
+}
+
+test "a corrected step clears the slope at the new place and keeps the other foot" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    let up = v3(0.0, 1.0, -0.23).normalized()
+    let plan = both(Tread { up, ..stands(v3(0.1, 0.0, 0.1)) }, stands(v3(-0.1, 0.0, 0.1)))
+    h.treads(plan)
+    let (one, other) = (h.ball(LEFT), h.ball(RIGHT))
+    h.treads(Treads { shifts: .Some([v3(0.0, 0.05, 0.09), model.Vec3 {}]), ..plan })
+    let now = h.ball(LEFT)
+    assert (now.z - one.z - 0.09).abs() < 0.002
+    assert now.minus(v3(0.1, 0.0, 0.1)).dot(up) >= 0.049
+    assert h.ball(RIGHT).minus(other).length() < 0.002
+}

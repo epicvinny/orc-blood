@@ -227,12 +227,15 @@ test "one thing passes between two joints of one pose, around the shoulder" {
     for k in [-0.1f32, 0.5, 1.1] {
         q.held(a, "hand", last, .Some(kit.Handover { joint: "root", at: first.at, turn: first.turn, part: k, via: kit.AHEAD.times(0.4) }))
     }
+    q.held(a, "hand", last, .Some(kit.Handover { joint: "root", at: first.at, turn: first.turn, part: 1.0, turned: .Some(0.0) }))
     s.cast.pose(mut q, mut s.p)
-    assert s.p.wrong.is_empty() && s.cast.poses == 1 && q.things.len() == 5
+    assert s.p.wrong.is_empty() && s.cast.poses == 1 && q.things.len() == 6
     let (start, end) = (q.things[0], q.things[1])
     assert close_to(q.things[2].at, start.at) && close_to(q.things[4].at, end.at)
     assert close_to(q.things[3].at, start.at.mix(end.at, 0.5).plus(kit.RIGHT.times(0.4)))
     assert close_to(q.things[3].turn.apply(kit.AHEAD), start.turn.mix(end.turn, 0.5).apply(kit.AHEAD))
+    assert close_to(q.things[5].at, end.at)
+    assert close_to(q.things[5].turn.apply(kit.AHEAD), start.turn.apply(kit.AHEAD))
 }
 test "what somebody wears lies along the line to a second joint, and turns about it with its own" {
     let s = a_stage(0)
@@ -283,6 +286,18 @@ test "what is worn gives way where a joint between its two comes out towards it"
     // the arm goes up, and all three are in one line
     for _ in 0..90u32 { a.play_once("Raise") ; a.step(kit.Vec3 {}, kit.AHEAD) }
     assert (far(mut s, a) - 0.44721).abs() < 0.001
+}
+test "an extra stop belongs to the shaft for this pose, independently of cloth" {
+    let a = post(2.0, kit.Vec3 {})
+    let other = kit.Avoid { from: "elbow", to: "wrist", radius: 0.2 }
+    a.clears("hand", kit.AHEAD, 0.1, .Some(kit.Shaft { root: "shoulder", extra: .Some(other) }))
+    let stops = a.clearings(1.0)
+    assert stops.len() == 1
+    if stops[0].sweep is .Some(shaft) { assert shaft.extra.is_some() } else { assert false }
+    assert a.avoids().is_empty()
+    a.clears("hand", kit.AHEAD, 0.1, .Some(kit.Shaft { root: "shoulder" }))
+    let free = a.clearings(1.0)
+    if free[0].sweep is .Some(shaft) { assert !shaft.extra.is_some() } else { assert false }
 }
 test "the end of what a hand holds stays off the ground, and the hand where it is" {
     let s = a_stage(0)

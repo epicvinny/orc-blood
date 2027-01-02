@@ -17,6 +17,15 @@ For those who change the engine: whoever changes something that a game notices w
 - The page keeps the compute pipeline when a change in size gives it new buffers or textures.
 
 - With diving on at the start, both views of the water surface are ready before the camera gets there.
+- `Actor.brisk_entry()` takes up an already turning clip earlier when leaving led steps. A toe follows its lifted heel as it leaves the ground.
+
+- `Actor.clears` can also turn a branch to keep a held segment away from the actor's `Avoid` capsules and an optional extra stop on the other arm.
+
+- `Actor.cut_to` can take a pair of foot corrections for a travelling clip. The ground under the shifted heel and toes counts on a slope too.
+
+- When `Actor.led` gives way to a planned walk or a single clip, the foot that changes places lifts and a shared footprint stays on the ground. The same applies on the way back.
+
+- A fifth argument to `Actor.reach_on`, `.Some(k)`, times the grip to a handover. The elbow can follow the same joint. Use `Handover.turned` to finish turning a tool once the hand has it.
 
 - Games can export `orc_command_slice` to give the page even one large first upload with only a few megabytes of temporary room in the game.
 - Put a still with the game's name in `assets/orc-title.jpg` to show it with the loading line until the game begins. Leave buttons out of the picture. The page keeps the ordinary title if the file is absent or unreadable.
@@ -47,6 +56,8 @@ For those who change the engine: whoever changes something that a game notices w
 - Water looks different. Rapids turn round stones, gusts break up distant reflections and receding waves leave foam and a drying strip. With `Water.dive`, reflected sunlight also reaches the sides of posts. No change to game code.
 
 - `orc check` compares movement faults by actor, joint, rule, direction and stretch of steps. The old counts in `plays/bones-kept.json` leave every fault new. Review the pictures and run `orc check --accept-bones` to keep the stretches. The check lists up to ten new or worse faults with the command to see each one.
+- `Actor.cut_to` takes 0.15 to 0.35 seconds to settle, formerly 0.1 to 0.2. The default is still 0.16. Shorter requests settle sooner within those 0.15 seconds. An interruption carries on from the pose already on its way. Check short changes in play. Calls and the time of the incoming clip stay the same.
+
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 
 ### New

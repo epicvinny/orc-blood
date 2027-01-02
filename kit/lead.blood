@@ -347,7 +347,7 @@ priv fn Led.shares(mut l: Led) {
 
 /// What he did until a moment ago, when his body has just been given to his recordings or taken from them: it goes on beneath what he does now, and fades.
 @derive(Eq)
-struct Former { man: Actor, ago: f32 = 0.0, seconds: f32 }
+struct Former { man: Actor, ago: f32 = 0.0, seconds: f32, brisk: bool = false }
 /// So long it is seen.
 priv const GOES_OVER: f32 = 0.25
 priv fn Actor.goes_over(mut a: Actor) {
@@ -367,7 +367,7 @@ fn Actor.former_goes_on<G: Ground>(mut a: Actor, w: Option<Walker>, want: Vec3, 
     else {
         let played = f.man.playing.clone()
         if w is .Some(walker) && f.man.strider.is_some() { f.man.treads_on(walker, want, way, solids, land) } else { f.man.step(f.man.at.plus(a.at.minus(a.was_at)), way) }
-        if played is .Some(p) { if !p.held { f.man.cut_to(p.clip, p.at + p.rate / 60.0, false, p.rate.to_f32()) } }
+        if played is .Some(p) { if !p.held { f.man.cut_to(p.clip, p.at + p.rate / 60.0, false, p.rate.to_f32(), 0.16, p.twist, p.shifts) } }
     }
     a.former = [move f]
 }
@@ -394,11 +394,20 @@ priv fn Actor.plays_on(mut a: Actor, by: Vec3, round: f32) {
     l.was_low = l.low
     a.lead = .Some(move l)
 }
+/// After leaving led steps for an action already turning fast, start
+/// taking its pose at once. The old stride still runs for the full time.
+pub fn Actor.brisk_entry(mut a: Actor) {
+    if !a.former.is_empty() && a.former[0].man.lead.is_some() { a.former[0].brisk = true }
+}
 /// How he did it, for whoever paints him, and how much of it is left.
 fn Actor.seen_before(a: Actor, k: f32) -> Vec<(Seen, f32)> {
     if a.former.is_empty() { return [] }
     let f = a.former[0].clone()
-    [(f.man.seen(k), 1.0 - soft(0.0, 1.0, (f.ago + (k - 1.0) * STEP) / f.seconds))]
+    let t = ((f.ago + (k - 1.0) * STEP) / f.seconds).clamp(0.0, 1.0)
+    // Let the outgoing turn fall away fastest at the start. Waiting
+    // until halfway makes the joint race to catch a spinning target.
+    let left = if f.brisk { (1.0 - t) * (1.0 - t) / (1.0 + 4.0 * t * t) } else { 1.0 - soft(0.0, 1.0, t) }
+    [(f.man.seen(k), left)]
 }
 
 /// One step on after a walker, last of all, in place of `treads`. `want`: what the walker was told, `way`: which way he is to look. `groups`: from where the next recording may

@@ -278,4 +278,11 @@ test "what he did before goes on for a quarter of a second, and then it is gone"
     assert g.man.leads().is_empty()
     assert g.man.seen(1.0).former[0].0.clips[0].clip == "Rest"
     assert g.man.place().far_from(at) < 0.05
+    let left = g.man.seen(1.0).former[0].1
+    g.man.brisk_entry()
+    assert g.man.seen(0.0).former[0].1 > 0.999
+    let earlier = g.man.seen(1.0).former[0].1
+    assert earlier < left && earlier > 0.8
+    for _ in 0..15u32 { g.man.play("Wave") ; g.man.step(g.goer.at, AHEAD) }
+    assert g.man.seen(1.0).former.is_empty()
 }

@@ -309,7 +309,8 @@ pub fn Actor.halt(mut a: Actor) {
     a.support.rides = Vec3 {}
     if !a.hanging.chains.is_empty() { a.hanging.held = true }
     if std.mem.replace(mut a.playing, .None) is .Some(p) {
-        if !p.held { for c in mut p.cuts { c.ago += STEP } }
+        p.age()
+        p.was_shifts = p.shifts
         p.was = p.at
         p.held = true
         p.was_twist = p.twist
@@ -546,19 +547,25 @@ pub fn Actor.morph_names(a: Actor) -> Vec<str> {
 
 /// After step or treads, give the one body clip and its second. Set jump on a cut inside the same clip.
 /// A new clip always makes a cut. Leave this out for a step to return to the usual body clips.
-pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.0, seconds: f32 = 0.16, twist: f32 = 0.0) {
+/// Optional left and right sole corrections in metres, in the actor's axes. Up is the least clearance over the ground.
+pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.0, seconds: f32 = 0.16, twist: f32 = 0.0, shifts: Option<[Vec3; 2]> = .None) {
     note(mut a.clips, clip)
     let speed = paced(rate).to_f64()
     let time = if at.is_finite() { at.max(0.0) } else { 0.0 }
-    let long = if seconds.is_finite() { seconds.clamp(0.1, 0.2) } else { 0.16 }
+    let long = if seconds.is_finite() { seconds.clamp(0.15, 0.35) } else { 0.16 }
     let p = std.mem.replace(mut a.playing, .None)
     if p is .Some(now) {
-        now.keep(clip, time, jump, speed, long)
+        // For a request shorter than the minimum, let the pose settle earlier
+        // within the change. Still give the joints time to come to rest.
+        let early = if seconds.is_finite() { ((long - seconds) / 0.05).clamp(0.0, 1.0) } else { 0.0 }
+        now.keep(clip, time, jump, speed, long, early)
+        now.was_shifts = now.shifts
+        now.shifts = shifts
         now.was_twist = now.twist
         let target = if twist.is_finite() { twist.clamp(-std.f32.PI / 6.0, std.f32.PI / 6.0) } else { 0.0 }
         now.twist += (target - now.twist) * 0.24
         a.playing = .Some(move now)
-    } else { a.playing = .Some(Playing { clip: clip.clone(), at: time, was: time, rate: speed }) }
+    } else { a.playing = .Some(Playing { clip: clip.clone(), at: time, was: time, rate: speed, shifts, was_shifts: shifts }) }
 }
 pub fn Actor.seen(a: Actor, between: f32) -> Seen {
     let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
@@ -569,6 +576,7 @@ pub fn Actor.seen(a: Actor, between: f32) -> Seen {
         let l = s.seen(k, a.tall, a.going(k), a.acting(k), a.treading(k))
         if a.playing is .Some(p) && p.ready {
             l.twist = mid(p.was_twist, p.twist, k)
+            l.shifts = p.shifted(k, a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, 1.0 - l.much)
         }
         .Some(l)
     } else { .None }
@@ -576,7 +584,7 @@ pub fn Actor.seen(a: Actor, between: f32) -> Seen {
         file: a.file.clone(), tall: a.tall, at, lead, former: a.seen_before(k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips, cuts, fade: a.fade
         limbs: [SeenLimb { joint: l.joint.clone(), clips: l.voices.seen(k, 0.0, .None), shows: mid(l.was_shows, l.shows, k), square: l.square.clone(), turned: if l.to_face.is_some() { turn_between(a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, l.was_faces + turn_between(l.was_faces, l.faces) * k) } else { 0.0 } } for l in a.limbs]
         looks: [SeenLook { joint: l.joint.clone(), tip: l.tip.clone(), to: l.was.mix(l.now, k), much: mid(l.was_much, l.much, k) } for l in a.looks]
-        reaches: [SeenReach { root: r.root.clone(), tip: r.tip.clone(), on: r.on.clone(), pole: r.pole, to: r.was.mix(r.now, k), much: mid(r.was_much, r.much, k) } for r in a.grips if !r.tip.is_empty()]
+        reaches: [SeenReach { root: r.root.clone(), tip: r.tip.clone(), on: r.on.clone(), pole: r.pole, local_pole: r.local_pole, to: r.was.mix(r.now, k), much: mid(r.was_much, r.much, k) } for r in a.grips if !r.tip.is_empty()]
         floors: a.floors.clone()
         slopes: a.slopes.clone()
         morphs: [SeenMorph { name: m.name.clone(), weight: mid(m.was, m.now, k) } for m in a.morphs]
@@ -624,6 +632,9 @@ pub fn Actor.odd(a: Actor) -> str {
         if r.pole is .Some(p) { if !p.is_finite() { return "bends towards a direction that is infinite or no number" } }
     }
     for c in a.clearing { if !(c.end.is_finite() && c.over.is_finite()) { return "keeps something off the ground whose end is infinite or no number" } }
+    if a.playing is .Some(p) && p.shifts is .Some(v) && !(v[0].is_finite() && v[1].is_finite()) {
+        return "needs finite left and right foot shifts in cut_to"
+    }
     if !(a.at.is_finite() && a.was_at.is_finite()) { return "stands at a place that is infinite or no number" }
     if !a.glow.is_finite() { return "has a `glow` that is infinite or no number" }
     if !a.front.is_finite() || a.front.level().length() < 0.001 { return "has a `front` that points nowhere on the ground" }

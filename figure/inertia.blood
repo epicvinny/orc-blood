@@ -7,6 +7,9 @@ pub struct Cut {
     pub from: str, pub at: f64, pub before: f64
     pub to: str, pub start: f64, pub after: f64
     pub ago: f32, pub seconds: f32
+    /// Settle sooner in the same time, from the usual pace (0) to an earlier ease (1).
+    pub early: f32 = 0.0
+    pub interrupted: bool = false
 }
 
 @derive(Copy)
@@ -16,26 +19,17 @@ struct Drift {
     scale: model.Vec3, grows: model.Vec3
 }
 
-struct LeftOver { cut: Cut, joints: Vec<Drift> }
-
-priv fn sum_of(a: model.Quat, x: f32, b: model.Quat, y: f32) -> model.Quat {
-    model.Quat { x: a.x * x + b.x * y, y: a.y * x + b.y * y, z: a.z * x + b.z * y, w: a.w * x + b.w * y }
-}
-
-priv fn close_to(a: model.Quat, b: model.Quat) -> model.Quat {
-    if a.dot(b) < 0.0 { model.Quat { x: -a.x, y: -a.y, z: -a.z, w: -a.w } } else { a }
-}
+struct LeftOver { cut: Cut, past: Vec<Cut>, joints: Vec<Drift> }
 
 priv fn drift(before: model.Trs, old: model.Trs, next: model.Trs, after: model.Trs) -> Drift {
-    let by = close_to(old.turn.times(next.turn.inverse()), model.Quat {})
-    // Project the two one-step differences onto the tangent at the cut. A quaternion and its negative are the same turn.
-    let past = close_to(before.turn.times(next.turn.inverse()), by)
-    let future = close_to(by.times(after.turn).times(next.turn.inverse()), by)
-    let change = sum_of(by, 2.0, sum_of(past, 1.0, future, 1.0), -1.0)
+    let by = old.turn.times(next.turn.inverse()).normalized()
+    // Both one-step turns in the outgoing frame. Only their difference carries on.
+    let past = old.turn.times(before.turn.inverse())
+    let future = by.times(after.turn).times(old.turn.inverse())
     Drift {
         at: old.move_by.minus(next.move_by), speed: old.move_by.minus(before.move_by).minus(after.move_by.minus(next.move_by))
         scale: old.scale.minus(next.scale), grows: old.scale.minus(before.scale).minus(after.scale.minus(next.scale))
-        turn: by, spin: sum_of(change, 1.0, by, -change.dot(by))
+        turn: by, spin: past.times(future.inverse()).normalized()
     }
 }
 
@@ -47,28 +41,38 @@ priv fn sample_at(mut mix: model.Mixer, b: Body, clip: u64, at: f64) -> model.Po
     out
 }
 
-priv fn Figure.drift_of(mut f: Figure, b: Body, c: Cut) -> Option<u64> {
+priv fn Figure.drift_of(mut f: Figure, b: Body, c: Cut, past: [Cut]) -> Option<u64> {
     // Only the samples identify a cut. The age changes every picture. This cache also works for a replay drawn out of order.
     for i in 0..f.changes.len() {
         let d = f.changes[i].cut
-        if d.at == c.at && d.start == c.start && d.before == c.before && d.after == c.after && d.from == c.from && d.to == c.to { return .Some(i) }
+        if d.at != c.at || d.start != c.start || d.before != c.before || d.after != c.after || d.from != c.from || d.to != c.to { continue }
+        let same = f.changes[i].past.len() == past.len()
+        if same { for j in 0..past.len() { if past[j] != f.changes[i].past[j] { same = false ; break } } }
+        if same { return .Some(i) }
     }
-    let .Some(old) = b.model.find_clip(c.from) else { return .None }
-    let .Some(next) = b.model.find_clip(c.to) else { return .None }
     let mix = model.Mixer.new()
-    let a = sample_at(mut mix, b, old, c.before)
-    let x = sample_at(mut mix, b, old, c.at)
-    let y = sample_at(mut mix, b, next, c.start)
-    let z = sample_at(mut mix, b, next, c.after)
+    // At an interruption the last two samples include the part still left of the
+    // earlier change. Reconstruct them here, also on the first picture of a replay.
     let shifts: Vec<Drift> = []
-    for i in 0..x.local.len() { shifts.push(drift(a.local[i], x.local[i], y.local[i], z.local[i])) }
+    for k in 0..(past.len() + 1) {
+        let p = if k == past.len() { c } else { past[k] }
+        let .Some(i) = b.model.find_clip(p.from) else { return .None }
+        let .Some(j) = b.model.find_clip(p.to) else { return .None }
+        let a = sample_at(mut mix, b, i, p.before)
+        let x = sample_at(mut mix, b, i, p.at)
+        let y = sample_at(mut mix, b, j, p.start)
+        let z = sample_at(mut mix, b, j, p.after)
+        if k > 0 { resume(mut a, mut x, shifts, past[k - 1]) }
+        shifts.clear()
+        for n in 0..x.local.len() { shifts.push(drift(a.local[n], x.local[n], y.local[n], z.local[n])) }
+    }
     if f.changes.len() >= 8 { f.changes.clear() }
-    f.changes.push(LeftOver { cut: c.clone(), joints: move shifts })
+    f.changes.push(LeftOver { cut: c.clone(), past: [p.clone() for p in past], joints: move shifts })
     .Some(f.changes.len() - 1)
 }
 
 priv fn carried(d: Drift, p: model.Trs, pos: f32, vel: f32) -> model.Trs {
-    let turn = sum_of(sum_of(model.Quat {}, 1.0 - pos, d.turn, pos), 1.0, d.spin, vel).normalized()
+    let turn = model.Quat {}.slerp(d.spin, vel).times(model.Quat {}.slerp(d.turn, pos))
     model.Trs {
         move_by: p.move_by.plus(d.at.times(pos)).plus(d.speed.times(vel))
         turn: turn.times(p.turn).normalized()
@@ -76,16 +80,37 @@ priv fn carried(d: Drift, p: model.Trs, pos: f32, vel: f32) -> model.Trs {
     }
 }
 
-fn Figure.carry(mut f: Figure, b: Body, cuts: [Cut]) {
-    // Newest first. What is left of an earlier turn still acts in its original space.
-    for i in 0..cuts.len() {
-        let c = cuts[cuts.len() - 1 - i]
+priv fn keep_drift(mut pose: model.Pose, shifts: [Drift], ago: f32, seconds: f32, early: f32, body: [f32]) {
+    if !(seconds > ago && ago >= 0.0) { return }
+    let t = ago / seconds
+    let sq = (1.0 - t) * (1.0 - t)
+    // Hermite position. Let speed die earlier so a fast joint cannot fling a
+    // hand back past its starting point during a long change.
+    // The quicker curve has the same end values and slopes. It lets a
+    // brisk start settle over the last few steps without cutting it short.
+    let normal = (1.0 + 2.0 * t) * sq
+    let quick = (1.0 + 5.0 * t) * sq * sq * (1.0 - t)
+    let (pos, vel) = (normal + (quick - normal) * part(early), ago * 60.0 * sq * sq)
+    for j in 0..pose.local.len() {
+        let w = if body.is_empty() { 1.0f32 } else { body[j] }
+        if w > 0.0 { pose.local[j] = carried(shifts[j], pose.local[j], pos * w, vel * w) }
+    }
+}
+
+priv fn resume(mut a: model.Pose, mut x: model.Pose, shifts: [Drift], p: Cut) {
+    keep_drift(mut a, shifts, (p.ago - 1.0 / 60.0).max(0.0), p.seconds, p.early, [])
+    keep_drift(mut x, shifts, p.ago, p.seconds, p.early, [])
+}
+
+fn Figure.carry(mut f: Figure, b: Body, cuts: [Cut], body: [f32]) {
+    let start = cuts.len()
+    while start > 0 {
+        let end = start - 1
+        let c = cuts[end]
+        start = end
+        while start > 0 && cuts[start - 1].interrupted { start -= 1 }
         if !(c.seconds > 0.0 && c.ago >= 0.0 && c.ago < c.seconds) { continue }
-        let .Some(k) = f.drift_of(b, c) else { continue }
-        // Hermite endpoints are the measured offset and speed, then exactly zero for both.
-        let t = c.ago / c.seconds
-        let sq = (1.0 - t) * (1.0 - t)
-        let (pos, vel) = ((1.0 + 2.0 * t) * sq, c.ago * 60.0 * sq)
-        for j in 0..f.pose.local.len() { f.pose.local[j] = carried(f.changes[k].joints[j], f.pose.local[j], pos, vel) }
+        let .Some(k) = f.drift_of(b, c, cuts[start..end]) else { continue }
+        keep_drift(mut f.pose, f.changes[k].joints, c.ago, c.seconds, c.early, body)
     }
 }
