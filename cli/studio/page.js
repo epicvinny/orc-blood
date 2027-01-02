@@ -1,6 +1,7 @@
 // The page of orc pose. With ?sheet it only answers orc, which wants a picture of some moments from some sides. Else somebody looks at the take here: all sides at once beside a
 // free one, forwards and backwards in any speed, with bones, feet, ways and the last poses over it.
-import { PLAIN, SIDES, Studio } from './scene.js';
+import { film } from './film.js';
+import { PLAIN, ROW, SIDES, Studio } from './scene.js';
 import { opened } from './take.js';
 import { add, wayOf } from './space.js';
 
@@ -33,22 +34,12 @@ const FONT = 'system-ui, "Segoe UI", sans-serif', FIVE = ['front', 'front left',
 async function sheet(studio, { frames, sides, tile: [w, h], across, title, note = '', show, lanes = 150, from, to, zoom = null, aim, over = false }) {
   zoom ??= studio.fits(frames, w / h);
   const sets = studio.leads.length < 2 ? [0] : over ? [null] : [0, 1], one = frames.length === 1, columns = one ? Math.min(across ?? 5, sides.length) : frames.length, lines = one ? Math.ceil(sides.length / columns) : sides.length, rows = lines * sets.length, head = 46, top = one ? 0 : 18, gap = 2;
-  const width = columns * (w + gap) - gap, tall = rows * (h + gap) - gap, size = [width, tall], { device } = studio, fields = [];
+  const width = columns * (w + gap) - gap, tall = rows * (h + gap) - gap, fields = [];
   for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) { const line = Math.floor(r / sets.length), side = sides[one ? line * columns + c : line]; if (side) fields.push({ i: frames[one ? 0 : c], side, set: sets[r % sets.length], field: [c * (w + gap), r * (h + gap), w, h], zoom, aim, thick: Math.min(1, h / 420) }); }
-  const target = device.createTexture({ size, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }), seen = studio.render(target, width, tall, fields, { ...PLAIN, ...show });
-  const row = Math.ceil(width * 4 / 256) * 256, back = device.createBuffer({ size: row * tall, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), work = device.createCommandEncoder();
-  work.copyTextureToBuffer({ texture: target }, { buffer: back, bytesPerRow: row }, size);
-  device.queue.submit([work.finish()]);
-  await back.mapAsync(GPUMapMode.READ);
-  const all = new Uint8Array(back.getMappedRange()), image = new ImageData(width, tall);
-  for (let y = 0; y < tall; y++) image.data.set(all.subarray(y * row, y * row + width * 4), y * width * 4);
-  back.destroy();
-  target.destroy();
-  const paper = new OffscreenCanvas(width, head + top + tall + (lanes ? lanes + 4 : 0)), g = paper.getContext('2d');
+  const { canvas: drawn, seen } = await studio.picture(fields, width, tall, { ...PLAIN, ...show });
+  const low = lanes ? lanes + studio.rows(from, to).length * ROW : 0, paper = new OffscreenCanvas(width, head + top + tall + (low ? low + 4 : 0)), g = paper.getContext('2d');
   g.fillStyle = '#12151b';
   g.fillRect(0, 0, paper.width, paper.height);
-  const drawn = new OffscreenCanvas(width, tall);
-  drawn.getContext('2d').putImageData(image, 0, 0);
   g.drawImage(drawn, 0, head + top);
   g.fillStyle = '#fff';
   g.textBaseline = 'top';
@@ -58,6 +49,8 @@ async function sheet(studio, { frames, sides, tile: [w, h], across, title, note 
   g.font = `13px ${FONT}`;
   g.fillStyle = '#ffd166';
   if (note) g.fillText(note, end, 8, width - end - 8);
+  const led = one && sets.length === 1 && studio.led(frames[0]), from_ = end + (note ? g.measureText(note).width + 18 : 0);
+  if (led && width - from_ > 200) { g.fillStyle = '#8fd3ff'; g.fillText(led, from_, 8, width - from_ - 8); }
   g.fillStyle = '#c9d1de';
   if (sets.length > 1 || over) g.fillText(`${studio.words(frames[0]).split('   ')[0]}   ${studio.leads.map((_, set) => `${studio.lead(set).label}: ${studio.words(frames[0], set).split('   ').slice(1, 3).join('  ')}`).join('   |   ')}`, 8, 26, width - 16);
   else g.fillText(one ? studio.words(frames[0]) : `steps ${frames[0] + studio.take.first} to ${frames.at(-1) + studio.take.first}   ${studio.words(frames[0])}`, 8, 26, width - 16);
@@ -66,7 +59,7 @@ async function sheet(studio, { frames, sides, tile: [w, h], across, title, note 
   for (const [k, s] of seen.entries()) studio.label(g, s, { ...PLAIN, ...show }, { small: h < 300, name: one || k % columns === 0 ? `${s.side}${s.set === 1 ? `  ${studio.lead(1).label}` : ''}` : false });
   g.restore();
   if (!one) frames.forEach((i, c) => { g.fillStyle = '#8a93a3'; g.font = `12px ${FONT}`; g.textBaseline = 'top'; const clip = studio.take.figures[0].clip(i), text = `${i + studio.take.first}${clip ? `  ${clip.name}` : ''}`; g.fillText(text, c * (w + gap) + 4, head + 3, w - 6); });
-  if (lanes) studio.lanes(g, [0, head + top + tall + 4, width, lanes], { from, to, shown: frames });
+  if (lanes) studio.lanes(g, [0, head + top + tall + 4, width, low], { from, to, shown: frames });
   const bytes = new Uint8Array(await (await paper.convertToBlob({ type: 'image/png' })).arrayBuffer());
   let s = '';
   for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
@@ -98,8 +91,8 @@ function live(studio, { again }) {
   on('as it was before', 'N', () => { if (!take.hasBefore) return; state.before = !state.before; again(state.before); }, () => state.before).hides = () => !take.hasBefore;
   on('over each other', 'V', () => { state.over = !state.over; }, () => state.over).hides = () => studio.leads.length < 2;
   function changed() { dirty = true; for (const b of keys.children) { b.look?.(); if (b.hides) b.hidden = b.hides(); } }
-  let centreAt, every;
-  const resize = () => { const k = Math.min(devicePixelRatio || 1, 2); for (const c of [canvas, over]) { c.width = Math.max(64, Math.round(c.clientWidth * k)); c.height = Math.max(64, Math.round(c.clientHeight * k)); } lanes.width = Math.round(lanes.clientWidth * k); lanes.height = Math.round(lanes.clientHeight * k); dirty = true; };
+  let centreAt, every, most = 0;      // rows below the curves that leave room for the picture
+  const resize = () => { const k = Math.min(devicePixelRatio || 1, 2); most = Math.max(0, Math.floor((innerHeight - 620) / ROW)); const low = `${230 + Math.min(most, studio.rows(0, take.frames - 1).length) * ROW}px`; if (lanes.style.height !== low) lanes.style.height = low; for (const c of [canvas, over]) { c.width = Math.max(64, Math.round(c.clientWidth * k)); c.height = Math.max(64, Math.round(c.clientHeight * k)); } lanes.width = Math.round(lanes.clientWidth * k); lanes.height = Math.round(lanes.clientHeight * k); dirty = true; };
   new ResizeObserver(resize).observe($('#stage'));
   resize();
   const known = new Map(), fits = (aspect) => { const k = aspect.toFixed(2); if (!known.has(k)) known.set(k, studio.fits(every, aspect)); return known.get(k); };
@@ -118,9 +111,10 @@ function live(studio, { again }) {
     g.clearRect(0, 0, w, h);
     for (const s of seen) studio.label(g, s, show, { name: s.set === 1 ? `${s.side}  ${studio.lead(1).label}` : s.side });
     l.setTransform(k, 0, 0, k, 0, 0);
-    lane = studio.lanes(l, [0, 0, lanes.width / k, lanes.height / k], { from: 0, to: take.frames - 1, now: state.i, keys: ['hips', 'knees', 'elbows', 'lean', 'speed', 'down'] });
+    lane = studio.lanes(l, [0, 0, lanes.width / k, lanes.height / k], { from: 0, to: take.frames - 1, now: state.i, keys: ['hips', 'knees', 'elbows', 'lean', 'speed', 'down'], most });
     $('#words').textContent = `${studio.words(state.i)}   ${studio.leads.length > 1 ? `${studio.lead(1).label}: ${studio.words(state.i, 1).split('   ').slice(1).join('   ')}   ` : ''}${state.rate === 1 ? '' : `at ${state.rate < 1 ? `1/${1 / state.rate}` : state.rate} of its speed`}`;
     $('#why').textContent = take.making?.steps[state.i]?.says ?? '';
+    $('#led').textContent = studio.led(state.i);
   };
   const frame = (now) => {
     if (state.plays) { part += (now - last) / 1000 * 60 * state.rate; const n = Math.floor(part); if (n) { part -= n; state.i += n; if (state.i >= take.frames) state.i = 0; dirty = true; } }
@@ -132,6 +126,7 @@ function live(studio, { again }) {
   const turnsTo = ({ same = false, at = 0 } = {}) => {
     const step = same ? state.i + take.first : at;
     take = studio.take;
+    resize();
     state.i = Math.max(0, Math.min(take.frames - 1, step - take.first));
     if (!same) { state.plays = false; state.before = false; }
     centreAt = take.figures[0].feet(state.i);
@@ -237,4 +232,4 @@ async function workshop() {
   setTimeout(asks, 500);
 }
 
-if (params.has('sheet')) { const studio = began(); window.sheet = async (spec) => sheet(await studio, spec); } else workshop().catch((e) => { const no = document.createElement('div'); no.id = 'no'; no.textContent = e.message; $('#stage').append(no); });
+if (params.has('sheet')) { const studio = began(); window.sheet = async (spec) => sheet(await studio, spec); window.film = async (spec) => film(await studio, spec); } else workshop().catch((e) => { const no = document.createElement('div'); no.id = 'no'; no.textContent = e.message; $('#stage').append(no); });

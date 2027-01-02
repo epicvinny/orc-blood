@@ -7,16 +7,19 @@ import { steps as readSteps } from '../web/play.js';
 import { SIDES } from '../studio/scene.js';
 import { CURVES, measured, reach, strange } from '../studio/measure.js';
 import { COLUMNS } from '../studio/making.js';
+import { opened as openedGlb } from '../studio/model.js';
 import { Figure, packed } from '../studio/take.js';
 import { launch, onCard } from './browser.mjs';
+import { filmAsked, filmed } from './pose-film.mjs';
+import { ledAt, ledIn, ledInWords, rowsOfLed } from './leading.mjs';
 import { inLine } from './line.mjs';
 import { asPlayed } from './marks.mjs';
 import { badLines, loadPlay } from './play.mjs';
 import { assetsOf, build, findGame, short } from './project.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
-import { listen, LONG, serving, where, workshop } from './pose-page.mjs';
+import { listen, LONG, serving, where, workshop, wornBy } from './pose-page.mjs';
 import { clipsOf, ofClip, ofPlay } from './takes.mjs';
-import { verdictOf } from './trace.mjs';
+import { keysIn, rowsOf, rowsOfKeys, verdictOf } from './trace.mjs';
 
 const NAMES = Object.keys(SIDES);
 export const help = `orc pose PLAY|MARK [--at TIME | --from TIME --to TIME [--every N]] [--who NAME] [--sides all] [--out FILE.png] [--json]
@@ -35,6 +38,9 @@ orc pose [PLAY|MARK|FILE] --open [--port N]
   --ghosts N     its last N poses, 5 steps apart
   --plain        without its pictures, in clay. --no-skin: only the bones
   --near PART    close to hips, head, handL, handR, kneeL, footR, ..
+  --film FILE    beside a film of somebody else (.mp4, .webm), both at the same moment, as a film that plays once as fast as it was and once slowly, and as a sheet of ten moments.
+                 --at-ref SECOND of that film belongs to --at; --for 3s; --crop X,Y,W,H takes a part of it; --sides is the one side from which it shows him (right);
+                 --slow 3, or 1 for not at all. With --beside the other version stands there, too
   --open         a page instead, with every play, mark, figure and movement of the game to choose from: all sides at once, forwards and backwards in any speed, turned freely.
                  What changes in the folder is taken anew by itself, and the version before the change can be laid beside it. It stays until Ctrl+C
   --as-played    a mark with the build that was played`;
@@ -42,7 +48,7 @@ orc pose [PLAY|MARK|FILE] --open [--port N]
 const AIMS = { head: ['head', 5], neck: ['neck', 5], hips: ['hips', 3], handL: ['handL', 6], handR: ['handR', 6], elbowL: ['elbowL', 5], elbowR: ['elbowR', 5], kneeL: ['kneeL', 5], kneeR: ['kneeR', 5], footL: ['heelL', 5], footR: ['heelR', 5] };
 
 /** A take for the small page that draws pictures of it. */
-const shown = ({ about, floats }, models) => listen(serving((name) => (name === 'take.json' ? JSON.stringify(about) : name === 'take.bin' ? Buffer.from(floats.buffer, floats.byteOffset, floats.byteLength) : name.startsWith('model/') ? file_(models.get(name.slice(6))) : null)));
+const shown = ({ about, floats }, models, film) => listen(serving((name) => (name === 'film' ? file_(film) : name === 'take.json' ? JSON.stringify(about) : name === 'take.bin' ? Buffer.from(floats.buffer, floats.byteOffset, floats.byteLength) : name.startsWith('model/') ? file_(models.get(name.slice(6))) : null)));
 const file_ = (at) => (at === undefined || Buffer.isBuffer(at) ? at ?? null : fs.readFileSync(at));
 
 /** Which moments and sides a picture shows. */
@@ -58,8 +64,10 @@ function plan(named, take, worst) {
   return { frames: [at], sides: sides(named.sides, NAMES), from: Math.max(0, at - 90), to: Math.min(last, at + 90) };
 }
 
-export async function pose(argv, { json = false } = {}) {
-  const { named, plain } = options(argv, { at: true, from: true, to: true, every: true, who: true, with: true, beside: true, over: false, shift: true, sides: true, out: true, clip: true, on: true, tall: true, bones: false, axes: false, path: false, 'clip-too': false, ghosts: true, plain: false, 'no-skin': false, near: true, open: false, port: true, 'as-played': false });
+/** `folder`: the game's, where that isn't the current one. */
+/** `shared`, for several sheets in a row: { browser, begin(folder, module) } with the world of each game, which is most of the work. */
+export async function pose(argv, { json = false, folder = '.', shared = null } = {}) {
+  const { named, plain } = options(argv, { at: true, from: true, to: true, every: true, who: true, with: true, beside: true, over: false, shift: true, sides: true, out: true, clip: true, on: true, tall: true, bones: false, axes: false, path: false, 'clip-too': false, ghosts: true, plain: false, 'no-skin': false, near: true, open: false, port: true, 'as-played': false, film: true, 'at-ref': true, for: true, crop: true, slow: true });
   if (plain.length > 1 || !plain.length && !named.open) throw stopped(plain.length ? 'orc pose looks at one thing at a time' : 'it does not say what to look at', 'Name a play, a mark or a file: orc pose win --at 2s, orc pose mark-3, orc pose assets/man.glb --clip Run');
   const began = performance.now(), took = {}, lap = (name, from) => { took[name] = Math.round(performance.now() - from); }, [what] = plain, isFile = /\.(glb|bvh)$/i.test(what ?? '');
   const time = (k) => { const w = named[k]; if (w === undefined) return null; if (/^0+(\.0+)?s?$/.test(w)) return 0; const n = readSteps(w.replace(/^-/, '')); if (!n || (w.startsWith('-') && k === 'every')) throw stopped(`--${k} ${w} is no time`, 'Write steps, such as 126, or seconds, such as 2.1s.'); return w.startsWith('-') ? -n : n; };
@@ -67,29 +75,46 @@ export async function pose(argv, { json = false } = {}) {
   const [at, from, to, every] = ['at', 'from', 'to', 'every'].map(time), spans = named.from !== undefined || named.to !== undefined || named.every !== undefined, ghosts = named.ghosts === undefined ? 0 : Number(named.ghosts);
   if (!(Number.isInteger(ghosts) && ghosts >= 0 && ghosts <= 12)) throw stopped('--ghosts is a number from 0 to 12', 'For example: --ghosts 5');
   if (named.near !== undefined && !AIMS[named.near]) throw stopped(`orc pose knows no part "${named.near}"`, `There are: ${Object.keys(AIMS).join(', ')}.`);
+  for (const k of ['at-ref', 'for', 'crop', 'slow']) if (named[k] !== undefined && named.film === undefined) throw stopped(`--${k} goes with --film`, 'For example: orc pose win --film other.mp4 --at-ref 1.0 --at 1s --for 3s');
+  const asked = named.film === undefined ? null : filmAsked(named);
+  if (asked && named.open) throw stopped('--film and --open don\'t go together', 'Take one of them.');
   let game = null;
-  try { game = findGame(); } catch (e) { if (e.name !== 'Stopped' || !isFile) throw e; }
+  try { game = findGame(folder); } catch (e) { if (e.name !== 'Stopped' || !isFile) throw e; }
   if (named.open) return stays(game, what, named, { at, from, to, spans, json });
   // the browser takes a moment to begin, and the game does, too: both at once
-  const starts = performance.now(), browser = launch({ card: onCard() }).then((b) => { lap('browser', starts); return b; });
+  const starts = performance.now(), browser = shared?.browser ?? launch({ card: onCard() }).then((b) => { lap('browser', starts); return b; });
   browser.catch(() => {});
   try {
-    const t = await takeOf(game, what, named, { at, from, to, spans, lap });
+    // a film needs a little more on both sides, for its camera follows him softly
+    const begins = asked && (at !== null && at < 0 && !isFile ? (loadPlay(game, what).mark?.step ?? 0) + at : at ?? 0);
+    const t = await takeOf(game, what, named, asked ? { from: Math.max(0, begins - 20), to: begins + Math.round(asked.long * STEPS) + 20, spans: true, lap, shared } : { at, from, to, spans, lap, shared });
     if (t.wrong) return { verdict: 'fail', problems: t.wrong, lines: t.lines };
     const { taken, models, title, notes } = t;
-    if (named.beside !== undefined) { const t = performance.now(); await besides(named, { taken, models, game, play: isFile ? null : loadPlay(game, what), shift: time('shift') ?? 0, shown: isFile ? path.resolve(named.on ?? what) : null }); lap('beside', t); } else if (named.over) throw stopped('--over goes with --beside', 'For example: orc pose win --beside ../before --over');
+    if (named.beside !== undefined) { const t = performance.now(); await besides(named, { taken, models, game, play: isFile ? null : loadPlay(game, what), shift: time('shift') ?? 0, shown: isFile ? path.resolve(named.on ?? what) : null, shared }); lap('beside', t); } else if (named.over) throw stopped('--over goes with --beside', 'For example: orc pose win --beside ../before --over');
     // a skeleton without a skin is drawn by its bones
     for (const { about, steps } of taken.all) for (const x of steps) if (x) x.held = x.held.filter((h) => models.has(h.file));
     const making = makingOf(taken);
-    const pack = packed({ title, first: taken.first, ...(making && { making }) }, taken.all), figure = new Figure({ ...pack.about.figures[0], frames: pack.about.frames }, pack.floats), m = measured(figure), odd = figure.person ? strange(figure, m) : [];
-    const bare = named['no-skin'] || !figure.file, server = await shown(pack, models);
+    const pack = packed({ title, first: taken.first, said: [...rowsOfKeys(taken), ...rowsOfLed(taken.all[0].steps), ...rowsOf(taken.words ?? [])], ...(making && { making }) }, taken.all), figure = new Figure({ ...pack.about.figures[0], frames: pack.about.frames }, pack.floats), m = measured(figure), odd = figure.person ? strange(figure, m) : [];
+    const bare = named['no-skin'] || !figure.file, server = await shown(pack, models, asked?.file);
     const show = { bones: !!named.bones || bare, axes: !!named.axes, path: !!named.path, clip: !!named['clip-too'], ghosts, skin: !bare, held: true, lines: figure.person, feet: true };
     for (const f of pack.about.figures) if (named.plain) f.plain = true;
     try {
+      if (asked) {
+        const from = performance.now();
+        if (!figure.there(begins - taken.first)) throw stopped(`there is no ${figure.label} at step ${begins}`, 'Choose another moment with --at.');
+        const f = await filmed(await browser, server, { game, named, asked, at: begins - taken.first, frames: pack.about.frames, title, first: taken.first }), led = ledIn(taken.all[0].steps, taken.first), say = (at) => (game ? short(game, at) : at);
+        lap('film', from);
+        took.all = Math.round(performance.now() - began);
+        return { verdict: 'pass', figure: figure.label, ...f, film: say(f.film), sheet: say(f.sheet), ...(led && { led }), took, lines: [
+          `${say(f.film)} (${f.width} x ${f.height}): ${(f.pictures / STEPS).toFixed(2)} s, ${f.of.file} from ${f.of.from.toFixed(2)} s on beside ${title} from step ${f.steps[0]} on${asked.slow > 1 ? `, and then once more ${asked.slow} times as slow` : ''}`,
+          `${say(f.sheet)}: moments of it, the film above`, ...[keysIn(taken.keys ?? [], f.steps[0], f.steps[1])].filter(Boolean), ...(f.of.long - f.of.from < asked.long && named.for !== undefined ? [`The film ends ${(f.of.long - f.of.from).toFixed(2)} s after that.`] : []), ...(led ? ledInWords(led, { most: 4 }) : []), ...notes, `in ${(took.all / 1000).toFixed(1)} s: ${Object.entries(took).filter(([k]) => k !== 'all').map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}`).join(', ')}`] };
+      }
       const p = plan({ ...named, at: t.at, spans, every }, pack.about, odd.find((o) => o.key === 'hips')?.frame ?? Math.floor((pack.about.frames - 1) / 2));
       const files = await draw(await browser, server, { game, named, p, show, pack, figure, title, lap });
       const lines = [], tellOf = (i) => wordsOf(figure, m, i, taken.first);
-      if (p.frames.length === 1) lines.push(tellOf(p.frames[0]));
+      const its = taken.all[0].steps, led = ledIn(its, taken.first);
+      if (p.frames.length === 1) lines.push(tellOf(p.frames[0]), ...(its[p.frames[0]]?.lead ? ledAt(its[p.frames[0]]) : []));
+      else if (led) lines.push(...ledInWords(led, { most: 4 }));
       if (making?.steps[at_(p, odd)]) lines.push(`why, at step ${at_(p, odd) + taken.first}: ${making.steps[at_(p, odd)].says}`);
       if (figure.person) {
         const all = m.hips.filter((v) => v !== null).sort((a, b) => a - b), low = odd.find((o) => o.key === 'hips'), knee = odd.find((o) => o.key === 'knee'), jump = odd.find((o) => o.key === 'jump');
@@ -98,25 +123,28 @@ export async function pose(argv, { json = false } = {}) {
       if (taken.there?.length > 1) lines.push(`also there: ${taken.there.filter((t) => !t.lead).map((t) => `${t.number} ${t.file} (${t.steps} steps)`).join(', ')}. --who takes another one`);
       for (const n of notes) lines.push(n);
       took.all = Math.round(performance.now() - began);
-      return { verdict: 'pass', pictures: files.map((f) => f.short), figure: figure.label, standing: figure.stands, first: taken.first, frames: pack.about.frames, shown: p.frames.map((i) => i + taken.first), sides: p.sides, strange: odd.map((o) => ({ ...o, step: o.frame + taken.first })), curves: Object.fromEntries([...CURVES.map((c) => c.key), 'low'].map((k) => [k, m[k].map((v) => (v === null ? null : Math.round(v * 100) / 100))])), down: m.down, there: taken.there, took, lines: [...files.map((f) => `${f.short}: ${f.width} x ${f.height}`), ...lines, `in ${(took.all / 1000).toFixed(1)} s`], problems: files.flatMap((f) => f.wrong).slice(0, 3).map((w) => ({ what: w, fix: 'The studio of orc pose draws wrongly. Please report it with this line.' })) };
+      return { verdict: 'pass', pictures: files.map((f) => f.short), figure: figure.label, ...(led && { led }), standing: figure.stands, first: taken.first, frames: pack.about.frames, shown: p.frames.map((i) => i + taken.first), sides: p.sides, strange: odd.map((o) => ({ ...o, step: o.frame + taken.first })), curves: Object.fromEntries([...CURVES.map((c) => c.key), 'low'].map((k) => [k, m[k].map((v) => (v === null ? null : Math.round(v * 100) / 100))])), down: m.down, there: taken.there, took, lines: [...files.map((f) => `${f.short}: ${f.width} x ${f.height}`), ...lines, `in ${(took.all / 1000).toFixed(1)} s`], problems: files.flatMap((f) => f.wrong).slice(0, 3).map((w) => ({ what: w, fix: 'The studio of orc pose draws wrongly. Please report it with this line.' })) };
     } finally { server.close(); server.closeAllConnections(); }
-  } finally { await (await browser.catch(() => null))?.close().catch(() => {}); }
+  } finally { if (!shared) await (await browser.catch(() => null))?.close().catch(() => {}); }
 }
 
 /** What is looked at, as plain numbers: { taken, models, title, notes, at }, or { wrong, lines } when the game or the play is at fault. */
-async function takeOf(game, what, named, { at = null, from = null, to = null, spans = false, lap = () => {}, says = () => {} } = {}) {
+async function takeOf(game, what, named, { at = null, from = null, to = null, spans = false, lap = () => {}, says = () => {}, shared = null } = {}) {
   const models = new Map(), notes = [];
   if (/\.(glb|bvh)$/i.test(what)) {
     let bytes, taken;
     try { bytes = fs.readFileSync(path.resolve(what)); } catch (e) { throw stopped(`${what} can't be read (${e.code})`, 'Name a .glb or .bvh on this computer.'); }
     const clips = clipsOf(bytes);
     if (/\.glb$/i.test(what) && (clips.length !== 1 && named.clip === undefined || named.clip !== undefined && !clips.includes(named.clip))) throw stopped(named.clip === undefined ? 'it does not say which clip' : `${what} has no clip ${named.clip}`, clips.length ? `It has: ${clips.join(', ')}. For example: --clip ${clips[0]}` : 'It has no clips at all.');
-    const on = named.on === undefined ? null : fs.readFileSync(path.resolve(named.on)), body = on ? path.resolve(named.on) : path.resolve(what), key = path.basename(body);
-    try { taken = ofClip(bytes, { clip: named.clip ?? clips[0] ?? null, name: path.resolve(what), file: /\.glb$/i.test(body) ? key : null, on, tall: Number(named.tall ?? 0), from: from ?? 0, to: to ?? Infinity }); } catch (e) { if (e.name === 'Stopped') throw e; throw stopped(`this clip can't be posed: ${e.message}`, 'orc model says more about the file.', what); }
-    models.set(key, body);
+    // movements without a skin are seen on the figure of this game that they fit, or as bones
+    const json = /\.glb$/i.test(what) && !/\.bvh$/i.test(named.on ?? '') ? openedGlb(bytes).json : null, bones = json && named.on === undefined && !json.meshes?.length, worn = bones && game ? wornBy(game, json) : null;
+    const wears = named.on ?? worn, on = wears ? fs.readFileSync(path.resolve(wears)) : null, body = path.resolve(wears ?? what), key = path.basename(body);
+    if (bones) notes.push(worn ? `${path.basename(what)} holds movements without a skin: they are seen on ${short(game, worn)}. --on FIGURE.glb takes another one.` : `${path.basename(what)} holds movements without a skin, so these are its bones. --on FIGURE.glb shows them on a figure.`);
+    try { taken = ofClip(bytes, { clip: named.clip ?? clips[0] ?? null, name: path.resolve(what), file: /\.glb$/i.test(body) && (!bones || worn) ? key : null, on, tall: Number(named.tall ?? 0), from: from ?? 0, to: to ?? Infinity }); } catch (e) { if (e.name === 'Stopped') throw e; throw stopped(`this clip can't be posed: ${e.message}`, 'orc model says more about the file.', what); }
+    if (!bones || worn) models.set(key, body);
     return { taken, models, notes, at, title: `${path.basename(what)}${named.clip ? ` ${named.clip}` : ''}` };
   }
-  const play = loadPlay(game, what), { mark } = play;
+  const play = { ...loadPlay(game, what), ...(shared && { level: shared.level }) }, { mark } = play;
   if (play.wrong.length) return { wrong: badLines(play), lines: [] };
   if (named['as-played'] && !mark) throw stopped('--as-played goes with a mark', 'For example: orc pose mark-3 --as-played');
   const back = (n) => (n === null || n >= 0 ? n : mark ? Math.max(0, mark.step + n) : (() => { throw stopped('a time below 0 counts back from the key in a mark', 'Else say the time from the beginning.'); })());
@@ -127,7 +155,7 @@ async function takeOf(game, what, named, { at = null, from = null, to = null, sp
   says('plays');
   // a single moment is seen with a little of what is round it
   const first = spans ? back(from) ?? mark?.from ?? 0 : at !== null ? Math.max(0, back(at) - 90) : mark?.from ?? 0, last = spans ? back(to) ?? Infinity : at !== null ? back(at) + 90 : Infinity, s = performance.now();
-  const taken = await ofPlay(game, made.module, play, { from: first, to: last, who: named.who ?? null, others: Number(named.with ?? 0), makes: true, hears: tell });
+  const taken = await ofPlay(game, made.module, play, { from: first, to: last, who: named.who ?? null, others: Number(named.with ?? 0), makes: true, hears: tell, begin: shared?.begin(game, made.module) ?? null });
   lap('play', s);
   if (taken.parts) notes.push(`This is not quite what was played: from step ${taken.parts.step} on the game goes another way${taken.parts.name ? ` (${taken.parts.name} is ${taken.parts.now}, and it was ${taken.parts.was})` : ''}. ${named['as-played'] ? '' : '--as-played shows it as it was.'}`);
   const assets = assetsOf(game);
@@ -144,7 +172,7 @@ function makingOf({ all: [{ about, makes }] }) {
 const at_ = (p, odd) => (p.frames.length === 1 ? p.frames[0] : odd.find((o) => o.key === 'hips')?.frame ?? p.frames[0]);
 function wordsOf(f, m, i, first) {
   const c = f.clip(i), n = (v, d = 0) => (v === null || v === undefined ? '-' : v.toFixed(d));
-  return `step ${i + first} (${((i + first) / STEPS).toFixed(2)} s): ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? `, ${Math.round(c.share * 100)}% of it` : ''}; ` : ''}hips ${n(m.hips[i])}% of standing, in the clip alone ${n(m.clipHips[i])}%; knees ${n(m.kneeL[i])} and ${n(m.kneeR[i])} degrees, the lowest ${n(m.low[i], 2)} m up; trunk ${n(m.lean[i])} degrees ahead; ${n(m.speed[i], 1)} m/s; ${m.down.L[i] ? 'left' : ''}${m.down.L[i] && m.down.R[i] ? ' and ' : ''}${m.down.R[i] ? 'right' : ''}${m.down.L[i] || m.down.R[i] ? ' foot down' : 'no foot down'}`;
+  return `step ${i + first} (${((i + first) / STEPS).toFixed(2)} s): ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? `, ${Math.round(c.share * 100)}% of it` : ''}; ` : ''}hips ${n(m.hips[i])}% of standing, in the clip alone ${n(m.clipHips[i])}%; knees ${n(m.kneeL[i])} and ${n(m.kneeR[i])} degrees, the lowest ${n(m.low[i], 2)} m up; trunk ${n(m.lean[i])} degrees ahead, in the clip alone ${n(m.clipLean[i])}; ${n(m.speed[i], 1)} m/s; ${m.down.L[i] ? 'left' : ''}${m.down.L[i] && m.down.R[i] ? ' and ' : ''}${m.down.R[i] ? 'right' : ''}${m.down.L[i] || m.down.R[i] ? ' foot down' : 'no foot down'}`;
 }
 
 async function draw(browser, server, { game, named, p, show, pack, figure, title, lap }) {
@@ -170,14 +198,14 @@ async function draw(browser, server, { game, named, p, show, pack, figure, title
 }
 
 /** Something else in step with what was taken: its figures come behind the others, as the second version. */
-async function besides(named, { taken, models, game, play, shift, shown }) {
+async function besides(named, { taken, models, game, play, shift, shown, shared = null }) {
   const what = named.beside, frames = Math.max(...taken.all.map((f) => f.steps.length)), last = taken.first + frames - 1, second = (r, name) => taken.all.push(...r.all.map(({ about, steps }) => ({ about: { ...about, set: 1, label: name }, steps })));
   const folder = fs.statSync(path.resolve(what), { throwIfNoEntry: false })?.isDirectory();
   if (folder) {
     if (!play) throw stopped('the folder of a game goes beside a play or a mark', 'Beside a clip put another clip: --beside FILE.glb:CLIP');
     const its = findGame(path.resolve(what)), made = await inLine(its, 'orc pose', () => build(its, { quick: true })), assets = assetsOf(its);
     if (!made.module) throw stopped(`the game in ${what} doesn't build: ${made.problems[0]?.what}`, 'Run orc check there.');
-    const r = await ofPlay(its, made.module, { ...play, mark: undefined }, { from: taken.first, to: last, who: named.who ?? null, hears: tell });
+    const r = await ofPlay(its, made.module, { ...play, mark: undefined, ...(shared && { level: shared.level }) }, { from: taken.first, to: last, who: named.who ?? null, hears: tell, begin: shared?.begin(its, made.module) ?? null });
     // both may have a file of the same name
     for (const { about, steps } of r.all) { const mine = (f) => { if (!f || !assets.has(f)) return f; models.set(`2/${f}`, assets.get(f)); return `2/${f}`; }; about.file = mine(about.file); for (const s of steps) if (s) s.held = s.held.map((h) => ({ ...h, file: mine(h.file) })); }
     return second(r, path.basename(its));

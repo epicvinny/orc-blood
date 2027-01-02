@@ -1,0 +1,10 @@
+// A small figure with one movement, for the tests of orc pose.
+/** A .glb of two joints, the child named first, with one triangle on them and a clip that lifts the first. */
+export function glb() {
+  const floats = (a) => Buffer.from(Float32Array.from(a).buffer), views = [], parts = [], accessors = [];
+  const add = (bytes, type, count, componentType = 5126) => { views.push({ buffer: 0, byteOffset: parts.reduce((n, p) => n + p.length, 0), byteLength: bytes.length }); parts.push(bytes, Buffer.alloc(-bytes.length & 3)); accessors.push({ bufferView: views.length - 1, componentType, count, type }); return accessors.length - 1; };
+  const back = (y) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -y, 0, 1], at = add(floats([0, 0, 0, 1, 1, 0, 0, 2, 0]), 'VEC3', 3), js = add(Buffer.from([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), 'VEC4', 3, 5121), ws = add(floats([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), 'VEC4', 3), bind = add(floats([...back(1), ...back(2)]), 'MAT4', 2), t = add(floats([0, 1]), 'SCALAR', 2), up = add(floats([0, 1, 0, 0, 2, 0]), 'VEC3', 2);
+  const json = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [1, 2] }], nodes: [{ name: 'head', translation: [0, 1, 0] }, { name: 'hips', translation: [0, 1, 0], children: [0] }, { name: 'skin', mesh: 0, skin: 0 }], skins: [{ joints: [1, 0], inverseBindMatrices: bind }], meshes: [{ primitives: [{ attributes: { POSITION: at, JOINTS_0: js, WEIGHTS_0: ws } }] }], animations: [{ name: 'Rise', channels: [{ sampler: 0, target: { node: 1, path: 'translation' } }], samplers: [{ input: t, output: up }] }], accessors, bufferViews: views, buffers: [{ byteLength: parts.reduce((n, p) => n + p.length, 0) }] };
+  const text = Buffer.from(JSON.stringify(json)), words = Buffer.concat([text, Buffer.alloc(-text.length & 3, 32)]), bin = Buffer.concat(parts), head = (...n) => Buffer.from(Uint32Array.from(n).buffer);
+  return Buffer.concat([head(0x46546c67, 2, 28 + words.length + bin.length), head(words.length, 0x4e4f534a), words, head(bin.length, 0x004e4942), bin]);
+}

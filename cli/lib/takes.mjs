@@ -10,6 +10,7 @@ import { MAKING, readMaking, readReasons, REASONS, reckoned } from '../studio/ma
 import { isPerson, rolesOf, stands } from '../studio/measure.js';
 import { wayOf } from '../studio/space.js';
 import { capture } from './capture.mjs';
+import { ledShort, legsOfLed } from './leading.mjs';
 import { assetsOf, newGame, reader } from './project.mjs';
 import { stopped } from './say.mjs';
 
@@ -24,9 +25,10 @@ function aboutOf({ file, label, nodes, rest, low, size, tall }) {
 }
 
 /** Plays it up to `to` and keeps what the figures do from `from` on: { all: [{ about, steps }], first, steps, parts, words }. `who`: a part of a file's name or a number; else whoever
- *  the player is. `others`: also those who come so near to that one, in metres. `makes`: also how each step of that one's pose was made (studio/making.js). */
-export async function ofPlay(game, module, play, { from = 0, to = Infinity, who = null, others = 0, makes = false, hears = () => {} } = {}) {
-  const files = reader(game), g = newGame(module, play), same = play.mark ? new Same(play.mark) : null, tracks = [], words = [];
+ *  the player is. `keys`: [{ step, held }], whenever others are down. `others`: also those who come so near to that one, in metres. `makes`: also how each step of that one's pose was made (studio/making.js).
+ *  `begin`: where games begin that share their world (run.mjs). `every`: only each so many steps are looked at, and the rest are empty. */
+export async function ofPlay(game, module, play, { from = 0, to = Infinity, who = null, others = 0, makes = false, begin = null, every = 1, hears = () => {} } = {}) {
+  const files = reader(game), g = begin ? (await begin(play, (f) => files.read(f))).twin() : newGame(module, play), same = play.mark ? new Same(play.mark) : null, tracks = [], words = [], keys = [], actions = g.about?.actions?.map((a) => a.name) ?? [];
   g.drops = true;
   // what workers would unpack is for pictures, and nobody draws here
   g.job = () => null;
@@ -35,11 +37,11 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
   const look = async () => {
     let bytes = null;
     for (let i = 0; i < 8; i++) { bytes = g.hasInspect() ? g.i.receive('orc_inspect', g.h, 3) : null; if (bytes?.length || !g.lacks()) break; await bring(); }
-    if (!bytes?.length) throw stopped('this build of the game doesn\'t say how its figures stand', 'Its engine is older than orc pose: run orc upgrade in the game\'s folder. A mark that was played on such a build can be posed without --as-played.', 'orc_inspect');
+    if (!bytes?.length) throw Object.assign(stopped('this build of the game doesn\'t say how its figures stand', 'Its engine is older than orc pose: run orc upgrade in the game\'s folder. A mark that was played on such a build can be posed without --as-played.', 'orc_inspect'), { kind: 'silent' });
     const { actors } = readPoses(bytes), i = g.steps - from, free = new Set(tracks);
     for (const a of actors) {
       // the same one as in the step before: so many joints, and the nearest
-      const near = [...free].filter((t) => t.joints === a.joints.length && t.seen >= i - 2).map((t) => ({ t, far: Math.hypot(...t.last.map((x, k) => x - a.place[k])) })).sort((x, y) => x.far - y.far)[0];
+      const near = [...free].filter((t) => t.joints === a.joints.length && t.seen >= i - 2 * every).map((t) => ({ t, far: Math.hypot(...t.last.map((x, k) => x - a.place[k])) })).sort((x, y) => x.far - y.far)[0];
       const t = near && near.far < 3 ? near.t : tracks[tracks.push({ joints: a.joints.length, files: new Map(), steps: [], first: a }) - 1];
       free.delete(t);
       Object.assign(t, { last: a.place, seen: i, index: actors.indexOf(a) });
@@ -57,6 +59,8 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
         t.roles ??= rolesOf(a.joints.map((j) => j.name));
         // an engine from before it takes this number for something else: that is ended at once, and nobody asks again
         if (!m && !t.makes) { g.setInspect(false); makes = false; break; }
+        // an engine that tells who leads him and not yet how his feet stand
+        if (m?.lead) Object.assign(t.steps[i], { lead: m.lead, legs: a.legs ?? legsOfLed(m.lead) });
         if (!m || !isPerson(t.roles)) continue;
         said ??= readReasons(g.i.receive('orc_inspect', g.h, REASONS));
         // the game says them of its actors, and that is the one of the same file at the same place
@@ -68,10 +72,12 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
   };
   for (;;) {
     await bring();
-    if (g.steps >= from) await look();
+    if (g.steps >= from && (g.steps - from) % every === 0) await look();
     if (g.steps >= to) break;
     const input = p.input();
     if (!input) break;
+    const held = actions.filter((_, k) => input.held & (1 << k)).join('+');
+    if (held !== (keys.at(-1)?.held ?? '')) keys.push({ step: g.steps + 1, held });
     try { g.step(input); } catch (e) { if (e.name !== 'GameError') throw e; hears(`the game falls in step ${g.steps + 1}: ${e.message}`); break; }
     parts ??= same?.look(g) ?? null;
     if (g.steps - last >= 3600) { last = g.steps; hears(`${g.steps} steps`); }
@@ -84,9 +90,9 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
   const nearby = others > 0 ? tracks.filter((t) => t !== lead && t.steps.some((s, i) => s && lead.steps[i] && Math.hypot(s.feet[0] - lead.steps[i].feet[0], s.feet[2] - lead.steps[i].feet[2]) < others)) : [];
   const all = [lead, ...nearby].map((t) => {
     const a = t.steps.find(Boolean), glb = files.read(t.file), rest = glb ? skeleton(openedGlb(glb).json).rest : null, { low, tall, joints } = t.first;
-    return { about: { ...aboutOf({ file: t.file, label: nameOf(t.file), nodes: joints, rest, low, size: a.size, tall }), ...(t !== lead && { plain: true }) }, steps: t.steps, ...(t.makes && { makes: t.makes }) };
+    return { about: { ...aboutOf({ file: t.file, label: nameOf(t.file), nodes: joints, rest, low, size: a.size, tall }), ...(t !== lead && { plain: true }), ...(t.steps.some((s) => s?.lead?.leads.length) && { led: t.steps.map((s) => (s?.lead?.leads.length ? ledShort(s) : '')) }) }, steps: t.steps, ...(t.makes && { makes: t.makes }) };
   });
-  return { all, first: from, steps: g.steps, parts, words, ground: (step) => lead.steps[step - from]?.feet[1] ?? 0, there: tracks.map((t, i) => ({ number: i + 1, file: t.file, steps: t.steps.filter(Boolean).length, lead: t === lead })) };
+  return { all, first: from, steps: g.steps, parts, words, keys, ground: (step) => lead.steps[step - from]?.feet[1] ?? 0, there: tracks.map((t, i) => ({ number: i + 1, file: t.file, steps: t.steps.filter(Boolean).length, lead: t === lead })) };
 }
 
 /** A clip, sixty times a second, on the figure of its own file or of `on`: { all, first: 0 }. `tall`: metres, or the file's own size. */

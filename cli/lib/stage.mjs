@@ -77,8 +77,8 @@ export function enrichMemoryProblem(p, { snapshot = null, game = null, level = '
 
 // Seconds for one answer: drawing in software on a busy computer takes its time.
 const PATIENCE = Number(process.env.ORC_PATIENCE) || 90;
-/** When others have taken nearly all of the processor meanwhile, the page gets the same time again, so often. */
-const AGAIN = 4, BUSY = 0.85;
+/** When others have taken nearly all of the processor meanwhile, the page gets the same time again, so often. Whoever names a time means just that. */
+const AGAIN = process.env.ORC_PATIENCE ? 1 : 4, BUSY = 0.85;
 const spent = () => os.cpus().reduce((n, { times: t }) => ({ idle: n.idle + t.idle, all: n.all + t.user + t.nice + t.sys + t.irq + t.idle }), { idle: 0, all: 0 });
 export class Stage {
   /** `anyEngine`: also a game whose engine draws differently, for laying an old one beside a new one. */
@@ -168,7 +168,7 @@ export class Stage {
       if (files && !files.read(name)) { out.push({ kind: p.kind, ...files.problems()[0] }); continue; }
       const where = p.kind === 'shader' ? sourceOf(this.game, p.near) ?? `a shader, line ${p.line}` : undefined;
       const { what, fix } = enrichMemoryProblem(p, { snapshot, game: this.game, level: this.level ?? 'medium' });
-      out.push({ kind: p.kind, ...(where && { where }), what, fix });
+      out.push({ kind: p.kind, ...(where && { where }), what, fix, ...(p.fell && { fell: p.fell }) });
     }
     return out;
   }
@@ -416,7 +416,7 @@ export class Stage {
       const config = { codec: 'vp8', width, height, bitrate: Math.max(1e6, width * height * rate * 0.15), framerate: rate };
       if (!globalThis.VideoEncoder || !(await VideoEncoder.isConfigSupported(config)).supported) return false;
       const film = { out: [], n: 0, wrong: null };
-      film.coder = new VideoEncoder({ output: (chunk) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); film.out.push({ at: Math.round(chunk.timestamp / 1000), key: chunk.type === 'key', data: btoa(s) }); }, error: (e) => { film.wrong = e.message; } });
+      film.coder = new VideoEncoder({ output: (chunk, about) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); const colour = about?.decoderConfig?.colorSpace; film.out.push({ at: Math.round(chunk.timestamp / 1000), key: chunk.type === 'key', data: btoa(s), ...(colour && { colour: colour.toJSON?.() ?? colour }) }); }, error: (e) => { film.wrong = e.message; } });
       film.coder.configure(config);
       globalThis.film = Object.assign(film, { rate });
       return true;

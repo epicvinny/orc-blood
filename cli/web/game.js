@@ -83,7 +83,7 @@ export class Instance {
         this.dead = new GameError(`the game ran out of memory inside ${name} (${Math.round(wasmBytes / 1e6)} MB wasm)`, memoryFix('trap'), 'trap', { memory: true, wasmBytes });
         throw this.dead;
       }
-      this.dead = new GameError(`the game stopped inside ${name}: ${why || e.message}`, '`orc play` of a play that comes there names the line, the functions on the way, and what each was called with.', 'trap');
+      this.dead = new GameError(`the game stopped inside ${name}: ${why || e.message}`, '`orc play` of a play that comes there, or `orc see` of that moment, names the line, the functions on the way, and what each was called with.', 'trap', { inside: name });
       throw this.dead;
     }
   }
@@ -415,9 +415,10 @@ export class Game {
     this.i.send('orc_scene', new TextEncoder().encode(scene), this.h);
     this.scene = scene;
   }
-  /** A second game that stands exactly where this one does, in the time that it takes to copy its memory. Only before the first step: from then on people and the line may be under way. */
-  twin() {
-    if (this.steps) throw Error('a game has a twin only before its first step');
+  /** A second game that stands exactly where this one does, in the time that it takes to copy its memory. Only before the first step: from then on people and the line may be under way.
+   *  `later`: also after that, for a step or two that are only looked at. */
+  twin({ later = false } = {}) {
+    if (this.steps && !later) throw Error('a game has a twin only before its first step');
     const g = Object.assign(Object.create(Game.prototype), this, { i: this.i.twin(this.module), diary: null, helper: null, files: [...this.files], loadedFiles: [...this.loadedFiles], loadedSet: new Set(this.loadedSet), knownFiles: new Set(this.knownFiles), asked: new Map(this.asked), begun: { ...this.begun }, unheard: new Map(this.unheard) });
     if (this.talks) g.talks = new Talks(g, this.talks.voice, this.talks.strict);
     return g;
@@ -478,6 +479,7 @@ export class Game {
   }
   /** The commands for one picture, as a copy. */
   draw(width, height, between = 1) {
+    this.drew = [width, height, between];
     this.i.call('orc_draw', this.h, width, height, between);
     const n = (!this.drewOnce || this.steps === 0) && this.i.has?.('orc_command_slice') ? this.long() : 0;
     this.drewOnce = true;
@@ -505,6 +507,8 @@ export class Game {
       return out;
     } finally { this.i.call('blood_free', at, size); }
   }
+  /** When `e` says that this game fell: in which call, after how many whole steps, and in which picture. With that fall.mjs finds the line. */
+  fell(e) { return e?.inside && e === this.i.dead ? { inside: e.inside, steps: this.steps, ...(this.drew && { picture: this.drew }) } : null; }
   numbersText() { return this.i.text('orc_numbers', this.h); }
   numbers() { return Object.fromEntries(readNumbers(this.numbersText())); }
   /** The game's numbers, and how often each sound was begun: `sound.pass`. That is what plays can expect. */
@@ -749,11 +753,22 @@ export class Game {
   }
   /** The tools' way with files and jobs: everything that is wanted is there before the next step. `read(path)` gives
    *  bytes or null, at once or as a promise. True when there was anything to do. */
-  async settle(read) {
+  async settle(read, crew = null) {
     for (let round = 0; ; round++) {
       let busy = false;
-      for (const { i, path } of this.wants()) { this.give(i, await read(path)); await this.flushing; busy = true; }
-      for (let job; (job = this.job()); busy = true) {
+      const wants = this.wants();
+      crew?.ahead(wants.map((w) => w.path));
+      for (const { i, path } of wants) { this.give(i, await read(path)); await this.flushing; busy = true; }
+      // Several jobs go on at once, and what they gave is taken in the order in which they were asked for. So each run does the very same, whoever is quicker.
+      if (crew) {
+        for (const waiting = []; ;) {
+          for (let job; waiting.length < crew.wide && (job = this.job());) waiting.push(crew.run(job));
+          if (!waiting.length) break;
+          this.jobDone(await waiting.shift());
+          await this.flushing;
+          busy = true;
+        }
+      } else for (let job; (job = this.job()); busy = true) {
         // With `forgets`, a new instance does each job: a job must not count on what another one left behind.
         if (!this.helper || this.forgets) this.helper = new Instance(this.module);
         this.jobDone(runJob(this.helper, job));

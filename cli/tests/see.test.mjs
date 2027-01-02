@@ -128,7 +128,9 @@ test('a missing file and a crash are told, with what to do', async () => {
   assert.equal(ask.code, 1);
   assert.ok(says(ask.json, /^assets\/not\/there\.png$/, /asks for this file, and it is not there/), JSON.stringify(ask.json.problems));
   assert.equal(crash.code, 1);
-  assert.ok(says(crash.json, null, /stopped inside orc_step/));
+  const fell = says(crash.json, /^game\/game\.blood:\d+$/, /^an index past the end of a list, in game\.Game\.step: if held & CRASH/);
+  assert.ok(fell, JSON.stringify(crash.json.problems));
+  assert.match(g.read('game/game.blood').toString().split('\n')[Number(fell.where.split(':')[1]) - 1], /g\.wants\[7\]/);
 });
 
 test('a strip is one sheet, from the beginning to the end', async () => {
@@ -352,7 +354,8 @@ async function whiteFlashAtMs(webmBytes) {
       for (let f = 0; f <= total; f++) {
         const ms = Math.round(f * 1000 / 30);
         v.currentTime = Math.min(v.duration, (f + 0.25) / 30);
-        await new Promise((ok) => { v.onseeked = ok; });
+        // the picture itself comes a little later than the word that it is there
+        await new Promise((ok) => { v.requestVideoFrameCallback(ok); v.onseeked = () => setTimeout(ok, 1000); });
         c.drawImage(v, 0, 0);
         const [r, g, b] = c.getImageData(Math.floor(v.videoWidth * 0.9), Math.floor(v.videoHeight * 0.2), 1, 1).data;
         if (r > 230 && g > 230 && b > 230) return ms;

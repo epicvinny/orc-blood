@@ -90,7 +90,7 @@ export function streamInfo(stream, countOnly = false, traffic = null) {
   const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2);
   const usedPipelines = countOnly ? null : new Set(), lifecycleOps = countOnly ? null : [];
   let passes = 0;
-  if (traffic) traffic.bufferBytes = traffic.textureWrites = traffic.mipWrites = traffic.textures = 0;
+  if (traffic) traffic.bufferBytes = traffic.textureWrites = traffic.mipWrites = traffic.textures = traffic.pipelines = traffic.shaders = 0;
   for (let p = 0; p < w.length;) {
     const op = w[p], n = w[p + 1], a = p + 2;
     if (!NAMES[op] || !(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
@@ -99,6 +99,8 @@ export function streamInfo(stream, countOnly = false, traffic = null) {
     if (traffic) {
       if (op === 3) traffic.bufferBytes += (w[a + 2] + 3) & ~3;
       if (op === 4) traffic.textures += 1;
+      if (op === 11 || op === 32) traffic.pipelines += 1;
+      if (op === 8) traffic.shaders += 1;
       if (op === 6 || op === 21) {
         traffic.textureWrites += 1;
         if (w[a + 1]) traffic.mipWrites += 1;
@@ -108,6 +110,27 @@ export function streamInfo(stream, countOnly = false, traffic = null) {
     p = a + n;
   }
   return { passes, usedPipelines, lifecycleOps };
+}
+
+/** The passes of a picture in the order of their timestamps: { kind, onto, pipelines: [[id, triangles]] with the most first }. `onto`: the numbers of the textures that it draws onto. `kind`: dispatch for a compute pass, depth for one that writes
+ *  only depth, as the shadow of a lamp, screen for the one that ends on the screen, view for one with colours and depth, and flat for one with colours alone. */
+export function streamPasses(stream) {
+  const w = new Uint32Array(stream.buffer, stream.byteOffset, stream.length >> 2), out = [];
+  let now = null, used = null;
+  const leave = () => { if (now) now.pipelines = [...now.pipelines].sort((a, b) => b[1] - a[1]); now = null; };
+  for (let p = 0; p < w.length;) {
+    const op = w[p], n = w[p + 1], a = p + 2, id = w[a];
+    if (!NAMES[op] || !(n >= LEAST[op]) || a + n > w.length) bad('it is cut off');
+    if (op === 12) { const q = a + 2 + id * 8; out.push(now = { kind: !id ? 'depth' : !w[a + 2] ? 'screen' : w[q] ? 'view' : 'flat', onto: id ? Array.from({ length: id }, (_, i) => w[a + 2 + i * 8]) : [w[q + 1]], pipelines: new Map() }); used = null; }
+    else if (op === 33) out.push({ kind: 'dispatch', onto: [], pipelines: [[id, 0]] });
+    else if (op === 19) leave();
+    else if (now && op === 13) { used = id; now.pipelines.set(id, now.pipelines.get(id) ?? 0); }
+    else if (now && used !== null && (op === 17 || op === 18)) now.pipelines.set(used, now.pipelines.get(used) + Math.floor(id / 3) * w[a + 1]);
+    else if (now && used !== null && op === 34) now.pipelines.set(used, now.pipelines.get(used) + 1);
+    p = a + n;
+  }
+  leave();
+  return out;
 }
 
 /** Sums nonzero draw calls, submitted draw-instances, and submitted triangles across all passes by slot-0 vertex buffer ID, respecting vertexless pipelines. */
@@ -516,7 +539,7 @@ export class Host {
               return { binding, resource: item.view ?? { buffer: item.buffer } };
             });
             const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
-            this.put(id, { kind: 'compute', pipeline, group });
+            this.put(id, { kind: 'compute', pipeline, group, ...(this.pricing && { shader: w[a + 1] }) });
             break;
           }
           case 33: {
@@ -619,7 +642,7 @@ export class Host {
         result.peak = {};
       }
       if (result.valid && timer.compute.length) result.computeMs = timer.compute.reduce((ms, i) => ms + Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6, 0);
-      return { drawn, ...result, ...(result.valid && { groups: passTimes(stamps, timer.labels, result.peak) }) };
+      return { drawn, ...result, ...(result.valid && { groups: passTimes(stamps, timer.labels, result.peak), ...(opts?.each && { each: Array.from({ length: drawn.passes }, (_, i) => Number(stamps[2 * i + 1] - stamps[2 * i]) / 1e6), span: Number(stamps[2 * drawn.passes - 1] - stamps[0]) / 1e6 }) }) };
     } finally {
       timer.readBuffer.unmap();
     }
@@ -642,6 +665,14 @@ export class Host {
       }
     }
     return { active: [...active], inactive: [...all].filter((n) => !active.has(n)), errors };
+  }
+  /** By what the source of each pass can be found: [{ kind, onto, shaders: [the rarest lines of each], most first }]. A line that all shaders share says nothing. */
+  passesOf(stream) {
+    const codes = new Map(), often = new Map(), marks = new Map();
+    for (const [id, o] of this.objects) if (o.kind === 'shader') codes.set(id, [...new Set(o.code.split('\n').map((l) => l.trim()).filter((l) => l.length > 24))]);
+    for (const lines of codes.values()) for (const l of lines) often.set(l, (often.get(l) ?? 0) + 1);
+    const marksOf = (shader) => marks.get(shader) ?? marks.set(shader, (codes.get(shader) ?? []).sort((a, b) => often.get(a) - often.get(b) || b.length - a.length).slice(0, 24)).get(shader);
+    return streamPasses(stream).map(({ kind, onto, pipelines }) => ({ kind, onto, shaders: [...new Set(pipelines.map(([id]) => this.objects.get(id)?.shader).filter((s) => s !== undefined))].map(marksOf) }));
   }
   /** Compiles variant pipelines for one `// part:` marker across `usedPipelines`. */
   async buildVariant(partName, usedPipelines) {

@@ -8,6 +8,7 @@ import { Tracks } from './tracks.mjs';
 import { asMarked } from '../web/diary.js';
 import { readWords } from '../web/words.js';
 import { asProblem, isGameError, newGame, reader } from './project.mjs';
+import { fits } from './room.mjs';
 import { written, proveSave } from './prove-save.mjs';
 import { stopped } from './say.mjs';
 import { heaviestModels, weighModels } from './weight.mjs';
@@ -15,6 +16,8 @@ import { heaviestModels, weighModels } from './weight.mjs';
 const clock = (n) => `${(n / STEPS).toFixed(n % STEPS ? 2 : 0)}s`;
 /** The second game is drawn in each step of the first second, then in every so many, and at the end. */
 const LOOKS = 7;
+/** Whether that game is drawn after so many steps. */
+export const isDrawn = (steps) => steps > 0 && (steps <= STEPS || (steps - 1) % LOOKS === 0);
 
 /** Formats extra live-WASM and header-estimated model details for memory errors in `orc play`. */
 export function formatPlayMemory(e, { game = null, loadedFiles = [], level = 1, wasmBytes = undefined } = {}) {
@@ -35,15 +38,15 @@ export function formatPlayMemory(e, { game = null, loadedFiles = [], level = 1, 
 }
 
 /** The games that the plays of one thread begin with. Making the world and unpacking its files is nearly all the work of a short play. So what two plays share is made once: the world for
- *  its seed and level, and from it each scene with its files. The games that are played are twins of that. */
-export function beginnings(module) {
+ *  its seed and level, and from it each scene with its files. The games that are played are twins of that. `pictures` false: nothing is unpacked that only a picture needs. */
+export function beginnings(module, { pictures = true } = {}) {
   let world = null, scene = null;
   /** `order`: also which of its files the first picture can do without. */
   return async (play, load, { order = false } = {}) => {
     const how = `${play.seed} ${play.level}`, its = JSON.stringify([how, play.scene, play.voice, order]);
     if (scene?.its !== its) {
       scene = null;
-      if (world?.how !== how) { world = null; const game = newGame(module, { ...play, scene: null }); world = { how, game, began: game.memory() }; }
+      if (world?.how !== how) { world = null; const game = newGame(module, { ...play, scene: null }); if (!pictures) game.job = () => null; world = { how, game, began: game.memory() }; }
       const game = world.game.twin();
       game.enter(play.scene);
       game.speaks(play.voice ?? 'pretend');
@@ -153,7 +156,7 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
       if (tracks) await tracks.step(two, load);
       // Each step fills its picture, painted or not: orc_words does that without painting. So a name that isn't there is
       // told by orc_problem, however short the thing was there that asked for it, and a line that can't be read is found.
-      if (n < STEPS || n % LOOKS === 0) { two.draw(640, 360, 1); sample(); }
+      if (isDrawn(two.steps)) { two.draw(640, 360, 1); sample(); }
       readWords(two.words());
       // Now a slow computer and now a quick one: the picture may follow that, the game may not.
       if (one.i.has('orc_took')) { const ms = n % 240 < 120 ? 60 : 4; two.took(ms, ms); }
@@ -194,7 +197,8 @@ async function playHere(game, module, play, beat, { name, watch = [], every = ST
     });
     problems.push(asProblem({ message: `${e.message}${e.kind === 'trap' ? ` (step ${one?.steps ?? 0}${held ? `, with ${held} held` : ''})` : ''}${extra}`, fix: e.fix }, at(line)));
     // where that is in the source is looked for by fall.mjs, for whoever wants to wait for it
-    if (e.kind === 'trap' && !e.memory && one) problems.at(-1).fell = one.steps;
+    const fell = one?.fell(e) ?? two?.fell(e);
+    if (fell) problems.at(-1).fell = { ...fell, sampled: true };
     return done('fail', { judged: player?.judged ?? [], sees: player?.sees ?? [], numbers: null });
   }
 }
@@ -231,11 +235,12 @@ export async function runAbout(module) {
   try { return (await Promise.race([once(worker, 'message'), late]))[0]; } finally { over(); await worker.terminate(); }
 }
 
-/** So many plays at once: each has two games in the memory. */
+/** So many plays at once, if that many fit into the memory: each has two games there, and the world that they begin with. */
 const WIDE = 4;
 /** Plays all of them side by side and gives their results in order: [{ verdict, problems, judged, steps, numbers, watched, inputs, memory }]. Those with the same world go one after the
  *  other in one thread. `apart`: the first one begins twice. */
 export async function runPlays(game, module, plays, { wide = WIDE, ...options } = {}) {
+  wide = fits(game, wide);
   const out = [], most = Math.max(1, Math.ceil(plays.length / wide)), groups = [];
   const all = plays.map((play, i) => ({ i, play, how: `${play.seed} ${play.level}`, options: { name: play.name, ...options, ...(i && { apart: false }) } })).sort((a, b) => a.how.localeCompare(b.how) || `${a.play.scene}`.localeCompare(`${b.play.scene}`) || a.i - b.i);
   for (const job of all) { const last = groups.at(-1); if (last?.[0].how === job.how && last.length < most) last.push(job); else groups.push([job]); }

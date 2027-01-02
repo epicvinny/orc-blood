@@ -12,12 +12,13 @@ import { noLink, options, stopped, tell } from './say.mjs';
 import { BLOOD, PARTS, wrong } from './tools.mjs';
 import { VERSION, changesSince, compare, engine as thisEngine, named, newer, numbers } from './version.mjs';
 
-export const help = `orc upgrade [--yes [--keep]] [--anyway] [--json]
+export const help = `orc upgrade [--yes [--keep | --unchecked]] [--anyway] [--json]
 orc upgrade --back
   Brings the engine of this orc into the game: engine/, the version of Blood, and the rules in AGENTS.md. Without --yes it
   only shows what would change, what the game's own code has to change (from CHANGELOG.md), and what it leaves alone.
   --yes     does it, runs orc check, and goes back by itself when that fails.
   --keep    with --yes: doesn't go back, so that you can change the game's code until orc check passes.
+  --unchecked  with --yes: brings it in and leaves the check to you, for a game that is being put together and is checked at the end.
   --back    puts the engine from before the last upgrade back, from ${ASIDE}/.
   --anyway  also when engine/ was changed by hand, or nobody can say which of the two is newer. What was there is kept aside.
   It never fetches a newer engine: for that, bring the engine's own folder up to date with git pull. Your files in game/,
@@ -147,10 +148,15 @@ function shows({ fit, small, aside }, news) {
   return lines;
 }
 
-async function doIt(game, it, { keep }, onStop) {
-  for (const part of ['blood', 'llvm']) { const w = wrong(part); if (w) throw stopped(`${PARTS[part].name} ${w}, and the check after the upgrade needs it`, 'Run: orc doctor --install', part); }
+async function doIt(game, it, { keep, unchecked }, onStop) {
+  if (!unchecked) for (const part of ['blood', 'llvm']) { const w = wrong(part); if (w) throw stopped(`${PARTS[part].name} ${w}, and the check after the upgrade needs it`, 'Run: orc doctor --install', part); }
   const from = named(it.had ?? {}), to = named(thisEngine()), say = swap(game, it), key = (p) => `${p.where} ${p.what}`;
   onStop(() => { if (!keep) { goBack(game); tell('ended early: the game is as it was'); } process.exit(130); });
+  // The record says that a check is owed, and the next whole orc check settles it.
+  if (unchecked) {
+    onStop(null);
+    return { verdict: 'pass', upgraded: true, from: it.had?.version ?? null, to: VERSION, unchecked: ['whether the game passes with it: orc check says so'], lines: [`The game's engine was ${from} and is ${to} now. The way back: orc upgrade --back`, ...it.aside.map((a) => `Not changed: ${a.file}, because ${a.why}. The new text: ${NEXT}/${a.file}`)] };
+  }
   tell(`${to} is in the game, now orc check`);
   let answer;
   try { ({ answer } = await judge(game, false)); } catch (e) { if (!keep) { goBack(game); tell('the check broke off: the game is as it was'); } throw e; }
@@ -178,9 +184,10 @@ async function doIt(game, it, { keep }, onStop) {
 }
 
 export async function upgrade(argv) {
-  const { named: said, plain } = options(argv, { yes: false, keep: false, back: false, anyway: false });
+  const { named: said, plain } = options(argv, { yes: false, keep: false, back: false, anyway: false, unchecked: false });
   if (plain.length) throw stopped(`upgrade takes no "${plain[0]}"`, 'Run it inside the game\'s folder: orc upgrade');
   if (said.keep && !said.yes) throw stopped('--keep goes only with --yes', 'Run: orc upgrade --yes --keep');
+  if (said.unchecked && (!said.yes || said.keep)) throw stopped('--unchecked goes with --yes, and not with --keep', 'Run: orc upgrade --yes --unchecked');
   if (said.back && (said.yes || said.anyway)) throw stopped('--back goes alone', 'Run: orc upgrade --back');
   const game = findGame('.', { halfway: true });
   return inLine(game, 'orc upgrade', async (onStop) => {

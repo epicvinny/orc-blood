@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 
 import { test } from 'node:test';
-import { measured, rolesOf, strange } from '../studio/measure.js';
+import { measured, rolesOf, scaleOf, strange } from '../studio/measure.js';
 import { CORNER, model, skeleton } from '../studio/model.js';
 import { SIDES, camera } from '../studio/scene.js';
 import { NOWHERE, bend, both, placed, point, seenAt, undone, view } from '../studio/space.js';
 import { Figure, opened, packed } from '../studio/take.js';
 import { ofClip } from '../lib/takes.mjs';
 import { game } from './kit.mjs';
+import { glb } from './rise.mjs';
 
 const near = (a, b, far = 1e-5) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < far);
 const names = ['hips', 'neck', 'leg.L.upper', 'leg.L.lower', 'leg.L.heel', 'leg.R.upper', 'leg.R.lower', 'leg.R.heel'], parents = [-1, 0, 0, 2, 3, 0, 5, 6];
@@ -59,6 +60,7 @@ test('heights, knees and feet are measured, and the strange step is found', () =
   assert.ok(m.kneeL[0] < 1 && m.kneeL[3] > 60 && m.kneeR[3] < 1, `${m.kneeL}`);
   assert.ok(near(m.speed, Array(6).fill(3), 0.01));
   assert.ok(m.down.L.every(Boolean));
+  assert.ok(near(m.lean, m.clipLean, 0.01) && m.lean.every((v) => v !== null), 'here the clip alone leans as he does');
   const odd = Object.fromEntries(strange(f, m).map((o) => [o.key, o.frame]));
   assert.deepEqual([odd.hips, odd.knee], [3, 3]);
   assert.ok([3, 4].includes(odd.jump));
@@ -67,21 +69,18 @@ test('heights, knees and feet are measured, and the strange step is found', () =
   assert.deepEqual(measured(other.figures[0]).hips, [null]);
 });
 
+test('the scale of a curve takes in whoever sits deeper than usual, and no wild number presses it flat', () => {
+  const hips = { of: ['hips'], lo: 55, hi: 105, marks: [60, 70, 80, 90, 100] };
+  assert.deepEqual(scaleOf('hips', hips, [96, 88, null, 71]), hips);
+  assert.deepEqual(scaleOf('hips', hips, [47, undefined, 90]), { ...hips, lo: 45, marks: [50, 60, 70, 80, 90, 100] });
+  assert.deepEqual(scaleOf('speed', { of: ['speed'], lo: 0, hi: 7, marks: [2, 4, 6] }, [3, 400]), { of: ['speed'], lo: 0, hi: 12, marks: [2, 4, 6, 8, 10] });
+});
+
 test('joints are known by the names that programs give them', () => {
   const r = rolesOf(['mixamorig:Hips', 'mixamorig:LeftUpLeg', 'mixamorig:LeftLeg', 'mixamorig:LeftFoot', 'mixamorig:RightUpLeg', 'mixamorig:RightLeg', 'mixamorig:RightFoot', 'mixamorig:LeftHand']);
   assert.deepEqual([r.hips, r.thighL, r.kneeL, r.heelL, r.thighR, r.kneeR, r.heelR, r.handL], [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.deepEqual(Object.values(rolesOf(['pelvis', 'thigh_l', 'calf_l', 'foot_l', 'ball_l'])), [0, 1, 2, 3, 4]);
 });
-
-/** A .glb of two joints, the child named first, with one triangle on them and a clip that lifts the first. */
-function glb() {
-  const floats = (a) => Buffer.from(Float32Array.from(a).buffer), views = [], parts = [], accessors = [];
-  const add = (bytes, type, count, componentType = 5126) => { views.push({ buffer: 0, byteOffset: parts.reduce((n, p) => n + p.length, 0), byteLength: bytes.length }); parts.push(bytes, Buffer.alloc(-bytes.length & 3)); accessors.push({ bufferView: views.length - 1, componentType, count, type }); return accessors.length - 1; };
-  const back = (y) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -y, 0, 1], at = add(floats([0, 0, 0, 1, 1, 0, 0, 2, 0]), 'VEC3', 3), js = add(Buffer.from([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), 'VEC4', 3, 5121), ws = add(floats([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), 'VEC4', 3), bind = add(floats([...back(1), ...back(2)]), 'MAT4', 2), t = add(floats([0, 1]), 'SCALAR', 2), up = add(floats([0, 1, 0, 0, 2, 0]), 'VEC3', 2);
-  const json = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [1, 2] }], nodes: [{ name: 'head', translation: [0, 1, 0] }, { name: 'hips', translation: [0, 1, 0], children: [0] }, { name: 'skin', mesh: 0, skin: 0 }], skins: [{ joints: [1, 0], inverseBindMatrices: bind }], meshes: [{ primitives: [{ attributes: { POSITION: at, JOINTS_0: js, WEIGHTS_0: ws } }] }], animations: [{ name: 'Rise', channels: [{ sampler: 0, target: { node: 1, path: 'translation' } }], samplers: [{ input: t, output: up }] }], accessors, bufferViews: views, buffers: [{ byteLength: parts.reduce((n, p) => n + p.length, 0) }] };
-  const text = Buffer.from(JSON.stringify(json)), words = Buffer.concat([text, Buffer.alloc(-text.length & 3, 32)]), bin = Buffer.concat(parts), head = (...n) => Buffer.from(Uint32Array.from(n).buffer);
-  return Buffer.concat([head(0x46546c67, 2, 28 + words.length + bin.length), head(words.length, 0x4e4f534a), words, head(bin.length, 0x004e4942), bin]);
-}
 
 test('a model keeps the order of the engine: parents first, whatever the file says', () => {
   const m = model(new Uint8Array(glb()));

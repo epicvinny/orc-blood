@@ -1121,7 +1121,7 @@ Does he go sideways or back with his front to an enemy? Give `led` such recordin
 
 Call `led` in some steps and `treads`, `act` or `step` in others as you like. What he did before goes on for a quarter of a second beneath what he does now, so neither hips nor feet jump.
 
-Why did it take that moment? Give `fn reasons(g: Play, mut r: kit.Reasons) { r.walk(g.hero.man, g.hero.walk, g.steps, g.names) }` in `impl kit.Game`, with the names of the clips by their numbers. `orc trace` then says what each choice cost by part, and what it beat. `r.chose(actor, "what next", ways)` tells any other choice, the one taken first. Only that tool asks, so it costs the game nothing.
+Why did it take that moment? Give `fn reasons(g: Play, mut r: kit.Reasons) { r.walk(g.hero.man, g.hero.walk, g.steps, g.names) }` in `impl kit.Game`, with the names of the clips by their numbers, and for an actor who is led `r.led(g.hero.man, g.steps, g.hero.walker)` with the walker that `led` was given. `orc trace` then says what each choice cost by part, and what it beat. `r.chose(actor, "what next", ways)` tells any other choice, the one taken first. Only that tool asks, so it costs the game nothing.
 
 ### Thousands of walkers
 

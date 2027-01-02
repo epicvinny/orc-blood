@@ -75,3 +75,27 @@ test('a play that falls in the middle of a step says the line, its text and the 
     assert.match(text, /a step earlier the game said: state playing/);
   } finally { g.end(); }
 });
+
+test('a fall while drawing says its line too: in a play, which is drawn now and then, and in a picture', async () => {
+  const g = game(({ swap, write }) => {
+    swap('game/game.blood', 'pub fn Game.draw(mut g: Game, width: u32, height: u32, between: f32) {\n', 'pub fn Game.draw(mut g: Game, width: u32, height: u32, between: f32) {\n    if g.x > 0.5 {\n        let wide: Vec<u32> = [width, height]\n        g.trips = brightest(wide, g.steps.to_u64())\n    }\n');
+    swap('game/game.blood', '    pub over: u32 = 0\n', '    pub over: u32 = 0\n    pub trips: u32 = 0\n');
+    write('game/more.blood', 'namespace game\n\nfn brightest(all: [u32], k: u64) -> u32 {\n    let one = all[0]\n    one + all[k]\n}\n');
+    // an example with the same names that lies there and is no part of this game
+    write('about/example/game/package.blood', 'Package { name: "other" version: "1.0.0" }\n');
+    write('about/example/game/more.blood', 'namespace game\n\nfn brightest(all: [u32], k: u64) -> u32 { all[k] }\n');
+  });
+  try {
+    const played = await g.orc('play', 'win', '--json'), p = says(played.json, /^game\/more\.blood:5$/, /^while drawing, an index past the end of a list \(step 9, with right held\), in game\.brightest: one \+ all\[k\]/);
+    assert.equal(played.code, 1);
+    assert.ok(p, JSON.stringify(played.json.problems));
+    assert.deepEqual(p.chain.slice(0, 2).map((c) => [c.name, c.with, c.sure]), [['game.brightest', 'all: 2 long, k: 9', true], ['game.Game.draw', p.chain[1].with, true]]);
+    assert.match(p.chain[1].with, /width: 640, height: 360/);
+    // the same in a picture, and there at the moment that somebody looks at
+    const seen = await g.orc('see', 'win', '--at', '20', '--size', '320x180'), { where } = p.chain[1];
+    assert.equal(seen.code, 1);
+    assert.match(seen.text, /game\/more\.blood:5: while drawing, an index past the end of a list, in game\.brightest/);
+    assert.match(seen.text, new RegExp(`where plays/win\\.play fell while it was drawn, after 20 steps:\\n {2}game\\.brightest \\(all: 2 long, k: 20\\) {2}game/more\\.blood:5\\n.*\\n {2}called from game\\.Game\\.draw \\(.*width: 320, height: 180.*\\) {2}${where}`));
+    assert.match(seen.text, /the game said then: state playing/);
+  } finally { g.end(); }
+});

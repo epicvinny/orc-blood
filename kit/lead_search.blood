@@ -212,3 +212,57 @@ fn MotionSet.cheapest(s: MotionSet, q: Question, groups: [u32], best: f32, behin
     }
     found
 }
+
+// --- for `orc trace` (Reasons.led) ---
+
+/// A moment of a recording in words.
+fn MotionSet.moment(s: MotionSet, clip: u64, at: f64) -> str {
+    let .Some(k) = s.course(clip) else { return "recording $clip" }
+    let c = s.courses[k]
+    let hundredths = ((if c.looped { at - (at / c.long()).floor() * c.long() } else { at }) * 100.0 + 0.5).floor().to_u64()
+    "${c.name} at ${hundredths / 100}.${if hundredths % 100 < 10 { "0" } else { "" }}${hundredths % 100} s"
+}
+/// What a moment of a recording costs, as `price_of` and `cheapest` reckon it, by part: each thing that differs, and what its group adds.
+fn MotionSet.costs(s: MotionSet, q: Question, clip: u64, at: f64, group: u32, goes_on: bool) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    let .Some(k) = s.course(clip) else { return out }
+    for f in s.shelves {
+        if f.group.number != group { continue }
+        let (asked, has, things, feet): (Vec<f32>, Vec<f32>, Vec<(u32, u32, f32)>, u32) = (q.tells(f.group), [], f.group.things(), 0)
+        s.courses[k].tells(f.group, at, mut has)
+        for (first, what, when) in things {
+            let sum = 0.0f32
+            for j in first.to_u64()..first.to_u64() + (if what >= 4 { 3u64 } else { 2u64 }) { let d = asked[j] - has[j] ; sum += d * d * f.counts[j] }
+            let tenths = (when.abs() * 100.0 + 0.5).floor().to_u64()
+            let then = if when == 0.0 { "now" } else { "${if when > 0.0 { "in " } else { "" }}${tenths / 100}.${if tenths % 100 < 10 { "0" } else { "" }}${tenths % 100} s${if when < 0.0 { " ago" } else { "" }}" }
+            let side = if feet % 2 == 0 { "left" } else { "right" }
+            if what >= 4 { feet += 1 }
+            out.push((match what { 0 => "place $then", 1 => "speed $then", 2 => "way $then", 3 => "front $then", 4 => "$side foot", _ => "how the $side foot goes" }, sum))
+        }
+        if f.group.dearer != 0.0 { out.push(("its group", f.group.dearer)) }
+        if goes_on { out.push(("to stay", -f.group.stays)) } else if s.courses[k].looped { out.push(("goes round", -GOES_ROUND)) }
+        return out
+    }
+    out
+}
+/// The best moment of each of `many` other recordings in these groups, the cheapest first.
+fn MotionSet.others(s: MotionSet, q: Question, groups: [u32], but: u64, many: u64) -> Vec<Choice> {
+    let all: Vec<Choice> = []
+    for f in s.shelves {
+        if !among(groups, f.group.number) { continue }
+        let asked = q.tells(f.group)
+        for i in 0..f.moments.len() {
+            let (k, frame) = f.moments[i]
+            let c = s.courses[k.to_u64()]
+            if c.clip == but { continue }
+            let sum = f.group.dearer - (if c.looped { GOES_ROUND } else { 0.0 })
+            for j in 0..asked.len() { let d = asked[j] - f.numbers[i * asked.len() + j] ; sum += d * d * f.counts[j] }
+            let choice = Choice { clip: c.clip, at: frame.to_f64() / 30.0, group: f.group.number, price: sum }
+            let known = all.view_of().find_index { x => x.clip == c.clip }
+            if known is .Some(n) { if sum < all[n].price { all[n] = choice } } else { all.push(choice) }
+        }
+    }
+    all.sort_by_key { x => (x.price * 1000000.0).to_i64() }
+    all.truncate(std.num.min(many, all.len()))
+    all
+}

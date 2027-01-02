@@ -14,12 +14,17 @@ export function saysOf(text) {
   let name = null;
   for (const line of text.split(/\r?\n/)) {
     const head = /^#{1,3} (.+)$/.exec(line)?.[1];
+    // how a play is timed stood among the pictures once, and it changes none
+    if (/^For a moving view use `orc speed/.test(line)) name = null;
     if (head) { name = ABOUT.includes(head) ? head : null; if (name) out.set(name, ''); } else if (name) out.set(name, `${out.get(name)} ${line}`.replace(/\s+/g, ' ').trim());
   }
   return out;
 }
-/** The headings under which both say something else. */
-export function apart(a, b) { const [x, y] = [saysOf(a), saysOf(b)]; return [...new Set([...x.keys(), ...y.keys()])].filter((k) => x.get(k) !== y.get(k)); }
+/** The headings under which a game's engine says something that this page doesn't know. What the page knows beyond that is optional, and an older game never asks for it. */
+export function apart(its, ours) {
+  const sentences = (text) => (text ?? '').split(/(?<=[.:|]) +/), [x, y] = [saysOf(its), saysOf(ours)];
+  return [...x].filter(([head, text]) => { const known = new Set(sentences(y.get(head))); return sentences(text).some((s) => s && !known.has(s)); }).map(([head]) => head);
+}
 
 /** Stops when the engine in this game and this page don't agree. A game without a copy of the text is from long ago, or a test: then nobody knows. */
 export function mustAgree(game, { env = process.env } = {}) {

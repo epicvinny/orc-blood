@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { judge, laterHint, plainNumbers } from '../lib/check.mjs';
+import { judge, laterHint, plainNumbers, unitTests } from '../lib/check.mjs';
 import { Stage } from '../lib/stage.mjs';
 import { game, says } from './kit.mjs';
 import { link } from './windows.mjs';
@@ -107,6 +107,21 @@ test('--tests: the unit tests alone, without a picture and without the plays', a
   assert.ok(good.json.unchecked.some((u) => / 0 kept plays: left out by --tests/.test(u)), JSON.stringify(good.json.unchecked));
   assert.equal(bad.code, 1);
   assert.ok(says(bad.json, /^game\/game_tests\.blood:\d+$/, /"the square wins on the right" failed/), JSON.stringify(bad.json.problems));
+});
+
+test('a unit test without an answer in time goes again, and then it is nothing and not wrong', async () => {
+  const late = { name: 'game.big', observation: { stop: 'Timeout', detail: 'case timed out after 30000 ms' } }, bad = { name: 'game.small', observation: { stop: 'Trap', detail: 'blood trap: assert failed (game/a_tests.blood:12)' } };
+  const ran = async (...answers) => { const asked = [], found = await unitTests('nowhere', async (args) => { asked.push(args.at(-1)); const a = answers.shift(); return { code: a.length ? 1 : 0, out: JSON.stringify({ choices: a }) }; }); return [asked, found]; };
+  assert.deepEqual(await ran([late], []), [['game', '--failed'], []], 'the second time it had one');
+  const [asked, never] = await ran([late], [late], [late]);
+  assert.deepEqual([asked, never.map((p) => [p.late, p.what])], [['game', '--failed', '--failed'], [[true, 'it had no answer within 30 seconds, 3 times']]]);
+  const [, both] = await ran([late, bad], [bad]);
+  assert.deepEqual(both.map((p) => [p.late, p.where]), [[undefined, 'game/a_tests.blood:12']]);
+  // Blood itself, with a test that can't be done in its time
+  const { code, json } = await broken(({ swap }) => swap('game/game_tests.blood', 'namespace game\n', 'namespace game\n\n@timeout(ms: 20)\ntest "a long one" {\n    let n: u64 = 0\n    for i in 0..60000000u64 { n = (n * 31 + i) % 1000003 }\n    assert n != 7\n}\n'), '--tests');
+  if (/needs? clang 16/.test(JSON.stringify(json))) return;
+  assert.deepEqual([code, json.verdict], [2, 'void'], JSON.stringify(json));
+  assert.ok(says(json, /^the unit test "a long one"$/, /^it had no answer within 0\.02 seconds, 3 times$/), JSON.stringify(json.problems));
 });
 
 test('rules: another Blood, caps, an engine changed by hand, a missing export', async () => {

@@ -1,9 +1,10 @@
 // What figures did for a while, one step after another, as plain numbers: how `orc` hands it to the studio of orc pose, and how both read it.
 import { both, point } from './space.js';
 
-/** The numbers that stand before a step's joints: there or not (1), from the file to the world (12), its feet (3), yaw, size, its legs (1 + 3 + 9 + 9), its clip (5). */
-export const HEAD = 45, HELD = 11;
-const WORLD = 1, FEET = 13, YAW = 16, SIZE = 17, LEGS = 18, CLIP = 40;
+/** The numbers that stand before a step's joints: there or not (1), from the file to the world (12), its feet (3), yaw, size, its legs (1 + 3 + 9 + 9), its clip (5),
+ *  where the game has him whose recordings lead his body (1 + 3). */
+export const HEAD = 49, HELD = 11;
+const WORLD = 1, FEET = 13, YAW = 16, SIZE = 17, LEGS = 18, CLIP = 40, WALKER = 45;
 const foot = (f, at) => ({ at: [f[at], f[at + 1], f[at + 2]], up: [f[at + 3], f[at + 4], f[at + 5]], beat: f[at + 6], flat: f[at + 7], sinks: f[at + 8] });
 
 /** One figure through all steps. `about`: { file, label, nodes: [{ name, parent }], roles, held: [{ joint, file }], clips: [names], frames, at, stands }. */
@@ -25,6 +26,8 @@ export class Figure {
     const f = this.floats, q = this.start(i) + LEGS;
     return f[q] ? { shows: f[q + 1], much: f[q + 2], aloft: f[q + 3], left: foot(f, q + 4), right: foot(f, q + 13) } : null;
   }
+  /** Where the game has somebody who is led by his recordings, or null: his body is a little off from there. */
+  walker(i) { const f = this.floats, q = this.start(i) + WALKER; return f[q] ? [f[q + 1], f[q + 2], f[q + 3]] : null; }
   clip(i) { const f = this.floats, q = this.start(i) + CLIP; return f[q] < 0 ? null : { name: this.clips[f[q]], second: f[q + 1], length: f[q + 2], share: f[q + 3], still: f[q + 4] > 0 }; }
   /** All joints in the world, twelve numbers each. `raw`: as its strongest clip alone has them. */
   joints(i, raw = false) {
@@ -71,6 +74,7 @@ export function packed({ title, first, numbers = {}, ...more }, all) {
       floats[q + SIZE] = s.size;
       if (s.legs) { const l = s.legs; floats.set([1, l.shows, l.much, l.aloft, ...l.left, ...l.right], q + LEGS); }
       if (s.clip?.name) { let c = f.clips.indexOf(s.clip.name); if (c < 0) c = f.clips.push(s.clip.name) - 1; floats.set([c, s.clip.second, s.clip.length, s.clip.share, s.clip.still ? 1 : 0], q + CLIP); }
+      if (s.lead) floats.set([1, ...s.lead.walker], q + WALKER);
       floats.set(s.joints, q + HEAD);
       floats.set(s.raw ?? s.joints, q + HEAD + n * 12);
       for (const h of s.held ?? []) floats.set([1, ...h.at, ...h.turn, ...h.size], q + HEAD + n * 24 + f.held.findIndex((x) => x.joint === h.joint && x.file === h.file) * HELD);

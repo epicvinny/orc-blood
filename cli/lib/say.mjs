@@ -1,7 +1,7 @@
 // How every command answers: short text or --json, and an exit code that says pass, fail or doesn't count.
 //
 // An answer is { verdict, lines, problems, unchecked, ...what the command found }:
-//   verdict    'pass', 'fail', or 'void': nothing was judged (a wrong command line, a missing tool, a play that expects nothing)
+//   verdict    'pass', 'fail', or 'void': nothing was judged (a wrong command line, a missing tool, a play that expects nothing), or a part of it had no answer and nothing else is wrong
 //   lines      the text for people and agents, without the problems. Not in --json
 //   problems   [{ what, where?, fix }]: what is wrong, where it is, what to do
 //   hints      the same for what may be meant so; they change no verdict
@@ -88,10 +88,10 @@ export function print(command, answer, json) {
   if (json) process.stdout.write(`${plainJson({ command, verdict, exit: CODES[verdict], problems, ...(hints.length && { hints }), ...(unchecked.length && { unchecked }), ...more })}\n`);
   else {
     const out = [...lines];
-    for (const p of problems) out.push(`WRONG  ${p.where ? `${p.where}: ` : ''}${p.what}`, `       Do: ${callable(p.fix)}`);
+    for (const p of problems) out.push(`${p.late ? 'NOTHING' : 'WRONG '} ${p.where ? `${p.where}: ` : ''}${p.what}`, `       Do: ${callable(p.fix)}`);
     for (const p of hints) out.push(`LOOK   ${p.where ? `${p.where}: ` : ''}${p.what}`, `       If it isn't meant so: ${callable(p.fix)}`);
     if (unchecked.length) out.push('Not checked:', ...unchecked.map((u) => `  - ${u}`));
-    out.push({ pass: 'PASS', fail: `FAIL, ${problems.length === 1 ? '1 problem' : `${problems.length} problems`}`, void: 'DOESN\'T COUNT, nothing was judged' }[verdict]);
+    out.push({ pass: 'PASS', fail: `FAIL, ${problems.length === 1 ? '1 problem' : `${problems.length} problems`}`, void: `DOESN'T COUNT, ${more.checks?.length ? `all but ${problems.length} passed` : 'nothing was judged'}` }[verdict]);
     process.stdout.write(`${plainly(out.join('\n'))}\n`);
   }
   return CODES[verdict];

@@ -1,6 +1,6 @@
 // The start page of every game: ?seed=7, ?level=low|medium|high|cinema. With ?tool it does nothing by itself, and `orc see`
 // steps and draws the game through `window.orc`.
-import { Game, Instance, STEPS, makeSound, pointed, soundWhere } from './game.js';
+import { Game, Instance, STEPS, makeSound, pointed, runJob, soundWhere } from './game.js';
 import { controls } from './controls.js';
 import { Thumbs } from './thumbs.js';
 import { Host, streamInfo } from './host.js';
@@ -270,8 +270,8 @@ function imageUrl(path) {
   insideUrls.set(path, p);
   return p;
 }
-async function file(path) {
-  const name = `assets/${path}`, bytes = await brought(name, address(path));
+async function file(path, from = null) {
+  const name = `assets/${path}`, bytes = await (from ?? brought(name, address(path)));
   coming.done.add(name);
   coming.heard(name);
   if (bytes) return bytes;
@@ -980,14 +980,37 @@ async function rise(level, screen) {
   }
 }
 
+/** For the tools: workers that do a game's jobs beside the page, and the files that one scene after the other wants. They don't change while this page is open, so they are fetched once. */
+function crewOf(module) {
+  // How many are under way at once is the same on every computer, for it decides in which order the game hears of them.
+  const wide = 4, most = Math.min(wide, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)), workers = [], files = new Map();
+  let turn = 0, here = null, room = 256e6;
+  const begin = () => {
+    const w = worker('worker'), waiting = [], over = () => { for (const done of waiting.splice(0)) done(null); };
+    let broken = false;
+    w.onmessage = ({ data }) => { if (data.init) { broken = true; over(); } else waiting.shift()?.(data.result ?? null); };
+    w.onerror = () => { broken = true; over(); };
+    w.postMessage({ module });
+    return (job) => new Promise((done) => { if (broken) { done(null); return; } waiting.push(done); w.postMessage({ job }); });
+  };
+  const early = (path) => files.get(path) ?? files.set(path, brought(`assets/${path}`, address(path)).then((bytes) => { const size = bytes?.length ?? 0; if (bytes && size < room) room -= size; else files.delete(path); return bytes; })).get(path);
+  return {
+    wide,
+    ahead(paths) { for (const p of paths) early(p).catch(() => {}); },
+    read: (path) => file(path, early(path)),
+    // what fails beside the page is done once more here, and then it is told in the usual words
+    async run(job) { return await (workers[turn++ % most] ??= begin())(job) ?? runJob(here ??= new Instance(module), job); },
+  };
+}
 /** For the tools: everything happens when it is asked for, and nothing by the clock. */
 function driven({ game, host, words, module, level, ref, letters, card }) {
-  const settle = async () => { await letters; return game.settle(file); };
+  const crew = crewOf(module), settle = async () => { await letters; return game.settle(crew.read, crew); };
   let soundLog = null, frozen = null, world = null;
   const toB64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
   return {
     about: game.about,
     problems,
+    fell: (e) => game?.fell(e),
     snapshot() { return { made: host.kept?.size ?? 0, gpu: host.memory(), wasmBytes: game?.memory() ?? 0, loadedFiles: [...(game?.loadedFiles ?? [])], loadingFile: game?.loadingFile ?? null, level: ref.level }; },
     /** Plays on for `n` steps at most: { gone, over, judged }. */
     start(play) { if (play.level !== undefined) ref.level = play.level; this.player = new Player(game, play); },
@@ -1018,6 +1041,17 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
     },
     look(...a) { game.look(...a); },
     card: () => card,
+    /** Where the game's own camera and its player are now. A game that doesn't say where its player is has him in the middle of its picture, if anywhere. */
+    async place() {
+      const camera = game.camera(), { eye, ahead } = camera;
+      let me = game.senses().me ?? null;
+      if (!me && game.hasInspect()) {
+        const { poses } = await import('./poses.js'), actors = () => { try { return poses(game)?.actors ?? []; } catch (e) { if (e.kind === 'silent') return []; throw e; } };      // an older engine tells none
+        const all = actors().map(({ place: [x, y, z] }) => { const d = [x - eye[0], y + 0.9 - eye[1], z - eye[2]], far = d[0] * ahead[0] + d[1] * ahead[1] + d[2] * ahead[2]; return { at: [x, y, z], far, off: Math.hypot(...d.map((v, i) => v - ahead[i] * far)) / Math.max(0.1, far) }; });
+        me = all.filter((a) => a.far > 0.3 && a.far < 15 && a.off < 0.35).sort((a, b) => a.far - b.far)[0]?.at ?? null;
+      }
+      return { camera, me };
+    },
     async walk(steps) {
       const { walk } = await import('./walk.js');
       return walk({ game, player: this.player, host, words, settle, width: canvas.width, height: canvas.height }, steps);
@@ -1249,7 +1283,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       return { ok: true, swappedPipelines, swappedShaders, skippedDraws: drawn.skipped ?? 0, keptDraws: drawn.draws, errors };
     },
     /** Replays the frozen picture `reps` times, returning GPU timestamps (or draw counts when `timed` is false). */
-    async priceRun({ part = null, skipBuffers = null, reps = 3, timed = true } = {}) {
+    async priceRun({ part = null, skipBuffers = null, reps = 3, timed = true, each = false } = {}) {
       if (!frozen) throw Error('freeze() must be called before priceRun()');
       const overrides = part ? frozen.variants.get(part)?.overrides ?? null : null;
       if (part && !overrides) throw Error(`variant for part "${part}" was not warmed`);
@@ -1259,15 +1293,24 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       let lastDrawn = null;
       for (let i = 0; i < reps; i++) {
         if (timed) {
-          const r = await host.runTimed(frozen.stream, opts);
+          const r = await host.runTimed(frozen.stream, each ? { ...opts, each } : opts);
           lastDrawn = r.drawn;
-          samples.push({ valid: r.valid, ms: r.ms, ...(r.computeMs !== undefined && { computeMs: r.computeMs }), reason: r.reason ?? null, groups: r.groups });
+          samples.push({ valid: r.valid, ms: r.ms, ...(r.computeMs !== undefined && { computeMs: r.computeMs }), reason: r.reason ?? null, groups: r.groups, ...(r.each && { each: r.each, span: r.span }) });
         } else {
           lastDrawn = host.run(frozen.stream, opts);
         }
       }
       if (!timed) await host.done();
       return { samples, drawn: lastDrawn };
+    },
+    /** What the passes of the frozen picture are, in the order of `each` in priceRun. */
+    async passes() { if (!frozen) throw Error('freeze() must be called before passes()'); return host.passesOf(frozen.stream); },
+    /** Milliseconds of the game's own work on the frozen picture, `reps` times: writing it down, without the step before it. */
+    async ownWork(reps = 12) {
+      if (!frozen) throw Error('freeze() must be called before ownWork()');
+      const out = [];
+      for (let i = 0; i < reps; i++) { const from = performance.now(); game.draw(frozen.width, frozen.height, 1); out.push(performance.now() - from); }
+      return out;
     },
     /** Drops compiled price variants and paints the untouched frozen picture once. */
     async priceClear() {
@@ -1294,8 +1337,9 @@ function cantStart(e) {
 }
 if (tool) {
   // Errors leave here as plain objects: a thrown one would lose what to do about it.
-  const safe = (work) => async (...a) => { try { return { ok: await work(...a) }; } catch (e) { return { wrong: plain(e) }; } };
-  window.orc = open().then(driven).then((o) => ({ ok: true, about: o.about, problems, snapshot: () => o.snapshot(), start: safe(async (p) => o.start({ ...p, seed: BigInt(p.seed) })), go: safe((n) => o.go(n)), draw: safe((opts) => o.draw(opts)), look: safe(async (...a) => o.look(...a)), pace: safe((...a) => o.pace(...a)), walk: safe((steps) => o.walk(steps)), card: safe(async () => o.card()), again: safe(async (p) => o.again({ ...p, seed: BigInt(p.seed), scene: dev ? (p.scene ?? null) : null })), listen: safe(async (on) => o.listen(on)), soundEvents: safe(async () => o.soundEvents()), mixAudio: safe((opts) => o.mixAudio(opts)), freeze: safe(() => o.freeze()), priceWarm: safe((spec) => o.priceWarm(spec)), priceRun: safe((spec) => o.priceRun(spec)), priceClear: safe(() => o.priceClear()) }), (e) => ({ ok: false, wrong: plain(e), problems }));
+  let own = null;
+  const safe = (work) => async (...a) => { try { return { ok: await work(...a) }; } catch (e) { const fell = own?.fell(e); return { wrong: { ...plain(e), ...(fell && { fell }) } }; } };
+  window.orc = open().then(driven).then((o) => (own = o, { ok: true, about: o.about, problems, snapshot: () => o.snapshot(), place: safe(async () => o.place()), start: safe(async (p) => o.start({ ...p, seed: BigInt(p.seed) })), go: safe((n) => o.go(n)), draw: safe((opts) => o.draw(opts)), look: safe(async (...a) => o.look(...a)), pace: safe((...a) => o.pace(...a)), walk: safe((steps) => o.walk(steps)), card: safe(async () => o.card()), again: safe(async (p) => o.again({ ...p, seed: BigInt(p.seed), scene: dev ? (p.scene ?? null) : null })), listen: safe(async (on) => o.listen(on)), soundEvents: safe(async () => o.soundEvents()), mixAudio: safe((opts) => o.mixAudio(opts)), freeze: safe(() => o.freeze()), priceWarm: safe((spec) => o.priceWarm(spec)), priceRun: safe((spec) => o.priceRun(spec)), priceClear: safe(() => o.priceClear()), passes: safe(() => o.passes()), ownWork: safe((n) => o.ownWork(n)) }), (e) => ({ ok: false, wrong: plain(e), problems }));
 } else {
   // The name stands in the page's title before the game itself is there.
   const cover = covered(coming.sizes ? document.title : '');

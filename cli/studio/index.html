@@ -17,8 +17,8 @@
   header { display: flex; gap: 14px; align-items: baseline; padding: 7px 12px; white-space: nowrap; overflow: hidden; }
   header b { font-size: 15px; } #words { color: #aeb6c4; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-variant-numeric: tabular-nums; flex: 1; }
   #says { color: #7d8797; } #says.works { color: #ffd166; } #says.bad { color: #ff6b6b; }
-  #wrong { padding: 5px 12px; background: #3a1d22; color: #ffb4a8; } #wrong:empty, #why:empty, #notes:empty, #there:empty { display: none; }
-  #bar { display: flex; gap: 10px; align-items: center; padding: 0 12px 6px; min-height: 0; } #there { display: flex; gap: 5px; flex-wrap: wrap; } #notes { color: #ffd166; } #why { color: #ffb4a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #wrong { padding: 5px 12px; background: #3a1d22; color: #ffb4a8; } #wrong:empty, #why:empty, #led:empty, #notes:empty, #there:empty { display: none; }
+  #bar { display: flex; gap: 10px; align-items: center; padding: 0 12px 6px; min-height: 0; } #there { display: flex; gap: 5px; flex-wrap: wrap; } #notes { color: #ffd166; } #led { color: #8fd3ff; } #why { color: #ffb4a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #stage { position: relative; min-height: 0; } #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; } #over { pointer-events: none; }
   #lanes { width: 100%; height: 230px; display: block; cursor: ew-resize; touch-action: none; }
   #keys { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 6px 10px 8px; align-items: center; }
@@ -29,7 +29,7 @@
 <aside><input id="find" placeholder="find a play or a movement" autocomplete="off" spellcheck="false"><div id="list"></div></aside>
 <div id="all">
   <header><b id="title">orc pose</b><span id="words"></span><span id="says"></span></header>
-  <div id="bar"><div id="there"></div><div id="notes"></div><div id="why"></div></div>
+  <div id="bar"><div id="there"></div><div id="notes"></div><div id="why"></div><div id="led"></div></div>
   <div id="stage"><canvas id="picture"></canvas><canvas id="over"></canvas></div>
   <div id="wrong"></div>
   <canvas id="lanes"></canvas>

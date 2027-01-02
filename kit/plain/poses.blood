@@ -57,6 +57,26 @@ fn Stage.making<G: kit.Game>(mut s: Stage<G>, who: u64) -> std.bytes.Bytes {
     s.cast[0].making_of(p, who, mut out)
     out
 }
+/// What leads him: where the walker is, each recording with its second and its length, and how each foot is held.
+priv fn Guest.tells_leading(g: Guest, l: kit.ToldLeading, mut out: std.bytes.Bytes) {
+    out.push_u32_le(1)
+    pose_numbers(mut out, [l.walker.x, l.walker.y, l.walker.z, l.low, l.tip, l.price])
+    out.push_u32_le(l.taken)
+    out.push_u32_le(l.leads.len().to_u32())
+    for r in l.leads {
+        let long = if g.body.model.find_clip(r.clip) is .Some(i) { g.body.model.clips[i].length } else { 0.0f64 }
+        let at = if r.once || !(long > 0.0) { r.at } else { r.at - (r.at / long).floor() * long }
+        pose_word(mut out, r.clip)
+        pose_numbers(mut out, [at.to_f32(), long.to_f32(), r.rate, r.share, r.steps, r.since, r.seconds])
+        out.push_u32_le(r.group)
+    }
+    for f in l.feet {
+        out.push_u32_le(if f.stands { 1 } else { 0 })
+        pose_numbers(mut out, [f.at.x, f.at.y, f.at.z, f.up.x, f.up.y, f.up.z, f.holds, f.off, f.turn, f.by])
+        pose_word(mut out, f.why)
+    }
+}
+
 fn Cast.making_of(mut c: Cast, p: kit.Picture, who: u64, mut out: std.bytes.Bytes) {
     c.wind = p.wind
     c.eye = p.camera.at
@@ -73,7 +93,7 @@ fn Cast.making_of(mut c: Cast, p: kit.Picture, who: u64, mut out: std.bytes.Byte
     let stages = c.roles[k].guest[0].figure.told()
     if r.is_none() { return }
     let g = c.roles[k].guest[0]
-    out.push_u32_le(1)
+    out.push_u32_le(2)
     pose_word(mut out, s.file)
     pose_numbers(mut out, [g.figure.size])
     out.push_u32_le(s.clips.len().to_u32())
@@ -91,6 +111,7 @@ fn Cast.making_of(mut c: Cast, p: kit.Picture, who: u64, mut out: std.bytes.Byte
     let why = a.why_low()
     out.push_u32_le(why.len().to_u32())
     for (what, x) in why { pose_word(mut out, what) ; pose_numbers(mut out, [x]) }
+    if a.tells_leading() is .Some(l) { g.tells_leading(l, mut out) } else { out.push_u32_le(0) }
     // as it stands at last, with what hangs on it
     out.push_u32_le(stages.len().to_u32() + 1)
     out.push_u32_le(g.body.model.nodes.len().to_u32())

@@ -1,0 +1,23 @@
+/// What leads somebody and how his feet are held, for `orc trace` and `orc pose`. Nobody else asks.
+namespace kit
+
+/// A recording that has a part of him. `rate`: so fast it goes on in this step, 1 as it was recorded. `share`: so much of him it has, and `steps` of where he sets his feet. It came `since` seconds
+/// ago, out of this group, and has all that the newer ones leave after `seconds`.
+pub struct ToldLead { pub clip: str, pub at: f64, pub once: bool, pub rate: f32, pub share: f32, pub steps: f32, pub group: u32, pub since: f32, pub seconds: f32 }
+/// A foot. `at`: where it stands, or is in the air, and `up` the way out of the ground there. `holds`: how much of it is exactly at its place. It is `off` metres from where the recordings have it and turned by `turn` radians from that. `why` and `by`: why it let go the last time.
+pub struct ToldFoot { pub at: Vec3, pub up: Vec3, pub stands: bool, pub holds: f32, pub off: f32, pub turn: f32, pub why: str, pub by: f32 }
+/// `walker`: where the game has him. `low`: so many metres his hips are lower for a foot, `tip`: so many radians he is tipped ahead. `taken`: so often a recording was taken since he is led.
+pub struct ToldLeading { pub walker: Vec3, pub low: f32, pub tip: f32, pub price: f32, pub taken: u32, pub leads: Vec<ToldLead>, pub feet: Vec<ToldFoot> }
+
+/// None for somebody who isn't led.
+pub fn Actor.tells_leading(a: Actor) -> Option<ToldLeading> {
+    let .Some(l) = a.lead else { return .None }
+    .Some(ToldLeading {
+        walker: l.walker, low: l.low, tip: l.tip, taken: l.taken
+        // with nothing to go on with any other one is cheaper than this
+        price: if l.price < 1000000.0 { l.price } else { 0.0 }
+        leads: [ToldLead { clip: r.name.clone(), at: r.at, once: !r.looped, rate: ((r.at - r.was_at) * 60.0).to_f32(), share: r.share, steps: r.steps, group: r.group, since: r.since, seconds: r.seconds } for r in l.leads]
+        feet: [ToldFoot { at: vec3(f.at.x, f.ground, f.at.z), up: f.up, stands: f.stands, holds: f.holds, off: f.off.length(), turn: f.turn, why: f.let_go.word(), by: f.by } for f in l.feet]
+    })
+}
+fn LetsGo.word(w: LetsGo) -> str { match w { .Lifted => "lifted", .Far => "far", .Turned => "turned", .Low => "low", .Set => "set" } }

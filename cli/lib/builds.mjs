@@ -18,7 +18,7 @@ import { HOME } from './tools.mjs';
 /** Where they lie. ORC_BUILDS names another folder, for computers where several ORC_HOMEs work on the same games. */
 export const FOLDER = process.env.ORC_BUILDS ? path.resolve(process.env.ORC_BUILDS) : path.join(HOME, 'builds');
 /** So much is kept: what was not taken for longest goes first. */
-const KEPT = 800e6;
+const KEPT = 500e6;
 /** Whoever builds says so again every few seconds. One that has been silent for so long is gone, also when its number belongs to another program now. */
 const BEATS = 4000, SILENT = 90e3;
 const sumOf = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');

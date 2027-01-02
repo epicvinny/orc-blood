@@ -26,7 +26,9 @@ orc marks [NAME] [--as-played]           # what somebody kept with F8 while they
 orc pose win --at 2s                     # the figure of that moment from ten sides in one picture in a bare studio, hips, knees and feet as curves below it, in seconds; --from 1s --to 3s for a stretch
 orc pose win --beside ../before          # the same moments of another version of the game in a row below (or FILE.glb:CLIP, FILE.bvh, a clip of the game), --over on top of it
 orc pose --open [--port 4175]            # a page for a person, with every play, figure and movement to choose from, from all sides at any speed; what changes in the folder is taken anew by itself
-orc trace win --from 1s --to 3s          # why does a figure stand like this: how much each part of its making (recording, blend, push, short leg, feet) lowered its hips, step by step, in seconds and without a picture
+orc pose win --film other.mp4 --at-ref 1.0 --at 1s  # a film of somebody else beside it, the same moments, as a film and as a sheet of ten moments
+orc compare [A [B]]                      # two versions of the game (commits or folders; none: the last commit and what lies here) side by side, what changed most first, and a warning where detail got lost or somebody crouches; before you hand something over
+orc trace win --from 1s --to 3s          # why does a figure stand like this: how much each part of its making (recording, blend, push, short leg, feet) lowered its hips, step by step, and which recording leads it and why a foot was let go; in seconds and without a picture
 orc make NAME [--draft]                  # models/NAME.blood, a shape as formulas -> assets/NAME.glb, and orc model on it; never on a stranger's game; engine/docs/models.md
 orc move NAME --onto FILE.glb            # models/NAME.blood onto an existing FILE.glb, rigged or still -> assets/NAME.glb, never overwrites FILE.glb; never on a stranger's game
 orc retarget PLAN.json --onto FILE.glb --out MOVES.glb  # fit BVH and glTF captures to a figure
@@ -34,6 +36,7 @@ orc serve                                # play an online game locally, only in 
 orc pack                                 # make smaller pictures and their compressed sizes
 orc model FILE.glb [--json]              # is this model or figure fit: its measures, clips, joints; a sheet from eight sides and one of its clips -> .orc/see/
 orc bones FILE.glb [--clip NAME]         # does a figure built like a person move as people can, and keep hands and weapon out of itself: second, joint, by how much
+orc speed --against HEAD --scene wood     # is it slower than before? both versions in turns on the card, pass by pass, with the span in which the difference surely lies (ask the person first)
 orc speed win --at 5s --at 40s           # real graphics card speed and processor share (ask the person first; never on a stranger's game)
 orc sound [hit] [--json]                 # measure the game's sounds; with a name also .png and .wav in .orc/sound/
 orc open [--no-browser | --window]       # for a person: play it in one's own browser, Ctrl+C ends it. --window: a Chrome window of its own, for when that browser can't start it (ask the person first)

@@ -506,7 +506,7 @@ test('Host.runTimed creates timestamp querySet, resolves/copies/maps/unmaps, val
       assert.equal(t.end, 3_500_000n);
       assert.equal(t.ms, 1.5);
       assert.deepEqual(t.peak, { pass: 1, timer: 0, ms: 1 });
-      assert.deepEqual(t.traffic, { bufferBytes: 0, textures: 0, textureWrites: 0, mipWrites: 0 });
+      assert.deepEqual(t.traffic, { bufferBytes: 0, textures: 0, textureWrites: 0, mipWrites: 0, shaders: 0, pipelines: 0 });
       assert.deepEqual(t.groups, { 0: 1.5 });
     }
     const smaller = await host.runTimed(stream, null, slots[0]);

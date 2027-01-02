@@ -91,7 +91,10 @@ priv fn Figure.blends(mut f: Figure, b: Body, a: Act, steps: [f32], feet: Feet, 
         }
     }
     for k in 0..all.local.len() { all.local[k].turn = all.local[k].turn.normalized() }
+    let told = f.steps_told()
     f.clips_of(b, Act { cues: [], morphs: a.morphs.clone() }, true)
+    // that was only for the shapes of his face: as he rests is no step of his making
+    f.forgets_from(told)
     f.pose.local = move all.local
     f.tell_pose(b, "clips")
     f.lays_over(b, a.over)

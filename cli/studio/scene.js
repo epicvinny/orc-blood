@@ -1,16 +1,19 @@
 // The studio of orc pose: which figure stands in which field, from which side, with which lines over it, and the curves below. The page (page.js) and the sheets that orc writes
 // both draw through this.
 import { Draw, LineList, WALL } from './draw.js';
-import { CURVES, measured, reach } from './measure.js';
+import { CURVES, measured, reach, scaleOf } from './measure.js';
 import { model } from './model.js';
 import { add, both, cross, placed, point, seenAt, sub, times, unit, view, wayOf } from './space.js';
 
 /** The ten sides: a name, and how far round he is seen, in degrees to his left. */
 export const SIDES = { front: 0, 'front left': 45, left: 90, 'back left': 135, back: 180, 'back right': 225, right: 270, 'front right': 315, above: null, low: null };
 export const LEFT = '#4cc9f0', RIGHT = '#f72585', MIDDLE = '#ffd166';
-const LENS = 20, DOWN = [90, 220, 120, 255], UP = [255, 160, 60, 255];
+export const LENS = 20;
+const DOWN = [90, 220, 120, 255], UP = [255, 160, 60, 255];
+/** So high is a row below the curves, in points. */
+export const ROW = 15;
 /** The parts of its making that move the hips, each in its colour. */
-const STAGE = { clips: '#8d99ae', 'limbs over it': '#adb5bd', 'what is left of a cut': '#90be6d', 'low in the knees': '#ff6b6b', 'hips turned to the way': '#c77dff', leans: '#b5e48c', 'feet of the clip on the ground': '#f4a261', 'down for a short leg': '#4cc9f0' };
+const STAGE = { clips: '#8d99ae', 'limbs over it': '#adb5bd', 'what is left of a cut': '#90be6d', 'low in the knees': '#ff6b6b', 'hips turned to the way': '#c77dff', leans: '#b5e48c', 'feet of the clip on the ground': '#f4a261', 'down for a short leg': '#4cc9f0', 'tipped about the hips, and down for a short leg': '#4cc9f0', 'what he did before goes': '#90be6d' };
 /** How many steps lie between two of the last poses. */
 export const GAP = 5;
 const sideOf = (name) => (/(^|[._\- ])l($|[._\- ])|left/i.test(name) ? LEFT : /(^|[._\- ])r($|[._\- ])|right/i.test(name) ? RIGHT : MIDDLE);
@@ -100,6 +103,14 @@ export class Studio {
         for (let n = 0; n < 12; n++) { const p = (x) => add(mid, add(times(a, Math.cos(x) * 0.06 * size), times(b, Math.sin(x) * 0.06 * size))), q = n * Math.PI / 6; list.add(p(q), p(q + Math.PI / 6), c, 1.6); }
         if (toe !== undefined) list.add(mid, at(toe), c, 1);
       }
+      // where the game has him whose recordings lead his body, and how far that is
+      const w = show.feet && f.walker(i);
+      if (w) {
+        const mid = add(on(w), [0, 0.01, 0]), p = (x, far) => add(mid, [Math.cos(x) * far * size, 0, Math.sin(x) * far * size]);
+        for (let n = 0; n < 16; n++) list.add(p(n * Math.PI / 8, 0.11), p((n + 1) * Math.PI / 8, 0.11), MIDDLE, 1.8);
+        for (const x of [0, Math.PI / 2]) list.add(p(x, 0.05), p(x + Math.PI, 0.05), MIDDLE, 1.8);
+        list.add(mid, add(feet, [0, 0.01, 0]), MIDDLE, 1.2);
+      }
       if (show.path) {
         const way = (k, colour, wide) => { for (let n = Math.max(1, i - 60); n <= Math.min(f.frames - 1, i + 45); n++) if (f.there(n) && f.there(n - 1)) { const near = n <= i; list.add(at(k, n - 1), at(k, n), [...[1, 3, 5].map((c) => parseInt(colour.slice(c, c + 2), 16)), near ? 230 : 80], near ? wide : 1); } };
         for (const [k, colour, wide] of [['hips', MIDDLE, 2.2], ['handL', LEFT, 1.3], ['handR', RIGHT, 1.3], ['toeL', LEFT, 1.3], ['toeR', RIGHT, 1.3]]) if (r[k] !== undefined) way(r[k], colour, wide);
@@ -130,6 +141,21 @@ export class Studio {
     return out;
   }
 
+  /** Fields drawn onto a canvas: { canvas, seen }. */
+  async picture(fields, width, tall, show) {
+    const { device } = this, size = [width, tall], target = device.createTexture({ size, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }), seen = this.render(target, width, tall, fields, show);
+    const row = Math.ceil(width * 4 / 256) * 256, back = device.createBuffer({ size: row * tall, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), work = device.createCommandEncoder();
+    work.copyTextureToBuffer({ texture: target }, { buffer: back, bytesPerRow: row }, size);
+    device.queue.submit([work.finish()]);
+    await back.mapAsync(GPUMapMode.READ);
+    const all = new Uint8Array(back.getMappedRange()), image = new ImageData(width, tall), canvas = new OffscreenCanvas(width, tall);
+    for (let y = 0; y < tall; y++) image.data.set(all.subarray(y * row, y * row + width * 4), y * width * 4);
+    back.destroy();
+    target.destroy();
+    canvas.getContext('2d').putImageData(image, 0, 0);
+    return { canvas, seen };
+  }
+
   /** The height of the hips beside its mark, and whatever else is written into a field. */
   label(g, seen, show, { name = true, small = false } = {}) {
     const [x, y, w, h] = seen.field, k = this.leads[seen.set ?? 0] ?? 0, f = this.take.figures[k], m = this.curves[k], at = (p) => { const s = seenAt(seen.to, p); return s && [x + s[0] * w, y + s[1] * h]; };
@@ -145,21 +171,34 @@ export class Studio {
     g.restore();
   }
 
-  /** The curves, each in a lane of its own: `shown`: the steps that are marked; `from` and `to`: the steps there are to see. `traces`: lanes of orc trace. */
-  lanes(g, [x, y, w, h], { from, to, shown = [], keys = ['hips', 'knees', 'lean', 'speed', 'down'], now = null }) {
+  /** What goes on meanwhile, in rows below the curves: which clip leads, and what the game says of itself. [{ name, spans: [[i, text], ..] }], each until the next one. */
+  rows(from, to) {
+    const key = `${from} ${to}`;
+    if (this.kept?.take === this.take && this.kept.key === key) return this.kept.rows;
+    const f = this.lead(0), clips = [];
+    for (let i = from; i <= to; i++) { const name = f.clip(i)?.name ?? ''; if (clips.at(-1)?.[1] !== name) clips.push([i, name]); }
+    const rows = [...(clips.length > 1 ? [{ name: 'clip', spans: clips }] : []), ...(this.take.said ?? []).filter(({ spans }) => spans.some(([i]) => i > from && i <= to))];
+    this.kept = { take: this.take, key, rows };
+    return rows;
+  }
+
+  /** The curves, each in a lane of its own, and below them the rows, `most` of them: `shown`: the steps that are marked; `from` and `to`: the steps there are to see. `traces`: lanes of orc trace. */
+  lanes(g, [x, y, w, h], { from, to, shown = [], keys = ['hips', 'knees', 'lean', 'speed', 'down'], now = null, most = Infinity }) {
     const { making } = this.take;
     if (making) keys = keys.toSpliced(keys.indexOf('hips') + 1, 0, 'making');
+    if (this.leads.some((k) => this.curves[k].apart.slice(from, to + 1).some((v) => v !== null))) keys = keys.toSpliced(keys.indexOf('speed') + 1, 0, 'apart');
     // the height of the hips says most, so it has the highest lane
-    const WEIGHT = { hips: 2.4, making: 2.4, knees: 1.5, elbows: 1.2, lean: 1, speed: 0.9, down: 1.3 }, whole = keys.reduce((n, k) => n + WEIGHT[k], 0);
+    const WEIGHT = { hips: 2.4, making: 2.4, knees: 1.5, elbows: 1.2, lean: 1, speed: 0.9, apart: 0.9, down: 1.3 }, whole = keys.reduce((n, k) => n + WEIGHT[k], 0), rows = this.rows(from, to).slice(0, most), deep_ = h;
+    h -= rows.length * ROW;
     const all = this.leads.map((k) => this.curves[k]), m = all[0], left = 100, wide = w - left - 8, at = (i) => x + left + (to > from ? (i - from) / (to - from) : 0.5) * wide, font = 'system-ui, "Segoe UI", sans-serif';
     g.save();
     g.fillStyle = '#12151b'; g.fillRect(x, y, w, h);
-    const lane = { hips: { of: ['hips', 'clipHips'], lo: 55, hi: 105, marks: [60, 70, 80, 90, 100] }, knees: { of: ['kneeL', 'kneeR'], lo: 0, hi: 130, marks: [45, 90] }, elbows: { of: ['elbowL', 'elbowR'], lo: 0, hi: 140, marks: [45, 90] }, lean: { of: ['lean'], lo: -20, hi: 50, marks: [0, 25] }, speed: { of: ['speed'], lo: 0, hi: 7, marks: [2, 4, 6] } };
+    const lane = { hips: { of: ['hips', 'clipHips'], lo: 55, hi: 105, marks: [60, 70, 80, 90, 100] }, knees: { of: ['kneeL', 'kneeR'], lo: 0, hi: 130, marks: [45, 90] }, elbows: { of: ['elbowL', 'elbowR'], lo: 0, hi: 140, marks: [45, 90] }, lean: { of: ['lean', 'clipLean'], lo: -20, hi: 50, marks: [0, 25] }, speed: { of: ['speed'], lo: 0, hi: 7, marks: [2, 4, 6] }, apart: { of: ['apart'], lo: 0, hi: 42, marks: [20, 40] } };
     let top = y, high = 0;
     keys.forEach((key, k) => {
       top += high;
       high = h * WEIGHT[key] / whole;
-      const l = lane[key];
+      const l = lane[key] && scaleOf(key, lane[key], all.flatMap((c) => lane[key].of.flatMap((n) => c[n].slice(from, to + 1))));
       g.fillStyle = k % 2 ? '#171b22' : '#1b2028'; g.fillRect(x, top, w, high);
       g.font = `11px ${font}`; g.textBaseline = 'middle';
       if (key === 'making') {
@@ -194,14 +233,28 @@ export class Studio {
       // the other version is thin and pale behind the first
       for (const [m, c] of all.toReversed().flatMap((m) => name.map((c) => [m, c]))) {
         const other = m !== all[0];
-        if (other && c.key === 'clipHips') continue;
+        const alone = /^clip/.test(c.key);
+        if (other && alone) continue;
         g.globalAlpha = other ? 0.5 : 1;
-        g.strokeStyle = c.colour; g.lineWidth = c.key === 'clipHips' ? 1 : 1.7; g.setLineDash(c.key === 'clipHips' ? [4, 3] : []); g.beginPath();
+        g.strokeStyle = c.colour; g.lineWidth = alone ? 1 : 1.7; g.setLineDash(alone ? [4, 3] : []); g.beginPath();
         let pen = false;
         for (let i = from; i <= to; i++) { const v = m[c.key][i]; if (v === null || v === undefined) { pen = false; continue; } if (pen) g.lineTo(at(i), put(v)); else g.moveTo(at(i), put(v)); pen = true; }
         g.stroke(); g.setLineDash([]); g.lineWidth = 1; g.globalAlpha = 1;
       }
     });
+    rows.forEach(({ name, spans }, k) => {
+      const q = y + h + k * ROW, end = x + w - 8;
+      g.fillStyle = (keys.length + k) % 2 ? '#171b22' : '#1b2028'; g.fillRect(x, q, w, ROW);
+      g.font = `11px ${font}`; g.textBaseline = 'middle'; g.fillStyle = '#8a93a3'; g.fillText(name, x + 6, q + ROW / 2 + 0.5, left - 12);
+      spans.forEach(([i, v], n) => {
+        const a = Math.max(x + left, at(i - 0.5)), b = Math.min(end, at((spans[n + 1]?.[0] ?? to + 1) - 0.5));
+        if (v === '' || v === false || b <= a) return;
+        g.fillStyle = v === true ? '#ffd166b0' : n % 2 ? '#2f3b52' : '#3b4a66'; g.fillRect(a, q + 1, Math.max(1, b - a - 0.5), ROW - 2);
+        if (v === true || b - a < 12) return;
+        g.save(); g.beginPath(); g.rect(a, q, b - a - 1, ROW); g.clip(); g.fillStyle = '#e8ecf2'; g.fillText(`${v}`, a + 3, q + ROW / 2 + 0.5); g.restore();
+      });
+    });
+    h = deep_;
     // seconds and steps along the top, and the moments that are shown
     g.fillStyle = '#aeb6c4'; g.textBaseline = 'top'; g.font = `10px ${font}`;
     const every = [1, 2, 5, 10, 20, 30, 60, 120, 300, 600].find((n) => (to - from) / n <= 16) ?? 1200;
@@ -215,7 +268,9 @@ export class Studio {
   /** One sentence about a step. */
   words(i, set = 0) {
     const f = this.lead(set), m = this.curves[this.leads[set] ?? 0], c = f.clip(i), step = i + this.take.first, n = (v, d = 0) => (v === null || v === undefined ? '–' : v.toFixed(d));
-    return `step ${step} (${(step / 60).toFixed(2)} s)  ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? ` (${Math.round(c.share * 100)}%)` : ''}` : 'no clip'}   hips ${n(m.hips[i])}% of standing (${n(m.hips[i] === null ? null : m.hips[i] / 100 * f.stands, 2)} m), in the clip ${n(m.clipHips[i])}%   knees ${n(m.kneeL[i])}° ${n(m.kneeR[i])}°   lowest knee ${n(m.low[i], 2)} m   trunk ${n(m.lean[i])}°   ${n(m.speed[i], 1)} m/s`;
+    return `step ${step} (${(step / 60).toFixed(2)} s)  ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? ` (${Math.round(c.share * 100)}%)` : ''}` : 'no clip'}   hips ${n(m.hips[i])}% of standing (${n(m.hips[i] === null ? null : m.hips[i] / 100 * f.stands, 2)} m), in the clip ${n(m.clipHips[i])}%   knees ${n(m.kneeL[i])}° ${n(m.kneeR[i])}°   lowest knee ${n(m.low[i], 2)} m   trunk ${n(m.lean[i])}°, in the clip ${n(m.clipLean[i])}°   ${n(m.speed[i], 1)} m/s`;
   }
+  /** What leads him at a step, or nothing. */
+  led(i, set = 0) { return this.lead(set).led?.[i] ?? ''; }
 }
 export { WALL };
