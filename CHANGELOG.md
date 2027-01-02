@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.
+
 - Games can export `orc_command_slice` to give the page even one large first upload with only a few megabytes of temporary room in the game.
 - Put a still with the game's name in `assets/orc-title.jpg` to show it with the loading line until the game begins. Leave buttons out of the picture. The page keeps the ordinary title if the file is absent or unreadable.
 - `Game.plant_parts` and `planted_part` let a large planting give its copies a part at a time. The renderer can keep one list of packed rows without keeping every copy beside it.

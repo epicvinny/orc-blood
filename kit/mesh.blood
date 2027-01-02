@@ -92,6 +92,63 @@ pub fn Mesh.triangle(mut m: Mesh, a: Vec3, b: Vec3, c: Vec3) {
 /// A flat one with four corners.
 pub fn Mesh.quad(mut m: Mesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3) { m.triangle(a, b, c) ; m.triangle(a, c, d) }
 
+/// A round length along a line, with flat ends. Give the light as for painted.
+/// Leave room for the radius on the inside of each bend. Repeated points add no length.
+pub fn Mesh.tube(mut m: Mesh, line: [Vec3], radius: f32, light: Vec3, sides: u32 = 6) {
+    if line.len() < 2 || radius <= 0.0 { return }
+    let count = std.num.max(3u32, sides)
+    let first = m.corners.len().to_u32()
+    let start = Vec3 {}
+    let along = Vec3 {}
+    let across = Vec3 {}
+    let i: u64 = 0
+    while i < line.len() {
+        let at = line[i]
+        i += 1
+        while i < line.len() && line[i].minus(at).unit() == (Vec3 {}) { i += 1 }
+        let next = if i < line.len() { line[i].minus(at).unit() } else { along }
+        if next == (Vec3 {}) { return }
+        let ring = m.corners.len().to_u32()
+        let axis = along.plus(next).unit_or(next)
+        // Carry the first spoke around the bend. Picking a new up at each point
+        // would twist the whole section where the line stands upright.
+        if ring == first {
+            start = axis.times(-1.0)
+            across = axis.cross(if axis.y.abs() < 0.9 { UP } else { RIGHT }).unit()
+        } else {
+            across = turn_from_to(along, axis).apply(across)
+        }
+        let over = axis.cross(across).unit()
+        across = over.cross(axis)
+        for k in 0..count {
+            let angle = std.f32.TAU * k.to_f32() / count.to_f32()
+            let n = across.times(angle.cos()).plus(over.times(angle.sin()))
+            let _ = m.painted(at.plus(n.times(radius)), n, light)
+            if ring != first {
+                let (a, b) = (ring + k, ring + (k + 1) % count)
+                m.join(a - count, b - count, b)
+                m.join(a - count, b, a)
+            }
+        }
+        across = turn_from_to(axis, next).apply(across)
+        along = next
+    }
+    let last = m.corners.len().to_u32() - count
+    tube_end(mut m, first, count, start, light, true)
+    tube_end(mut m, last, count, along, light, false)
+}
+
+// The end shares positions, but not normals, with the curved side.
+priv fn tube_end(mut m: Mesh, ring: u32, count: u32, out: Vec3, light: Vec3, start: bool) {
+    let first = m.corners.len().to_u32()
+    for k in 0..count {
+        let a = m.corners[(ring + k).to_u64()]
+        let _ = m.painted(vec3(a[0], a[1], a[2]), out, light)
+        if k < 2 { continue }
+        if start { m.join(first, first + k, first + k - 1) } else { m.join(first, first + k - 1, first + k) }
+    }
+}
+
 pub fn box_mesh() -> Mesh {
     let m = Mesh.new()
     // for each side: out of it, and to its right seen from outside

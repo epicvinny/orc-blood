@@ -1431,6 +1431,8 @@ fn shadows(level: u32) -> kit.Shadows {
 
 **A corner's own colour:** `m.painted(at, normal, kit.rgb(0x4F7233).light())` instead of `m.corner(at, normal)`; it is multiplied with the thing's `color`.
 
+**A round length along a line.** For a cable with two bends use `m.tube([a, b, c, d], 0.02, kit.rgb(0x686564).light())`. Give the radius in metres and optionally the number of sides last (six by default, at least three). Each bend shares one ring. The two ends are flat. Leave room for the radius inside each bend and avoid turns straight back. Repeated points are skipped. A line without length or a radius of zero adds nothing.
+
 **A helper for an own shape** is a `fn` beside the one that builds it, not a closure in a `let`, which cannot use the local values of the function around it: `priv fn at(first: u32, wide: u64, row: u64, col: u64) -> u32 { first + (row * wide + col).to_u32() }`, called as `m.join(at(first, wide, r, c), ..)`. More in `../docs/blood.md`, point 14.
 
 **Changing a mesh:** Say `fn meshes_change() -> bool { true }` in `impl kit.Game` and reserve a place in `meshes` (an empty `kit.Mesh.new()` works). Once a shape changes, give its current mesh in **every** `draw`, even if it goes back to its starting shape. Steps can pass without a draw, and a picture may be skipped while a file loads. Keep the mesh in the game and change collision in `step`.
