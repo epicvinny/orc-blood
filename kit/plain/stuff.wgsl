@@ -160,6 +160,7 @@ fn made_of(kind: u32, at: vec3f, side: vec3f, long: vec3f, below: f32, near: f32
       m.open = mix(0.45, 1.0, solid);
     }
     case WOOD: {
+      // Keep the colour of the timber. Rings and fibres vary its lightness.
       let along = dot(at, long);
       let across = at - long * along;
       if (abs(dot(side, long)) > 0.72) {
@@ -170,7 +171,7 @@ fn made_of(kind: u32, at: vec3f, side: vec3f, long: vec3f, below: f32, near: f32
         let late = smoothstep(0.55, 0.95, ring) * (1.0 - smoothstep(0.95, 1.0, ring));
         let turn = atan2(dot(from_heart, vec3f(1.0, 0.6, 0.0)), dot(from_heart, vec3f(0.0, 0.6, 1.0)));
         let split = (1.0 - smoothstep(0.0, 0.05, abs(fract(turn * 1.11 + 0.3) - 0.5 + (small - 0.5) * 0.08))) * smoothstep(0.25, 0.0, length(from_heart) * (0.5 + big));
-        m.tint = vec3f(1.12, 1.02, 0.88) * (1.0 - 0.42 * late * near) * (1.0 - 0.7 * split) * (0.92 + 0.2 * middle);
+        m.tint = vec3f(1.031) * (1.0 - 0.42 * late * near) * (1.0 - 0.7 * split) * (0.92 + 0.2 * middle);
         m.rough = 0.25;
         m.high = late * 0.0015 - split * 0.006 + (grit - 0.5) * 0.0008;
         m.open = 1.0 - 0.5 * split;
@@ -192,7 +193,7 @@ fn made_of(kind: u32, at: vec3f, side: vec3f, long: vec3f, below: f32, near: f32
         let knot = pieces(knot_at + 3.0);
         let eye = (1.0 - smoothstep(0.05, 0.22, knot.x)) * step(0.72, knot.z);
         let joint = smoothstep(0.5, 0.480, from_edge);
-        m.tint = mix(vec3f(1.12, 1.04, 0.94), vec3f(0.58, 0.47, 0.38), late * 0.75) * (0.80 + 0.34 * fibre) * (0.74 + 0.5 * own.z);
+        m.tint = vec3f(mix(1.05, 0.487, late * 0.75)) * (0.80 + 0.34 * fibre) * (0.74 + 0.5 * own.z);
         m.tint *= (1.0 - 0.5 * pore) * (1.0 - 0.62 * eye) * mix(0.22, 1.0, joint);
         m.rough = 0.08 + late * -0.12 + pore * 0.2 + (1.0 - joint) * 0.2;
         m.high = late * 0.0014 + (fibre - 0.5) * 0.0032 - pore * 0.0016 + joint * 0.006 + eye * 0.002;

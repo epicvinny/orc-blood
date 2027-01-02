@@ -23,6 +23,7 @@ test('a bad source cannot replace the original', async () => {
   await assert.rejects(packPictures(['one.png', '--out', '.']), /exists/);
   await assert.rejects(packPictures(['one.png', '--out', 'two', '--max', '1600']), /expected --max/);
   await assert.rejects(packPictures(['one.png', '--out', 'two', '--cut', '2']), /check --use/);
+  await assert.rejects(packPictures(['one.png', '--out', 'two', '--cut-grid', '3']), /expected --cut-grid/);
 });
 
 // Separate readers: compare actual field order and standard interpolation weights against the source.
@@ -81,6 +82,24 @@ test('native modes, gradient PSNR, JPEG, normal variance and malformed bytes', {
     assert.equal(r.code === 0, ok, r.err);
   };
   const ramp = (x, y) => 5 * x + 3 * y, source = png(32, 32, ramp);
+  // Each tile has the same pattern. The faint strokes on the right
+  // fall below the common cut when four pixels become one.
+  const head = Buffer.alloc(13), sheet = Buffer.alloc(256 * 1025);
+  head.writeUInt32BE(256);
+  head.writeUInt32BE(256, 4);
+  head[8] = 8;
+  head[9] = 6;
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const on = x % 8 < 2 ? x % 2 + y % 2 < 2 : x % 8 < 4 && y % 2 === 0;
+    if (on) sheet[1025 * y + 4 * x + 4] = x < 128 ? 255 : 144;
+  }
+  const atlas = Buffer.concat([source.subarray(0, 8), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(sheet)), chunk('IEND', Buffer.alloc(0))]);
+  const covered = (x) => get('preview').subarray(4 * x, 4 * (x + 64)).filter((a, i) => i % 4 === 3 && a >= 128).length;
+  await run(atlas, 0, 0, true, 128);
+  assert.ok(covered(0) > covered(64));
+  await run(atlas, 0, 2, true, 128);
+  assert.equal(covered(0), 16);
+  assert.equal(covered(64), 16);
   await run(source, 0);
   psnr(get('bc'), 16, bc7, ramp, 43);
   psnr(get('etc'), 16, etc, ramp, 31);

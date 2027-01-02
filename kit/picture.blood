@@ -377,6 +377,8 @@ pub struct Picture {
     pub sea: Option<Sea> = .None
     /// Water that the wind moves, with the same waves as the rules have them: `p.water = .Some(g.water)`. In a game that says `fn waters() -> bool { true }`.
     pub water: Option<Water> = .None
+    /// How full the marked hollows are, from 0 to 1. Leave out for rain alone.
+    pub puddles: Option<f32> = .None
     /// What has stirred that water lately: `p.stirs = g.waves.stirs()`. Without it the picture has no rings and no wakes.
     pub stirs: Vec<Stir> = []
     /// The latest steps in a moving patch of water. Needs Game.clusters and Game.waters.
@@ -413,12 +415,19 @@ pub struct Picture {
     /// Darker darks and fuller colours, as in a film: 0 none of it, 1 all. Shade gets darker and bluer with it, dark skin and dark
     /// wood nearly black: so raise `shade` by about 0.1 and take a less blue `sky`.
     pub vivid: f32 = 0.0
+    /// Contrast of the temporal film around middle grey. Positive deepens shade and lifts bright surfaces.
+    /// Zero keeps the usual curve. Values are limited to -0.8 to 0.8.
+    pub film_contrast: f32 = 0.0
+    /// Neutral light at black on the temporal film in linear units, from 0 to 0.02.
+    pub film_black: f32 = 0.0
     pub filter: Option<ScreenFilter> = .None
     /// Seconds of the game. The picture's own movements, such as sparks and clouds, go by it.
     pub time: f32 = 0.0
     /// So far one sees before everything has faded into the horizon, metres. Half as far, half the colour is left.
     /// 0: for ever.
     pub haze: f32 = 0.0
+    /// Clear metres before haze and low mist begin. Local banks of fog are separate.
+    pub haze_start: f32 = 0.0
     /// Mist that lies low, thick at `mist_level` and thinner with every metre above it. 0: none, 1: at its level one sees about 10 m.
     pub mist: f32 = 0.0
     pub mist_level: f32 = 0.0

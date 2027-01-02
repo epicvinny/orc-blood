@@ -102,8 +102,24 @@ fn Painter.pack_mapped(mut p: Painter, m: kit.Mesh, slot: u64) -> std.bytes.Byte
         p.says("Shape $i needs a place in its pictures at every corner. Use Mesh.mapped throughout.")
         return b
     }
+    let marked = !m.basins.is_empty()
+    if marked && (width == 0.0 || m.triplanar || m.basins.len() != m.corners.len()) {
+        p.says("Shape $i needs one basin depth per corner on a ground mesh with Layers.")
+        return b
+    }
     for k in 0..m.corners.len() {
         let (at, color) = (m.coordinates[k], m.paints[k])
+        // A negative roughness already means to take the thing's finish.
+        // Keep -1 for an unmarked mesh. No wider corner or second buffer.
+        let finish = -1.0f32
+        if marked {
+            let depth = m.basins[k]
+            if !(depth >= 0.0 && depth <= 1.0) {
+                p.says("Shape $i, corner $k needs a basin depth from 0 to 1 metre.")
+                return std.bytes.Bytes.new()
+            }
+            finish = -2.0 - depth
+        }
         if !at.is_finite() || !color.is_finite() || at.x < 0.0 || at.y < 0.0 || at.z < 0.0 || at.x + at.y + at.z > (if width > 0.0 { 1.0001f32 } else { 2.0 }) || at.x > 1.0 || at.y > 1.0 || (width == 0.0 && at.z != 0.0) {
             p.says("Shape $i, corner $k needs finite colour and (u, v, 0) in 0 to 1, or three non-negative shares adding to at most 1.")
             return std.bytes.Bytes.new()
@@ -129,7 +145,7 @@ fn Painter.pack_mapped(mut p: Painter, m: kit.Mesh, slot: u64) -> std.bytes.Byte
             let told = 2.0 + (thin * 15.0 + 0.5).floor() + (1.0 - open) * 0.998
             if extra.z == 0.0 { extra.y = told } else { extra.z = told }
         }
-        for v in [at.x, at.y, color.x.clamp(0.0, 16.0), color.y.clamp(0.0, 16.0), color.z.clamp(0.0, 16.0), -1.0, mark, extra.x, extra.y, extra.z] { b.push_u32_le(v.to_bits()) }
+        for v in [at.x, at.y, color.x.clamp(0.0, 16.0), color.y.clamp(0.0, 16.0), color.z.clamp(0.0, 16.0), finish, mark, extra.x, extra.y, extra.z] { b.push_u32_le(v.to_bits()) }
     }
     b
 }

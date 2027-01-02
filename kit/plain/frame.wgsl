@@ -31,7 +31,8 @@ struct Frame {
   // a wet floor: its height above the camera, how wet, 0 without a mirror, 1 with one, 2 while the mirror is painted; the mirror's sizes
   wet: vec4f,
   // one for each stuff: the layer of its picture and one more, 0 for none; how many pictures go on a metre; what brings the
-  // picture to a mean brightness of 1 (laid.wgsl). The first spare w holds rainfall.
+  // picture to a mean brightness of 1 (laid.wgsl). The first spare w's hold: dampness, fill plus one (zero for
+  // rain alone), the rain on marked hollows, nothing, clear metres before the haze, the film's contrast, its black.
   laid: array<vec4f, 16>,
   // Dust: scattering, reach, looks. The last lane gives light pixels per screen pixel for temporal sampling (0 off).
   beams: vec4f,

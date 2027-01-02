@@ -1,46 +1,80 @@
-/// A packed model remains a normal model, including in shadows. In the main
-/// eye only, compact the triangles of a single solid into one index buffer.
+/// The first trees have plain indices. The second keep a byte per corner
+/// in a page of at most 128 triangles and a table of shared points.
 namespace plain
 
 @derive(Copy)
-struct DenseMesh { mesh: u32, base: u32, groups: u32, active: bool = false, bound: bool = false }
+struct DenseMesh { mesh: u32, base: u32, first: u32, nodes: u32, pages: u32 }
 
 priv fn tree_word(bytes: [u8], i: u64) -> u32 {
     bytes[i].to_u32() | bytes[i + 1].to_u32() << 8 | bytes[i + 2].to_u32() << 16 | bytes[i + 3].to_u32() << 24
 }
 
-/// The tree comes from a file. Prove each range fits and the sum of all
-/// selected groups will fit even if every test in the shader says yes.
+priv fn page_end(b: [u8], at: u64, bits: u32, vertices: u64) -> u64 {
+    let (kind, pages) = (bits >> 16, (bits & 65535).to_u64())
+    if kind < 1 || kind > 2 || pages == 0 || pages > 32 || at + pages * 8 > b.len() { return 0 }
+    let next = at + pages * 8
+    let triangles = 0u64
+    for i in 0..pages {
+        let p = at + i * 8
+        let size = tree_word(b, p + 4)
+        let (count, points) = ((size & 255).to_u64(), (size >> 8).to_u64())
+        if tree_word(b, p).to_u64() * 4 != next || count < 1 || count > 128 || points < 1 || points > 256 { return 0 }
+        let table = next + ((3 * count + 3) / 4) * 4
+        let end = table + ((points * kind.to_u64() * 2 + 3) / 4) * 4
+        if end > b.len() { return 0 }
+        for j in next..next + count * 3 { if b[j].to_u64() >= points { return 0 } }
+        for j in 0..points {
+            let k = table + 2 * kind.to_u64() * j
+            let v = if kind == 1 { b[k].to_u32() | b[k + 1].to_u32() << 8 } else { tree_word(b, k) }
+            if v.to_u64() >= vertices { return 0 }
+        }
+        triangles += count
+        next = end
+    }
+    if triangles > 2048 { 0 } else { next }
+}
+
+/// Validate every lookup before the card can follow it. Unknown trailers
+/// belong to other readers. A broken tree of ours is a load error.
 fn tree_size(bytes: [u8], vertices: u64) -> (u64, u32) {
     let n = bytes.len()
-    if n < 16 { return (0, 0) }
-    if tree_word(bytes, n - 8) != 0x5463726f || tree_word(bytes, n - 4) != 0x31656572 { return (0, 0) }
+    if n < 16 || tree_word(bytes, n - 8) != 0x5463726f { return (0, 0) }
+    let version = tree_word(bytes, n - 4)
+    if version != 0x31656572 && version != 0x32656572 { return (0, 0) }
+    let stride = if version == 0x31656572 { 32u64 } else { 48u64 }
     let bad = (0u64, 1u32)
     let (nodes, size) = (tree_word(bytes, n - 16).to_u64(), tree_word(bytes, n - 12).to_u64())
-    if nodes < 1 || nodes > 65535 * 64 || size > 134217728 || size > n || size % 4 != 0 || size < 16 + nodes * 32 { return bad }
-    let base = n - size
-    let at = nodes * 8
+    if nodes < 1 || nodes > 65535 * 64 || size > 134217728 || size > n || size % 4 != 0 || size < 16 + nodes * stride { return bad }
+    let b = bytes[n - size..n - 16]
+    let at = nodes * stride
     for i in 0..nodes {
-        let p = base + i * 32
-        for k in 0..5u64 {
-            let v = std.f32.from_bits(tree_word(bytes, p + 4 * k))
-            if !v.is_finite() || (k >= 3 && v < 0.0) { return bad }
+        let p = i * stride
+        for k in 0..stride / 4 {
+            if k >= 5 && k < 8 { continue }
+            let v = std.f32.from_bits(tree_word(b, p + 4 * k))
+            if !v.is_finite() || ((k == 3 || k == 4 || k == 11) && v < 0.0) { return bad }
         }
-        let parent = tree_word(bytes, p + 20)
+        let parent = tree_word(b, p + 20)
         if parent != std.u32.MAX && (parent.to_u64() <= i || parent.to_u64() >= nodes) { return bad }
-        let count = tree_word(bytes, p + 28).to_u64()
-        if tree_word(bytes, p + 24).to_u64() != at || count == 0 || count % 3 != 0 || count > 6144 { return bad }
-        at += count
+        if tree_word(b, p + 24).to_u64() * 4 != at { return bad }
+        let count = tree_word(b, p + 28)
+        if stride == 48 {
+            at = page_end(b, at, count, vertices)
+            if at == 0 { return bad }
+        } else {
+            if count == 0 || count % 3 != 0 || count > 6144 { return bad }
+            at += count.to_u64() * 4
+        }
     }
-    if at * 4 + 16 != size { return bad }
-    for k in nodes * 8..at { if tree_word(bytes, base + k * 4).to_u64() >= vertices { return bad } }
+    if at != b.len() { return bad }
+    if stride == 32 {
+        for k in nodes * 8..at / 4 { if tree_word(b, k * 4).to_u64() >= vertices { return bad } }
+    }
     (size, nodes.to_u32())
 }
 
-/// A small tree can contain thousands of indices per node. Share the
-/// copies across the card even if one workgroup could choose every node.
-fn tree_groups(nodes: u32) -> u32 {
-    std.num.max(std.num.min(nodes, 1024), (nodes + 63) / 64)
+fn has_tree(bytes: [u8]) -> bool {
+    bytes.len() >= 16 && tree_word(bytes, bytes.len() - 8) == 0x5463726f
 }
 
 fn Painter.read_tree(mut p: Painter, file: u64, bytes: [u8]) {
@@ -53,73 +87,26 @@ fn Painter.read_tree(mut p: Painter, file: u64, bytes: [u8]) {
         p.says("Model $file has an invalid cluster tree or a cutout. Use orc model --clusters on one solid part.")
         return
     }
-    let base = p.next
-    p.next += 6
-    let depth = if p.clusters.fixed { CULL_DEPTH_WGSL } else { "fn hidden(at: vec3f, r: f32) -> bool { return false; }" }
-    p.out.shader(base, "$FRAME_WGSL$depth$CLUSTER_MESH_WGSL")
-    p.out.buffer(base + 1, size, render.STORAGE)
-    p.out.write_buffer(base + 1, 0, bytes[bytes.len() - size..bytes.len()])
-    p.out.buffer(base + 2, THING_BYTES.to_u64(), render.UNIFORM | render.VERTEX)
-    p.out.buffer(base + 3, size, render.INDEX | render.STORAGE)
-    p.out.buffer(base + 4, 20, render.STORAGE | 0x100)
-    if p.clusters.motion {
-        p.next += 2
-        p.out.buffer(base + 6, 64, render.STORAGE)
-        p.out.group(base + 7, MOVE_LAYOUT, [(.Uniform, FRAME), (.Storage, base + 6), (.Uniform, OLD_FRAME)])
+    if p.vertex_caps[m] > 134217728 || p.clusters.nodes.len() + count.to_u64() * 48 > 134217728 {
+        p.says("Model $file exceeds 128 MiB of cluster points or bounds. Split it into smaller solids.")
+        return
     }
-    if !p.clusters.fixed { p.extra(32, [base + 5, base, FRAME, base + 1, base + 2, base + 3, base + 4]) }
-    p.clusters.models.push(DenseMesh { mesh, base, groups: tree_groups(count) })
-}
-
-fn Painter.pick_trees(mut p: Painter, mut shown: Vec<Draw>, bytes: [u8], old: [u8]) {
-    if p.clusters.models.is_empty() { return }
-    let direct: Vec<Draw> = []
-    for tree in mut p.clusters.models { tree.active = false }
-    for d in shown {
-        let k = p.clusters.models.view_of().find_index { t => t.mesh == d.mesh }
-        if d.count == 1 && !d.opens && !d.harmed && k is .Some(i) {
-            let tree = p.clusters.models[i]
-            // A resize replaces the depth view. Bind it only after the first resize.
-            if p.clusters.fixed && !tree.bound {
-                let b = tree.base
-                p.extra(32, [b + 5, b, FRAME, b + 1, b + 2, b + 3, b + 4, p.clusters.base + CULL_VIEW, 0x80000000 | PYRAMID])
-                p.clusters.models[i].bound = true
-            }
-            let offset = d.first.to_u64() * THING_BYTES.to_u64()
-            p.out.write_buffer(tree.base + 2, 0, bytes[offset..offset + THING_BYTES.to_u64()])
-            // Portable indirect draws start at zero. Give the velocity
-            // pass just the matching previous transform, including cuts.
-            if p.clusters.motion {
-                let prior = d.first.to_u64() * 64
-                p.out.write_buffer(tree.base + 6, 0, old[prior..prior + 64])
-            }
-            p.out.write_buffer(tree.base + 4, 0, [0u8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-            p.extra(33, [tree.base + 5, tree.groups, 1, 1])
-            p.clusters.models[i].active = true
-        } else { direct.push(d) }
-    }
-    shown = move direct
-}
-
-fn Painter.draw_trees(mut p: Painter, pass: u32) {
-    if pass == SHADE { return }
-    let changed = false
-    for i in 0..p.clusters.models.len() {
-        let tree = p.clusters.models[i]
-        if !tree.active { continue }
-        let m = tree.mesh.to_u64()
-        let base = if p.both[m] { BOTH } else { PIPELINES }
-        let painted = pass == THING && base == PIPELINES && p.has_normal(p.sets_of[m])
-        p.out.use_pipeline(p.lit_by(if painted { PAINTED } else { base + pass }))
-        if pass == FORM && p.clusters.motion { p.out.use_group(0, tree.base + 7) ; changed = true }
-        if pass == THING {
-            p.out.use_group(2, if p.sets_of[m] is .Some(k) { p.sets[k].group } else { NO_PICTURES })
-            p.out.use_group(3, if p.old_corners() { SEEN_GROUP } else { OPEN_GROUP })
+    let tree = bytes[bytes.len() - size..bytes.len()]
+    let first = (p.clusters.nodes.len() / 48).to_u32()
+    let pages = 0u32
+    if tree_word(tree, size - 4) == 0x32656572 {
+        p.clusters.nodes.push_bytes(tree[0..count.to_u64() * 48])
+        for i in 0..count.to_u64() { pages += tree_word(tree, i * 48 + 28) & 65535 }
+    } else {
+        for i in 0..count.to_u64() {
+            p.clusters.nodes.push_bytes(tree[i * 32..i * 32 + 32])
+            let _ = put(mut p.clusters.nodes, [0.0, 0.0, 0.0, 1.0])
+            pages += (tree_word(tree, i * 32 + 28) + 383) / 384
         }
-        p.out.vertices(0, MESHES + tree.mesh * 2, 0)
-        p.out.vertices(1, tree.base + 2, 0)
-        p.out.indices(tree.base + 3, 0)
-        p.extra(34, [tree.base + 4, 0])
     }
-    if changed { p.out.use_group(0, MOVE_GROUP) }
+    let base = p.next
+    p.next += 1
+    p.out.buffer(base, size, render.STORAGE)
+    p.out.write_buffer(base, 0, tree)
+    p.clusters.models.push(DenseMesh { mesh, base, first, nodes: count, pages })
 }

@@ -29,18 +29,34 @@ fn rain_ring(at: vec2f, time: f32, rain: f32) -> vec2f {
   return d * (select(0.0, 0.27, h.z < rain) * wave / max(0.01, r));
 }
 
+// The mesh gives the depth to the lip. The height picture breaks up
+// the waterline around pebbles without repeating the shape of the pool.
+fn pool_cover(p: Point, height: f32, rain: f32) -> vec2f {
+  let stored = frame.laid[1].w;
+  let up = normalize(p.normal).y;
+  if (stored == 0.0) { return pooled(height, up, rain); }
+  if (p.surface.z <= 0.0 || stored <= 1.0) { return vec2f(0.0); }
+  let fill = stored - 1.0;
+  let depth = p.surface.z - (1.0 - fill) * 0.03 - 0.016 * height;
+  let rim = smoothstep(vec2f(-0.001, -0.007), vec2f(0.003, -0.001), vec2f(depth));
+  return rim * smoothstep(0.0, 0.003, p.surface.z) * smoothstep(0.93, 0.988, up);
+}
+
 fn soak(s: ptr<function, Surface>, p: Point, coat: Coating, rain: f32) {
-  let wet = coat.color.a * pooled(coat.height, normalize(p.normal).y, rain);
+  let wet = coat.color.a * pool_cover(p, coat.height, rain);
   (*s).albedo *= 1.0 - 0.25 * wet.y;
   if (wet.x <= 0.0) { return; }
   var slope = vec2f(0.0);
   let distance_ = length(p.place);
-  if (distance_ < 12.0) {
-    slope = rain_ring(p.place.xz + sun.eye.xz, frame.more.w, rain) * (1.0 - smoothstep(5.0, 12.0, distance_));
+  let drops = select(rain, frame.laid[2].w, frame.laid[1].w > 0.0);
+  if (drops > 0.0 && distance_ < 12.0) {
+    slope = rain_ring(p.place.xz + sun.eye.xz, frame.more.w, drops) * (1.0 - smoothstep(5.0, 12.0, distance_));
   }
   let flat_ = vec3f(slope.x, 1.0, slope.y);
   (*s).normal = normalize(mix((*s).normal, flat_, 0.98 * wet.x));
   (*s).roughness = mix((*s).roughness, 0.058, wet.x);
+  // Marked hollows keep the ordinary reflection map, including nearby walls.
+  if (frame.laid[1].w > 0.0) { return; }
   // In a shallow pool the reflected ray sees the sky above the bank.
   // The usual Fresnel term still controls the strength at grazing angles.
   let ray = reflect(normalize(p.place), (*s).normal);
@@ -75,7 +91,8 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
   // a fine grain back from a coarse mip. Different periods keep adjacent materials out of step.
   let bend = vec2f(cloudy(vec3f(at * 0.81, 8.1)), cloudy(vec3f(at * 0.93, 1.3)));
   let here = at + 0.18 * bend;
-  let rates = vec4f(1.0, 0.79, 1.31, 0.91);
+  // Each tile at the size that its scan has in the world, for a width of 2.8 m.
+  let rates = vec4f(1.4, 1.22, 1.31, 1.3);
   var base: array<vec3f, 4>;
   var detail: array<vec4f, 4>;
   var raised = vec4f(-1.0);

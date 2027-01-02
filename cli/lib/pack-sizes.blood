@@ -1,16 +1,21 @@
 /// The same PNG and JPEG reader as a game uses, with the costly work done once before delivery.
 namespace blocks
 
-fn coverage(pixels: [u8], cut: u8) -> u64 {
+/// Read one rectangle of a sheet. The slice starts at its first pixel.
+fn coverage(pixels: [u8], cut: u8, stride: u64, w: u64, h: u64) -> u64 {
     let n = 0u64
-    for i in 0..(pixels.len() / 4) { if pixels[i * 4 + 3] >= cut { n += 1 } }
+    for y in 0..h {
+        for x in 0..w { if pixels[(y * stride + x) * 4 + 3] >= cut { n += 1 } }
+    }
     n
 }
 
 /// Move the cut to the nearest group of equal alphas. Fully clear pixels stay clear.
-fn leaves(mut pixels: [u8], cut: u8, wanted: u64) {
+fn leaves(mut pixels: [u8], cut: u8, wanted: u64, stride: u64, w: u64, h: u64) {
     let bins: [u64; 256] = [0; 256]
-    for i in 0..(pixels.len() / 4) { bins[pixels[i * 4 + 3].to_u64()] += 1 }
+    for y in 0..h {
+        for x in 0..w { bins[pixels[(y * stride + x) * 4 + 3].to_u64()] += 1 }
+    }
     let (count, best, here) = (0u64, pixels.len(), cut.to_u64())
     for j in 0..255u64 {
         let at = 255 - j
@@ -22,10 +27,10 @@ fn leaves(mut pixels: [u8], cut: u8, wanted: u64) {
         }
     }
     if here == cut.to_u64() { return }
-    for i in 0..(pixels.len() / 4) {
-        let a = i * 4 + 3
+    for y in 0..h { for x in 0..w {
+        let a = (y * stride + x) * 4 + 3
         pixels[a] = std.num.min(255u64, pixels[a].to_u64() * cut.to_u64() / here).to_u8()
-    }
+    } }
 }
 
 /// Toksvig, "Mipmapping Normal Maps". Average directions as data first, so the length
@@ -67,14 +72,42 @@ fn pack() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
         return 1
     }
     let total = head.width.to_u64() * head.height.to_u64()
-    let goal = if cut > 0 { coverage(pixels[texture.HEAD..texture.HEAD + 4 * total], cut) } else { 0 }
+    // Only data pictures use a paired normal. For colour the last byte can
+    // instead give the number of cutouts across and down the sheet.
+    let grid = if mode == 0 && data[3] > 1 { data[3].to_u64() } else { 1u64 }
+    let goal = 0u64
+    let tiles: Vec<u64> = []
+    if cut > 0 {
+        let stride = head.width.to_u64()
+        if stride % grid != 0 || head.height.to_u64() % grid != 0 { return 1 }
+        let (w, h) = (stride / grid, head.height.to_u64() / grid)
+        for y in 0..grid { for x in 0..grid {
+            let start = texture.HEAD + 4 * (y * h * stride + x * w)
+            let count = coverage(pixels[start..], cut, stride, w, h)
+            goal += count
+            if grid > 1 { tiles.push(count) }
+        } }
+    }
     let variance = if paired { std.sys.Fs.read_regular_bounded("variance", 33554432)? } else { std.bytes.Bytes.new() }
     let (bc, etc, preview) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), false)
     for level in head.levels {
         let (w, h) = (level.width.to_u64(), level.height.to_u64())
         let a = level.offset
         let n = w * h
-        if cut > 0 && n < total { leaves(mut pixels[a..a + n * 4], cut, (goal * n + total / 2) / total) }
+        if cut > 0 && n < total {
+            // Thin strokes and broad leaves lose different amounts of cover.
+            // Keep them separate until a pixel has to span several tiles.
+            if grid > 1 && w >= grid && h >= grid {
+                let (across, down) = (w / grid, h / grid)
+                for y in 0..grid { for x in 0..grid {
+                    let start = a + 4 * (y * down * w + x * across)
+                    let wanted = (tiles[y * grid + x] * n + total / 2) / total
+                    leaves(mut pixels[start..a + n * 4], cut, wanted, w, across, down)
+                } }
+            } else {
+                leaves(mut pixels[a..a + n * 4], cut, (goal * n + total / 2) / total, w, w, h)
+            }
+        }
         if mode == 1 {
             normals(mut pixels[a..a + n * 4], mut variance)
         } else if paired && n < total {

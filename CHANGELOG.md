@@ -8,6 +8,26 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- A river is clear. The bed shows through two or three metres of water, and a deep pool goes dark where it used to glow green. Short ripples carry the mirrored sky in soft lines, and between banks it has the colour of the higher sky.
+
+- The four tiles of a layered ground lie at the size that each scan has in the world, for a tile width of 2.8 metres.
+
+- Gusts pull long, low sheets of spray off breaking crests. Their torn edges drift with the wind.
+
+- Sky light reaches fine spray in shade. A passing fold no longer reveals the edge of the mist.
+
+- Rain darkens upright surfaces as well as the ground. Up close, water runs down stone.
+
+- Mark the hollows in layered ground with `Mesh.basins`. Set `Picture.puddles` to let water rise in them and linger after rain.
+
+- Distant crowns no longer darken where their surface lies further from the eye. The renderer was reading depth as shade as well.
+- `orc pack --cut-grid 4` keeps the covered area of each cutout on a four by four sheet as the picture gets smaller. A thin shape no longer disappears to make room for a thick one beside it.
+- A `.Stain` surface layer tints a material through its mask, leaving relief and reflections alone. Games that match every `kit.Finish` must add a `.Stain` arm.
+
+- Copies of a solid made with `orc model --clusters` now choose their detail separately, including planted copies. Each sun square chooses by its own texel size. New trees use byte indices within a page. Existing trees still work.
+- Use `Picture.haze_start` for clear air in front of distant haze and low mist. A value of zero keeps the usual reach.
+- `Picture.film_contrast` adjusts the slope of the temporal film around middle grey. It defaults to zero. `Picture.film_black` adds a neutral black point in linear light (0 to 0.02, default 0).
+
 - A fall hangs in long threads with dark glass between them, crisp beside the eye and softer from nine metres on. Until now it was one grey veil.
 - River foam seen from close by has crisp edges, holes and dark water between its strands. The open shutter and the soft edge that stand for detail within a pixel far away had turned it to milk in front of a player who wades. Each stretch of a river turns its rafts of foam over in its own time, so the water no longer boils in one rhythm.
 - The clear lip of a short river drop shows only at a real drop, carries threads of air and is no longer a green sheet. Milk in returning water takes the colour of the sky.
@@ -131,6 +151,11 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 ### Breaks
+
+- Temporal film now honours `Picture.vivid` for saturation. Set it to zero for the old colour. Grain is weaker and absent from the sky. Nearby surfaces hide more sky at their edges and in cracks. Thin materials now take light through their pigment from the sky even in shade. No change to game code is required.
+- Short waves on a river now catch their own reflections and broaden the sheen in the distance. Check the strength of `riffles` in quiet reaches. Set it to zero to keep only the measured slopes and wakes.
+
+- Clear water between the rafts now shows the river bed through the moving crests. Air scatters light just under the foam. Check the colour of `river_bed` in the shallows.
 
 - Rivers and breaking waves carry patches of foam that thin at the edges and take their light from the scene. Check the old strengths of `river_foam` and `surf_foam`. No change to existing cuts or cells is needed.
 

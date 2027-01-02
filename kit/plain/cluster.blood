@@ -14,7 +14,7 @@ priv const CULL_MARK: u32 = 7
 priv const CULL_TRAVEL: u32 = 8
 
 @derive(Copy)
-struct Bin { base: u32, mesh: u32, first: u32, args: u32, shadow: bool, near: bool, stride: u32 = 0, wants: Wants = Wants {} }
+struct Bin { base: u32, mesh: u32, first: u32, args: u32, shadow: bool, near: bool, stride: u32 = 0, wants: Wants = Wants {}, dense: bool = false }
 /// Whose pieces may ask for a shape: a bit for each assembly, for those that take it as their finest, as their second or at any distance.
 /// A shape that also stands for itself is wanted always.
 @derive(Copy)
@@ -56,6 +56,13 @@ struct Clusters {
     absent: Vec<u64> = []
     files: Vec<u64> = []
     models: Vec<DenseMesh> = []
+    nodes: std.bytes.Bytes
+    solids: u32 = 0
+    sent: u64 = 0
+    sets: Vec<CutSet> = []
+    direct: CutSet = CutSet {}
+    stored: bool = false
+    retry: bool = false
     occlude: bool = false
     card: str = ""
     bound: u64 = 0
@@ -577,6 +584,7 @@ priv fn Painter.finish_plant(mut p: Painter, move work: PlantWork) {
     p.clusters.visible += size
     let offsets = std.bytes.Bytes.new()
     let reset = std.bytes.Bytes.new()
+    let cuts = CutSet { plants: base }
     let first = 0u32
     for i in 0..seats.len() {
         // The table is sent once. Give an argument row only to shapes
@@ -592,7 +600,15 @@ priv fn Painter.finish_plant(mut p: Painter, move work: PlantWork) {
         if seats[i] == 0 { continue }
         let m = BUILT_IN + (i % slots / 2).to_u32()
         if i % 2 == 0 { p.plant_filter(m.to_u64()) }
-        p.clusters.bins.push(Bin { base, mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots, stride, wants: work.wants[i] })
+        let bin = Bin { base, mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots, stride, wants: work.wants[i] }
+        let tree = p.clusters.models.view_of().find_index { t => t.mesh == m }
+        if tree is .Some(k) {
+            bin.dense = true
+            let squares = maps
+            if p.shadows == .Usual { for r in p.light.reach() { if r > 0.0 { squares += 1 } } }
+            cuts.add_bin(bin, k, seats[i], squares)
+        }
+        p.clusters.bins.push(bin)
         for _ in 0..copies {
             reset.push_u32_le(p.counts[m.to_u64()])
             for _ in 0..4 { reset.push_u32_le(0) }
@@ -618,6 +634,7 @@ priv fn Painter.finish_plant(mut p: Painter, move work: PlantWork) {
     p.out.buffer(base + CULL_ARGS, reset.len(), render.STORAGE | 0x100)
     p.clusters.count += count.to_u32()
     p.clusters.plantings.push(Planting { base, count: count.to_u32(), reset: reset.into_vec() })
+    if !cuts.jobs.is_empty() { p.clusters.sets.push(move cuts) }
     if first_set && p.clusters.motion {
         // One vec4 marks rooted rows. An ordinary list has at least four.
         p.out.buffer(base + CULL_MARK, 16, render.STORAGE)
@@ -627,9 +644,8 @@ priv fn Painter.finish_plant(mut p: Painter, move work: PlantWork) {
 
 fn Painter.drop_depth(mut p: Painter) {
     if p.clusters.fixed {
-        for tree in mut p.clusters.models {
-            if tree.bound { p.out.free(tree.base + 5) ; tree.bound = false }
-        }
+        p.clusters.direct.stale = true
+        for set in mut p.clusters.sets { set.stale = true }
     }
     for i in 0..p.clusters.bound { p.out.free(p.clusters.plantings[i].base + CULL_RUN) }
     p.clusters.bound = 0
@@ -664,6 +680,7 @@ fn Painter.cull(mut p: Painter, picture: kit.Picture, aspect: f32) {
         return
     }
     let _ = put(mut data, [pixels, 0.5, if same { 1.0 } else { 0.0 }, picture.grow_range])
+    p.clusters.retry = p.clusters.fixed && same && p.has_form() && !p.clusters.models.is_empty()
     if !p.clusters.wholes.is_empty() { p.clusters.here = p.clusters.near(cam.at) }
     let maps = outdoor_maps(p.shadows)
     if plants && maps.count > 1 {
@@ -717,7 +734,7 @@ fn Wants.asked(w: Wants, here: Wants) -> bool {
 
 fn Painter.draw_clusters(mut p: Painter, pass: u32, square: u64 = 0) {
     if p.clusters.hidden { return }
-    p.draw_trees(pass)
+    if !p.clusters.models.is_empty() { p.draw_trees(pass, square, false) }
     if p.clusters.count == 0 { return }
     let base = p.clusters.base
     if pass == FORM && p.clusters.motion { p.out.use_group(0, base + CULL_TRAVEL) }
@@ -725,7 +742,7 @@ fn Painter.draw_clusters(mut p: Painter, pass: u32, square: u64 = 0) {
     let last = 0u32
     for i in 0..p.clusters.bins.len() {
         let bin = p.clusters.bins[i]
-        if bin.shadow != (pass == SHADE) || (bin.near && square != 0) || !bin.wants.asked(p.clusters.here) { continue }
+        if bin.dense || bin.shadow != (pass == SHADE) || (bin.near && square != 0) || !bin.wants.asked(p.clusters.here) { continue }
         let layer = if bin.stride == 0 { 0u32 } else { square.to_u32() }
         let m = bin.mesh.to_u64()
         let leaves = m < p.maps.len() && p.maps[m] is .Some(.Foliage(_))

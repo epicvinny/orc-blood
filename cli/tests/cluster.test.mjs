@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { launch } from '../lib/browser.mjs';
+import { launch, onCard } from '../lib/browser.mjs';
 import { Host, streamInfo } from '../web/host.js';
 import { game, says } from './kit.mjs';
 
@@ -52,7 +52,7 @@ test('replacing the inputs keeps the compute pipeline until the shader goes', ()
 });
 
 test('the card picks detail, rejects hidden, tiny and off-screen copies and keeps sun casters', async () => {
-  const browser = await launch();
+  const browser = await launch({ card: onCard() });
   try {
     const page = await browser.newPage();
     const read = (name) => fs.readFileSync(new URL(name, import.meta.url), 'utf8');
@@ -147,49 +147,83 @@ test('the card picks detail, rejects hidden, tiny and off-screen copies and keep
       const squares = [...new Uint32Array(rows.getMappedRange())].filter((_, i) => i % 5 === 1);
       rows.unmap();
       // The near cut keeps both children. At distance the parent alone must win.
-      const words = new Uint32Array(24 + 9 + 4), reals = new Float32Array(words.buffer);
+      const words = new Uint32Array(36), reals = new Float32Array(words.buffer);
       for (let i = 0; i < 3; i++) {
-        reals.set([0, 0, 0, i === 2 ? 1 : 0.5, i === 2 ? 0.25 : 0], 8 * i);
-        words.set([i === 2 ? 0xffffffff : 2, 24 + i * 3, 3], 8 * i + 5);
+        reals.set([0, 0, 0, i === 2 ? 1 : 0.5, i === 2 ? 0.25 : 0], 12 * i);
+        words.set([i === 2 ? 0xffffffff : 2, 24 + i * 3, 3], 12 * i + 5);
+        reals[12 * i + 11] = 1;
       }
-      words.set([0, 1, 2, 2, 1, 3, 0, 1, 3, 3, words.byteLength], 24);
       host.shader(13, mesh);
-      buffer(14, words.byteLength, s, words);
-      const transform = buffer(15, 80, u);
-      const indices = buffer(16, 36, s | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC);
-      const command = buffer(17, 20, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
-      host.run(new Uint8Array(new Uint32Array([32, 9, 18, 13, 1, 14, 15, 16, 17, 6, 0x80000008]).buffer));
-      async function cut(z, groups = 1) {
-        device.queue.writeBuffer(transform, 0, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z]));
-        device.queue.writeBuffer(command, 0, new Uint32Array([0, 1, 0, 0, 0]));
-        host.run(new Uint8Array(new Uint32Array([33, 4, 18, groups, 1, 1]).buffer));
+      const tree = buffer(14, words.byteLength, s, words);
+      const transform = buffer(15, 160, s);
+      const pages = buffer(16, 48, s | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC);
+      const command = buffer(17, 60, s | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+      const jobs = buffer(19, 48, s);
+      buffer(20, 24, s);
+      host.shader(21, mesh.replace('const again = false;', 'const again = true;'));
+      for (const [id, shader] of [[18, 13], [22, 21]]) {
+        host.run(wordsOf(32, 12, id, shader, 1, 14, 15, 5, 16, 6, 0x80000008, 19, 17, 20));
+      }
+      function wordsOf(...a) { return new Uint8Array(new Uint32Array(a).buffer); }
+      async function cut(z, groups = 1, texel = 0, pair = false, again = false) {
+        const row = (depth, scale) => [scale, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, depth, 0, 0, 0, 0, 0, 0, 0, 0];
+        if (!again) {
+          device.queue.writeBuffer(transform, 0, new Float32Array([...row(z, 1), ...row(z, 4)]));
+          device.queue.writeBuffer(command, 0, new Uint32Array(15));
+          const job = new Uint32Array([0, 3, 0, 0xffffffff, pair ? 2 : 1, 0, 0, pair ? 0 : 3, 0, 0, 0, 0]);
+          new Float32Array(job.buffer)[5] = texel;
+          device.queue.writeBuffer(jobs, 0, job);
+        }
+        host.run(wordsOf(33, 4, again ? 22 : 18, groups, 1, 1));
         const encoder = device.createCommandEncoder();
-        const answer = device.createBuffer({ size: 40, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-        encoder.copyBufferToBuffer(command, 0, answer, 0, 4);
-        encoder.copyBufferToBuffer(indices, 0, answer, 4, 36);
+        const answer = device.createBuffer({ size: 52, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        encoder.copyBufferToBuffer(command, again ? 24 : 4, answer, 0, 4);
+        encoder.copyBufferToBuffer(pages, 0, answer, 4, 48);
         device.queue.submit([encoder.finish()]);
         await answer.mapAsync(GPUMapMode.READ);
         const found = new Uint32Array(answer.getMappedRange());
-        return [...found.slice(1, 1 + found[0])];
+        const out = Array.from({ length: found[0] }, (_, i) => {
+          const p = 1 + (again ? 6 : 0) + i * 2;
+          return [found[p], found[p + 1]];
+        });
+        answer.unmap();
+        answer.destroy();
+        return out.sort();
       }
       const hidden = await cut(-20);
-      // The first frame after a camera change may never use yesterday's wall.
+      // The wall moved before lighting. The same cut must fill the hole.
+      const clear = device.createCommandEncoder();
+      for (let i = 0; i < 6; i++) {
+        const view = texture.createView({ baseMipLevel: i, mipLevelCount: 1 });
+        clear.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] }).end();
+      }
+      device.queue.submit([clear.finish()]);
+      const later = await cut(-20, 1, 0, false, true);
       device.queue.writeBuffer(control, 22 * 4, new Float32Array([0]));
       const near = await cut(-5), far = await cut(-20), behind = await cut(5);
       const split = await cut(-5, 2), spread = await cut(-5, 3), parent = await cut(-20, 3);
+      const mixed = await cut(-20, 1, 0, true);
+      const fine = await cut(-20, 1, 0.1), coarse = await cut(-5, 1, 0.3);
       device.queue.writeBuffer(camera, 19 * 4, new Float32Array([0]));
       const low = await cut(-5);
+      device.queue.writeBuffer(tree, 32 * 4, new Float32Array([0, 0, -1, 0.01]));
+      const back = await cut(-20);
       const error = await device.popErrorScope();
       if (error) errors.push(error.message);
       device.destroy();
-      return { counts, squares, near, far, behind, hidden, low, split, spread, parent, errors };
+      return { counts, squares, near, far, behind, hidden, later, fine, coarse, mixed, back, low, split, spread, parent, errors };
     }, [read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cull.wgsl'),
       read('../../kit/plain/frame.wgsl') + read('../../kit/plain/cull_depth.wgsl') + read('../../kit/plain/cluster_mesh.wgsl')]);
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.counts, [2, 1, 1, 1, 1, 0]);
     assert.deepEqual(result.squares, [1, 1, 1, 1, 1, 0, 2, 2, 1, 0]);
-    assert.deepEqual(result.near.sort(), [0, 1, 1, 2, 2, 3]);
-    assert.deepEqual(result.far, [0, 1, 3]);
+    assert.deepEqual(result.near, [[24, 0], [27, 0]]);
+    assert.deepEqual(result.far, [[30, 0]]);
+    assert.deepEqual(result.later, result.far);
+    assert.deepEqual(result.mixed, [[24, 1], [27, 1], [30, 0]]);
+    assert.deepEqual(result.fine, result.near);
+    assert.deepEqual(result.coarse, result.far);
+    assert.deepEqual(result.back, []);
     assert.deepEqual(result.split.sort(), result.near);
     assert.deepEqual(result.spread.sort(), result.near);
     assert.deepEqual(result.parent, result.far);

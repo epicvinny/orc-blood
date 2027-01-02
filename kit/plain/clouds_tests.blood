@@ -7,6 +7,22 @@ fn frame_of(q: kit.Picture) -> Vec<f32> {
     for c in painted(mut p, q, 640, 360) { if c.code == 3 && c.words[0] == FRAME { return [std.f32.from_bits(w) for w in c.words[3..c.words.len()]] } }
     []
 }
+test "clear air delays both kinds of haze and needs no extra frame space" {
+    let q = a_picture()
+    let slot = 1056u64 / 4 + 19
+    assert frame_of(q)[slot] == 0.0
+    q.haze_start = 32.5
+    q.pictured = false
+    let sent = frame_of(q)
+    assert sent.len() * 4 == FRAME_BYTES && sent[slot] == 32.5
+    assert AIR_WGSL.contains("let air = distance - frame.laid[4].w;")
+    assert AIR_WGSL.contains("mist_to(place.y, distance, air)")
+    q.haze_start = -2.0
+    assert frame_of(q)[slot] == 0.0
+    q.haze_start = std.f32.NAN
+    let b = std.bytes.Bytes.with_capacity(FRAME_BYTES)
+    assert !frame_bytes(mut b, q, 0.0, 4, [], 1.5, 300.0, 200.0)
+}
 test "clouds write five numbers, and without them or without a sun these are zeros" {
     let q = a_picture()
     q.time = 12.0
@@ -29,4 +45,13 @@ test "clouds write five numbers, and without them or without a sun these are zer
 test "everything that the sun lights asks the clouds, once" {
     for text in [THING_WGSL, SEA_WGSL, SPRITE_WGSL, BEAMS_WGSL, CROWD_LIGHT_WGSL] { assert text.contains("cloud_shade(") }
     assert AIR_WGSL.contains("if (frame.drift.w <= 0.0) { return 1.0; }") && AIR_WGSL.contains("air_color(normalize(place)) * clouded")
+}
+
+test "the film settings use spare words after the clear distance" {
+    let p = a_picture()
+    p.film_contrast = -0.35
+    p.film_black = 0.004
+    let f = frame_of(p)
+    assert f[1056 / 4 + 23] == -0.35
+    assert f[1056 / 4 + 27] == 0.004
 }

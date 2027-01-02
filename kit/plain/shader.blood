@@ -38,17 +38,22 @@ fn cloud_shade(place: vec3f) -> f32 {
 
 // How much of the low mist lies between the eye and there: it thins out evenly upwards, so its sum has a formula. It starts at
 // the lower of the two ends, where it is thickest, or a high eye would see mist where there is none.
-fn mist_to(place: vec3f) -> f32 {
+fn mist_to(height: f32, distance: f32, air: f32) -> f32 {
   if (frame.ahead.w <= 0.0) { return 0.0; }
+  // Integrate only the part in mist. On a slope it starts at a different height from the eye.
+  let start = height * (frame.laid[4].w / distance);
   let thins = frame.sun_color.w;
-  let rise = abs(place.y) * thins;
-  let low = exp(min((frame.sun.w - min(place.y, 0.0)) * thins, 3.0));
+  let rise = abs(height - start) * thins;
+  let low = exp(min((frame.sun.w - min(height, start)) * thins, 3.0));
   let sum = select((1.0 - exp(-rise)) / rise, 1.0, rise < 0.001);
-  return min(frame.ahead.w * low * sum * length(place), 20.0);
+  return min(frame.ahead.w * low * sum * air, 20.0);
 }
 fn haze_at(place: vec3f) -> f32 {
-  let far = length(place) * frame.more.y;
-  return 1.0 - exp(-far * far - mist_to(place));
+  let distance = length(place);
+  let air = distance - frame.laid[4].w;
+  if (air <= 0.0) { return 0.0; }
+  let far = air * frame.more.y;
+  return 1.0 - exp(-far * far - mist_to(place.y, distance, air));
 }
 // Where a direction lies in the game's own sky, 0 to 1 from left to right.
 fn painted_round(way: vec3f) -> f32 { return fract(atan2(way.x, -way.z) / 6.2831853 + 0.5 + frame.painted[0].y); }
@@ -66,8 +71,8 @@ fn air_color(way: vec3f) -> vec3f {
 }
 fn in_haze(color: vec3f, place: vec3f) -> vec3f {
   // part: haze => return color;
-  // nothing lies between the eye and itself
-  if ((frame.more.y <= 0.0 && frame.ahead.w <= 0.0) || dot(place, place) < 1e-8) { return color; }
+  let clear = frame.laid[4].w;
+  if ((frame.more.y <= 0.0 && frame.ahead.w <= 0.0) || dot(place, place) <= max(clear * clear, 1e-8)) { return color; }
   return mix(color, air_color(normalize(place)) * clouded, haze_at(place));
   // end: haze
 }
@@ -376,7 +381,7 @@ fn from_field(place: vec3f, n: vec3f) -> vec4f {
 fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let ways = u32(local.work.x);
   let steps = u32(local.work.y);
-  let radius = min(94.0, 1.45 * frame.size.y / (2.0 * length(frame.up.xyz) * far));
+  let radius = min(94.0, 2.0 * frame.size.y / (2.0 * length(frame.up.xyz) * far));
   var light = vec3f(0.0);
   var covered = 0.0;
   var sides = vec3f(0.0);
@@ -395,10 +400,10 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       let p = pixel + vec2i(round(axis * (1.0 + s * s * s * radius)));
       if (any(p < vec2i(0)) || any(p >= vec2i(frame.size.xy))) { break; }
       let z = metres(p);
-      if (abs(z - far) > 1.8) { continue; }
+      if (abs(z - far) > 2.0) { continue; }
       let delta = ray_at(p) * z - place;
       let r2 = dot(delta, delta);
-      if (r2 > 3.24 || r2 < 1e-6) { continue; }
+      if (r2 > 4.0 || r2 < 1e-6) { continue; }
       let towards = delta * inverseSqrt(r2);
       let front = dot(towards, n);
       if (front <= 0.055) { continue; }
@@ -413,13 +418,15 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       let fresh = countOneBits(bands & ~mask);
       if (fresh == 0u) { continue; }
       mask |= bands;
-      let weight = f32(fresh) * (1.0 - smoothstep(0.03, 3.24, r2));
+      let weight = f32(fresh) * (1.0 - smoothstep(0.03, 4.0, r2));
       let other = textureLoad(form, p, 0);
       // A spray returns light from both sides. Only part of its silhouette
       // hides the sky from the ground, even between two close sprays.
       let opaque = 1.0 - 0.12 * other.y;
       covered += weight * opaque;
-      let raised = smoothstep(0.009, 0.078, dot(delta, n));
+      // At the foot of a thin caster even a centimetre matters. A fixed
+      // angle rejects normal error on open slopes as the sample recedes.
+      let raised = smoothstep(0.002, 0.026, dot(delta, n)) * smoothstep(0.06, 0.24, front);
       contact = max(contact, raised * opaque * (1.0 - smoothstep(0.03, 0.30, r2)));
       if (local.amount.x > 0.0) {
         let facing = saturate(-dot(towards, unpack_normal(other.zw)));
@@ -432,12 +439,12 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   // Opposing silhouettes close the gap between feet or stones. On an open side
   // the direction sum is large, so the same samples leave the ground in the light.
   let closed = max(0.0, sides.z - length(sides.xy)) / f32(ways);
-  // Between boards or leaves the joint can face in any direction.
-  // Keep a weaker contact there and let a lone silhouette cancel out.
+  // An isolated edge still hides part of the sky, but never as much as a crevice.
+  let edge = sides.z / f32(ways) - closed;
   let strength = mix(0.21 + 0.25 * smoothstep(0.52, 0.92, n.y), 0.23, leaf);
   let shade = strength * smoothstep(0.015, 0.36, closed);
   let share = 1.0 / (16.0 * f32(ways));
-  return vec4f(light * share, saturate(covered * share + shade));
+  return vec4f(light * share, saturate(covered * share + shade + 0.18 * edge));
 }
 
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
@@ -478,7 +485,9 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let contact = saturate(close.a * mix(1.66, 1.36, surface.y));
   let blocked = min(0.76, (contact + roof * (1.0 - contact)) * local.amount.y);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
-  let mirror = mirror_light(place, normal, finish, far, world.rgb);
+  // A reflected hit already has its own light. Only the fallback to the
+  // field can put sky back into a crack that the close samples just hid.
+  let mirror = mirror_light(place, normal, finish, far, world.rgb * (1.0 - blocked));
   let paint = 1.0 - 0.34 * damp;
   return vec4f(indirect * paint + mirror.rgb, 1.0 - (1.0 - blocked) * (1.0 - mirror.a) * paint) * fade;
 }
@@ -685,73 +694,147 @@ fn crown_uv(uv: vec2f, key: f32) -> vec2f {
 }
 "#
 
-pub const CLUSTER_MESH_WGSL: str = r#"// A thread chooses one group, using the same test for itself as for its
-// parent. Their nested bounds and increasing errors make this a single cut.
-// The index buffer is rebuilt on the card. Vertices and materials stay put.
+pub const CLUSTER_MESH_WGSL: str = r#"// Each row of the dispatch chooses a cut for one material and one view.
+// The same sphere and error decide both sides of a parent-child boundary.
+struct Node {
+  ball: vec4f, error: f32, parent: u32, start: u32, pages: u32, cone: vec4f,
+}
 struct Rows { x: vec4f, y: vec4f, z: vec4f, tint: vec4f, surface: vec4f }
-@group(0) @binding(1) var<storage, read> tree: array<u32>;
-@group(0) @binding(2) var<uniform> rows: Rows;
-@group(0) @binding(3) var<storage, read_write> indices: array<u32>;
-@group(0) @binding(4) var<storage, read_write> draw: array<atomic<u32>>;
-
-fn sphere(i: u32, scale: f32) -> vec4f {
-  let p = bitcast<vec4f>(vec4u(tree[i], tree[i + 1u], tree[i + 2u], tree[i + 3u]));
-  let c = vec4f(p.xyz, 1.0);
-  return vec4f(dot(c, rows.x), dot(c, rows.y), dot(c, rows.z), p.w * scale);
+struct Job {
+  first: u32, nodes: u32, row: u32, source: u32,
+  copies: u32, texel: f32, output: u32, later: u32,
+  wait: u32, both: u32, width: u32, pad: u32,
 }
-fn fits(i: u32, b: vec4f, pixels: f32) -> bool {
-  let error = bitcast<f32>(tree[i + 4u]);
-  return error == 0.0 || error * pixels <= dot(frame.ahead.xyz, b.xyz) - b.w;
+struct Command { vertices: u32, copies: atomic<u32>, start: u32, base: u32, row: u32 }
+@group(0) @binding(1) var<storage, read> nodes: array<Node>;
+@group(0) @binding(2) var<storage, read> rows: array<Rows>;
+@group(0) @binding(3) var<storage, read> planted: array<u32>;
+@group(0) @binding(4) var<storage, read_write> pages: array<vec2u>;
+@group(0) @binding(7) var<storage, read> jobs: array<Job>;
+@group(0) @binding(8) var<storage, read_write> draws: array<Command>;
+@group(0) @binding(9) var<storage, read_write> waiting: array<u32>;
+
+fn sphere(b: vec4f, t: Rows, scale: f32) -> vec4f {
+  let c = vec4f(b.xyz, 1.0);
+  return vec4f(dot(c, t.x), dot(c, t.y), dot(c, t.z), b.w * scale);
 }
-
-// A whole group copies each strip together. Using one lane per strip
-// would read several hundred unrelated indices between adjacent lanes.
-var<workgroup> kept: atomic<u32>;
-var<workgroup> strips: array<vec3u, 64>;
-
-fn choose(node: u32) {
-  let count = tree[arrayLength(&tree) - 4u];
-  if (node >= count) { return; }
-  let i = node * 8u;
-  let axes = transpose(mat3x3f(rows.x.xyz, rows.y.xyz, rows.z.xyz));
-  let scale = max(length(axes[0]), max(length(axes[1]), length(axes[2])));
-  let b = sphere(i, scale);
-  let limit = clamp(3.0 - frame.right.w, 1.0, 3.0);
-  let pixels = scale * frame.size.y * 0.5 / (limit * length(frame.up.xyz));
-  if (!fits(i, b, pixels)) { return; }
-  let parent = tree[i + 5u];
-  if (parent < count && fits(parent * 8u, sphere(parent * 8u, scale), pixels)) { return; }
+fn fits(error: f32, b: vec4f, pixels: f32, texel: f32) -> bool {
+  return error == 0.0 || error * pixels <= select(dot(frame.ahead.xyz, b.xyz) - b.w, texel, texel > 0.0);
+}
+fn outside(b: vec4f) -> bool {
   let m = transpose(frame.matrix);
   let c = vec4f(b.xyz, 1.0);
   for (var j = 0u; j < 2u; j++) {
     let a = m[3] + m[j];
     let d = m[3] - m[j];
-    if (dot(c, a) < -b.w * length(a.xyz) || dot(c, d) < -b.w * length(d.xyz)) { return; }
+    if (dot(c, a) < -b.w * length(a.xyz) || dot(c, d) < -b.w * length(d.xyz)) { return true; }
   }
-  if (dot(c, m[3] - m[2]) < -b.w) { return; }
-  if (hidden(b.xyz, b.w)) { return; }
-  let src = tree[i + 6u];
-  let n = tree[i + 7u];
-  let first = atomicAdd(&draw[0], n);
-  strips[atomicAdd(&kept, 1u)] = vec3u(src, first, n);
+  return dot(c, m[3] - m[2]) < -b.w;
 }
-
-@compute @workgroup_size(64)
-fn cs(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) grid: vec3u,
-      @builtin(local_invocation_index) lane: u32) {
-  // tree_groups gives each workgroup one to 64 consecutive nodes.
-  let nodes = tree[arrayLength(&tree) - 4u];
-  let width = (nodes + grid.x - 1u) / grid.x;
-  if (lane < width) { choose(group.x * width + lane); }
-  workgroupBarrier();
-  let count = atomicLoad(&kept);
-  for (var i = 0u; i < count; i++) {
-    let part = strips[i];
-    for (var j = lane; j < part.z; j += 64u) {
-      indices[part.y + j] = tree[part.x + j];
+fn choose(job: Job, id: u32, index: u32) {
+  let row = job.row + index / job.nodes;
+  let i = job.first + index % job.nodes;
+  let t = rows[row];
+  let axes = transpose(mat3x3f(t.x.xyz, t.y.xyz, t.z.xyz));
+  let squared = vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
+  let scale = sqrt(max(squared.x, max(squared.y, squared.z)));
+  let b = sphere(nodes[i].ball, t, scale);
+  let eye = job.texel == 0.0;
+  if (!again) {
+    let limit = clamp(3.0 - frame.right.w, 1.0, 3.0);
+    let pixels = scale * select(1.0, frame.size.y * 0.5 / (limit * length(frame.up.xyz)), eye);
+    if (!fits(nodes[i].error, b, pixels, job.texel)) { return; }
+    let parent = nodes[i].parent;
+    if (parent < job.nodes) {
+      let p = job.first + parent;
+      if (fits(nodes[p].error, sphere(nodes[p].ball, t, scale), pixels, job.texel)) { return; }
+    }
+    if (eye) {
+      if (outside(b)) { return; }
+      // Undo the copy's rotation and stretch. Normals in the cone and
+      // the radius used to widen it both live in the original mesh.
+      let cone = nodes[i].cone;
+      if (job.both == 0u && cone.w < 1.0) {
+        let d = (b.xyz * axes) / squared;
+        if (dot(cone.xyz, d) > length(d) * cone.w + nodes[i].ball.w) { return; }
+      }
     }
   }
+  if (eye && job.later != 0u && hidden(b.xyz, b.w)) {
+    if (!again) {
+      let k = atomicAdd(&draws[3u * id + 2u].copies, 1u);
+      waiting[job.wait + k] = index;
+    }
+    return;
+  }
+  let size = nodes[i].pages;
+  let kind = size >> 16u;
+  let start = nodes[i].start;
+  let count = select((size + 383u) / 384u, size & 65535u, kind != 0u);
+  let first = select(job.output, job.later, again) +
+              atomicAdd(&draws[3u * id + u32(again)].copies, count);
+  for (var j = 0u; j < count; j++) {
+    // Original files have plain 32 bit indices. For those the top seven
+    // bits hold the triangle count minus one. New files have a page table.
+    let n = min(128u, size / 3u - 128u * j);
+    let raw = (start + 384u * j) | ((n - 1u) << 25u);
+    pages[first + j] = vec2u(select(raw, start + 2u * j, kind != 0u), row | (kind << 30u));
+  }
 }
+
+const again = false;
+@compute @workgroup_size(64)
+fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid: vec3u) {
+  let job = jobs[id.y];
+  if (job.texel < 0.0 || (again && job.later == 0u)) { return; }
+  var copies = job.copies;
+  if (job.source != 0xffffffffu) { copies = planted[job.source]; }
+  var end = copies * job.nodes;
+  if (again) { end = atomicLoad(&draws[3u * id.y + 2u].copies); }
+  for (var i = id.x; i < end; i += grid.x * 64u) {
+    var index = i;
+    if (again) { index = waiting[job.wait + i]; }
+    choose(job, id.y, index);
+  }
+}
+"#
+
+pub const CLUSTER_PAGE_WGSL: str = r#"// The instance attributes name a page and a copy. Fetch only the points
+// that made the cut. A short page ends in degenerate triangles.
+struct CopyRows { x: vec4f, y: vec4f, z: vec4f, tint: vec4f, finish: vec4f }
+struct SolidPoint { a: vec4f, b: vec4f, paint: vec4f, shine: vec4f }
+@group(0) @binding(3) var<storage, read> solid: array<SolidPoint>;
+@group(0) @binding(4) var<storage, read> tree: array<u32>;
+@group(0) @binding(5) var<storage, read> copies: array<CopyRows>;
+
+fn point_of(page: u32, kind: u32, k: u32) -> u32 {
+  if (kind == 0u) {
+    let n = 3u * ((page >> 25u) + 1u);
+    return tree[(page & 0x1ffffffu) + min(n - 1u, k)];
+  }
+  let first = tree[page];
+  let n = (tree[page + 1u] & 255u) * 3u;
+  let i = min(n - 1u, k);
+  let local = (tree[first + i / 4u] >> (8u * (i % 4u))) & 255u;
+  let table = first + (n + 3u) / 4u;
+  if (kind == 1u) { return (tree[table + local / 2u] >> (16u * (local % 2u))) & 65535u; }
+  return tree[table + local];
+}
+
+@vertex fn vs(@location(0) page: u32, @location(1) item: u32, @builtin(vertex_index) k: u32) -> Point {
+  let instance = item & 0x3fffffffu;
+  let t = copies[instance];
+  let v = solid[point_of(page, item >> 30u, k)];
+  let corner = v.a.xyz;
+  let normal = vec3f(v.a.w, v.b.xy);
+  let uv = v.b.zw;
+  let paint = v.paint;
+  let shine = v.shine;
+  let x = t.x;
+  let y = t.y;
+  let z = t.z;
+  let color = t.tint;
+  let surface = t.finish;
 "#
 
 pub const CROWD_WGSL: str = r#"// Shared by the depth, light and shadow passes. Body coordinates count in heights from the middle.
@@ -2088,7 +2171,8 @@ struct Frame {
   // a wet floor: its height above the camera, how wet, 0 without a mirror, 1 with one, 2 while the mirror is painted; the mirror's sizes
   wet: vec4f,
   // one for each stuff: the layer of its picture and one more, 0 for none; how many pictures go on a metre; what brings the
-  // picture to a mean brightness of 1 (laid.wgsl). The first spare w holds rainfall.
+  // picture to a mean brightness of 1 (laid.wgsl). The first spare w's hold: dampness, fill plus one (zero for
+  // rain alone), the rain on marked hollows, nothing, clear metres before the haze, the film's contrast, its black.
   laid: array<vec4f, 16>,
   // Dust: scattering, reach, looks. The last lane gives light pixels per screen pixel for temporal sampling (0 off).
   beams: vec4f,
@@ -2178,8 +2262,7 @@ fn crisp(uv: vec2f, c: vec3f) -> vec3f {
                               * (1.0 - smoothstep(0.55, 1.0, contrast)));
   return clamp(c + gain * edge, min(c, low), max(c, high));
 }
-fn lens_light(uv: vec2f) -> vec3f {
-  let c = textureSampleLevel(light, smooth_, uv, 0.0);
+fn lens_light(uv: vec2f, c: vec4f) -> vec3f {
   if (film.lens.w > 0.0) {
     let radius = min(6.0, 4.0 * abs(1.0 - film.lens.w * max(c.a, 0.0) / frame.matrix[3].z));
     if (radius > 0.6) {
@@ -2215,10 +2298,34 @@ fn lens_light(uv: vec2f) -> vec3f {
 fn print_light(c: vec3f) -> vec3f {
   let y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
   let toe = 0.64 + 0.50 * y / (y + 0.09);
-  let middle = y * toe;
+    // Keep the pivot still and both ends monotone, even at the strongest setting.
+    // When softening the midtones, leave bright speculars to the shoulder.
+    let contrast = frame.laid[5].w;
+    let strength = contrast - min(0.0, contrast) * smoothstep(0.14, 0.25, y);
+    let slope = 1.0 + strength * (y - 0.085) / (y + 0.085);
+    let middle = y * toe * slope;
   let hot = max(0.0, middle - 0.38);
   let bent = min(middle, 0.38) + 0.62 * hot / (hot + 0.62);
-  let color = c * (bent / max(y, 0.000001));
+  var color = c * (bent / max(y, 0.000001));
+  if (frame.up.w > 0.0) {
+    // Add colour about luminance. Stop all three channels together when
+    // the darkest one reaches black, or a deep shadow changes hue.
+    let low = min(color.r, min(color.g, color.b));
+    let gain = min(frame.up.w, low / max(0.000001, bent - low));
+        // Let dark surfaces keep their own colour. Approximate the two Lab
+        // opponent axes by the derivative of the cube root about this grey.
+        let axes = vec2f(dot(color, vec3f(36.8, -56.5, 19.7)),
+                         dot(color, vec3f(13.0, 40.4, -53.4)));
+        let lift = 1.0 + gain * smoothstep(0.035, 0.165, bent);
+        let chroma = length(axes) * lift / pow(max(bent, 0.008), 0.666667);
+        let excess = max(0.0, chroma - 18.0);
+        let roll = (18.0 + 7.0 * excess / (7.0 + excess)) / max(18.0, chroma);
+        // Retain the colour of accents such as flowers in direct light.
+        let vivid = mix(roll, 1.0, smoothstep(42.0, 68.0, chroma) * smoothstep(0.12, 0.42, bent));
+        color = bent + (color - bent) * (lift * vivid);
+  }
+    // A neutral print floor lifts the toe, falling away before the shoulder.
+    color += vec3f(frame.laid[6].w / (1.0 + 10.0 * y));
   return mix(color, vec3f(bent), 0.60 * smoothstep(0.65, 2.8, y));
 }
 
@@ -2229,7 +2336,8 @@ fn print_light(c: vec3f) -> vec3f {
   var gain = frame.tone.x * (1.0 - 0.30 * dot(off, off));
   if (film.lens.x > 0.0) { gain *= exp2(textureLoad(meter, vec2i(0), 0).r); }
   // filter: night
-  var c = lens_light(uv);
+  let centre = textureSampleLevel(light, smooth_, uv, 0.0);
+  var c = lens_light(uv, centre);
   // part: glow composite => c = max(c, vec3f(0.0));
   if (frame.tone.y > 0.0) {
     let scattered = textureSampleLevel(glow, smooth_, uv, 0.0).rgb;
@@ -2242,9 +2350,10 @@ fn print_light(c: vec3f) -> vec3f {
   var rgb = print_light(max(c * gain, vec3f(0.0)));
   // filter: light in the drops
   // filter: colours
-  // A fixed pattern, half an eight-bit step. It must not crawl in a still sky.
+  // The resolved alpha holds reverse depth. Leave the sky alone.
   let noise = fract(52.9829189 * fract(dot(floor(p.at.xy), vec2f(0.06711056, 0.00583715)))) - 0.5;
-  return vec4f(on_screen(clamp(rgb, vec3f(0.0), vec3f(1.0))) + noise / 255.0, 1.0);
+  let grain = select(0.0, noise * (0.36 / 255.0), centre.a > 0.0);
+  return vec4f(on_screen(clamp(rgb, vec3f(0.0), vec3f(1.0))) + grain, 1.0);
 }
 "#
 
@@ -3204,18 +3313,34 @@ fn rain_ring(at: vec2f, time: f32, rain: f32) -> vec2f {
   return d * (select(0.0, 0.27, h.z < rain) * wave / max(0.01, r));
 }
 
+// The mesh gives the depth to the lip. The height picture breaks up
+// the waterline around pebbles without repeating the shape of the pool.
+fn pool_cover(p: Point, height: f32, rain: f32) -> vec2f {
+  let stored = frame.laid[1].w;
+  let up = normalize(p.normal).y;
+  if (stored == 0.0) { return pooled(height, up, rain); }
+  if (p.surface.z <= 0.0 || stored <= 1.0) { return vec2f(0.0); }
+  let fill = stored - 1.0;
+  let depth = p.surface.z - (1.0 - fill) * 0.03 - 0.016 * height;
+  let rim = smoothstep(vec2f(-0.001, -0.007), vec2f(0.003, -0.001), vec2f(depth));
+  return rim * smoothstep(0.0, 0.003, p.surface.z) * smoothstep(0.93, 0.988, up);
+}
+
 fn soak(s: ptr<function, Surface>, p: Point, coat: Coating, rain: f32) {
-  let wet = coat.color.a * pooled(coat.height, normalize(p.normal).y, rain);
+  let wet = coat.color.a * pool_cover(p, coat.height, rain);
   (*s).albedo *= 1.0 - 0.25 * wet.y;
   if (wet.x <= 0.0) { return; }
   var slope = vec2f(0.0);
   let distance_ = length(p.place);
-  if (distance_ < 12.0) {
-    slope = rain_ring(p.place.xz + sun.eye.xz, frame.more.w, rain) * (1.0 - smoothstep(5.0, 12.0, distance_));
+  let drops = select(rain, frame.laid[2].w, frame.laid[1].w > 0.0);
+  if (drops > 0.0 && distance_ < 12.0) {
+    slope = rain_ring(p.place.xz + sun.eye.xz, frame.more.w, drops) * (1.0 - smoothstep(5.0, 12.0, distance_));
   }
   let flat_ = vec3f(slope.x, 1.0, slope.y);
   (*s).normal = normalize(mix((*s).normal, flat_, 0.98 * wet.x));
   (*s).roughness = mix((*s).roughness, 0.058, wet.x);
+  // Marked hollows keep the ordinary reflection map, including nearby walls.
+  if (frame.laid[1].w > 0.0) { return; }
   // In a shallow pool the reflected ray sees the sky above the bank.
   // The usual Fresnel term still controls the strength at grazing angles.
   let ray = reflect(normalize(p.place), (*s).normal);
@@ -3250,7 +3375,8 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
   // a fine grain back from a coarse mip. Different periods keep adjacent materials out of step.
   let bend = vec2f(cloudy(vec3f(at * 0.81, 8.1)), cloudy(vec3f(at * 0.93, 1.3)));
   let here = at + 0.18 * bend;
-  let rates = vec4f(1.0, 0.79, 1.31, 0.91);
+  // Each tile at the size that its scan has in the world, for a width of 2.8 m.
+  let rates = vec4f(1.4, 1.22, 1.31, 1.3);
   var base: array<vec3f, 4>;
   var detail: array<vec4f, 4>;
   var raised = vec4f(-1.0);
@@ -4054,24 +4180,48 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   return abs(dot(view, normalize(vec3f(-r.lies.x, 1.0, -r.lies.y))));
 }
 
-// Two trains on each line drift past one another even in a steady flow.
-fn two_scales(p: vec2f, seed: vec2f, run: f32, dx: vec2f, dy: vec2f) -> vec2f {
-  let step_ = vec2f(0.5257, 0.8507) * (water.rest.w * run);
-  let big = textureSampleGrad(ripple_tile, repeated, (p + step_ * 0.16) / 2.3 + seed, dx / 2.3, dy / 2.3);
-  let small = textureSampleGrad(ripple_tile, repeated, (p - step_ * 0.12) / 1.31 + seed.yx, dx / 1.31, dy / 1.31);
-  return (big.xy + small.xy - 1.0) * 2.0;
+// Each line changes while it has no weight. Keep the sum of the
+// squared weights at one or the water goes flat twice per turn.
+fn wave_weights(beat: f32) -> vec2f {
+  // The speed changes over the whole interval between two cuts.
+  // Leave a quarter of a beat clear on either side of the change.
+  let a = smoothstep(0.28, 0.72, 1.0 - abs(fract(beat) * 2.0 - 1.0));
+  return normalize(vec2f(a, 1.0 - a));
 }
 
-fn ripples_by(p: vec2f, seed: vec2f, run: f32, at: vec2f, gx: vec2f, gy: vec2f, dx: vec2f, dy: vec2f) -> vec2f {
-  let squeezed = sqrt(max(dot(dx, dx), dot(dy, dy)) / max(max(dot(gx, gx), dot(gy, gy)), 0.0000001));
-  let off = smoothstep(1.3, 2.2, squeezed);
-  var sum = vec2f(0.0);
-  if (off < 1.0) {
-    let most = sqrt(max(dot(dx, dx), dot(dy, dy)));
-    sum = two_scales(p, seed, run, vec2f(most, 0.0), vec2f(0.0, most)) * (1.0 - off);
-  }
-  if (off > 0.0) { sum += two_scales(at, seed, 0.9, gx, gy) * off; }
-  return sum;
+// Only a surveyed line has one speed along its whole length. In a
+// changing current carry a patch for at most a quarter of a second.
+fn wave_age(beat: f32) -> vec2f {
+  return (fract(vec2f(beat, beat + 0.5)) - 0.5) * 0.5;
+}
+
+fn wave_steepness(speed: f32, depth: f32, grade: f32, unrest: f32) -> f32 {
+  let shoal = 1.0 - smoothstep(0.18, 1.2, depth);
+  let rush = smoothstep(0.20, 2.35, speed);
+  let broken = smoothstep(0.02, 0.28, grade + unrest * 1.5);
+  return (0.05 + rush * (0.15 + 0.05 * shoal) + 0.09 * broken) * smoothstep(0.0, 0.09, depth);
+}
+
+// A pixel crossing a crest sees the mean tilt. Keep the missing
+// variance for the reflection, including where a chart folds back.
+fn wave_share(pixel: f32, length_: f32) -> f32 {
+  return 1.0 - smoothstep(0.10, 0.55, pixel / length_);
+}
+
+fn wave_pair(a: vec2f, b: vec2f, beat: f32, span: f32, pixel: f32) -> vec2f {
+  let scale = f32(textureDimensions(ripple_tile).x) / span;
+  let level = log2(max(1.0, pixel * scale));
+  let seed = vec2f(0.618, 0.755);
+  let x = textureSampleLevel(ripple_tile, repeated, a / span + fract(floor(beat) * seed), level).xy;
+  let y = textureSampleLevel(ripple_tile, repeated, b / span + fract(floor(beat + 0.5) * seed + 0.37), level).xy;
+  let w = wave_weights(beat);
+  return (x - 0.5) * w.x + (y - 0.5) * w.y;
+}
+
+fn wave_pixel(a: vec2f, b: vec2f, w: vec2f) -> f32 {
+  let x = max(length(dpdx(a)), length(dpdy(a)));
+  let y = max(length(dpdx(b)), length(dpdy(b)));
+  return length(vec2f(x, y) * w);
 }
 
 fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
@@ -4111,7 +4261,7 @@ fn eddies(uv: vec2f) -> vec2f {
   var flow = r.runs.xy;
   var white = mix(r.trail, r.runs.z, 0.32);
   var air = white;
-  var lines = vec4f(r.down.z, r.down.w, r.down.z, r.down.w);
+  var lines = vec4f(0.0);
   if (mapped) {
     let chart = textureSampleGrad(current, soft_, uv, 0, ux, uy);
     flow = chart.xy * vec2f(10.0, 8.0) - vec2f(2.0, 4.0);
@@ -4124,20 +4274,21 @@ fn eddies(uv: vec2f) -> vec2f {
   let speed = length(flow);
   let direction = mix(vec2f(1.0, 0.0), flow / max(speed, 0.05), saturate(speed * 3.0));
   let go = direction / max(length(direction), 0.0001);
-  let beat = select(r.down.z * 0.06, r.runs.x * 0.5, mapped);
-  let wa = smoothstep(0.10, 0.90, 1.0 - abs(fract(beat) * 2.0 - 1.0));
-  let gain = inverseSqrt(wa * wa + (1.0 - wa) * (1.0 - wa));
-  let runs = select(vec2f(speed), vec2f(r.runs.w, -r.trail), mapped);
-  let a = across_tile(vec2f(lines.y, (lines.x - time) * runs.x));
-  let b = across_tile(vec2f(lines.w, (lines.z - time) * runs.y));
-  let seed = vec2f(0.618, 0.755);
-  // Where the current fans out or shears, the chart's own axes are squeezed and would draw the ripples into hatching.
-  // There they stand in the world instead, as boils do.
-  let gx = dpdx(world.xz);
-  let gy = dpdy(world.xz);
-  let first = ripples_by(a, fract(floor(beat) * seed), runs.x, world.xz, gx, gy, dpdx(a), dpdy(a));
-  let second = ripples_by(b, fract(floor(beat + 0.5) * seed + 0.37), runs.y, world.xz, gx, gy, dpdx(b), dpdy(b));
-  var ripples = stream_axes(from_tile(mix(second, first, wa)), go) * (0.55 * gain);
+  let gx = dpdx(r.place.xz);
+  let gy = dpdy(r.place.xz);
+  let pixel = max(length(gx), length(gy));
+  let beat = time * 2.0;
+  let age = wave_age(beat);
+  let a = r.down.wz - flow.yx * age.x;
+  let b = r.down.wz - flow.yx * age.y;
+  // A chart gives seconds from each line and one constant speed on
+  // that line. A stream without a chart uses the two short rides too.
+  let drift = select(beat, r.runs.x * 0.5, mapped);
+  let first = select(a, vec2f(lines.y, (lines.x - time) * r.runs.w), mapped);
+  let second = select(b, vec2f(lines.w, (lines.z - time) * -r.trail), mapped);
+  let large = wave_pixel(first, second, wave_weights(drift));
+  let small = wave_pixel(a, b, wave_weights(beat));
+  let stretch = smoothstep(1.3, 2.4, large / max(pixel, 0.00001));
 
   // The standing pillows move much less than the water passing over them.
   var still = vec2f(dot(r.lies.xy, way), dot(r.lies.xy, across));
@@ -4169,8 +4320,6 @@ fn eddies(uv: vec2f) -> vec2f {
       threads = drop * bent;
     }
   }
-  ripples *= (mix(0.12, 1.35, smoothstep(0.2, 2.4, speed)) + rest * 4.0) * saturate(deep * 9.0) * water.banks.w;
-
   // Stretch the rafts along the run. Count the vertical drop as well as
   // the distance downstream so a steep face does not smear into a curtain.
   let grade = min(abs(dot(r.lies.xy, way)), 1.7);
@@ -4181,20 +4330,30 @@ fn eddies(uv: vec2f) -> vec2f {
   drawn_out = 0.24;
   scattered = pool * (1.0 - smoothstep(0.37, 0.64, white));
   let broken = smoothstep(1.4, 3.6, speed);
-  // Short, steep faces turn the sky in and out of view at the eye.
   let near = (1.0 - smoothstep(5.0, 15.0, far)) * (1.0 - falling);
-  ripples *= 1.0 + near * 0.85;
-  // A texel spanning 7.5 cm leaves at least two samples per 15 cm wave.
-  let level = log2(f32(textureDimensions(ripple_tile).x) * (0.075 / 2.3));
-  // The long waves stand over the bed. Moving a world tile in one
-  // direction would carry the reflection upstream beyond a bend.
-  let long = textureSampleLevel(ripple_tile, repeated, world.xz / 2.3, level).xy - 0.5;
-  // In quiet water a dark bank reflected among the glints also breaks
-  // into lines. Gather the shortest waves in the width of the reflection.
-  let calm = near * (1.0 - smoothstep(0.45, 1.35, speed));
-  ripples = mix(ripples, vec2f(dot(long, way), dot(long, across)) * (0.65 * water.banks.w), 0.80 * calm);
-  ripples *= 1.0 - falling * 0.60 * (1.0 - broken);
-  ripples *= 1.0 - 0.74 * lip;
+  // Long crests lie across the stream. In the shallows, water
+  // pouring round a stone sets up a second train pinned to the bed.
+  let steepness = wave_steepness(speed, deep, grade, rest);
+  let strength = steepness * water.banks.w * (1.0 - 0.74 * lip);
+  let chop = mix(0.44, 1.12, smoothstep(0.05, 0.24, steepness));
+  let pinned = max(stretch, 0.65 * smoothstep(0.03, 0.25, grade + abs(still.y) + rest));
+  // The short crests carry most of the tilt. Led by the long ones the
+  // mirrored sky stands in broad flat patches.
+  let amplitudes = normalize(vec3f(1.0 - pinned, chop * 2.0, pinned));
+  let sweep = speed / 120.0;
+  let broad = max(large, 0.75 * pixel);
+  let fine = max(small, 0.75 * pixel);
+  let visible = amplitudes * vec3f(wave_share(max(broad, sweep), 0.20),
+    wave_share(max(fine, sweep), 0.08), wave_share(pixel, 0.16));
+  let long_crest = wave_pair(first, second, drift, 2.0, broad);
+  let short_crest = from_tile(wave_pair(across_tile(a), across_tile(b), beat + 2.0, 0.80, fine));
+  let level = log2(max(1.0, pixel * f32(textureDimensions(ripple_tile).x) / 1.6));
+  let standing = textureSampleLevel(ripple_tile, repeated, r.down.wz / 1.6, level).xy - 0.5;
+  // The tile stores tilts about half. Convert its typical spread of
+  // 0.18 to unit slope before applying the strength of the current.
+  let waves = visible.x * long_crest + visible.y * short_crest + visible.z * standing;
+  let ripples = stream_axes(waves, go) * (5.5 * strength);
+  let variance = strength * strength * saturate(1.0 - dot(visible, visible));
   // Bends much longer than they are deep: the strands swing and never fold.
   let sway = eddies(r.down.wz * vec2f(0.047, 0.026) + time * vec2f(0.006, -0.040)) * 0.62;
   falls = falling;
@@ -4229,55 +4388,67 @@ fn eddies(uv: vec2f) -> vec2f {
   let shade = max(dot(rim, sun.to_sun.xz), 0.0);
   foam.colour *= 1.0 - shade * 0.65;
   let distance = saturate(far / 260.0);
-  var slope = still + ripples * (1.0 - 0.7 * foam.rough) + stream_axes(foam.lean, go);
-  slope *= mix(1.0, 0.55, distance);
-  slope /= 1.0 + 0.12 * length(slope);
-  let lean = slope.x * way + slope.y * across + ring.xy + live.lean * live.share + rim;
-  var n = normalize(vec3f(-lean.x, 1.0, -lean.y));
-  var ray = reflect(-view, n);
-  if (ray.y < 0.012) {
-    ray.y = max(abs(ray.y), 0.012);
-    ray = normalize(ray);
-    n = normalize(view + ray);
-  }
-  // Small waves turn the mirrored ray further from one pixel to the next than the far bank is wide.
-  // Ask the water alone. The rim of a raft would make four pixels flash at once.
-  let bare = (still + ripples) * mix(1.0, 0.55, distance);
-  let swell = bare.x * way + bare.y * across;
-  let turn_x = dpdx(swell);
-  let turn_y = dpdy(swell);
-  let turn = select(turn_x, turn_y, dot(turn_y, turn_y) > dot(turn_x, turn_x));
-  let tilt = turn * (min(1.0, 0.12 / max(length(turn), 0.0001)) * (1.0 - foam.rough));
-  // A facet leaning along the view sends the ray up and down the bank. Across a grazing view it hardly turns it.
-  let heading = view.xz / max(length(view.xz), 0.0001);
-  let along = dot(tilt, heading);
-  let cone = vec2f(length(tilt - heading * along) * saturate(dot(n, view)), abs(along)) * 1.6;
+  let slope = still + stream_axes(foam.lean, go);
+  let base = slope * (mix(1.0, 0.55, distance) / (1.0 + 0.12 * length(slope)));
+  let lean = base.x * way + base.y * across + ring.xy + live.lean * live.share + rim;
+  let tilt = (ripples.x * way + ripples.y * across) * (1.0 - 0.42 * foam.rough);
+  let n = normalize(vec3f(-lean.x - tilt.x, 1.0, -lean.y - tilt.y));
+  let ray = reflect(-view, normalize(vec3f(-lean.x, 1.0, -lean.y)));
+  // The slow surface keeps the bank in place. Only slopes smaller than
+  // a pixel widen a facet's reflection. A grazing view narrows it across.
+  let spread = sqrt(variance);
+  let cone = spread * vec2f(down, 1.0);
   let churn = smoothstep(0.55, 2.3, speed) * saturate(deep * 9.0);
-  let lost = smoothstep(0.03, 0.45, max(length(dx), length(dy))) * saturate(length(ripples) * 1.6);
-  let rough = mix(min(mix(0.045, 0.16, distance) + rest * 0.25 + churn * 0.13 + lost * 0.12 + calm * 0.085, 0.42), 0.55, foam.rough);
-  let settled = air * (1.0 - 0.80 * lip) * (1.0 - falling * 0.33 - 0.44 * pool * (1.0 - smoothstep(0.08, 0.32, air)));
-  let bubbles = saturate(max(settled, live.air * live.share) * select(0.85, foam.air, foam.air > 0.0));
-  // A quiet shallow
-  // reach sees the sky between the banks and shows the stones below.
-  let shelf = pool * (1.0 - smoothstep(0.38, 0.83, speed)) * (1.0 - smoothstep(0.51, 0.73, deep));
-  let clear_run = pool * mix(0.50, 1.0, smoothstep(0.22, 0.58, speed)) * (1.0 - 0.65 * shelf);
-  // The chart carries the broad plume beyond the last breaking wave.
-  // Its rim billows with the eddies. The lace on the surface does not show in it.
-  let settled_out = mix(0.205, 0.055, smoothstep(0.42, 0.85, speed));
-  let cloud = eddies(r.down.wz * vec2f(0.19, 0.085) + time * vec2f(0.012, -0.17));
-  let billowed = white * (1.0 + 1.5 * sway.y) + 0.34 * cloud.x;
-  let milk = 0.66 * plume * tail * smoothstep(settled_out * 0.6, 0.55, billowed) * (1.0 + 1.3 * cloud.y);
-  // Running water stays pale between its strands. In a pool only the plume does.
-  let bed_lean = r.lies.xy + long * (0.32 * water.banks.w) + live.lean * live.share;
-  let silver = shelf * clamp(0.85 + 3.6 * dot(long, view.xz), 0.0, 1.7);
-  let reach = Reach(clear_run, milk, silver, lip);
-  let colour = river_light(r, view, n, ray, rough, pow(bubbles, 1.5 + 1.5 * pool), foam, far, down, cone, reach, bed_lean, churn);
+  let rough = mix(min(0.075 + 0.12 * distance + 0.34 * spread + 0.04 * churn, 0.42), 0.55, foam.rough);
+  // The same strands feed the bubbles just below the surface. A long
+  // trail of old air in the chart cannot cloud a clear gap between them.
+  let supply_below = max(air * (1.0 - 0.80 * lip), live.air * live.share);
+  let bubbles = air_below(supply_below, foam.cover, foam.air);
+  let bed_lean = r.lies.xy + tilt + ring.xy + live.lean * live.share;
+  let facets = smoothstep(0.0, 0.062, strength * length(visible)) * (1.0 - foam.rough);
+  let reach = Reach(lip, facets);
+  let colour = river_light(r, view, n, ray, rough, bubbles, foam, far, down, cone, reach, bed_lean, churn);
   // Where a fall runs thin it tears into threads over the wet rock.
   let sheet = r.lies.w + falling * (0.01 + 0.08 * foam.cover);
   return vec4f(colour.rgb, colour.a * covers(r, sheet) * step(-1.0, ring.w));
 }
 
-struct Reach { pool: f32, milk: f32, silver: f32, lip: f32 }
+fn sky_gap(rise: f32, elevation: f32, spread: f32) -> f32 {
+  // A wide opening. A narrow one gives each ripple a single flat tone.
+  return smoothstep(0.04, 0.26, elevation) * smoothstep(0.0, 0.34 + spread, rise);
+}
+
+// Only a crest tilted above the mean ray can open a gap above a
+// dark bank. Outside the picture the sky still has its own colour.
+fn facet_light(uv: vec2f, start: f32, ray: vec3f, blur: f32, gap: f32, bank: vec3f) -> vec3f {
+  // The bank hides the low sky. What a facet finds above the bank is the
+  // higher, bluer part, also when the horizon glows at dusk.
+  let above = normalize(vec3f(ray.x, max(ray.y, 0.50), ray.z));
+  let dome = sky_along(above, blur);
+  let sky = mix(frame.horizon.rgb, frame.sky.rgb, smoothstep(0.0, 0.74, above.y));
+  let opening = max(dome, sky) * (1.35 + 2.0 * gap);
+  let outside = mix(bank, opening, gap);
+  let front = dot(ray, frame.ahead.xyz);
+  if (front <= 0.01 || water.more.w <= 0.0) { return outside; }
+  let right = frame.right.xyz;
+  let up = frame.up.xyz;
+  let p = vec2f(dot(ray, right) / dot(right, right), -dot(ray, up) / dot(up, up));
+  let end = 0.5 + 0.5 * p / front;
+  let depth = metres_ahead(mix(uv, end, front / (front + 0.5)));
+  let at = mix(uv, end, saturate(1.0 - start / depth));
+  let edge = abs(at * 2.0 - 1.0);
+  let in_view = 1.0 - smoothstep(0.84, 1.04, max(edge.x, edge.y));
+  let behind = smoothstep(0.0, 0.15 * start, depth - start);
+  let level = log2(1.0 + blur * blur * f32(textureDimensions(scene).y));
+  let hit = textureSampleLevel(scene, soft_, saturate(at), level).rgb;
+  return mix(outside, hit, water.more.w * in_view * behind * smoothstep(0.01, 0.15, front));
+}
+
+fn air_below(supply: f32, cover: f32, grain: f32) -> f32 {
+  return saturate(supply * smoothstep(0.03, 0.52, cover) * (0.20 + grain));
+}
+
+struct Reach { lip: f32, broken: f32 }
 
 // Bubbles scatter light from a wide cone. A low sun can still glint
 // in the surface when very little of the sky illuminates the foam.
@@ -4287,59 +4458,61 @@ fn foam_light(light: vec3f) -> vec3f {
   return mix(min(light, dome), light, smoothstep(0.004, 0.13, sky));
 }
 
-// Coefficients per metre. The same light illuminates the milk and the raft.
+// Coefficients per metre. The same light reaches the bubbles and the raft.
 fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f32, foam: Foam, far: f32, down: f32, cone: vec2f, reach: Reach, bed_lean: vec2f, churn: f32) -> vec4f {
   let uv = r.at.xy * frame.size.zw;
   let here = max(dot(r.place, frame.ahead.xyz), 0.0001);
   let path = max((metres_ahead(uv) / here - 1.0) * far, 0.0);
   let depth = path * max(down, 0.15);
-  // The chart carries the long waves. Short ripples widen the cone
-  // reaching the gravel. Using them to shift it would draw thin lines.
+  // The bend grows with the thickness of the water. Ease it out at an
+  // edge or in front of a post so a ripple never drags dry land under.
   let wet = min(depth, max(r.lies.w, 0.0));
-  let shift = bed_lean * (0.25 * wet / max(1.0, length(bed_lean)));
+  let shift = bed_lean * (0.24 * wet / (1.0 + length(bed_lean)));
   let right = frame.right.xyz;
   let up = frame.up.xyz;
   let bend = vec2f(dot(shift, right.xz) / dot(right, right), -dot(shift, up.xz) / dot(up, up));
-  let offset = -bend * (0.5 / max(here, 0.5));
-  var under = uv - offset * smoothstep(vec2f(0.0), abs(offset) + 0.001, min(uv, 1.0 - uv));
-  if (metres_ahead(under) < here) { under = uv; }
-  let footprint = wet * (0.008 + churn * 0.013) * frame.size.y / (max(here, 0.5) * length(up));
-  let bed = textureSampleLevel(scene, soft_, under, clamp(log2(max(1.0, footprint)), 0.0, 2.5)).rgb * water.gravel.rgb;
-  // Lose the dry sheen and some of the bottom colour beneath the surface.
-  let stone = mix(bed, vec3f(dot(bed, vec3f(0.22, 0.68, 0.10))), 0.28) * vec3f(0.68, 0.63, 0.77);
+  let offset = bend * (0.5 / max(here, 0.5));
+  let into = uv + offset * smoothstep(vec2f(0.0), abs(offset) + 0.001, min(uv, 1.0 - uv));
+  let under = mix(uv, into, smoothstep(0.0, 0.12, metres_ahead(into) - here));
+  let footprint = wet * (0.002 + 0.004 * churn + 0.16 * cone.y) * frame.size.y / (max(here, 0.5) * length(up));
+  let bed = textureSampleLevel(scene, soft_, under, min(log2(max(1.0, footprint)), 3.0)).rgb * water.gravel.rgb;
+  let stone = bed * vec3f(0.74, 0.82, 0.78);
   let day = sun_on(r.place, r.at.xy);
   let nl = saturate(dot(n, sun.to_sun.xyz));
   let sky = ambient_from(vec3f(0.0, 1.0, 0.0));
-  // The sky lights the milk from all sides. Flecks of warm sun would paint it lime.
+  // Light reaches the bubbles from all sides. Direct sun alone would paint them lime.
   let pale = mix(day, vec3f(dot(day, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.97, 1.0, 1.02), 0.7);
   let lit = foam_light(pale * (max(sun.to_sun.y, 0.0) / PI) + sky);
-  // Clear water returns little light of its own. The bed shows through
-  // the shallows while the bank takes its place over deeper water.
-  let still = reach.pool * smoothstep(0.12, 0.44, r.lies.w) * (1.0 - smoothstep(0.0, 0.16, air + reach.milk));
-  let scatter = milky(vec3f(0.0042, 0.0070, 0.0056) * (1.0 - still * 0.91), air)
-    + vec3f(3.30, 3.62, 3.20) * reach.milk;
-  let absorb = vec3f(0.80, 0.45, 0.57) * mix(1.0 + mix(2.0, 9.0, smoothstep(0.4, 1.4, r.lies.w)) * still, 0.40, air);
+  // Light travels to the stones and back. Clear pools lose red first,
+  // while air below a breaker returns more of the incident light.
+  // Clear mountain water: the bed shows through two or three metres, and a deep
+  // pool returns so little light that it goes dark teal instead of milky green.
+  let scatter = milky(vec3f(0.0080, 0.0205, 0.0205), air);
+  let absorb = vec3f(0.42, 0.135, 0.15) * (1.0 - 0.60 * air);
   let extinction = scatter + absorb;
   let travel = min(path, wet * inverseSqrt(0.4375 + 0.5625 * down * down));
   let kept = exp(-extinction * travel);
-  let inside = stone * kept * exp(-extinction * clamp(r.lies.w, 0.0, depth)) * (1.0 - 0.16 * still)
-    + lit * (scatter / extinction * (1.0 - kept) + vec3f(0.0, 0.0008, 0.0) * still);
+  let inside = stone * kept * exp(-extinction * wet) + lit * scatter / extinction * (1.0 - kept);
   let facing = saturate(dot(view, n));
   let spec = 0.255 * (1.0 - 0.75 * foam.rough);
   let fresnel = mix(0.08 * spec, 1.0, pow(1.0 - facing, 5.0));
-  // Waves narrower than a pixel cut what it mirrors into slivers. Follow one ray to the bank
-  // and gather there, up and down as far as those waves throw it.
+  // Follow the long wave to the bank. The short crests carry their
+  // own sky and bank detail, even on an overcast day.
   let blunt = max(rough * rough, cone.x);
-  var mirror = mirror_cone(uv, here, ray, max(blunt, 0.44 * cone.y), vec2f(blunt, blunt + cone.y));
-  // The bank shuts out the sky. Preserve its silhouette in the mirror
-  // even where small ripples blur a dark bank into the bright sky.
-  let open = smoothstep(0.04, 0.46, dot(mirror, vec3f(0.22, 0.68, 0.10)) / max(sky.g, 0.0001));
-  mirror *= mix(0.85, mix(0.055, 1.14, open), still);
+  let wide = normalize(vec3f(ray.x, max(ray.y, 0.012), ray.z));
+  var mirror = mirror_cone(uv, here, wide, max(blunt, 0.44 * cone.y), vec2f(blunt, blunt + cone.y));
+  if (reach.broken > 0.0) {
+    let reflected = reflect(-view, n);
+    let fine = normalize(vec3f(reflected.x, max(reflected.y, 0.012), reflected.z));
+    let gap = sky_gap(fine.y - wide.y, fine.y, cone.y);
+    let facet = facet_light(uv, here, fine, max(rough, sqrt(cone.y)), gap, mirror);
+    mirror = mix(mirror, facet, reach.broken);
+  }
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.00001));
   let nh = saturate(dot(n, half_way));
   // A veil of high cloud leaves only a broad dim halo to mirror, as on the sea.
   let veil = smoothstep(0.35, 0.92, frame.tone.z);
-  let a2 = max(rough * rough * rough * rough, 0.00004) + 0.015 * veil;
+  let a2 = max(rough * rough * rough * rough, 0.00004) + cone.y * cone.y + 0.015 * veil;
   let spread = nh * nh * (a2 - 1.0) + 1.0;
   let halo = mix(day, dot(day, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.90, 0.99, 1.10), veil);
   let glint = halo * mix(0.6, 0.11, veil) * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), mix(32.0, 3.0, veil));
@@ -4359,10 +4532,9 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let hanging = smoothstep(0.55, 1.15, foam.air);
   let glass = mix(clear, clear * vec3f(0.70, 0.90, 0.84)
     + lit * (vec3f(0.030, 0.045, 0.037) + vec3f(0.115, 0.125, 0.115) * hanging), reach.lip);
-  let reflected = sky * vec3f(0.088, 0.087, 0.094) * reach.silver;
   // At a distance the spray and the falling sheet share a pixel.
   let spray = smoothstep(10.0, 22.0, far) * falls * (1.0 - reach.lip);
-  let result = mix(glass + reflected, white * (1.0 - 0.15 * falls), foam.cover) + sky * (0.12 * spray);
+  let result = mix(glass, white * (1.0 - 0.15 * falls), foam.cover) + sky * (0.12 * spray);
   // A thin fall ends in threads at the rock and not in a shade.
   let steep = smoothstep(0.22, 0.94, length(r.lies.xy));
   return vec4f(min(through_air(result, r.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w * mix(1.0, 0.15, steep), depth + steep * 0.05 * (foam.cover - 0.3)));
@@ -4737,11 +4909,11 @@ fn raised_neighbour(delta: vec3f, normal: vec3f) -> f32 {
 fn ground_cover(rel: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
   // part: ground contact => return 0.0;
   let distance = dot(rel, frame.ahead.xyz);
-  if (distance >= 15.0 || normal.y <= 0.15 || frame.wet.z > 1.5 || frame.see.w < 0.0) { return 0.0; }
+  if (distance >= 15.0 || frame.wet.z > 1.5 || frame.see.w < 0.0) { return 0.0; }
   // Fixed offsets avoid a jump each time the projected radius crosses a pixel.
   let size = vec2i(textureDimensions(contact_depth));
   let at = vec2i(pixel);
-  let step = vec2i(3, 0);
+  let step = vec2i(2, 0);
   if (any(at < step.xx) || any(at >= size - step.xx)) { return 0.0; }
   // Issue the four independent reads together, with one bounds test.
   let depths = vec4f(textureLoad(contact_depth, at + step, 0),
@@ -4756,7 +4928,10 @@ fn ground_cover(rel: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
             + raised_neighbour(rel * along.y - across * z.y, normal)
             + raised_neighbour(rel * along.z + down * z.z, normal)
             + raised_neighbour(rel * along.w - down * z.w, normal);
-  return saturate(cover * 0.53) * smoothstep(0.15, 0.70, normal.y) * (1.0 - smoothstep(8.0, 15.0, distance));
+  // A wall can meet a lintel too. A single raised neighbour hides less
+  // of the sky there than on a flat piece of ground.
+  let strength = mix(0.32, 0.62, smoothstep(0.0, 0.70, normal.y));
+  return saturate(cover * strength) * (1.0 - smoothstep(8.0, 15.0, distance));
   // end: ground contact
 }
 "#
@@ -5317,7 +5492,10 @@ fn mist_light(sky: vec3f, above: vec3f) -> vec3f {
   let luma = vec3f(0.2126, 0.7152, 0.0722);
   let tint = above / max(0.001, dot(above, luma));
   let cool = clamp(tint, vec3f(0.74, 0.94, 1.02), vec3f(0.94, 1.0, 1.30));
-  return mix(vec3f(1.0), cool, 0.62) * (1.85 * dot(sky, luma));
+  // The bank can be in shade while the veil still sees the sky.
+  // Keep both terms in scene light so the same veil fades at night.
+  let through = 2.6 * dot(sky, luma) + 1.6 * dot(above, luma);
+  return mix(vec3f(1.0), cool, 0.62) * through;
 }
 
 // Neighbouring strips share each edge. Their tops curl outwards, so the
@@ -5470,7 +5648,8 @@ fn vapour(p: vec2f) -> f32 {
     let p = d.uv * vec2f(2.4, 3.2) + vec2f(d.look.z * 67.0, d.phase.x * 0.43);
     let fold = vapour(p);
     let wisps = vapour(p * vec2f(1.9, 2.6) + fold * 1.4);
-    let edge = 1.0 - smoothstep(vec2f(0.12), vec2f(1.0), abs(d.uv) + vec2f(0.0, 0.27 * (fold - 0.5)));
+    // Fold inwards. Even a trough must reach zero at the edge.
+    let edge = 1.0 - smoothstep(vec2f(0.12), vec2f(1.0), abs(d.uv) + vec2f(0.0, 0.27 * abs(fold - 0.5)));
     let density = smoothstep(0.12, 0.84, 0.64 * fold + 0.36 * wisps);
     let cover = d.look.x * edge.x * edge.y * density * smoothstep(0.0, 0.72, gap);
     return vec4f(in_haze(mist_light(sky, frame.sky.rgb), d.place), cover);
@@ -5712,10 +5891,10 @@ fn crest_white(rest: vec2f) -> f32 {
 }
 
 // Distance downwind, height over the moving crest and opacity.
-fn spindrift(wind: f32, white: f32, age: f32, seed: f32) -> vec3f {
+fn spindrift(wind: f32, white: f32, age: f32, seed: f32, gust: f32) -> vec3f {
   let lift = 4.0 * age * (1.0 - age);
-  let cover = smoothstep(11.0, 18.0, wind) * smoothstep(0.015, 0.28, white);
-  return vec3f(wind * age * 0.115, lift * (0.12 + 0.23 * seed), cover * lift);
+  let cover = smoothstep(11.0, 18.0, wind) * smoothstep(0.008, 0.20, white);
+  return vec3f(wind * age * (0.12 + 0.10 * gust), lift * (0.10 + 0.19 * seed), cover * lift * (0.46 + 0.54 * gust));
 }
 
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Fleck {
@@ -5749,15 +5928,19 @@ fn spindrift(wind: f32, white: f32, age: f32, seed: f32) -> vec3f {
   if (gale) {
     let strength = length(water.wind.xy);
     let fresh = max(crest_white(rest), tide.foam * tide.share);
-    let drift = spindrift(strength, fresh, t, a.z);
+    // A gust reaches neighbouring crests together. Follow the water in
+    // world space so that circling the crest cannot change the wind.
+    let along = vec3f(water.wind.x, 0.0, water.wind.y) / strength;
+    let front = dot(rest + sun.eye.xz, along.xz) * 0.38 - water.rest.w * strength * 0.17;
+    let gust = smoothstep(-0.6, 0.75, sin(front) + 0.36 * sin(front * 1.7));
+    let drift = spindrift(strength, fresh, t, a.z, gust);
     fade *= drift.z * smoothstep(-0.03, 0.12, by.y + 0.055 * waves.goes.y);
     if (fade < 0.01) { return hidden; }
-    let along = vec3f(water.wind.x, 0.0, water.wind.y) / strength;
     // Keep the windward end against the lip. High threads travel
     // faster, leaving a flat, torn fringe in the lee.
-    let reach = (0.66 + 0.57 * a.x) * (0.42 + t);
-    let height = 0.06 + 0.11 * a.y;
-    centre += along * (0.65 * reach + drift.x * 0.46) + vec3f(0.0, drift.y, 0.0);
+    let reach = (0.78 + 0.54 * a.x) * (0.48 + t) + 0.42 * drift.x;
+    let height = 0.075 + 0.135 * a.y;
+    centre += along * (0.84 * reach + drift.x * 0.23) + vec3f(0.0, drift.y, 0.0);
     extent = along * (uv.x * reach + uv.y * 0.16) + vec3f(0.0, height * (uv.y + uv.x * 0.55), 0.0);
     extent += normalize(frame.right.xyz) * (uv.x * 0.13 * a.z);
     kind = 2.0;
@@ -5790,11 +5973,13 @@ fn spindrift(wind: f32, white: f32, age: f32, seed: f32) -> vec3f {
     let w = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
     let lo = mix(scatter_seed(key).x, scatter_seed(key + 1u).x, w.x);
     let hi = mix(scatter_seed(key + 197u).x, scatter_seed(key + 198u).x, w.x);
-    fade *= (1.0 - smoothstep(0.08, 1.0, r)) * (0.04 + 0.28 * smoothstep(0.22, 0.82, mix(lo, hi, w.y)));
+    let torn = smoothstep(0.26, 0.79, mix(lo, hi, w.y));
+    fade *= (1.0 - smoothstep(0.08, 1.0, r)) * (0.06 + 0.55 * torn);
   }
   let light = sun.ambient_up.rgb + 0.19 * sun.sun_light.rgb * cloud_shade(f.place);
   let grey = vec3f(0.93, 0.98, 1.0) * dot(light, vec3f(0.2126, 0.7152, 0.0722));
-  return vec4f(in_haze(grey, f.place), fade);
+  let veil = 1.45 * grey + 0.58 * frame.sky.rgb;
+  return vec4f(in_haze(select(grey, veil, f.life.x == 2.0), f.place), fade);
 }
 "#
 
@@ -6076,6 +6261,7 @@ fn made_of(kind: u32, at: vec3f, side: vec3f, long: vec3f, below: f32, near: f32
       m.open = mix(0.45, 1.0, solid);
     }
     case WOOD: {
+      // Keep the colour of the timber. Rings and fibres vary its lightness.
       let along = dot(at, long);
       let across = at - long * along;
       if (abs(dot(side, long)) > 0.72) {
@@ -6086,7 +6272,7 @@ fn made_of(kind: u32, at: vec3f, side: vec3f, long: vec3f, below: f32, near: f32
         let late = smoothstep(0.55, 0.95, ring) * (1.0 - smoothstep(0.95, 1.0, ring));
         let turn = atan2(dot(from_heart, vec3f(1.0, 0.6, 0.0)), dot(from_heart, vec3f(0.0, 0.6, 1.0)));
         let split = (1.0 - smoothstep(0.0, 0.05, abs(fract(turn * 1.11 + 0.3) - 0.5 + (small - 0.5) * 0.08))) * smoothstep(0.25, 0.0, length(from_heart) * (0.5 + big));
-        m.tint = vec3f(1.12, 1.02, 0.88) * (1.0 - 0.42 * late * near) * (1.0 - 0.7 * split) * (0.92 + 0.2 * middle);
+        m.tint = vec3f(1.031) * (1.0 - 0.42 * late * near) * (1.0 - 0.7 * split) * (0.92 + 0.2 * middle);
         m.rough = 0.25;
         m.high = late * 0.0015 - split * 0.006 + (grit - 0.5) * 0.0008;
         m.open = 1.0 - 0.5 * split;
@@ -6108,7 +6294,7 @@ fn made_of(kind: u32, at: vec3f, side: vec3f, long: vec3f, below: f32, near: f32
         let knot = pieces(knot_at + 3.0);
         let eye = (1.0 - smoothstep(0.05, 0.22, knot.x)) * step(0.72, knot.z);
         let joint = smoothstep(0.5, 0.480, from_edge);
-        m.tint = mix(vec3f(1.12, 1.04, 0.94), vec3f(0.58, 0.47, 0.38), late * 0.75) * (0.80 + 0.34 * fibre) * (0.74 + 0.5 * own.z);
+        m.tint = vec3f(mix(1.05, 0.487, late * 0.75)) * (0.80 + 0.34 * fibre) * (0.74 + 0.5 * own.z);
         m.tint *= (1.0 - 0.5 * pore) * (1.0 - 0.62 * eye) * mix(0.22, 1.0, joint);
         m.rough = 0.08 + late * -0.12 + pore * 0.2 + (1.0 - joint) * 0.2;
         m.high = late * 0.0014 + (fibre - 0.5) * 0.0032 - pore * 0.0016 + joint * 0.006 + eye * 0.002;
@@ -6397,6 +6583,11 @@ fn dress(s: ptr<function, Surface>, p: Point, data: vec4f, dx: vec2f, dy: vec2f,
     if (kind == 9u) { amount *= smoothstep(0.2, 0.8, (*s).metallic); }
     if (kind == 7u) { amount *= 1.0 - smoothstep(0.10, 0.65, (*s).metallic); }
     if (amount <= 0.0) { continue; }
+    // Dye can soak into the base under a clear finish without hiding its reflection.
+    if (kind == 11u) {
+      (*s).albedo *= mix(vec3f(1.0), l.tint.rgb, amount);
+      continue;
+    }
     light.coat *= 1.0 - amount;
     light.sheen *= 1.0 - amount;
     light.through *= 1.0 - amount;
@@ -6407,7 +6598,12 @@ fn dress(s: ptr<function, Surface>, p: Point, data: vec4f, dx: vec2f, dy: vec2f,
     var slope_ = 0.12;
     var metal = 0.0;
     switch kind {
-      case 1u: { color = vec3f(0.052, 0.103, 0.064) * (0.52 + grain + fibre.z * 0.4); slope_ = 0.39; rough = 0.95; }
+      case 1u: {
+        color = vec3f(0.052, 0.103, 0.064) * (0.52 + grain + fibre.z * 0.4);
+        light.through += 0.22 * amount;
+        slope_ = 0.39;
+        rough = 0.95;
+      }
       case 2u: { color = vec3f(0.24, 0.21, 0.18) * (0.8 + grain * 0.35); }
       case 3u, 6u: {
         // A transparent upper interface darkens or tints the substrate and adds its own reflection.
@@ -6446,10 +6642,10 @@ fn finish_light(color: vec3f, l: FinishLight, s: Surface, view: vec3f, shade: f3
   if (l.coat + l.sheen + l.through <= 0.0) { return color; }
   let facing = saturate(dot(s.normal, view));
   let grazing = pow(1.0 - facing, 5.0);
-  let behind = saturate(-dot(s.normal, sun.to_sun.xyz));
   let light = sun.sun_light.rgb * shade;
-  var result = color + l.sheen * s.albedo * frame.sky.rgb * grazing * 0.55
-            + l.through * s.albedo * light * behind * 0.31;
+  var result = color + l.sheen * s.albedo * frame.sky.rgb * grazing * (0.55 * s.occlusion);
+  let thin = l.through + 0.28 * l.sheen * grazing;
+  if (thin > 0.0) { result += thin * through_leaf(s, view, s.normal, shade); }
   if (l.coat > 0.0) {
     var clear = s;
     clear.albedo = vec3f(0.0);
@@ -7093,11 +7289,16 @@ fn from_everywhere(s: Surface, view: vec3f) -> vec3f {
   let rough = s.roughness;
   let diffuse = ambient_from(s.normal);
   let mirror = mix(there, diffuse, rough * rough);
+  // Seen edge on, the high points of rough paint hide the reflected sky.
+  // A smooth mirror and the floor's own picture still see the full reflection.
+  let facing = saturate(dot(s.normal, view));
+  let masking = (1.0 - s.metallic) * (1.0 - mirrored.a) * (1.0 - facing);
+  let visible = 1.0 - masking * (1.0 - s.occlusion * facing / max(0.001, mix(rough * rough, 1.0, facing)));
   // Same bounce in hollows as ambient_light in package sun.
   let ao = vec3f(s.occlusion);
   let bounce = max(ao, ((ao * (2.0404 * s.albedo - 0.3324) + (-4.7951 * s.albedo + 0.6417)) * ao + (2.7552 * s.albedo + 0.6903)) * ao);
   let paint = (1.0 - f) * (1.0 - s.metallic) * s.albedo * diffuse * bounce;
-  return max(paint + mirror * f * s.occlusion * (1.0 - 0.5 * rough), vec3f(0.0));
+  return max(paint + mirror * f * s.occlusion * visible * (1.0 - 0.5 * rough), vec3f(0.0));
   // end: light from around
 }
 
@@ -7236,6 +7437,20 @@ fn hidden(p: Point) -> bool {
   return (p.kind.w & 2u) != 0u && opens_here(p.place, p.at.xy);
 }
 
+// A ray through the material crosses more pigment than a reflected one.
+// Keep its brightest channel, including the colour of dry or pale fibres.
+fn pigment(color: vec3f) -> vec3f {
+  let peak = max(0.02, max(color.r, max(color.g, color.b)));
+  return color * (0.5 + 0.5 * color / peak);
+}
+fn through_leaf(s: Surface, view: vec3f, n: vec3f, shade: f32) -> vec3f {
+  let back = saturate(-dot(n, sun.to_sun.xyz));
+  let forward = pow(saturate(-dot(view, sun.to_sun.xyz)), 4.0);
+  let beam = sun.sun_light.rgb * (shade * (0.72 * back + 0.8 * forward) / PI);
+  let sky = ambient_from(-n) * 0.62 + sun.ambient_up.rgb * 0.20;
+  return pigment(s.albedo) * s.occlusion * (sky + beam);
+}
+
 fn light_at(p: Point) -> vec4f {
   let in_mirror = frame.wet.z > 1.5;
   let across = dpdx(p.place); let down = dpdy(p.place);
@@ -7341,10 +7556,28 @@ fn light_at(p: Point) -> vec4f {
   // finish surface
   let rainfall = frame.laid[0].w;
   if (rainfall > 0.0 && p.surface.y >= 0.0) {
-    // Wet pigment scatters less. Preserve a polish that is already smoother.
-    let exposed = rainfall * smoothstep(-0.25, 0.82, normalize(p.normal).y);
-    s.albedo *= 1.0 - 0.31 * exposed;
-    s.roughness *= 1.0 - 0.38 * exposed;
+    // Wind wets upright faces too. Leave sheltered undersides dry.
+    let facing = normalize(p.normal);
+    let exposed = rainfall * smoothstep(-0.82, -0.02, facing.y);
+    s.albedo *= 1.0 - exposed / 3.0;
+    s.roughness = max(0.045, s.roughness * (1.0 - 0.42 * exposed));
+    let falling = select(rainfall, frame.laid[2].w, frame.laid[1].w > 0.0);
+    if ((kind == OLD_STONE || kind == LIMESTONE || kind == STONE) && falling > 0.0 &&
+        abs(facing.y) < 0.48 && dot(p.place, p.place) < 100.0) {
+      // Follow the stone's own relief. A run keeps its channel as the
+      // eye moves and a head of water overtakes the slower film below.
+      let world = p.place + frame.eye.xyz;
+      let along = select(world.x, world.z, abs(facing.x) > abs(facing.z));
+      let lane = along * 3.1;
+      let seed = fract(floor(lane) * 0.61803);
+      let side = fract(lane) - (0.22 + 0.56 * seed) + 0.08 * (s.normal.x + s.normal.z);
+      let head = fract(world.y * 0.91 + frame.more.w * (0.28 + 0.24 * seed) + seed * 11.3);
+      let film = smoothstep(0.0, 0.09, head) * (1.0 - smoothstep(0.12, 0.72, head));
+      let line = 1.0 - smoothstep(0.006, 0.036, abs(side));
+      let flow = line * film * falling * (1.0 - smoothstep(4.0, 10.0, length(p.place)));
+      s.roughness = mix(s.roughness, 0.065, flow);
+      s.normal = normalize(s.normal + vec3f(facing.z, 0.0, -facing.x) * (side * 6.0 * flow));
+    }
     // water in hollows
   }
   // part: wet floor shading =>
@@ -7387,7 +7620,7 @@ fn light_at(p: Point) -> vec4f {
   let unshaded = p.kind.w & 1u;
   var shade = f32(unshaded);
   // A leaf also takes light from behind. Use the final slope, including any puddle.
-  let faces_sun = kind == LEAF || dot(s.normal, sun.to_sun.xyz) > -0.24 * s.soft;
+  let faces_sun = kind == LEAF || kind == CLOTH || dot(s.normal, sun.to_sun.xyz) > -0.24 * s.soft;
   // part: sun shadow sampling => shade = 1.0;
   if (faces_sun && unshaded == 0u && any(sun.sun_light.rgb > vec3f(0.0))) { shade = sun_shadow_by(p.place, flat_, p.at.xy, sun_looks(s)); }
   // end: sun shadow sampling
@@ -7411,10 +7644,11 @@ fn light_at(p: Point) -> vec4f {
   }
   var c = light_on(s, even, view, p.place, shade, mix(1.0, s.occlusion, 0.35), flat_, turn);
   // finish light
-  if (kind == LEAF) {
-    // the sun shines through a leaf, warm and yellow green, most where one looks towards it
-    let through = 0.55 * saturate(-dot(n, sun.to_sun.xyz)) + 0.75 * pow(saturate(-dot(view, sun.to_sun.xyz)), 5.0);
-    c += s.albedo * vec3f(1.5, 1.25, 0.35) * sun.sun_light.rgb * (shade * s.occlusion * through / PI);
+  if (kind == LEAF || kind == CLOTH) {
+    // Thin fibres carry the colour of the material even out of direct sun.
+    let edge = 1.0 - saturate(abs(dot(flat_, view)));
+    let thin = select(0.28 * edge * edge, 1.0, kind == LEAF);
+    c += through_leaf(s, view, n, shade) * thin;
   }
   // brighter than this the card has no number for
   return vec4f(min(in_haze(c + shine_of_its_own, select(p.place, p.place - eye, frame.see.w < 0.0)), vec3f(20000.0)), 1.0);

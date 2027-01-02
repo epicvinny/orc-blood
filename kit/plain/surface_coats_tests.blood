@@ -1,5 +1,21 @@
 namespace plain
 
+test "a stain follows a painted mask without covering the polish" {
+    let p = Painter.new(2)
+    let layers: Vec<kit.SurfaceLayer> = [
+        kit.SurfaceLayer { file: "jug.glb", kind: .Varnish },
+        kit.SurfaceLayer { file: "jug.glb", kind: .Stain, mask: 1.0, tint: kit.rgb(0x853A21) }
+    ]
+    p.coatings(move layers, ["jug.glb"], [])
+    assert !p.coats.tiles_only
+    assert p.coating(0, "") != p.coats.empty
+    assert p.wrong.is_empty()
+    assert finish_code(.Stain) == 11.0
+    let code = coated_text(painted_shader(), 2, false, false)
+    assert code.contains("if (kind == 11u)")
+    assert code.contains("(*s).albedo *= mix(vec3f(1.0), l.tint.rgb, amount);")
+}
+
 test "a layer follows its material through a change of size, not the other files" {
     let p = Painter.new(2)
     p.out.clear()
@@ -17,6 +33,8 @@ test "a layer follows its material through a change of size, not the other files
     let code = coated_text(painted_shader(), 2, false, false)
     assert code.contains("let finish = dress(")
     assert code.contains("c = finish_light(")
+    assert code.contains("finish.through + finish.sheen > 0.0") && code.contains("light.through += 0.22 * amount")
+    assert code.contains("thin * through_leaf(s, view, s.normal, shade)")
     assert code.contains("let under = finish_base(")
     assert code.contains("const FINISH_DETAIL = 2u;")
     let ground = coated_text(map_light(false), 0, false, false)

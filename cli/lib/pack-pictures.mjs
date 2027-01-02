@@ -22,7 +22,8 @@ export const help = `orc pack INPUT --out FOLDER [--family bc|etc|both] [--max 1
   --max     Limit the largest dimension to 256, 512, 1024, 2048 or 4096 (default).
   --use     For one picture. Colour by default. A mask uses red alone. A model says what its pictures are for.
   --replace Use a different PNG or JPEG for this image number of the model, counting from zero. Repeatable.
-  --cut     Keep the share of pixels at or above this alpha in smaller sizes. Automatic for MASK materials.`;
+  --cut     Keep the share of pixels at or above this alpha in smaller sizes. Automatic for MASK materials.
+  --cut-grid N  Keep that share separately in each tile of a cutout sheet, N across and down (2, 4, 8 or 16).`;
 
 export async function encoder(cwd) {
   if (systemClang() < 16) throw stopped('packing pictures needs clang 16 or newer', installs('clang'));
@@ -146,7 +147,9 @@ function inspect(p, maximum) {
 }
 
 export async function packPictures(argv) {
-  const { plain, named } = options(argv, { out: true, family: true, max: true, gzip: false, use: true, cut: true, replace: 'many' });
+  const { plain, named } = options(argv, { out: true, family: true, max: true, gzip: false, use: true, cut: true, 'cut-grid': true, replace: 'many' });
+  const grid = named['cut-grid'] === undefined ? 0 : Number(named['cut-grid']);
+  if (![0, 2, 4, 8, 16].includes(grid) || grid === 0 && named['cut-grid'] !== undefined) throw fail('expected --cut-grid 2, 4, 8 or 16');
   const family = ['', 'bc', 'etc', 'both'].indexOf(named.family ?? 'both'), cut = named.cut === undefined ? undefined : Number(named.cut);
   if (plain.length !== 1 || !named.out || family < 1 || !USES.includes(named.use ?? 'color')) throw fail('expected one file, a new --out folder and a known family and use');
   const maximum = Number(named.max ?? 4096);
@@ -168,6 +171,14 @@ export async function packPictures(argv) {
     list[i].bytes = load(f);
   }
   list.forEach((p) => inspect(p, maximum));
+  if (grid) {
+    if (!list.some((p) => p.cut)) throw fail('--cut-grid needs --cut or a MASK material with a positive cutoff');
+    for (const [i, p] of list.entries()) {
+      if (p.cut && pictureSize(p.bytes).some((n) => n < grid || (n & (n - 1)) !== 0)) {
+        throw fail(`picture ${i}: --cut-grid needs power-of-two sides at least ${grid} pixels long`);
+      }
+    }
+  }
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-pack-')), hints = [], packed = [], previews = [];
   let stage;
   try {
@@ -185,7 +196,8 @@ export async function packPictures(argv) {
       const paired = n !== undefined && n.width === width && n.height === height && n.offset === sizes[0].offset;
       if (normal !== undefined && !paired) hints.push({ where: `picture ${i}`, what: 'roughness and normal have different sizes. No variance was added', fix: 'Give both the same size.' });
       if (paired) fs.copyFileSync(work(`variance-${normal}`), work('variance'));
-      fs.writeFileSync(work('picture'), Buffer.concat([Buffer.from([USES.indexOf(use), Math.ceil((cut ?? 0) * 255), family, Number(paired)]), bytes]));
+      const filter = cut ? grid : Number(paired);
+      fs.writeFileSync(work('picture'), Buffer.concat([Buffer.from([USES.indexOf(use), Math.ceil((cut ?? 0) * 255), family, filter]), bytes]));
       const ran = await apart(built.program, [], { cwd, seconds: 120 });
       if (ran.code !== 0) throw fail(`picture ${i}: ${ran.late ? 'encoding took over two minutes' : ran.err.trim() || 'encoder stopped'}`);
       if (use === 'normal') move(work('variance'), work(`variance-${i}`));

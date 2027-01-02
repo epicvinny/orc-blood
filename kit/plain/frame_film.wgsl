@@ -37,8 +37,7 @@ fn crisp(uv: vec2f, c: vec3f) -> vec3f {
                               * (1.0 - smoothstep(0.55, 1.0, contrast)));
   return clamp(c + gain * edge, min(c, low), max(c, high));
 }
-fn lens_light(uv: vec2f) -> vec3f {
-  let c = textureSampleLevel(light, smooth_, uv, 0.0);
+fn lens_light(uv: vec2f, c: vec4f) -> vec3f {
   if (film.lens.w > 0.0) {
     let radius = min(6.0, 4.0 * abs(1.0 - film.lens.w * max(c.a, 0.0) / frame.matrix[3].z));
     if (radius > 0.6) {
@@ -74,10 +73,34 @@ fn lens_light(uv: vec2f) -> vec3f {
 fn print_light(c: vec3f) -> vec3f {
   let y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
   let toe = 0.64 + 0.50 * y / (y + 0.09);
-  let middle = y * toe;
+    // Keep the pivot still and both ends monotone, even at the strongest setting.
+    // When softening the midtones, leave bright speculars to the shoulder.
+    let contrast = frame.laid[5].w;
+    let strength = contrast - min(0.0, contrast) * smoothstep(0.14, 0.25, y);
+    let slope = 1.0 + strength * (y - 0.085) / (y + 0.085);
+    let middle = y * toe * slope;
   let hot = max(0.0, middle - 0.38);
   let bent = min(middle, 0.38) + 0.62 * hot / (hot + 0.62);
-  let color = c * (bent / max(y, 0.000001));
+  var color = c * (bent / max(y, 0.000001));
+  if (frame.up.w > 0.0) {
+    // Add colour about luminance. Stop all three channels together when
+    // the darkest one reaches black, or a deep shadow changes hue.
+    let low = min(color.r, min(color.g, color.b));
+    let gain = min(frame.up.w, low / max(0.000001, bent - low));
+        // Let dark surfaces keep their own colour. Approximate the two Lab
+        // opponent axes by the derivative of the cube root about this grey.
+        let axes = vec2f(dot(color, vec3f(36.8, -56.5, 19.7)),
+                         dot(color, vec3f(13.0, 40.4, -53.4)));
+        let lift = 1.0 + gain * smoothstep(0.035, 0.165, bent);
+        let chroma = length(axes) * lift / pow(max(bent, 0.008), 0.666667);
+        let excess = max(0.0, chroma - 18.0);
+        let roll = (18.0 + 7.0 * excess / (7.0 + excess)) / max(18.0, chroma);
+        // Retain the colour of accents such as flowers in direct light.
+        let vivid = mix(roll, 1.0, smoothstep(42.0, 68.0, chroma) * smoothstep(0.12, 0.42, bent));
+        color = bent + (color - bent) * (lift * vivid);
+  }
+    // A neutral print floor lifts the toe, falling away before the shoulder.
+    color += vec3f(frame.laid[6].w / (1.0 + 10.0 * y));
   return mix(color, vec3f(bent), 0.60 * smoothstep(0.65, 2.8, y));
 }
 
@@ -88,7 +111,8 @@ fn print_light(c: vec3f) -> vec3f {
   var gain = frame.tone.x * (1.0 - 0.30 * dot(off, off));
   if (film.lens.x > 0.0) { gain *= exp2(textureLoad(meter, vec2i(0), 0).r); }
   // filter: night
-  var c = lens_light(uv);
+  let centre = textureSampleLevel(light, smooth_, uv, 0.0);
+  var c = lens_light(uv, centre);
   // part: glow composite => c = max(c, vec3f(0.0));
   if (frame.tone.y > 0.0) {
     let scattered = textureSampleLevel(glow, smooth_, uv, 0.0).rgb;
@@ -101,7 +125,8 @@ fn print_light(c: vec3f) -> vec3f {
   var rgb = print_light(max(c * gain, vec3f(0.0)));
   // filter: light in the drops
   // filter: colours
-  // A fixed pattern, half an eight-bit step. It must not crawl in a still sky.
+  // The resolved alpha holds reverse depth. Leave the sky alone.
   let noise = fract(52.9829189 * fract(dot(floor(p.at.xy), vec2f(0.06711056, 0.00583715)))) - 0.5;
-  return vec4f(on_screen(clamp(rgb, vec3f(0.0), vec3f(1.0))) + noise / 255.0, 1.0);
+  let grain = select(0.0, noise * (0.36 / 255.0), centre.a > 0.0);
+  return vec4f(on_screen(clamp(rgb, vec3f(0.0), vec3f(1.0))) + grain, 1.0);
 }

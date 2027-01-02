@@ -51,6 +51,12 @@ test "only spray that can reach the view needs a buffer or a pass" {
     assert of(read(p.out.bytes()), 17).any { w => w[0] == 360 && w[1] == 1 }
 }
 
+test "mist transmits skylight and fades to zero on all four sides" {
+    assert SPLASH_DROPS_WGSL.contains("1.6 * dot(above, luma)")
+    assert SPLASH_DROPS_WGSL.contains("0.27 * abs(fold - 0.5)")
+    assert SPLASH_DROPS_WGSL.contains("edge.x * edge.y * density")
+}
+
 test "rain and gale use the same pipeline and clear weather needs neither" {
     let p = ready([])
     p.surface_spray(kit.Water { wind: kit.Vec3 {} })
@@ -61,6 +67,9 @@ test "rain and gale use the same pipeline and clear weather needs neither" {
     p.surface_spray(kit.Water { wind: kit.RIGHT.times(17.0) })
     let draws = of(read(p.out.bytes()), 17)
     assert p.cards.weather == first
+    assert SPLASH_WEATHER_WGSL.contains("dot(rest + sun.eye.xz, along.xz)")
+    assert SPLASH_WEATHER_WGSL.contains("spindrift(strength, fresh, t, a.z, gust)")
+    assert SPLASH_WEATHER_WGSL.contains("select(grey, veil, f.life.x == 2.0)")
     assert draws.any { w => w[0] == 12 && w[1] == 1024 && w[3] == 0 }
     assert draws.any { w => w[0] == 6 && w[1] == 1024 && w[3] == 1024 }
 }

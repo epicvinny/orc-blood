@@ -1,0 +1,183 @@
+/// One dispatch for all the meshes, copies and sun squares that share a
+/// table of places. The card already filled that table for planted shapes.
+namespace plain
+
+priv const MAIN_EYE: u64 = 4
+
+@derive(Copy)
+struct CutJob {
+    tree: u64, first: u32, copies: u32, square: u64
+    source: u32 = std.u32.MAX
+    start: u32 = 0
+    later: u32 = 0
+    active: bool = false
+}
+
+struct CutSet {
+    plants: u32 = 0
+    base: u32 = 0
+    jobs: Vec<CutJob> = []
+    groups: Vec<u32> = []
+    room: u64 = 0
+    pages: u64 = 0
+    waiting: u64 = 0
+    places: u32 = 0
+    old: u64 = 0
+    width: u32 = 0
+    stale: bool = true
+    retry: bool = false
+}
+
+fn CutSet.add_bin(mut set: CutSet, bin: Bin, tree: u64, copies: u32, squares: u64) {
+    let count = if bin.shadow && !bin.near { squares } else { 1u64 }
+    for i in 0..count {
+        let layer = if bin.stride == 0 { 0u32 } else { i.to_u32() }
+        set.jobs.push(CutJob { tree, first: bin.first + layer * bin.stride, copies,
+            source: bin.args / 4 + layer * 5 + 1, square: if bin.shadow { i } else { MAIN_EYE } })
+    }
+}
+
+/// Keep the original row number. The matching previous transform has
+/// that same number, even when the camera split a run of visible copies.
+fn CutSet.take(mut set: CutSet, trees: [DenseMesh], mut shown: Vec<Draw>, square: u64) {
+    let direct: Vec<Draw> = []
+    for d in shown {
+        let which = trees.find_index { t => t.mesh == d.mesh }
+        if !d.harmed && !d.opens && which is .Some(tree) {
+            set.jobs.push(CutJob { tree, square, first: d.first, copies: d.count })
+        } else { direct.push(d) }
+    }
+    shown = move direct
+}
+
+priv fn Painter.cut_buffers(mut p: Painter, mut set: CutSet, pages: u64, waiting: u64) -> bool {
+    let room = set.jobs.len()
+    if pages > 16777216 || waiting > 33554432 || room > 65535 {
+        p.says("The cluster lists need $pages pages and $waiting depth tests. Split the planting or shorten its fade distance to fit 128 MiB per list.")
+        return false
+    }
+    if set.base == 0 { set.base = p.next ; p.next += 6 }
+    let b = set.base
+    if set.pages < pages || set.waiting < waiting || set.room < room {
+        if set.room > 0 { for i in 0..4u32 { p.out.free(b + i) } }
+        set.pages = std.num.max(pages, set.pages)
+        set.waiting = std.num.max(waiting, set.waiting)
+        set.room = std.num.max(room, set.room)
+        p.out.buffer(b, set.pages * 8, render.STORAGE | render.VERTEX)
+        p.out.buffer(b + 1, set.room * 48, render.STORAGE)
+        p.out.buffer(b + 2, set.room * 60, render.STORAGE | 0x100)
+        p.out.buffer(b + 3, set.waiting * 4, render.STORAGE)
+        set.stale = true
+    }
+    true
+}
+
+priv fn Painter.bind_cuts(mut p: Painter, mut set: CutSet) {
+    let b = set.base
+    let planted = set.plants != 0
+    let rows = if planted { set.plants + CULL_OUTPUT } else { THINGS }
+    let args = if planted { set.plants + CULL_ARGS } else { p.clusters.solids + 1 }
+    let old = if planted { p.clusters.base + CULL_MARK } else { OLD_THINGS }
+    if !planted && (set.places != p.room || set.old != p.shared.room) {
+        set.places = p.room
+        set.old = p.shared.room
+        for g in set.groups { if g != 0 { p.out.free(g) } }
+        set.groups.clear()
+        set.stale = true
+    }
+    let s = p.clusters.solids
+    if set.stale {
+        let view = if p.clusters.fixed { p.clusters.base + CULL_VIEW } else { FRAME }
+        let depth = if p.clusters.fixed { PYRAMID } else { WHITE }
+        for i in 0..(if p.clusters.fixed && p.has_form() { 2u32 } else { 1u32 }) {
+            if set.width > 0 { p.out.free(b + 4 + i) }
+            p.extra(32, [b + 4 + i, s + 2 + i, FRAME, s + 1, rows, args, b, view, 0x80000000 | depth, b + 1, b + 2, b + 3])
+        }
+        set.stale = false
+    }
+    while set.groups.len() < p.clusters.models.len() { set.groups.push(0) }
+    for job in set.jobs {
+        if set.groups[job.tree] != 0 { continue }
+        let tree = p.clusters.models[job.tree]
+        let g = p.next
+        p.next += 1
+        set.groups[job.tree] = g
+        let corners = MESHES + 2 * tree.mesh
+        if p.clusters.motion {
+            p.out.group(g, s, [(.Uniform, FRAME), (.Storage, old), (.Uniform, OLD_FRAME), (.Storage, corners), (.Storage, tree.base), (.Storage, rows)])
+        } else {
+            p.out.group(g, s, [(.Uniform, FRAME), (.Storage, corners), (.Storage, tree.base), (.Storage, rows)])
+        }
+    }
+}
+
+/// Even an untrusted file in which every node passes every test fits.
+/// The second list holds only camera pages. A sun square never uses it.
+priv fn Painter.cut(mut p: Painter, mut set: CutSet, texels: [f32; 4]) {
+    set.retry = false
+    if set.jobs.is_empty() { return }
+    let (pages, waiting, work) = (0u64, 0u64, 0u64)
+    let runs = std.bytes.Bytes.new()
+    let commands = std.bytes.Bytes.new()
+    for job in mut set.jobs {
+        let tree = p.clusters.models[job.tree]
+        let eye = job.square == MAIN_EYE
+        let texel = if eye { 0.0f32 } else { texels[job.square] }
+        job.active = eye || texel > 0.0
+        let count = tree.pages.to_u64() * job.copies.to_u64()
+        let n = tree.nodes.to_u64() * job.copies.to_u64()
+        job.start = pages.to_u32()
+        pages += count
+        let later = eye && p.clusters.fixed && p.has_form()
+        job.later = if later { pages.to_u32() } else { 0 }
+        let both = if p.both[tree.mesh.to_u64()] { 1u32 } else { 0u32 }
+        for w in [tree.first, tree.nodes, job.first, job.source, job.copies, texel.to_bits(), job.start, job.later, waiting.to_u32(), both, 0, 0] {
+            runs.push_u32_le(w)
+        }
+        if later { waiting += n ; pages += count ; set.retry = p.clusters.retry }
+        work += n
+        for _ in 0..3 {
+            commands.push_u32_le(384)
+            for _ in 0..4 { commands.push_u32_le(0) }
+        }
+    }
+    if !p.cut_buffers(mut set, pages, std.num.max(waiting, 1)) { set.jobs.clear() ; return }
+    p.bind_cuts(mut set)
+    p.out.write_buffer(set.base + 1, 0, runs.view_of())
+    p.out.write_buffer(set.base + 2, 0, commands.view_of())
+    let n = set.jobs.len()
+    set.width = std.num.min((work + n * 64 - 1) / (n * 64), 65535).to_u32()
+    p.extra(33, [set.base + 4, set.width, n.to_u32(), 1])
+}
+
+fn Painter.pick_trees(mut p: Painter, mut shown: Vec<Draw>, mut shades: Vec<Vec<Draw>>, throws: [sun.Throw], dark: bool) {
+    if p.clusters.hidden { return }
+    if p.clusters.solids == 0 { p.start_solids() }
+    let s = p.clusters.solids
+    let size = p.clusters.nodes.len()
+    if p.clusters.sent != size {
+        if p.clusters.sent > 0 { p.out.free(s + 1) }
+        p.out.buffer(s + 1, size, render.STORAGE)
+        p.out.write_buffer(s + 1, 0, p.clusters.nodes.view_of())
+        p.clusters.sent = size
+        p.clusters.direct.stale = true
+        for set in mut p.clusters.sets { set.stale = true }
+    }
+    let direct = std.mem.replace(mut p.clusters.direct, CutSet {})
+    direct.jobs.clear()
+    direct.take(p.clusters.models, mut shown, MAIN_EYE)
+    let texels = [-1.0f32; 4]
+    if !dark {
+        for i in 0..throws.len() {
+            let t = throws[i]
+            if t.map >= MAIN_EYE { continue }
+            texels[t.map] = t.from.texel
+            direct.take(p.clusters.models, mut shades[i], t.map)
+        }
+    }
+    p.cut(mut direct, texels)
+    p.clusters.direct = move direct
+    let sets = std.mem.replace(mut p.clusters.sets, [])
+    for set in mut sets { p.cut(mut set, texels) }
+    p.clusters.sets = move sets
+}

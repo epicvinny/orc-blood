@@ -35,7 +35,8 @@ test "planted copies and compact solids use only the corner picture drawn this t
     p.prepare([kit.box_mesh()])
     p.inner = (641, 360)
     p.plant([kit.Cluster { thing: kit.Thing { shape: .Own(0), at: kit.AHEAD } }])
-    p.clusters.models.push(DenseMesh { mesh: BUILT_IN, base: 4500, groups: 1, active: true })
+    p.clusters.models.push(DenseMesh { mesh: BUILT_IN, base: 4500, first: 0, nodes: 1, pages: 1 })
+    p.clusters.direct = CutSet { base: 4600, groups: [4700], jobs: [CutJob { tree: 0, first: 0, copies: 1, square: 4, active: true }] }
     for on in [false, true, false] {
         let q = a_picture()
         if on { q.indirect = .Some(kit.Indirect { blocks: [test_ground()] }) }
@@ -263,6 +264,7 @@ test "the reflection map sees only the boxes of this picture" {
 test "cutouts pass light to the ground and contact shades only the sky left by a roof" {
     assert BOUNCE_WGSL.contains("covered += weight * opaque;") && BOUNCE_WGSL.contains("raised * opaque")
     assert BOUNCE_WGSL.contains("contact + roof * (1.0 - contact)")
+    assert BOUNCE_WGSL.contains("mirror_light(place, normal, finish, far, world.rgb * (1.0 - blocked))")
     // the gaps in a tuft stay dark: a blade hides nearly as much of the sky as a board
     assert BOUNCE_WGSL.contains("1.0 - 0.12 * other.y") && BOUNCE_WGSL.contains("mix(1.66, 1.36, surface.y)")
 }
@@ -284,6 +286,8 @@ test "contact shade alone needs no boxes, reflection field or second draw of the
 
 test "opposed edges can touch on steep surfaces and cutouts without spreading across depth breaks" {
     assert BOUNCE_WGSL.contains("sides.z - length(sides.xy)")
+    assert BOUNCE_WGSL.contains("sides.z / f32(ways) - closed")
+    assert BOUNCE_WGSL.contains("smoothstep(0.002, 0.026, dot(delta, n))") && BOUNCE_WGSL.contains("r2 > 4.0")
     assert BOUNCE_WGSL.contains("let strength = mix(0.21 + 0.25 * smoothstep(0.52, 0.92, n.y), 0.23, leaf)")
     assert BOUNCE_WGSL.contains("strength * smoothstep(0.015, 0.36, closed)")
     assert BOUNCE_ON_WGSL.contains("let thin = 0.45 * surface.y")

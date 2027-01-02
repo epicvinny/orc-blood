@@ -171,6 +171,40 @@ test "feet occupy two extra rows only with blades and move with the previous eye
     assert b.len() == 64 && p.wrong.contains("pusher")
 }
 
+test "rain reaches upright faces and stone sheds water only while rain falls" {
+    for text in [map_light(false), map_light(true)] {
+        assert text.contains("s.albedo *= 1.0 - exposed / 3.0")
+        assert text.contains("kind == STONE) && falling > 0.0")
+        assert text.contains("let world = p.place + frame.eye.xyz")
+    }
+}
+
+test "a ground mesh carries the depth to each lip in the ordinary corner" {
+    let p = Painter.new(2)
+    let m = mapped_triangle(.Layers(0, 1.0))
+    p.map_shapes([m.clone()], 1)
+    let dry = p.pack_mapped(m, 4)
+    assert float(dry.view_of(), 11) == -1.0
+    m.basins = [0.0, 0.025, 0.0]
+    let b = p.pack_mapped(m, 4)
+    assert b.len() == dry.len() && float(b.view_of(), 11) == -2.0
+    assert float(b.view_of(), 27) == -2.025
+    let tiles = map_light(false)
+    assert tiles.contains("out.surface = vec3f(surface.xy, -paint.a - 2.0)") && tiles.contains("pool_cover(p, coat.height, rain)")
+    m.basins[0] = -0.1
+    assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("basin depth")
+}
+
+test "the depth of a hollow needs a ground tile and a value on each corner" {
+    for map in [kit.MeshMap.Foliage(0), kit.MeshMap.Layers(0, 1.0)] {
+        let p = Painter.new(2)
+        let m = mapped_triangle(map)
+        p.map_shapes([m.clone()], 1)
+        m.basins = [0.02]
+        assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("one basin depth")
+    }
+}
+
 test "only the first tile follows the corner paint when its mean is known" {
     let p = Painter.new(2)
     let m = mapped_triangle(.Layers(0, 1.0))
@@ -280,7 +314,7 @@ test "a mapped spray scatters sky and sunlight without a second contact shadow" 
     let leaf = outdoor_shader(map_light(true), SHADOW_WGSL, SHADOW_LAMP_WGSL, SHADOW_CONTACT_WGSL)
     let soil = outdoor_shader(map_light(false), SHADOW_WGSL, SHADOW_LAMP_WGSL, SHADOW_CONTACT_WGSL)
     assert leaf.contains("p.sky.y * (returned +") && leaf.contains("through * shade")
-    assert leaf.contains("min(light.r, light.g)") && leaf.contains("shade = sun_shadow_by(")
+    assert leaf.contains("let returned = dye * scattered * s.occlusion;") && leaf.contains("shade = sun_shadow_by(")
     assert !leaf.contains("ground_cover(") && !leaf.contains("contact_light(")
     assert soil.contains("ground_cover(") && !soil.contains("through * shade")
 }
@@ -290,5 +324,9 @@ test "the sun lines no crown with white, and comes through to its dark side" {
     assert sun.WGSL.contains(LEAF_GLANCE.0) && !sun.WGSL.contains("wax")
     let held = sun.WGSL.replace(LEAF_GLANCE.0, LEAF_GLANCE.1)
     assert held.contains("max(vec3f(wax.y), f0)") && !held.contains(LEAF_GLANCE.0)
-    assert map_light(true).contains("(0.14 * cloud / PI) * (p.sky.y * s.occlusion)") && !map_light(false).contains("0.14 * cloud")
+    assert map_light(true).contains("through * shade * s.occlusion / PI") && !map_light(true).contains("0.14 * cloud")
+    assert map_light(true).contains("let returned = dye * scattered * s.occlusion;")
+    assert map_light(false).contains("through_leaf(s, view, n, shade) * thin")
+    assert map_light(true).contains("mirror * f * (s.occlusion * veil) * visible")
+    assert map_light(false).contains("mirror * f * s.occlusion * visible")
 }

@@ -95,6 +95,11 @@ fn dress(s: ptr<function, Surface>, p: Point, data: vec4f, dx: vec2f, dy: vec2f,
     if (kind == 9u) { amount *= smoothstep(0.2, 0.8, (*s).metallic); }
     if (kind == 7u) { amount *= 1.0 - smoothstep(0.10, 0.65, (*s).metallic); }
     if (amount <= 0.0) { continue; }
+    // Dye can soak into the base under a clear finish without hiding its reflection.
+    if (kind == 11u) {
+      (*s).albedo *= mix(vec3f(1.0), l.tint.rgb, amount);
+      continue;
+    }
     light.coat *= 1.0 - amount;
     light.sheen *= 1.0 - amount;
     light.through *= 1.0 - amount;
@@ -105,7 +110,12 @@ fn dress(s: ptr<function, Surface>, p: Point, data: vec4f, dx: vec2f, dy: vec2f,
     var slope_ = 0.12;
     var metal = 0.0;
     switch kind {
-      case 1u: { color = vec3f(0.052, 0.103, 0.064) * (0.52 + grain + fibre.z * 0.4); slope_ = 0.39; rough = 0.95; }
+      case 1u: {
+        color = vec3f(0.052, 0.103, 0.064) * (0.52 + grain + fibre.z * 0.4);
+        light.through += 0.22 * amount;
+        slope_ = 0.39;
+        rough = 0.95;
+      }
       case 2u: { color = vec3f(0.24, 0.21, 0.18) * (0.8 + grain * 0.35); }
       case 3u, 6u: {
         // A transparent upper interface darkens or tints the substrate and adds its own reflection.
@@ -144,10 +154,10 @@ fn finish_light(color: vec3f, l: FinishLight, s: Surface, view: vec3f, shade: f3
   if (l.coat + l.sheen + l.through <= 0.0) { return color; }
   let facing = saturate(dot(s.normal, view));
   let grazing = pow(1.0 - facing, 5.0);
-  let behind = saturate(-dot(s.normal, sun.to_sun.xyz));
   let light = sun.sun_light.rgb * shade;
-  var result = color + l.sheen * s.albedo * frame.sky.rgb * grazing * 0.55
-            + l.through * s.albedo * light * behind * 0.31;
+  var result = color + l.sheen * s.albedo * frame.sky.rgb * grazing * (0.55 * s.occlusion);
+  let thin = l.through + 0.28 * l.sheen * grazing;
+  if (thin > 0.0) { result += thin * through_leaf(s, view, s.normal, shade); }
   if (l.coat > 0.0) {
     var clear = s;
     clear.albedo = vec3f(0.0);

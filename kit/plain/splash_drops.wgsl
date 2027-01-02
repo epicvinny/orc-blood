@@ -30,7 +30,10 @@ fn mist_light(sky: vec3f, above: vec3f) -> vec3f {
   let luma = vec3f(0.2126, 0.7152, 0.0722);
   let tint = above / max(0.001, dot(above, luma));
   let cool = clamp(tint, vec3f(0.74, 0.94, 1.02), vec3f(0.94, 1.0, 1.30));
-  return mix(vec3f(1.0), cool, 0.62) * (1.85 * dot(sky, luma));
+  // The bank can be in shade while the veil still sees the sky.
+  // Keep both terms in scene light so the same veil fades at night.
+  let through = 2.6 * dot(sky, luma) + 1.6 * dot(above, luma);
+  return mix(vec3f(1.0), cool, 0.62) * through;
 }
 
 // Neighbouring strips share each edge. Their tops curl outwards, so the
@@ -183,7 +186,8 @@ fn vapour(p: vec2f) -> f32 {
     let p = d.uv * vec2f(2.4, 3.2) + vec2f(d.look.z * 67.0, d.phase.x * 0.43);
     let fold = vapour(p);
     let wisps = vapour(p * vec2f(1.9, 2.6) + fold * 1.4);
-    let edge = 1.0 - smoothstep(vec2f(0.12), vec2f(1.0), abs(d.uv) + vec2f(0.0, 0.27 * (fold - 0.5)));
+    // Fold inwards. Even a trough must reach zero at the edge.
+    let edge = 1.0 - smoothstep(vec2f(0.12), vec2f(1.0), abs(d.uv) + vec2f(0.0, 0.27 * abs(fold - 0.5)));
     let density = smoothstep(0.12, 0.84, 0.64 * fold + 0.36 * wisps);
     let cover = d.look.x * edge.x * edge.y * density * smoothstep(0.0, 0.72, gap);
     return vec4f(in_haze(mist_light(sky, frame.sky.rgb), d.place), cover);

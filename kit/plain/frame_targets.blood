@@ -105,13 +105,14 @@ fn Painter.fit_frame(mut p: Painter, wide: u32, high: u32) {
     }
 }
 
-fn Painter.begin_form(mut p: Painter) {
+fn Painter.begin_form(mut p: Painter, keep: bool = false) {
     // Only unpainted sky may reproject by direction. A surface can write
     // zero even over empty depth, asking to forget what was behind it.
     let clear: Option<[f32; 4]> = .Some([0.0, 0.0, -1.0, 0.0])
     let depth = render.DepthTarget { texture: DEPTH, clear: .Some(0.0) }
     let normal = render.ColorTarget { texture: NORMALS, clear: .Some([1.0, 0.0, 0.0, 1.0]) }
     let motion = render.ColorTarget { texture: MOTION, clear }
+    if keep { depth.clear = .None ; normal.clear = .None ; motion.clear = .None }
     if !p.shared.want.motion {
         p.out.pass(1, [normal], .Some(depth))
     } else if p.has_normals() {

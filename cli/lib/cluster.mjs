@@ -39,6 +39,7 @@ function thickness(points, fan, from, to, edge) {
 function simplify(points, faces, axis) {
   const wanted = Math.max(32, Math.ceil(faces.length / 2));
   let error = 0;
+  let bounds = new Map();
   const costs = new Map();
   while (faces.length > wanted) {
     const uses = new Map(), edges = new Map(), rim = new Set();
@@ -80,10 +81,10 @@ function simplify(points, faces, axis) {
       }
     }
     candidates.sort((a, b) => a.price - b.price || a.from - b.from || a.to - b.to);
-    // The largest change bounds the disjoint one-rings in this round.
-    // Sum across rounds because the same point may be touched again.
-    const busy = new Set(), move = new Map();
-    let step = 0;
+    // Only a later change to the same patch can add to its error.
+    // Carry the worst bound from the whole fan, including its two
+    // disappearing triangles, to every replacement triangle.
+    const busy = new Set(), move = new Map(), changed = new Map();
     for (const { from, to, d } of candidates) {
       if (busy.has(from) || busy.has(to)) continue;
       const around = uses.get(from), next = uses.get(to);
@@ -103,17 +104,25 @@ function simplify(points, faces, axis) {
       for (const u of [around, next]) for (const i of u.adjacent) busy.add(i);
       const q = costs.get(to), r = costs.get(from);
       for (let i = 0; i < q.length; i++) q[i] += r[i];
-      step = Math.max(step, thickness(points, around, from, to, d));
+      let prior = 0;
+      for (const f of around.faces) prior = Math.max(prior, bounds.get(f) ?? 0);
+      const bound = prior + thickness(points, around, from, to, d);
+      for (const f of around.faces) changed.set(f, bound);
+      error = Math.max(error, bound);
       if (faces.length - 2 * move.size <= wanted) break;
     }
     if (!move.size) break;
-    const kept = [];
+    const kept = [], nextBounds = new Map();
     for (const face of faces) {
       const a = move.get(face[0]) ?? face[0], b = move.get(face[1]) ?? face[1], c = move.get(face[2]) ?? face[2];
-      if (a !== b && b !== c && c !== a) kept.push([a, b, c]);
+      if (a === b || b === c || c === a) continue;
+      const next = changed.has(face) ? [a, b, c] : face;
+      kept.push(next);
+      const bound = changed.get(face) ?? bounds.get(face);
+      if (bound !== undefined) nextBounds.set(next, bound);
     }
     faces = kept;
-    error += step;
+    bounds = nextBounds;
   }
   return { faces, error };
 }
@@ -261,6 +270,84 @@ export function hierarchy(points, triangles) {
   return nodes;
 }
 
+// A bent or closed group may have no common back. Keep it in that case.
+// The shader widens this cone by the angle subtended by the group's ball.
+export function backCone(points, faces) {
+  const sum = [0, 0, 0], normals = [];
+  for (const [a, b, c] of faces) {
+    const n = normal(points[a], points[b], points[c]), size = length(n);
+    if (!size) continue;
+    for (let i = 0; i < 3; i++) sum[i] += n[i];
+    normals.push(n.map(v => v / size));
+  }
+  const size = length(sum), axis = sum.map(v => v / (size || 1));
+  let least = 1;
+  for (const n of normals) least = Math.min(least, dot(axis, n));
+  if (!size || least <= 0) return [0, 0, 0, 1];
+  return [...axis, Math.min(1, Math.sqrt(1 - least * least) + 1e-5)];
+}
+
+// One instance draws at most 128 triangles. Keep one byte per corner,
+// followed by the shared point numbers. Neighbours at different levels
+// must read the very same point on a border, including across UV seams.
+function pages(faces, short) {
+  const result = [];
+  let at = 0;
+  while (at < faces.length) {
+    const points = new Map(), indices = [];
+    while (at < faces.length && indices.length < 384) {
+      const face = faces[at];
+      if (points.size + face.filter(k => !points.has(k)).length > 256) break;
+      for (const k of face) {
+        if (!points.has(k)) points.set(k, points.size);
+        indices.push(points.get(k));
+      }
+      at++;
+    }
+    const start = (indices.length + 3) & ~3;
+    const data = Buffer.alloc((start + points.size * (short ? 2 : 4) + 3) & ~3);
+    data.set(indices);
+    for (const [k, i] of points) {
+      if (short) data.writeUInt16LE(k, start + 2 * i);
+      else data.writeUInt32LE(k, start + 4 * i);
+    }
+    result.push({ data, count: indices.length / 3, points: points.size });
+  }
+  return result;
+}
+
+export function clusterBytes(points, nodes) {
+  const short = points.length <= 65536;
+  const header = Buffer.alloc(nodes.length * 48), chunks = [header];
+  let offset = header.length;
+  nodes.forEach((n, i) => {
+    const p = i * 48, strips = pages(n.faces, short);
+    for (let j = 0; j < 3; j++) header.writeFloatLE(n.at[j], p + j * 4);
+    header.writeFloatLE(n.radius + 0.0001, p + 12);
+    header.writeFloatLE(n.error, p + 16);
+    header.writeInt32LE(n.parent, p + 20);
+    header.writeUInt32LE(offset / 4, p + 24);
+    header.writeUInt32LE(strips.length | (short ? 0x10000 : 0x20000), p + 28);
+    backCone(points, n.faces).forEach((v, j) => header.writeFloatLE(v, p + 32 + 4 * j));
+    const table = Buffer.alloc(8 * strips.length);
+    chunks.push(table);
+    offset += table.length;
+    strips.forEach(({ data, count, points }, j) => {
+      table.writeUInt32LE(offset / 4, j * 8);
+      table.writeUInt32LE(count | (points << 8), j * 8 + 4);
+      chunks.push(data);
+      offset += data.length;
+    });
+  });
+  if (offset + 16 > 128 * 1024 * 1024) throw stopped('the cluster tree exceeds 128 MiB', 'Split this mesh into smaller parts.');
+  const tail = Buffer.alloc(16);
+  tail.writeUInt32LE(nodes.length);
+  tail.writeUInt32LE(offset + 16, 4);
+  tail.write('orcTree2', 8, 'ascii');
+  chunks.push(tail);
+  return Buffer.concat(chunks, offset + 16);
+}
+
 // One extra buffer view keeps the file an ordinary two-chunk glb. The footer
 // finds the view without a second parse of the model's JSON in the game.
 export function packClusters(bytes, dest) {
@@ -274,23 +361,7 @@ export function packClusters(bytes, dest) {
   const flat = flatten(glb);
   if (flat.bad || flat.noNormals || json.accessors[face.indices].count !== flat.triangles.length * 3) throw stopped('the mesh has broken points, indices or missing normals', 'Check it with orc model --measure.');
   const nodes = hierarchy(flat.points, flat.triangles);
-  const count = nodes.reduce((sum, n) => sum + n.faces.length * 3, 0);
-  const tree = Buffer.alloc(nodes.length * 32 + count * 4 + 16);
-  if (tree.length > 128 * 1024 * 1024) throw stopped('the cluster tree exceeds 128 MiB', 'Split this mesh into smaller parts.');
-  let offset = nodes.length * 8;
-  nodes.forEach((n, i) => {
-    const p = i * 32;
-    for (let j = 0; j < 3; j++) tree.writeFloatLE(n.at[j], p + j * 4);
-    tree.writeFloatLE(n.radius + 0.0001, p + 12);
-    tree.writeFloatLE(n.error, p + 16);
-    tree.writeInt32LE(n.parent, p + 20);
-    tree.writeUInt32LE(offset, p + 24);
-    tree.writeUInt32LE(n.faces.length * 3, p + 28);
-    for (const t of n.faces) for (const k of t) tree.writeUInt32LE(k, offset++ * 4);
-  });
-  tree.writeUInt32LE(nodes.length, tree.length - 16);
-  tree.writeUInt32LE(tree.length, tree.length - 12);
-  tree.write('orcTree1', tree.length - 8, 'ascii');
+  const tree = clusterBytes(flat.points, nodes);
   const orcClusters = json.bufferViews.length;
   json.bufferViews.push({ buffer: 0, byteOffset: bin.length, byteLength: tree.length });
   json.asset.extras = { ...json.asset.extras, orcClusters };

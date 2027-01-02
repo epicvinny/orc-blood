@@ -1,0 +1,118 @@
+/// The same vertex function supplies the depth, light and shadow passes.
+/// Change only how a corner and its transform reach it.
+namespace plain
+
+fn page_shader(text: str, shadow: bool, motion: bool) -> str {
+    let head = text.split("@vertex fn vs(")[0]
+    let body = text.split("let c = vec4f(corner, 1.0);")[1]
+    let page = CLUSTER_PAGE_WGSL.clone()
+    if !motion {
+        page = page.replace("@binding(3)", "@binding(1)").replace("@binding(4)", "@binding(2)").replace("@binding(5)", "@binding(3)")
+    }
+    if shadow { page = page.replace("-> Point {", "-> @builtin(position) vec4f {") }
+    "$head$page\n  let c = vec4f(corner, 1.0);$body"
+}
+
+priv fn page_slot() -> render.VertexSlot {
+    render.VertexSlot { stride: 8, per_instance: true, attrs: [(0, 0, .U32), (1, 4, .U32)] }
+}
+
+fn Painter.solid_light(mut p: Painter) {
+    let s = p.clusters.solids
+    let before = p.has_form()
+    for i in 0..2u32 {
+        let text = page_shader(if i == 0 { THING_WGSL.clone() } else { painted_shader() }, false, p.clusters.motion)
+        p.shader(s + 5 + i, "$FRAME_WGSL$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL$text")
+        let spec = render.Pipeline { shader: s + 5 + i, layouts: [s, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT],
+            slots: [page_slot()], targets: [.Rgba16Float], depth: .Some(if before { .GreaterEqual } else { .Greater }), depth_write: !before }
+        p.pipeline(s + 7 + i, spec)
+        if i == 0 { spec.cull = 0 ; p.pipeline(s + 9, spec) }
+    }
+}
+
+fn Painter.start_solids(mut p: Painter) {
+    let s = p.next
+    p.next += 15
+    p.clusters.solids = s
+    if p.clusters.motion { p.out.layout(s, [.Uniform, .Storage, .Uniform, .Storage, .Storage, .Storage]) }
+    else { p.out.layout(s, [.Uniform, .Storage, .Storage, .Storage]) }
+    let choose = "$FRAME_WGSL$CULL_DEPTH_WGSL$CLUSTER_MESH_WGSL"
+    p.out.shader(s + 2, choose)
+    if p.clusters.fixed && p.has_form() {
+        p.out.shader(s + 3, choose.replace("const again = false;", "const again = true;"))
+    }
+    // Indexed indirect draws are portable even without first-instance.
+    // One small identity index buffer serves every material and view.
+    let indices = std.bytes.Bytes.new()
+    for i in 0..384u32 { indices.push_u32_le(i) }
+    p.out.buffer(s + 4, indices.len(), render.INDEX)
+    p.out.write_buffer(s + 4, 0, indices.view_of())
+    p.solid_light()
+    if p.own_light.both { p.own_light.again = true ; p.solid_light() ; p.own_light.again = false }
+    if p.has_form() {
+        let text = p.form_text(page_shader(FORM_WGSL, false, p.clusters.motion))
+        p.out.shader(s + 10, "$FRAME_WGSL$WIND_WGSL${lens.NORMAL_WGSL}$text")
+        let form = render.Pipeline { shader: s + 10, layouts: [s], slots: [page_slot()], targets: p.form_targets(), depth: .Some(.Greater) }
+        p.out.pipeline(s + 11, form)
+        form.cull = 0
+        p.out.pipeline(s + 12, form)
+    }
+    let shade = page_shader(SHADE_WGSL, true, p.clusters.motion)
+    p.out.shader(s + 13, "$FRAME_WGSL$WIND_WGSL${sun.CAST_WGSL}$shade")
+    p.out.pipeline(s + 14, render.Pipeline { shader: s + 13, layouts: [s, p.light.cast_layout()], slots: [page_slot()],
+        depth: .Some(.Less), depth_bias: 2, cull: 0, has_fragment: false })
+}
+
+priv fn Painter.draw_cuts(mut p: Painter, set: CutSet, pass: u32, square: u64, late: bool) {
+    if late && !set.retry { return }
+    let s = p.clusters.solids
+    for i in 0..set.jobs.len() {
+        let job = set.jobs[i]
+        if !job.active || job.square != square { continue }
+        let tree = p.clusters.models[job.tree]
+        let m = tree.mesh.to_u64()
+        let pipeline = if pass == SHADE { s + 14 } else if pass == FORM {
+            if p.both[m] { s + 12 } else { s + 11 }
+        } else {
+            p.lit_by(if p.both[m] { s + 9 } else if p.has_normal(p.sets_of[m]) { s + 8 } else { s + 7 })
+        }
+        p.out.use_pipeline(pipeline)
+        p.out.use_group(0, set.groups[job.tree])
+        if pass == THING {
+            p.out.use_group(2, if p.sets_of[m] is .Some(k) { p.sets[k].group } else { NO_PICTURES })
+            p.out.use_group(3, if p.old_corners() { SEEN_GROUP } else { OPEN_GROUP })
+        }
+        p.out.indices(s + 4, 0)
+        if !late {
+            p.out.vertices(0, set.base, job.start * 8)
+            p.extra(34, [set.base + 2, i.to_u32() * 60])
+        }
+        if late || (pass == THING && set.retry) {
+            p.out.vertices(0, set.base, job.later * 8)
+            p.extra(34, [set.base + 2, i.to_u32() * 60 + 20])
+        }
+    }
+}
+
+fn Painter.draw_trees(mut p: Painter, pass: u32, square: u64, late: bool) {
+    let view = if pass == SHADE { square } else { 4u64 }
+    p.draw_cuts(p.clusters.direct, pass, view, late)
+    for set in p.clusters.sets { p.draw_cuts(set, pass, view, late) }
+    p.out.use_group(0, if pass == FORM && p.clusters.motion { MOVE_GROUP } else { FRAME_GROUP })
+}
+
+priv fn Painter.retry_cuts(mut p: Painter, set: CutSet) {
+    if set.retry { p.extra(33, [set.base + 5, set.width, set.jobs.len().to_u32(), 1]) }
+}
+
+/// An occluder may have moved. Test yesterday's rejects against today's
+/// depth before lighting. Load the first pass so they can fill its holes.
+fn Painter.look_again(mut p: Painter) {
+    if p.clusters.hidden || (!p.clusters.direct.retry && !p.clusters.sets.any { set => set.retry }) { return }
+    p.retry_cuts(p.clusters.direct)
+    for set in p.clusters.sets { p.retry_cuts(set) }
+    p.begin_form(true)
+    p.draw_trees(FORM, 0, true)
+    p.out.end_pass()
+    p.depth_ranges()
+}

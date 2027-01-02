@@ -119,6 +119,29 @@ test "the game gets no input that isn't a number, and it is told of once, with i
     r.step(Moves { wheel: NONE })
     assert r.problem().contains("`wheel`")
 }
+test "a broken clear distance gives back the air from the eye" {
+    let p = Picture.new()
+    p.haze_start = std.f32.NAN
+    let eye = p.camera
+    assert p.mend(eye).contains("haze_start")
+    assert p.haze_start == 0.0
+}
+
+test "nonfinite film contrast goes back to the ordinary curve" {
+    let p = Picture.new()
+    p.film_contrast = std.f32.NAN
+    let eye = p.camera
+    assert p.mend(eye).contains("film_contrast")
+    assert p.film_contrast == 0.0
+}
+
+test "nonfinite film black goes back to the usual black point" {
+    let p = Picture.new()
+    p.film_black = std.f32.NAN
+    let eye = p.camera
+    assert p.mend(eye).contains("film_black")
+    assert p.film_black == 0.0
+}
 test "nothing broken gets into the picture, and the problem says what it was" {
     let told = ["", "camera stands at", "lens is 50", "camera looks along", "Thing 1 in the picture, a ", "has the size", "has a turn", "has a glow of", "`haze`", "`sun`", "A text, a box or a bar", "stands at", "lens is", "rough", "Lamp 0", "Lamp 0", "A Look.Spark", "A Look.Spark", "`exposure`", "`time`", "`clouds`", "camera looks along", "A text", "A text", "A text", "A text", "`sea`", "Figure 0 in the picture, fox.glb, stands at", "stands at", "`glow`", "What is held at \"hand.R\" in the picture, a ", "is held by a figure that stands at", "Give it the way its feet point", "Something was divided by 0", "The lamp at", "is carried by a figure that", "`mist`", "`mist_level`", "`mist_high`", "`vivid`", "`beams`", "`beams`", "`wet`", "`wet`", "Lamp 0", "The lamp at", "The Look.Dust at \"hand.R\"", "goes with a figure that stands at", "A line in the picture goes from", "A line in the picture is held at \"hand.R\" by a figure that stands at", "A line in the picture goes from", "`reflect`", "`reflect`", "`reflect`", "Sign 0", "Sign 0", "Sign 0", "Sign 0", "`sea`", "Label 0", "Label 0"]
     for how in 0..told.len() {

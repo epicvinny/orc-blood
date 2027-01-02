@@ -7,7 +7,8 @@ test "a river raft resets out of sight with no sudden change in weight" {
     assert next < 0.01
     assert (next + before - 1.0).abs() < 0.00001
     assert FOAM_WGSL.contains("smoothstep(0.0, 1.0, w), silky")
-    assert RIVER_WGSL.contains("world.xz / 2.3, level")
+    // The crests pinned to the bed stay where they stand and never reset.
+    assert RIVER_WGSL.contains("repeated, r.down.wz / 1.6, level")
 }
 
 test "the sky limits light scattered by bubbles in dim water" {
@@ -70,23 +71,37 @@ test "a shelf gathers the trail that a deeper pool spreads out" {
     let shelf = white * (1.0 + 0.20 * 1.25)
     assert white < deep && deep < shelf && shelf < 0.5
     assert RIVER_WGSL.contains("smoothstep(0.35, 0.76, deep) * plume")
-    assert RIVER_WGSL.contains("reach.silver")
+    assert RIVER_WGSL.contains("(1.0 + 0.20 * gathered)")
     assert RIVER_WGSL.contains("sky * (0.12 * spray)")
 }
 
-test "only long ripples shift the bottom and the shift ends in dry ground" {
-    let tile = 2.3f32
-    let samples = 1024.0f32 * 0.075 / tile
-    assert (2.0 * samples * tile / 1024.0 - 0.15).abs() < 0.00001
+test "a ripple shifts the bed by less than a quarter of the depth and not at all at a dry edge" {
     for depth in [0.0f32, 0.12, 0.70] {
         for lean in [0.0f32, 0.1, 3.0] {
-            let shift = lean * 0.25 * depth / lean.max(1.0)
-            assert shift <= depth * 0.25 + 0.00001
+            let shift = lean * 0.24 * depth / (1.0 + lean)
+            assert shift <= depth * 0.24 + 0.00001
+            if depth == 0.0 { assert shift == 0.0 }
         }
     }
-    assert RIVER_WGSL.contains("0.075 / 2.3")
-    assert RIVER_WGSL.contains("0.25 * wet / max(1.0, length(bed_lean))")
-    assert RIVER_WGSL.contains("under, clamp(log2(max(1.0, footprint))")
+    assert RIVER_WGSL.contains("0.24 * wet / (1.0 + length(bed_lean))")
+    assert RIVER_WGSL.contains("under, min(log2(max(1.0, footprint)), 3.0)")
+}
+
+test "a metre of clear water keeps its bed in sight and takes the red first" {
+    let (red, green) = ((-2.0f32 * (0.42 + 0.008)).exp(), (-2.0f32 * (0.135 + 0.0205)).exp())
+    assert red > 0.40 && green > 0.70
+    assert green > red * 1.5
+    assert RIVER_WGSL.contains("vec3f(0.42, 0.135, 0.15) * (1.0 - 0.60 * air)")
+    assert RIVER_WGSL.contains("milky(vec3f(0.0080, 0.0205, 0.0205), air)")
+}
+
+test "a slow ripple climbs out of the dark bank in more than one tone" {
+    assert kit.soft(0.0, 0.34, 0.05) < 0.08
+    assert (kit.soft(0.0, 0.34, 0.17) - 0.5).abs() < 0.001
+    assert kit.soft(0.0, 0.34, 0.34) == 1.0
+    assert RIVER_WGSL.contains("smoothstep(0.0, 0.34 + spread, rise)")
+    // In a rapid the short crests carry twice the tilt of the long ones.
+    assert RIVER_WGSL.contains("normalize(vec3f(1.0 - pinned, chop * 2.0, pinned))")
 }
 
 test "a thin film and a heap lean the light with their own height in metres" {
@@ -129,13 +144,11 @@ test "the two sides of a split diagonal meet at the same corner" {
 }
 
 test "a facet along a grazing view spreads the mirror up and down, one across it hardly sideways" {
-    let facing = 0.12f32
-    for lean in [0.01f32, 0.04, 0.12] {
-        let (aside, along) = (lean * facing * 1.6, lean * 1.6)
+    let down = 0.12f32
+    for spread in [0.01f32, 0.04, 0.12] {
+        let (aside, along) = (spread * down, spread)
         assert along > aside * 8.0
-        // One ray takes in what three did: a third of twice the lean to either side.
-        assert (along - lean * 2.0 * 0.33 * 2.0).abs() < lean * 0.30
     }
-    assert RIVER_WGSL.contains("abs(along)) * 1.6")
+    assert RIVER_WGSL.contains("let cone = spread * vec2f(down, 1.0);")
     assert RIVER_WGSL.contains("vec2f(blunt, blunt + cone.y)")
 }

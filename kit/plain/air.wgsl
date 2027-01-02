@@ -35,17 +35,22 @@ fn cloud_shade(place: vec3f) -> f32 {
 
 // How much of the low mist lies between the eye and there: it thins out evenly upwards, so its sum has a formula. It starts at
 // the lower of the two ends, where it is thickest, or a high eye would see mist where there is none.
-fn mist_to(place: vec3f) -> f32 {
+fn mist_to(height: f32, distance: f32, air: f32) -> f32 {
   if (frame.ahead.w <= 0.0) { return 0.0; }
+  // Integrate only the part in mist. On a slope it starts at a different height from the eye.
+  let start = height * (frame.laid[4].w / distance);
   let thins = frame.sun_color.w;
-  let rise = abs(place.y) * thins;
-  let low = exp(min((frame.sun.w - min(place.y, 0.0)) * thins, 3.0));
+  let rise = abs(height - start) * thins;
+  let low = exp(min((frame.sun.w - min(height, start)) * thins, 3.0));
   let sum = select((1.0 - exp(-rise)) / rise, 1.0, rise < 0.001);
-  return min(frame.ahead.w * low * sum * length(place), 20.0);
+  return min(frame.ahead.w * low * sum * air, 20.0);
 }
 fn haze_at(place: vec3f) -> f32 {
-  let far = length(place) * frame.more.y;
-  return 1.0 - exp(-far * far - mist_to(place));
+  let distance = length(place);
+  let air = distance - frame.laid[4].w;
+  if (air <= 0.0) { return 0.0; }
+  let far = air * frame.more.y;
+  return 1.0 - exp(-far * far - mist_to(place.y, distance, air));
 }
 // Where a direction lies in the game's own sky, 0 to 1 from left to right.
 fn painted_round(way: vec3f) -> f32 { return fract(atan2(way.x, -way.z) / 6.2831853 + 0.5 + frame.painted[0].y); }
@@ -63,8 +68,8 @@ fn air_color(way: vec3f) -> vec3f {
 }
 fn in_haze(color: vec3f, place: vec3f) -> vec3f {
   // part: haze => return color;
-  // nothing lies between the eye and itself
-  if ((frame.more.y <= 0.0 && frame.ahead.w <= 0.0) || dot(place, place) < 1e-8) { return color; }
+  let clear = frame.laid[4].w;
+  if ((frame.more.y <= 0.0 && frame.ahead.w <= 0.0) || dot(place, place) <= max(clear * clear, 1e-8)) { return color; }
   return mix(color, air_color(normalize(place)) * clouded, haze_at(place));
   // end: haze
 }

@@ -38,11 +38,11 @@ fn raised_neighbour(delta: vec3f, normal: vec3f) -> f32 {
 fn ground_cover(rel: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
   // part: ground contact => return 0.0;
   let distance = dot(rel, frame.ahead.xyz);
-  if (distance >= 15.0 || normal.y <= 0.15 || frame.wet.z > 1.5 || frame.see.w < 0.0) { return 0.0; }
+  if (distance >= 15.0 || frame.wet.z > 1.5 || frame.see.w < 0.0) { return 0.0; }
   // Fixed offsets avoid a jump each time the projected radius crosses a pixel.
   let size = vec2i(textureDimensions(contact_depth));
   let at = vec2i(pixel);
-  let step = vec2i(3, 0);
+  let step = vec2i(2, 0);
   if (any(at < step.xx) || any(at >= size - step.xx)) { return 0.0; }
   // Issue the four independent reads together, with one bounds test.
   let depths = vec4f(textureLoad(contact_depth, at + step, 0),
@@ -57,6 +57,9 @@ fn ground_cover(rel: vec3f, normal: vec3f, pixel: vec2f) -> f32 {
             + raised_neighbour(rel * along.y - across * z.y, normal)
             + raised_neighbour(rel * along.z + down * z.z, normal)
             + raised_neighbour(rel * along.w - down * z.w, normal);
-  return saturate(cover * 0.53) * smoothstep(0.15, 0.70, normal.y) * (1.0 - smoothstep(8.0, 15.0, distance));
+  // A wall can meet a lintel too. A single raised neighbour hides less
+  // of the sky there than on a flat piece of ground.
+  let strength = mix(0.32, 0.62, smoothstep(0.0, 0.70, normal.y));
+  return saturate(cover * strength) * (1.0 - smoothstep(8.0, 15.0, distance));
   // end: ground contact
 }

@@ -73,8 +73,6 @@ priv fn leaf_shader(code: str, holes: bool) -> str {
         .replace("// mask test", if holes { "if (paint.a < 0.5) { return vec4f(0.0, 0.0, 0.0, -1.0); }" } else { "" })
         .replace("let glowing = shine.rgb;", "let glowing = vec3f(0.0);")
         .replace("kind == LEAF", "true")
-        // in the shade of others a leaf still lets through what comes from the whole sky, and a crown is no wall: some sun gets to its inside
-        .replace("(shade * s.occlusion * through / PI);", "(max(shade, 0.24 * cloud) * s.occlusion * max(through, 0.30) / PI);\n    c += s.albedo * vec3f(1.30, 1.20, 0.45) * ambient_from(vec3f(0.0, 1.0, 0.0)) * (0.90 * mix(1.0, s.occlusion, 0.6));")
         // what lies under another leaf of its twig is dark: from afar that is what tells leaves from a green cloth
         .replace("s.occlusion = more.r * seen;", "s.occlusion = more.r * seen; s.albedo *= mix(0.30, 1.0, more.r * more.r);")
         // no two leaves are the same green: some yellow with the sun, some blue in their shade

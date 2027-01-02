@@ -29,6 +29,9 @@ pub struct Mesh {
     pub leaves: Vec<(f32, f32)> = []
     /// Mean colour of the first tile in Layers, so it can take the corner paint even up close.
     pub first_tile: Option<Color> = .None
+    /// On Layers, how many metres of water each corner holds when full.
+    /// Empty leaves the choice of hollows to the height picture.
+    pub basins: Vec<f32> = []
     /// With Layers, wrap one repeating picture over all sides. The first coordinate lowers roughness.
     pub triplanar: bool = false
     /// What it is, for the tools: "bridge". Empty: they say "shape" and its number.

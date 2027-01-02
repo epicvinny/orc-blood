@@ -40,7 +40,7 @@ fn from_field(place: vec3f, n: vec3f) -> vec4f {
 fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let ways = u32(local.work.x);
   let steps = u32(local.work.y);
-  let radius = min(94.0, 1.45 * frame.size.y / (2.0 * length(frame.up.xyz) * far));
+  let radius = min(94.0, 2.0 * frame.size.y / (2.0 * length(frame.up.xyz) * far));
   var light = vec3f(0.0);
   var covered = 0.0;
   var sides = vec3f(0.0);
@@ -59,10 +59,10 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       let p = pixel + vec2i(round(axis * (1.0 + s * s * s * radius)));
       if (any(p < vec2i(0)) || any(p >= vec2i(frame.size.xy))) { break; }
       let z = metres(p);
-      if (abs(z - far) > 1.8) { continue; }
+      if (abs(z - far) > 2.0) { continue; }
       let delta = ray_at(p) * z - place;
       let r2 = dot(delta, delta);
-      if (r2 > 3.24 || r2 < 1e-6) { continue; }
+      if (r2 > 4.0 || r2 < 1e-6) { continue; }
       let towards = delta * inverseSqrt(r2);
       let front = dot(towards, n);
       if (front <= 0.055) { continue; }
@@ -77,13 +77,15 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       let fresh = countOneBits(bands & ~mask);
       if (fresh == 0u) { continue; }
       mask |= bands;
-      let weight = f32(fresh) * (1.0 - smoothstep(0.03, 3.24, r2));
+      let weight = f32(fresh) * (1.0 - smoothstep(0.03, 4.0, r2));
       let other = textureLoad(form, p, 0);
       // A spray returns light from both sides. Only part of its silhouette
       // hides the sky from the ground, even between two close sprays.
       let opaque = 1.0 - 0.12 * other.y;
       covered += weight * opaque;
-      let raised = smoothstep(0.009, 0.078, dot(delta, n));
+      // At the foot of a thin caster even a centimetre matters. A fixed
+      // angle rejects normal error on open slopes as the sample recedes.
+      let raised = smoothstep(0.002, 0.026, dot(delta, n)) * smoothstep(0.06, 0.24, front);
       contact = max(contact, raised * opaque * (1.0 - smoothstep(0.03, 0.30, r2)));
       if (local.amount.x > 0.0) {
         let facing = saturate(-dot(towards, unpack_normal(other.zw)));
@@ -96,12 +98,12 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   // Opposing silhouettes close the gap between feet or stones. On an open side
   // the direction sum is large, so the same samples leave the ground in the light.
   let closed = max(0.0, sides.z - length(sides.xy)) / f32(ways);
-  // Between boards or leaves the joint can face in any direction.
-  // Keep a weaker contact there and let a lone silhouette cancel out.
+  // An isolated edge still hides part of the sky, but never as much as a crevice.
+  let edge = sides.z / f32(ways) - closed;
   let strength = mix(0.21 + 0.25 * smoothstep(0.52, 0.92, n.y), 0.23, leaf);
   let shade = strength * smoothstep(0.015, 0.36, closed);
   let share = 1.0 / (16.0 * f32(ways));
-  return vec4f(light * share, saturate(covered * share + shade));
+  return vec4f(light * share, saturate(covered * share + shade + 0.18 * edge));
 }
 
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
@@ -142,7 +144,9 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   let contact = saturate(close.a * mix(1.66, 1.36, surface.y));
   let blocked = min(0.76, (contact + roof * (1.0 - contact)) * local.amount.y);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
-  let mirror = mirror_light(place, normal, finish, far, world.rgb);
+  // A reflected hit already has its own light. Only the fallback to the
+  // field can put sky back into a crack that the close samples just hid.
+  let mirror = mirror_light(place, normal, finish, far, world.rgb * (1.0 - blocked));
   let paint = 1.0 - 0.34 * damp;
   return vec4f(indirect * paint + mirror.rgb, 1.0 - (1.0 - blocked) * (1.0 - mirror.a) * paint) * fade;
 }

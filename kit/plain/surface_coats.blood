@@ -46,7 +46,8 @@ fn Painter.coatings(mut p: Painter, move layers: Vec<kit.SurfaceLayer>, models: 
 fn finish_code(kind: kit.Finish) -> f32 {
     match kind {
         .Moss => 1.0, .Dust => 2.0, .Wet => 3.0, .Rust => 4.0, .Snow => 5.0,
-        .Varnish => 6.0, .Cloth => 7.0, .Leaf => 8.0, .Mail => 9.0, .Grain => 10.0
+        .Varnish => 6.0, .Cloth => 7.0, .Leaf => 8.0, .Mail => 9.0, .Grain => 10.0,
+        .Stain => 11.0
     }
 }
 
@@ -104,7 +105,7 @@ fn coated_text(text: str, level: u32, shared: bool, tiles_only: bool) -> str {
             .replace("textureSample(normal_picture, pictures, p.uv)", "textureSampleGrad(normal_picture, pictures, under, uv_across, uv_down)")
             .replace("textureSample(surface_picture, pictures, p.uv)", "textureSampleGrad(surface_picture, pictures, under, uv_across, uv_down)")
             .replace("// finish surface", "// part: material layers => let finish = FinishLight(0.0, 0.0, 0.0, 0.0);\n  let finish = dress(&s, p, more, uv_across, uv_down, across, down, pixel);\n  // end: material layers")
-            .replace("let faces_sun = ", "let faces_sun = finish.through > 0.0 || ")
+            .replace("let faces_sun = ", "let faces_sun = finish.through + finish.sheen > 0.0 || ")
             .replace("// finish light", "// part: material layers =>\n  c = finish_light(c, finish, s, view, shade);\n  // end: material layers")
     }
     if shared {

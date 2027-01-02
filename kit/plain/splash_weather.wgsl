@@ -36,10 +36,10 @@ fn crest_white(rest: vec2f) -> f32 {
 }
 
 // Distance downwind, height over the moving crest and opacity.
-fn spindrift(wind: f32, white: f32, age: f32, seed: f32) -> vec3f {
+fn spindrift(wind: f32, white: f32, age: f32, seed: f32, gust: f32) -> vec3f {
   let lift = 4.0 * age * (1.0 - age);
-  let cover = smoothstep(11.0, 18.0, wind) * smoothstep(0.015, 0.28, white);
-  return vec3f(wind * age * 0.115, lift * (0.12 + 0.23 * seed), cover * lift);
+  let cover = smoothstep(11.0, 18.0, wind) * smoothstep(0.008, 0.20, white);
+  return vec3f(wind * age * (0.12 + 0.10 * gust), lift * (0.10 + 0.19 * seed), cover * lift * (0.46 + 0.54 * gust));
 }
 
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Fleck {
@@ -73,15 +73,19 @@ fn spindrift(wind: f32, white: f32, age: f32, seed: f32) -> vec3f {
   if (gale) {
     let strength = length(water.wind.xy);
     let fresh = max(crest_white(rest), tide.foam * tide.share);
-    let drift = spindrift(strength, fresh, t, a.z);
+    // A gust reaches neighbouring crests together. Follow the water in
+    // world space so that circling the crest cannot change the wind.
+    let along = vec3f(water.wind.x, 0.0, water.wind.y) / strength;
+    let front = dot(rest + sun.eye.xz, along.xz) * 0.38 - water.rest.w * strength * 0.17;
+    let gust = smoothstep(-0.6, 0.75, sin(front) + 0.36 * sin(front * 1.7));
+    let drift = spindrift(strength, fresh, t, a.z, gust);
     fade *= drift.z * smoothstep(-0.03, 0.12, by.y + 0.055 * waves.goes.y);
     if (fade < 0.01) { return hidden; }
-    let along = vec3f(water.wind.x, 0.0, water.wind.y) / strength;
     // Keep the windward end against the lip. High threads travel
     // faster, leaving a flat, torn fringe in the lee.
-    let reach = (0.66 + 0.57 * a.x) * (0.42 + t);
-    let height = 0.06 + 0.11 * a.y;
-    centre += along * (0.65 * reach + drift.x * 0.46) + vec3f(0.0, drift.y, 0.0);
+    let reach = (0.78 + 0.54 * a.x) * (0.48 + t) + 0.42 * drift.x;
+    let height = 0.075 + 0.135 * a.y;
+    centre += along * (0.84 * reach + drift.x * 0.23) + vec3f(0.0, drift.y, 0.0);
     extent = along * (uv.x * reach + uv.y * 0.16) + vec3f(0.0, height * (uv.y + uv.x * 0.55), 0.0);
     extent += normalize(frame.right.xyz) * (uv.x * 0.13 * a.z);
     kind = 2.0;
@@ -114,9 +118,11 @@ fn spindrift(wind: f32, white: f32, age: f32, seed: f32) -> vec3f {
     let w = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
     let lo = mix(scatter_seed(key).x, scatter_seed(key + 1u).x, w.x);
     let hi = mix(scatter_seed(key + 197u).x, scatter_seed(key + 198u).x, w.x);
-    fade *= (1.0 - smoothstep(0.08, 1.0, r)) * (0.04 + 0.28 * smoothstep(0.22, 0.82, mix(lo, hi, w.y)));
+    let torn = smoothstep(0.26, 0.79, mix(lo, hi, w.y));
+    fade *= (1.0 - smoothstep(0.08, 1.0, r)) * (0.06 + 0.55 * torn);
   }
   let light = sun.ambient_up.rgb + 0.19 * sun.sun_light.rgb * cloud_shade(f.place);
   let grey = vec3f(0.93, 0.98, 1.0) * dot(light, vec3f(0.2126, 0.7152, 0.0722));
-  return vec4f(in_haze(grey, f.place), fade);
+  let veil = 1.45 * grey + 0.58 * frame.sky.rgb;
+  return vec4f(in_haze(select(grey, veil, f.life.x == 2.0), f.place), fade);
 }

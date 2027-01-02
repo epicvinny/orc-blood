@@ -138,11 +138,16 @@ fn from_everywhere(s: Surface, view: vec3f) -> vec3f {
   let rough = s.roughness;
   let diffuse = ambient_from(s.normal);
   let mirror = mix(there, diffuse, rough * rough);
+  // Seen edge on, the high points of rough paint hide the reflected sky.
+  // A smooth mirror and the floor's own picture still see the full reflection.
+  let facing = saturate(dot(s.normal, view));
+  let masking = (1.0 - s.metallic) * (1.0 - mirrored.a) * (1.0 - facing);
+  let visible = 1.0 - masking * (1.0 - s.occlusion * facing / max(0.001, mix(rough * rough, 1.0, facing)));
   // Same bounce in hollows as ambient_light in package sun.
   let ao = vec3f(s.occlusion);
   let bounce = max(ao, ((ao * (2.0404 * s.albedo - 0.3324) + (-4.7951 * s.albedo + 0.6417)) * ao + (2.7552 * s.albedo + 0.6903)) * ao);
   let paint = (1.0 - f) * (1.0 - s.metallic) * s.albedo * diffuse * bounce;
-  return max(paint + mirror * f * s.occlusion * (1.0 - 0.5 * rough), vec3f(0.0));
+  return max(paint + mirror * f * s.occlusion * visible * (1.0 - 0.5 * rough), vec3f(0.0));
   // end: light from around
 }
 
@@ -281,6 +286,20 @@ fn hidden(p: Point) -> bool {
   return (p.kind.w & 2u) != 0u && opens_here(p.place, p.at.xy);
 }
 
+// A ray through the material crosses more pigment than a reflected one.
+// Keep its brightest channel, including the colour of dry or pale fibres.
+fn pigment(color: vec3f) -> vec3f {
+  let peak = max(0.02, max(color.r, max(color.g, color.b)));
+  return color * (0.5 + 0.5 * color / peak);
+}
+fn through_leaf(s: Surface, view: vec3f, n: vec3f, shade: f32) -> vec3f {
+  let back = saturate(-dot(n, sun.to_sun.xyz));
+  let forward = pow(saturate(-dot(view, sun.to_sun.xyz)), 4.0);
+  let beam = sun.sun_light.rgb * (shade * (0.72 * back + 0.8 * forward) / PI);
+  let sky = ambient_from(-n) * 0.62 + sun.ambient_up.rgb * 0.20;
+  return pigment(s.albedo) * s.occlusion * (sky + beam);
+}
+
 fn light_at(p: Point) -> vec4f {
   let in_mirror = frame.wet.z > 1.5;
   let across = dpdx(p.place); let down = dpdy(p.place);
@@ -386,10 +405,28 @@ fn light_at(p: Point) -> vec4f {
   // finish surface
   let rainfall = frame.laid[0].w;
   if (rainfall > 0.0 && p.surface.y >= 0.0) {
-    // Wet pigment scatters less. Preserve a polish that is already smoother.
-    let exposed = rainfall * smoothstep(-0.25, 0.82, normalize(p.normal).y);
-    s.albedo *= 1.0 - 0.31 * exposed;
-    s.roughness *= 1.0 - 0.38 * exposed;
+    // Wind wets upright faces too. Leave sheltered undersides dry.
+    let facing = normalize(p.normal);
+    let exposed = rainfall * smoothstep(-0.82, -0.02, facing.y);
+    s.albedo *= 1.0 - exposed / 3.0;
+    s.roughness = max(0.045, s.roughness * (1.0 - 0.42 * exposed));
+    let falling = select(rainfall, frame.laid[2].w, frame.laid[1].w > 0.0);
+    if ((kind == OLD_STONE || kind == LIMESTONE || kind == STONE) && falling > 0.0 &&
+        abs(facing.y) < 0.48 && dot(p.place, p.place) < 100.0) {
+      // Follow the stone's own relief. A run keeps its channel as the
+      // eye moves and a head of water overtakes the slower film below.
+      let world = p.place + frame.eye.xyz;
+      let along = select(world.x, world.z, abs(facing.x) > abs(facing.z));
+      let lane = along * 3.1;
+      let seed = fract(floor(lane) * 0.61803);
+      let side = fract(lane) - (0.22 + 0.56 * seed) + 0.08 * (s.normal.x + s.normal.z);
+      let head = fract(world.y * 0.91 + frame.more.w * (0.28 + 0.24 * seed) + seed * 11.3);
+      let film = smoothstep(0.0, 0.09, head) * (1.0 - smoothstep(0.12, 0.72, head));
+      let line = 1.0 - smoothstep(0.006, 0.036, abs(side));
+      let flow = line * film * falling * (1.0 - smoothstep(4.0, 10.0, length(p.place)));
+      s.roughness = mix(s.roughness, 0.065, flow);
+      s.normal = normalize(s.normal + vec3f(facing.z, 0.0, -facing.x) * (side * 6.0 * flow));
+    }
     // water in hollows
   }
   // part: wet floor shading =>
@@ -432,7 +469,7 @@ fn light_at(p: Point) -> vec4f {
   let unshaded = p.kind.w & 1u;
   var shade = f32(unshaded);
   // A leaf also takes light from behind. Use the final slope, including any puddle.
-  let faces_sun = kind == LEAF || dot(s.normal, sun.to_sun.xyz) > -0.24 * s.soft;
+  let faces_sun = kind == LEAF || kind == CLOTH || dot(s.normal, sun.to_sun.xyz) > -0.24 * s.soft;
   // part: sun shadow sampling => shade = 1.0;
   if (faces_sun && unshaded == 0u && any(sun.sun_light.rgb > vec3f(0.0))) { shade = sun_shadow_by(p.place, flat_, p.at.xy, sun_looks(s)); }
   // end: sun shadow sampling
@@ -456,10 +493,11 @@ fn light_at(p: Point) -> vec4f {
   }
   var c = light_on(s, even, view, p.place, shade, mix(1.0, s.occlusion, 0.35), flat_, turn);
   // finish light
-  if (kind == LEAF) {
-    // the sun shines through a leaf, warm and yellow green, most where one looks towards it
-    let through = 0.55 * saturate(-dot(n, sun.to_sun.xyz)) + 0.75 * pow(saturate(-dot(view, sun.to_sun.xyz)), 5.0);
-    c += s.albedo * vec3f(1.5, 1.25, 0.35) * sun.sun_light.rgb * (shade * s.occlusion * through / PI);
+  if (kind == LEAF || kind == CLOTH) {
+    // Thin fibres carry the colour of the material even out of direct sun.
+    let edge = 1.0 - saturate(abs(dot(flat_, view)));
+    let thin = select(0.28 * edge * edge, 1.0, kind == LEAF);
+    c += through_leaf(s, view, n, shade) * thin;
   }
   // brighter than this the card has no number for
   return vec4f(min(in_haze(c + shine_of_its_own, select(p.place, p.place - eye, frame.see.w < 0.0)), vec3f(20000.0)), 1.0);

@@ -1,6 +1,40 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hierarchy, separation } from '../lib/cluster.mjs';
+import { backCone, clusterBytes, hierarchy, separation } from '../lib/cluster.mjs';
+
+test('a single winding has a back, opposing faces and flat triangles alone have none', () => {
+  const points = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
+  const cone = backCone(points, [[0, 1, 2]]);
+  assert.deepEqual(cone.slice(0, 3), [0, 0, 1]);
+  assert.ok(cone[3] > 0 && cone[3] < 0.001);
+  assert.equal(backCone(points, [[0, 1, 2], [2, 1, 0]])[3], 1);
+  assert.equal(backCone(points, [[0, 0, 0]])[3], 1);
+});
+
+test('short and wide point tables reproduce every corner across page boundaries', () => {
+  for (const base of [0, 65536]) {
+    const points = [], faces = [];
+    for (let i = 0; i < 257; i++) {
+      const k = base + i * 3;
+      points[k] = [0, 0, i];
+      points[k + 1] = [1, 0, i];
+      points[k + 2] = [0, 1, i];
+      faces.push([k, k + 1, k + 2]);
+    }
+    const bytes = clusterBytes(points, [{ at: [0, 0, 0], radius: 260, faces, error: 0, parent: -1 }]);
+    assert.equal(bytes.subarray(-8).toString('ascii'), 'orcTree2');
+    const word = i => bytes.readUInt32LE(i * 4);
+    const out = [], kind = word(7) >>> 16;
+    assert.equal(kind, base ? 2 : 1);
+    for (let j = 0; j < (word(7) & 65535); j++) {
+      const p = word(6) + 2 * j, first = word(p) * 4, n = (word(p + 1) & 255) * 3;
+      assert.ok(n <= 384 && (word(p + 1) >>> 8) <= 256);
+      const table = first + ((n + 3) & ~3);
+      for (const i of bytes.subarray(first, first + n)) out.push(bytes.readUIntLE(table + 2 * kind * i, 2 * kind));
+    }
+    assert.deepEqual(out, faces.flat());
+  }
+});
 
 function grid(n) {
   const points = [], faces = [];

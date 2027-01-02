@@ -233,7 +233,7 @@ fn Painter.new(level: u32, shadows: kit.Shadows = .Usual) -> Painter {
     let out = render.Commands.new()
     let light = if shadows == .Usual { sun_of(level, mut out) } else { outdoor_sun(shadows, mut out) }
     let seen: Option<lens.Occlusion> = if level > 0 { .Some(lens.Occlusion.new(LENS, mut out)) } else { .None }
-    Painter { out, level, light, seen, requests: std.bytes.Bytes.new(), shadows, clusters: Clusters { added: std.bytes.Bytes.new() }, image: Image { choice: kit.level(level) }, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
+    Painter { out, level, light, seen, requests: std.bytes.Bytes.new(), shadows, clusters: Clusters { added: std.bytes.Bytes.new(), nodes: std.bytes.Bytes.new() }, image: Image { choice: kit.level(level) }, store: Store { budget: texture_budget(level) }, inner: (0, 0), ease: if level == 0 { LOW } else if level == 1 { MEDIUM } else { HIGH }, counts: [], boxes: [], blows: [], models: [], shines: [], sets_of: [], glassy: [], sets: [], jobs: [], tickets: [], asked: [] }
 }
 
 /// The pictures of one material by their numbers, and the group that shows them.
@@ -385,9 +385,9 @@ fn Painter.surface_group(mut p: Painter, id: u32, pictures: [u32; 4], coat: u32 
     p.out.group(id, SURFACE_LAYOUT, [(.Texture, pictures[0]), (.Texture, pictures[1]), (.Texture, pictures[2]), (.Texture, pictures[3]), (.Sampler, sampler)])
 }
 /// Gives it to the card and says which one it is.
-priv fn Painter.mesh(mut p: Painter, corners: [u8], indices: [u32]) -> u32 {
+priv fn Painter.mesh(mut p: Painter, corners: [u8], indices: [u32], tree: bool = false) -> u32 {
     let n = p.mesh_slot()
-    p.upload_mesh(n, corners, indices)
+    p.upload_mesh(n, corners, indices, tree)
     n
 }
 fn Painter.mesh_slot(mut p: Painter) -> u32 {
@@ -416,7 +416,7 @@ priv fn mesh_buffer(mut out: render.Commands, id: u32, uses: u32, cap: u64, byte
     std.num.max(cap, bytes.len())
 }
 
-priv fn Painter.upload_mesh(mut p: Painter, slot: u32, corners: [u8], indices: [u32]) {
+priv fn Painter.upload_mesh(mut p: Painter, slot: u32, corners: [u8], indices: [u32], tree: bool = false) {
     let n = slot.to_u64()
     p.boxes[n] = box_round(corners)
     p.blows[n] = has_marks(corners)
@@ -425,7 +425,8 @@ priv fn Painter.upload_mesh(mut p: Painter, slot: u32, corners: [u8], indices: [
     let id = MESHES + slot * 2
     let b = std.bytes.Bytes.with_capacity(indices.len() * 4)
     for i in indices { b.push_u32_le(i) }
-    p.vertex_caps[n] = mesh_buffer(mut p.out, id, render.VERTEX, p.vertex_caps[n], corners)
+    let uses = if tree { render.VERTEX | render.STORAGE } else { render.VERTEX }
+    p.vertex_caps[n] = mesh_buffer(mut p.out, id, uses, p.vertex_caps[n], corners)
     p.index_caps[n] = mesh_buffer(mut p.out, id + 1, render.INDEX, p.index_caps[n], b.view_of())
 }
 
@@ -612,14 +613,14 @@ fn Painter.mesh_at(p: Painter, s: kit.Shape, k: u64) -> u32 {
 }
 
 /// The model with this number has come. Its pictures become jobs; until they are done it shows its plain colours.
-fn Painter.model(mut p: Painter, n: u64, m: model.Model) {
+fn Painter.model(mut p: Painter, n: u64, m: model.Model, tree: bool = false) {
     while p.models.len() <= n { p.models.push([]) ; p.shines.push([]) }
     p.shines[n] = shines_of(m)
     for i in 0..m.materials.len() { if !has_pictures(m, i) && !is_thin(m.materials[i].name) { p.brings(kit.Stuff.from_name(m.materials[i].name)) } }
     // a picture that several materials show in the same way is decoded once: colours, normals, and all the others
     let tickets: Vec<Option<u64>> = Vec.filled(m.images.len() * 3, Option<u64>.None)
     for piece in pieces(m) {
-        let mesh = p.mesh(piece.corners.view_of(), piece.indices)
+        let mesh = p.mesh(piece.corners.view_of(), piece.indices, tree)
         p.models[n].push(mesh)
         p.glassy[mesh.to_u64()] = piece.glass
         p.both[mesh.to_u64()] = piece.both
@@ -841,8 +842,19 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let _ = put(mut frame, p.lamp_floats(lit_by, slots))
     let _ = put(mut frame, wet_floats(picture, if mirrors { 1.0 } else { 0.0 }))
     let surfaces = p.laid_floats(picture.pictured)
+    surfaces[19] = picture.haze_start.max(0.0)
+    surfaces[23] = picture.film_contrast.clamp(-0.8, 0.8)
+    surfaces[27] = picture.film_black.clamp(0.0, 0.02)
     if G.waters() && picture.water is .Some(w) && w.rain.is_finite() {
         surfaces[3] = w.rain.clamp(0.0, 1.0)
+        if picture.puddles is .Some(fill) {
+            if !(fill >= 0.0 && fill <= 1.0) { p.says("Give puddles a fill from 0 to 1.") }
+            else {
+                surfaces[7] = 1.0 + fill
+                surfaces[11] = surfaces[3]
+                surfaces[3] = fill.max(surfaces[3])
+            }
+        }
     }
     let _ = put(mut frame, surfaces)
     let beams = has_beams(picture)
@@ -993,12 +1005,10 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     if G.clusters() { p.cull(picture, aspect) }
     let shown = if p.shared.want.motion {
         let list = compact_runs(draws, seen, bytes.view_of(), first, mut more, mut whose)
-        let old = p.last_places(picture, frame.view_of(), whose, bytes.view_of())
-        if G.clusters() { p.pick_trees(mut list, bytes.view_of(), old.view_of()) }
+        let _ = p.last_places(picture, frame.view_of(), whose, bytes.view_of())
         list
     } else {
         let list = only_seen(draws, seen, bytes.view_of(), first, mut more)
-        if G.clusters() { p.pick_trees(mut list, bytes.view_of(), []) }
         list
     }
     let shown_panes = glass_in_order(panes, seen, blocks, whose, picture.camera, others.panes(camera, picture.camera, picture.things.len()))
@@ -1016,12 +1026,15 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     }
     bytes.push_bytes(more.view_of())
     first += (more.len() / THING_BYTES.to_u64()).to_u32()
-    if first > p.room {
+    let trees = G.clusters() && !p.clusters.models.is_empty()
+    if first > p.room || (trees && !p.clusters.stored && first > 0) {
         if p.room > 0 { p.out.free(THINGS) }
         p.room = std.num.max(first + first / 2, 64)
-        p.out.buffer(THINGS, (p.room * THING_BYTES).to_u64(), render.VERTEX)
+        p.out.buffer(THINGS, (p.room * THING_BYTES).to_u64(), if trees { render.VERTEX | render.STORAGE } else { render.VERTEX })
+        if trees { p.clusters.stored = true }
     }
     if first > 0 { p.out.write_buffer(THINGS, 0, bytes.view_of()) }
+    if trees { p.pick_trees(mut shown, mut shades, throws, dark) }
     for i in 0..shades.len() {
         p.light.begin(throws[i], mut p.out)
         p.out.use_group(0, FRAME_GROUP)
@@ -1045,6 +1058,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         others.form(camera, mut p)
         p.out.end_pass()
         if p.shared.want.pyramid { p.depth_ranges() }
+        if G.clusters() && p.clusters.retry { p.look_again() }
     }
     if p.seen is .Some(o) {
         let c = picture.camera
@@ -1293,8 +1307,9 @@ fn frame_bytes(mut b: std.bytes.Bytes, p: kit.Picture, detail: f32, glows: u32, 
 fn frame_bytes_with(mut b: std.bytes.Bytes, p: kit.Picture, detail: f32, glows: u32, lamps: [f32], aspect: f32, wide: f32, high: f32, reflect_mix: f32, jitter: [f32; 2] = [0.0; 2]) -> bool {
     let c = p.camera
     if p.atmosphere && !(p.cloud_height.is_finite() && p.clouds.is_finite()) { return false }
+    if !(p.film_contrast.is_finite() && p.film_black.is_finite()) { return false }
     // what follows would hide some of these
-    if !(p.vivid.is_finite() && p.mist.is_finite() && p.mist_level.is_finite() && p.mist_high.is_finite()) { return false }
+    if !(p.vivid.is_finite() && p.haze_start.is_finite() && p.mist.is_finite() && p.mist_level.is_finite() && p.mist_high.is_finite()) { return false }
     if !(c.at.is_finite() && c.lens.is_finite() && p.sun.is_finite() && p.haze.is_finite() && p.bloom.is_finite() && p.stars.is_finite() && p.time.is_finite()) { return false }
     let edge = (c.lens * 0.5).tan()
     let (r, u) = (c.right().times(edge * aspect), c.up.times(edge))

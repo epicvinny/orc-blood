@@ -11,6 +11,12 @@ For one map, `orc pack rock.png --use normal --out built-rock` writes a PNG prev
 - `--family bc` writes BC7 for colour and data, BC5 for normals and BC4 for masks. `--family etc` writes ETC2 RGBA8, EAC RG11 and EAC R11 respectively. Both are included by default, to let the host pick one. These are simple encoders, using BC7 mode 6 and ETC2 individual and differential modes with either split. Check the result on sharp changes of alpha and on unrelated channels packed into one picture.
 - A full 4096 square has thirteen sizes. RGBA8 needs 89,478,484 bytes, BC7 or BC5 needs 22,369,648, BC4 needs 11,184,824. Blocks often take **more download bytes** than a JPEG. A smaller first file and not asking for distant detail are what save time on the way in.
 
+## Sheets of cutouts
+
+When thin strokes and solid shapes share a picture, a single alpha adjustment can keep the total covered area while losing the thin strokes. With `orc pack shapes.png --cut 0.5 --cut-grid 4 --out small`, each of the sixteen tiles keeps its own share to the nearest group of equal alphas. Once a pixel spans several tiles the whole picture counts again. Block compression can change the share a little.
+
+Use 2, 4, 8 or 16 tiles across and the same number down. Both sides must be powers of two at least that large. In a model this applies only to colour pictures with a positive cut. Leave space round each shape for the filter.
+
 ## Format, version 1
 
 The preview is an ordinary RGBA8 PNG, at most 128 pixels along the longer side. Its first chunk after IHDR is `orCT`, a private ancillary chunk of 24 bytes. The first four bytes are version 1, families (bit 0 BC, bit 1 ETC), use (0 colour, 1 normal, 2 data, 3 mask), reserved zero. Next come width and height at the largest packed size as little-endian unsigned 16-bit numbers. The last 16 bytes are the file key, printed in lower-case hex in byte order. This is an opaque name, never a path.

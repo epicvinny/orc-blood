@@ -32,28 +32,15 @@ test "a planted layer finishes growing before it starts to fade" {
     }
 }
 
-test "a compact solid keeps its own motion even when it stands second" {
-    let p = ready([kit.box_mesh()])
-    p.clusters.motion = true
-    p.clusters.models.push(DenseMesh { mesh: BUILT_IN, base: 4500, groups: 1 })
+test "a compact run keeps the row of its previous transforms even when it stands second" {
+    let trees = [DenseMesh { mesh: BUILT_IN, base: 4500, first: 0, nodes: 1, pages: 1 }]
     let row = Draw { mesh: BUILT_IN, count: 1, casting: 0, first: 1 }
-    let list: Vec<Draw> = [row]
-    let old = Vec.filled(128, 0u8)
-    old[64] = 37
-    let bytes = Vec.filled(160, 0u8)
-    bytes[80] = 15
-    p.out.clear()
-    p.pick_trees(mut list, bytes, old)
-    assert list.is_empty()
-    let writes = of(read(p.out.bytes()), 3)
-    assert writes[0][0] == 4502 && writes[0][3] == 15
-    assert writes[1][0] == 4506 && writes[1][2] == 64 && writes[1][3] == 37
-    p.draw_trees(FORM)
-    let groups = of(read(p.out.bytes()), 14)
-    assert groups[0][1] == 4507 && groups[1][1] == MOVE_GROUP
-    let pair: Vec<Draw> = [Draw { count: 2, first: 0, ..row }]
-    p.pick_trees(mut pair, bytes, old)
-    assert pair.len() == 1 && !p.clusters.models[0].active
+    let list: Vec<Draw> = [row, Draw { count: 2, first: 4, ..row }, Draw { opens: true, ..row }, Draw { harmed: true, ..row }]
+    let set = CutSet {}
+    set.take(trees, mut list, 4)
+    assert list.len() == 2 && list[0].opens && list[1].harmed
+    assert set.jobs.len() == 2 && set.jobs[0].first == 1
+    assert set.jobs[1].first == 4 && set.jobs[1].copies == 2
 }
 
 test "the first lamp after planting can claim every side of its maps" {
@@ -156,14 +143,30 @@ test "a missing shape and decreasing errors stop before a dispatch" {
     assert !q.wrong.is_empty() && q.clusters.count == 0
 }
 
-test "short cluster trees copy in parallel and the longest fits one dispatch" {
-    assert tree_groups(62) == 62 && tree_groups(1024) == 1024
-    for n in [1u32, 63, 64, 65, 1025, 65535, 65537, 65535 * 64] {
-        let groups = tree_groups(n)
-        assert groups > 0 && groups <= 65535
-        let width = (n + groups - 1) / groups
-        assert width >= 1 && width <= 64 && groups * width >= n
+test "each square reads the copies that survived its own cut" {
+    let set = CutSet {}
+    let bin = Bin { base: 17, mesh: 4, first: 15, args: 20, shadow: true, near: false, stride: 8 }
+    set.add_bin(bin, 0, 8, 3)
+    assert set.jobs.len() == 3 && set.jobs[0].source == 6
+    assert set.jobs[2].first == 31 && set.jobs[2].source == 16
+    set.add_bin(Bin { near: true, ..bin }, 0, 8, 3)
+    assert set.jobs.len() == 4 && set.jobs[3].square == 0
+}
+
+test "a page checks the byte indices, shared points and offset of the table" {
+    let b = std.bytes.Bytes.new()
+    for w in [0u32, 0, 0, 0x3f800000, 0, std.u32.MAX, 12, 65537, 0, 0, 0, 0x3f800000,
+              14, 769, 0x00020100, 0x00010000, 2, 1, 84, 0x5463726f, 0x32656572] {
+        b.push_u32_le(w)
     }
+    assert tree_size(b.view_of(), 3) == (84, 1)
+    assert tree_size(b.view_of(), 2) == (0, 1)
+    let bytes = b.into_vec()
+    bytes[56] = 3
+    assert tree_size(bytes, 3) == (0, 1)
+    bytes[56] = 0
+    bytes[48] = 15
+    assert tree_size(bytes, 3) == (0, 1)
 }
 
 test "a model's optional tree never reads a missing point or a short record" {
@@ -320,6 +323,18 @@ test "a missing file costs only its planted copies and is still required for an 
     s.run.game.steps = 1
     s.draw(320, 180, 1.0)
     assert s.painter.wrong.contains("assets/late.glb")
+}
+
+test "a crown stores depth where an ordinary leaf stores occlusion" {
+    let leaves = map_light(true)
+    assert crown_shader(leaves, "", false) == leaves
+    assert leaves.contains("let more = vec4f(data.b, data.a, 0.0, 1.0);")
+    let light = crown_shader(leaves, CLUSTER_CARD_WGSL, false)
+    let depth = crown_shader(foliage_form(), CLUSTER_CARD_WGSL, true)
+    assert light.contains("out.face = select(2u, 3u, surface.z >= 16777216.0); out.uv = cell;")
+    assert light.contains("let more = vec4f(select(data.b, 1.0, p.face == 3u), data.a, 0.0, 1.0);")
+    assert depth.contains("out.face = 2u; out.uv = cell;")
+    assert light.contains("crown_corner(corner, cell, surface.z)") && depth.contains("crown_corner(corner, cell, surface.z)")
 }
 
 test "a planted root does not depend on the slot of a moving thing" {

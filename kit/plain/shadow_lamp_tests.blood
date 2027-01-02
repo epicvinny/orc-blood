@@ -73,5 +73,6 @@ test "ground contact also works out of sunlight and needs the opaque depth prepa
     assert close.contains("s.occlusion *= 1.0 - 0.55 * ground_cover(p.place, flat_, p.at.xy)")
     assert close.contains("dot(normal, delta)") && close.contains("smoothstep(0.0025, 0.0144, r2)")
     assert close.contains("any(at >= size - step.xx)") && close.contains("at - step.yx")
+    assert close.contains("let step = vec2i(2, 0)") && !close.contains("normal.y <= 0.15")
     assert !SHADOW_CONTACT_WGSL.contains("dither(")
 }
