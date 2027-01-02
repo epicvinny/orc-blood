@@ -82,6 +82,7 @@ priv const MAP_CELLS: [f32; 4] = [0.066, 0.27, 1.14, 4.8]
 priv const FOAM_GAP: f32 = 0.27
 struct WaterRoom {
     tide: Tide = Tide {}
+    patch: RippleRoom = RippleRoom {}
     /// Keep the maps the size they were made at. The sheet and the light can change level every picture.
     level: u32 = 0
     waves: kit.Waves
@@ -395,7 +396,8 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         p.water.white, w.gusts.clamp(0.0, 1.0), if cols > 0 { w.level - told } else { 0.0 }, if tall > 0.0 { 1.2 / tall } else { 1000.0 },
         (c.at.x - corner_x + cell * 0.5) / wide, (c.at.z - corner_z + cell * 0.5) / long, 1.0 / wide, 1.0 / long,
     ])
-    let rings = rings_of(picture, time, maps_at.stir_side)
+    let patch = if G.clusters() && work.stir_side == 512 && maps_at.stir_side == 512 { p.flow_ripples(picture) } else { 0u32 }
+    let rings = rings_of(picture, time, maps_at.stir_side, patch != 0)
     let came = c.at.minus(p.shared.eye.at)
     for map in rings.maps { let _ = put(mut b, map) }
     let _ = put(mut b, [
@@ -446,7 +448,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         p.paint_tide(picture, w.level, [(c.at.x - corner_x + cell * 0.5) / wide, (c.at.z - corner_z + cell * 0.5) / long,
             1.0 / wide, 1.0 / long, if cols > 0 { w.level - told } else { 0.0 }])
     }
-    p.paint_rings(rings)
+    p.paint_rings(rings, patch)
     // A small copy of the picture. The glow has room for one, and is made only later.
     p.over(SHRINK, GLOW, 0, LIGHT_GROUP, .Some([0.0, 0.0, 0.0, 1.0]))
     for n in 1..p.glows { p.over(SHRINK, GLOW, n, GLOW_GROUPS + n - 1, .Some([0.0, 0.0, 0.0, 1.0])) }
@@ -499,7 +501,7 @@ priv const STIR_MAPS: [f32; 2] = [16.0, 72.0]
 priv const MOST_RINGS: u64 = kit.MOST_STIRS + 16
 /// The rings of this picture: where the maps lie, 0 in the third number of one that is empty, and the squares for each.
 struct Rings { maps: Vec<[f32; 4]>, counts: [u32; 2], bytes: std.bytes.Bytes }
-priv fn rings_of(q: kit.Picture, time: f32, side: u32) -> Rings {
+priv fn rings_of(q: kit.Picture, time: f32, side: u32, patch: bool = false) -> Rings {
     let out = Rings { maps: [], counts: [0, 0], bytes: std.bytes.Bytes.new() }
     let eye = q.camera.at
     for n in 0..2u64 {
@@ -508,7 +510,16 @@ priv fn rings_of(q: kit.Picture, time: f32, side: u32) -> Rings {
         let cell = wide / side.to_f32()
         let ahead = q.camera.ahead.level().times(wide * 0.36)
         let (x, z) = (((eye.x + ahead.x) / cell).round() * cell, ((eye.z + ahead.z) / cell).round() * cell)
+        let local = n == 0 && patch
+        if local && q.ripples is .Some(r) && !r.steps.is_empty() {
+            let step = r.steps[r.steps.len() - 1]
+            let at = step.at.minus(step.flow.times(kit.STEP * (1.0 - q.between)))
+            x = at.x
+            z = at.z
+            wide = 12.8
+        }
         for s in q.stirs {
+            if local && s.local { continue }
             let age = time - s.when
             if age < 0.0 || age >= kit.STIR_LASTS || out.counts[n].to_u64() >= kit.MOST_STIRS { continue }
             let (at_x, at_z) = (s.at.x + s.drift.x * age, s.at.z + s.drift.z * age)
@@ -522,17 +533,22 @@ priv fn rings_of(q: kit.Picture, time: f32, side: u32) -> Rings {
             let (along, across) = (h.turn.apply(kit.vec3(0.0, 0.0, h.long * 0.5)), h.turn.apply(kit.vec3(h.wide * 0.5, 0.0, 0.0)))
             if put(mut out.bytes, [(h.at.x - x) * 2.0 / wide, (h.at.z - z) * 2.0 / wide, 2.0 / wide, 1.0, along.x, along.z, across.x, across.z]) { out.counts[n] += 1 }
         }
-        out.maps.push([x - eye.x, z - eye.z, if out.counts[n] > 0 { 1.0 / wide } else { 0.0 }, 0.0])
+        out.maps.push([x - eye.x, z - eye.z, if local || out.counts[n] > 0 { 1.0 / wide } else { 0.0 }, 0.0])
     }
     out
 }
-priv fn Painter.paint_rings(mut p: Painter, r: Rings) {
-    if r.counts[0] + r.counts[1] == 0 { return }
-    p.out.write_buffer(WATER_RINGS, 0, r.bytes.view_of())
+priv fn Painter.paint_rings(mut p: Painter, r: Rings, patch: u32 = 0) {
+    if r.counts[0] + r.counts[1] > 0 { p.out.write_buffer(WATER_RINGS, 0, r.bytes.view_of()) }
     for n in 0..2u32 {
         let many = r.counts[n.to_u64()]
-        if many == 0 { continue }
+        if many == 0 && (n != 0 || patch == 0) { continue }
         p.out.pass(2, [render.ColorTarget { texture: WATER_STIRS, layer: n, clear: .Some([0.0, 0.0, 0.0, 0.0]) }], .None)
+        if n == 0 && patch != 0 {
+            p.out.use_pipeline(p.water.patch.base + 8)
+            p.out.use_group(0, patch)
+            p.out.draw(3, 1, 0, 0)
+        }
+        if many == 0 { p.out.end_pass() ; continue }
         p.out.use_pipeline(WATER_PIPELINES + 8)
         p.out.vertices(0, WATER_RINGS, 0)
         p.out.draw(6, many, 0, if n == 0 { 0 } else { r.counts[0] })

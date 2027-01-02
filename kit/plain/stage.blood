@@ -90,6 +90,7 @@ fn open<G: kit.Game>(seed: u64, level: u32, parts: bool = false) -> Stage<G> {
     if G.mapped_meshes() && !parts { painter.map_pipelines() }
     painter.reflections_are(about.reflections())
     painter.skies_are(about.skies())
+    painter.card_files(G.light_sheets())
     let cast: Vec<Cast> = []
     if !G.figures().is_empty() {
         cast.push(cast_of(G.figures(), mut painter))
@@ -118,7 +119,7 @@ fn open<G: kit.Game>(seed: u64, level: u32, parts: bool = false) -> Stage<G> {
         painter.water.charts = G.river_maps()
         if !painter.water.charts.is_empty() { painter.out.layout(CURRENT_LAYOUT, [.TextureArray, .Texture, .Texture]) }
     }
-    let order = order_of(files.len() + figures.len() + painter.reflections.files.len() + painter.skies.files.len() + painter.water.charts.len(), later)
+    let order = order_of(files.len() + figures.len() + painter.reflections.files.len() + painter.skies.files.len() + painter.water.charts.len() + painter.cards.files.len(), later)
     let s = Stage { run, painter, level: l, aspect: 16.0 / 9.0, has_drawn: false, drawn_camera: kit.Camera { at: kit.UP }, drawn_labels: [], drawn_bars: [], files, cast, order }
     if G.clusters() && parts && s.painter.clusters.parts.is_some() && later.is_empty() {
         s.before_plant = s.files.len()
@@ -231,7 +232,7 @@ priv fn Stage.looks_at<G: kit.Game>(mut s: Stage<G>, n: u64) {
     for t in 0..s.painter.asked.len() { if s.painter.asked[t] == n && !s.painter.tickets[t].is_empty() { return } }
     s.order.is_done(n)
 }
-/// Models first, then figures, reflection pictures, skies, river maps and lastly the surfaces the game used.
+/// Models first, then figures, reflection pictures, skies, river maps, lit cards and lastly the surfaces the game used.
 fn Stage.file_name<G: kit.Game>(s: Stage<G>, i: u64) -> str {
     if i < s.files.len() { return s.files[i].clone() }
     let more = G.figures()
@@ -242,7 +243,9 @@ fn Stage.file_name<G: kit.Game>(s: Stage<G>, i: u64) -> str {
     let at = at - s.painter.reflections.files.len()
     if at < s.painter.skies.files.len() { return s.painter.skies.files[at].clone() }
     let at = at - s.painter.skies.files.len()
-    if at < s.painter.water.charts.len() { s.painter.water.charts[at].file.clone() } else { s.painter.surface_file(at - s.painter.water.charts.len()) }
+    if at < s.painter.water.charts.len() { return s.painter.water.charts[at].file.clone() }
+    let at = at - s.painter.water.charts.len()
+    if at < s.painter.cards.files.len() { s.painter.cards.files[at].clone() } else { s.painter.surface_file(at - s.painter.cards.files.len()) }
 }
 /// A name that a figure's file doesn't have, in a picture that nobody paints.
 priv fn Stage.names<G: kit.Game>(mut s: Stage<G>, p: kit.Picture) { if !G.figures().is_empty() { s.cast[0].names(p, mut s.painter) } }
@@ -327,9 +330,14 @@ fn Stage.file<G: kit.Game>(mut s: Stage<G>, i: u64, ok: bool, bytes: [u8], baked
     let refs = s.painter.reflections.files.len()
     let skies = s.painter.skies.files.len()
     let maps = s.painter.water.charts.len()
-    if i >= models + figs + refs + skies + maps {
+    let cards = s.painter.cards.files.len()
+    if i >= models + figs + refs + skies + maps + cards {
         // without it, or with a broken one, the pattern stays
-        if ok && (try model.load(bytes, model.LoadOptions {})) is .Ok(m) { s.painter.surface_came(i - models - figs - refs - skies - maps, m, i) }
+        if ok && (try model.load(bytes, model.LoadOptions {})) is .Ok(m) { s.painter.surface_came(i - models - figs - refs - skies - maps - cards, m, i) }
+        return
+    }
+    if i >= models + figs + refs + skies + maps {
+        s.painter.card_came(i - models - figs - refs - skies - maps, ok, bytes, i)
         return
     }
     if i >= models + figs + refs + skies {

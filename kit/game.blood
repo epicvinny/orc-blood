@@ -50,6 +50,10 @@ pub trait Game {
     fn waters() -> bool { false }
     /// Simulate the nearby water over the bed and around solid things, from medium up.
     fn tides() -> bool { false }
+    /// Three linear pictures for upright cards. In order, light from
+    /// right, left and above with coverage, below, front and back with
+    /// glints, then motion to the next frame. Empty when unused.
+    fn light_sheets() -> Vec<str> { [] }
     /// The ground that this water lies in and the rivers that run into it. Asked for once. Without it there is open water everywhere. See `kit.Basin`.
     fn basin() -> Basin { Basin {} }
     /// Linear pictures for charted rivers, in the order used by River.charted.

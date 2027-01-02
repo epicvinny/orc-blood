@@ -182,9 +182,11 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let mirror = mirrored(uv, here, ray, rough * rough) * 0.85;
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.00001));
   let nh = saturate(dot(n, half_way));
-  let a2 = max(rough * rough * rough * rough, 0.00004);
+  // A veil of high cloud leaves only a broad dim halo to mirror, as on the sea.
+  let veil = smoothstep(0.35, 0.92, frame.tone.z);
+  let a2 = max(rough * rough * rough * rough, 0.00004) + 0.015 * veil;
   let spread = nh * nh * (a2 - 1.0) + 1.0;
-  let glint = day * 0.6 * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), 32.0);
+  let glint = day * mix(0.6, 0.11, veil) * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), mix(32.0, 3.0, veil));
   let clear = mix(inside, mirror, fresnel * (1.0 - rough * 0.60) * saturate(3.0 * water.paint.w)) + glint;
   // Inside deep foam light also arrives through the adjacent crests.
   // Only scatter incident light, including under an overhang or after dark.

@@ -3997,9 +3997,11 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let mirror = mirrored(uv, here, ray, rough * rough) * 0.85;
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.00001));
   let nh = saturate(dot(n, half_way));
-  let a2 = max(rough * rough * rough * rough, 0.00004);
+  // A veil of high cloud leaves only a broad dim halo to mirror, as on the sea.
+  let veil = smoothstep(0.35, 0.92, frame.tone.z);
+  let a2 = max(rough * rough * rough * rough, 0.00004) + 0.015 * veil;
   let spread = nh * nh * (a2 - 1.0) + 1.0;
-  let glint = day * 0.6 * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), 32.0);
+  let glint = day * mix(0.6, 0.11, veil) * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), mix(32.0, 3.0, veil));
   let clear = mix(inside, mirror, fresnel * (1.0 - rough * 0.60) * saturate(3.0 * water.paint.w)) + glint;
   // Inside deep foam light also arrives through the adjacent crests.
   // Only scatter incident light, including under an overhang or after dark.
@@ -4848,6 +4850,303 @@ pub const SKY2_VIEW_WGSL: str = r#"// View elevation and cosine of the scatterin
   let light_air = scattered * frame.sun_color.rgb * 3.4;
   let high = mix(base, light_air, 0.56 * smoothstep(0.0, 0.35, frame.sun_color.g));
   return vec4f(mix(frame.horizon.rgb, high, veil), mist * veil);
+}
+"#
+
+pub const SPLASH_CARD_WGSL: str = r#"// A cell holds the response to light first_uv the six directions in its
+// own frame. The second picture also keeps small glints out of the matte.
+@group(2) @binding(0) var solids: texture_depth_2d;
+@group(3) @binding(0) var upper: texture_2d<f32>;
+@group(3) @binding(1) var lower: texture_2d<f32>;
+@group(3) @binding(2) var travel: texture_2d<f32>;
+@group(3) @binding(3) var smooth_card: sampler;
+
+struct Card {
+  @builtin(position) pixel: vec4f,
+  @location(0) place: vec3f,
+  @location(1) uv: vec2f,
+  @location(2) @interpolate(flat) cell: vec4f,
+  @location(3) @interpolate(flat) size: vec4f,
+  @location(4) @interpolate(flat) fade: vec4f,
+  @location(5) @interpolate(flat) right: vec3f,
+}
+
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) anchor: vec4f, @location(1) shape: vec4f,
+              @location(2) rect: vec4f, @location(3) strip: vec4f, @location(4) fade: vec4f) -> Card {
+  let uv = vec2f(f32(i == 1u || i == 2u || i == 4u), f32(i == 2u || i == 4u || i == 5u));
+  let right = normalize(vec3f(frame.right.x, 0.0, frame.right.z)) * sign(shape.x);
+  let place = anchor.xyz + right * ((uv.x - shape.z) * abs(shape.x)) + vec3f(0.0, (shape.w - uv.y) * shape.y, 0.0);
+  let first = floor(anchor.w);
+  let next = min(first + 1.0, strip.y - 1.0);
+  let dims = vec2f(textureDimensions(upper));
+  let size = rect.zw / dims;
+  let a = rect.xy / dims + vec2f(first % strip.x, floor(first / strip.x)) * size;
+  let b = rect.xy / dims + vec2f(next % strip.x, floor(next / strip.x)) * size;
+  return Card(frame.matrix * vec4f(place, 1.0), place, uv, vec4f(a, b), vec4f(size, strip.z, fract(anchor.w)), fade, right);
+}
+
+fn six(d: vec3f, right: vec3f, front: vec3f, a: vec4f, b: vec4f) -> f32 {
+  let l = vec3f(dot(d, right), d.y, dot(d, front));
+  return dot(l * l, select(vec3f(a.y, b.x, b.z), vec3f(a.x, a.z, b.y), l > vec3f(0.0)));
+}
+
+@fragment fn fs(c: Card) -> @location(0) vec4f {
+  let there = frame.matrix[3].z / max(textureLoad(solids, vec2i(c.pixel.xy), 0), 0.0000001);
+  let room = min(there - dot(c.place, frame.ahead.xyz), c.place.y - c.fade.x);
+  if (room <= 0.0) { discard; }
+  let cell = c.size.xy;
+  let edge = vec2f(0.5) / (vec2f(textureDimensions(travel)) * cell);
+  let t = c.size.w;
+  let at = c.cell.xy + clamp(c.uv, edge, 1.0 - edge) * cell;
+  let flow = (textureSampleLevel(travel, smooth_card, at, 0.0).rg * 2.0 - 1.0) * c.size.z;
+  let first_uv = c.cell.xy + clamp(c.uv - t * flow, edge, 1.0 - edge) * cell;
+  let to = c.cell.zw + clamp(c.uv + (1.0 - t) * flow, edge, 1.0 - edge) * cell;
+  let first = textureSampleLevel(upper, smooth_card, first_uv, 0.0);
+  let last = textureSampleLevel(upper, smooth_card, to, 0.0);
+  let alpha = mix(first.a, last.a, t);
+  if (alpha < 0.008) { discard; }
+  let part = last.a * t / alpha;
+  let a = mix(first, last, part);
+  var b = mix(textureSampleLevel(lower, smooth_card, first_uv, 0.0), textureSampleLevel(lower, smooth_card, to, 0.0), part);
+  b.z *= c.fade.w;
+  let front = normalize(vec3f(-frame.ahead.x, 0.0, -frame.ahead.z));
+  let direct = six(sun.to_sun.xyz, c.right, front, a, b);
+  let sky = ambient_from(vec3f(0.0, 1.0, 0.0)) * (0.26 + 0.91 * a.z);
+  let sunlit = sun.sun_light.rgb * cloud_shade(c.place);
+  var lit = sky + sunlit * (direct / PI + b.a * 1.45);
+  for (var i = 0u; i < u32(frame.nebula.w); i++) {
+    let lamp = frame.lamps[2u * i];
+    let d = lamp.xyz - c.place;
+    let dd = dot(d, d);
+    if (dd >= lamp.w * lamp.w) { continue; }
+    let strength = 1.0 - dd / (lamp.w * lamp.w);
+    let f = six(d * inverseSqrt(max(dd, 0.00001)), c.right, front, a, b);
+    lit += frame.lamps[2u * i + 1u].rgb * (f * strength * strength / (PI * (dd + 0.16)));
+  }
+  return vec4f(in_haze(lit, c.place), saturate(alpha * c.fade.z) * smoothstep(0.0, c.fade.y, room));
+}
+"#
+
+pub const SPLASH_DROPS_WGSL: str = r#"// Each source gives one instance. At any time the particle index and
+// birth number alone determine a drop's path and its point of return.
+@group(2) @binding(0) var solids: texture_depth_2d;
+struct Drop {
+  @builtin(position) pixel: vec4f,
+  @location(0) place: vec3f,
+  @location(1) uv: vec2f,
+  @location(2) @interpolate(flat) look: vec3f,
+}
+
+fn toss(n: f32) -> vec3f {
+  var p = fract(vec3f(n) * vec3f(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.xxy + p.yzz) * p.zyx);
+}
+
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) root: vec4f, @location(1) velocity: vec4f,
+              @location(2) source: vec4f, @location(3) drift: vec4f) -> Drop {
+  let index = i / 6u;
+  let j = i % 6u;
+  let uv = vec2f(select(-1.0, 1.0, j == 1u || j == 2u || j == 4u), select(-1.0, 1.0, j == 2u || j == 4u || j == 5u));
+  let seed = f32(index) + source.x;
+  let random = toss(seed);
+  let mist = drift.w > 0.0 && index % 6u == 0u;
+  let period = select(0.94, 1.85, mist);
+  let cycle = root.w / period + random.y;
+  let steady = source.y < 0.0;
+  let clock = select(root.w - 0.09 * random.y, fract(cycle) * period, steady);
+  let a = toss(seed + 70.0 + select(0.0, floor(cycle), steady));
+  let theta = 2.0 * PI * a.x;
+  let out = vec3f(cos(theta), 0.0, sin(theta));
+  let speed = velocity.xyz + out * (velocity.w * sqrt(a.y)) + vec3f(0.0, source.z * (0.26 + 0.74 * a.z), 0.0);
+  let life = max(0.01, 2.0 * speed.y / 9.81);
+  let ring = !steady && clock > life;
+  let t = min(clock, life);
+  var fade = source.w;
+  var centre = root.xyz + out * (drift.z * random.z) + t * (speed - vec3f(0.0, 4.905 * t, 0.0));
+  var radius = 0.001 + 0.004 * random.x * random.x;
+  var x = normalize(frame.right.xyz);
+  var y = normalize(frame.up.xyz);
+  var kind = 0.0;
+  var tail = vec3f(0.0);
+  if (mist) {
+    kind = 1.0;
+    centre = root.xyz + out * (drift.z * random.z) + vec3f(drift.x, 0.39 + 0.46 * a.y, drift.y) * clock;
+    radius = 0.12 + 0.43 * clock;
+    fade *= drift.w * smoothstep(0.0, 0.32, clock) * (1.0 - smoothstep(0.3, period, clock));
+    fade *= 1.0 - smoothstep(1.1, 2.0, distance(root.xyz, centre));
+  } else if (ring) {
+    kind = 2.0;
+    centre.y = root.y + 0.008;
+    radius = 0.008 + (clock - life) * 0.39;
+    x = vec3f(1.0, 0.0, 0.0);
+    y = vec3f(0.0, 0.0, 1.0);
+    fade *= 0.52 * (1.0 - smoothstep(0.0, 0.18, clock - life));
+  } else {
+    fade *= smoothstep(0.0, 0.016, clock) * (1.0 - smoothstep(life - 0.018, life, clock));
+    let pixel = max(0.0, dot(centre, frame.ahead.xyz)) * length(frame.up.xyz) * frame.size.w;
+    fade *= min(1.0, radius / max(0.00001, pixel));
+    radius = max(radius, pixel);
+    tail = (speed - vec3f(0.0, 9.81 * t, 0.0)) * (0.002 * uv.y);
+  }
+  let place = centre + (x * uv.x + y * uv.y) * radius + tail;
+  let visible = f32(index) < abs(source.y) && fade > 0.001;
+  let clip = select(vec4f(0.0, 0.0, -1.0, 1.0), frame.matrix * vec4f(place, 1.0), visible);
+  return Drop(clip, place, uv, vec3f(fade, kind, random.x));
+}
+
+@fragment fn fs(d: Drop) -> @location(0) vec4f {
+  let r2 = dot(d.uv, d.uv);
+  if (r2 > 1.0) { discard; }
+  let there = frame.matrix[3].z / max(textureLoad(solids, vec2i(d.pixel.xy), 0), 0.0000001);
+  let gap = there - dot(d.place, frame.ahead.xyz);
+  let sky = sun.ambient_up.rgb;
+  let day = sun.sun_light.rgb * cloud_shade(d.place);
+  var lit = sky + day * (0.42 / PI);
+  var fade = d.look.x * smoothstep(0.0, select(0.012, 0.38, d.look.y == 1.0), gap);
+  if (d.look.y == 1.0) {
+    fade *= (1.0 - r2) * (1.0 - r2);
+  } else if (d.look.y == 2.0) {
+    fade *= 1.0 - smoothstep(0.0, 0.22, abs(r2 - 0.7));
+  } else {
+    let sparkle = max(0.0, 1.0 - 2.9 * distance(d.uv, vec2f(0.24, 0.32)));
+    lit = lit * (0.5 + 0.48 * d.uv.y) + day * (sparkle * sparkle + 0.21 * r2);
+    fade *= 1.0 - smoothstep(0.55, 1.0, r2);
+  }
+  return vec4f(in_haze(lit, d.place), fade);
+}
+"#
+
+pub const SPLASH_STEP_WGSL: str = r#"// Two square grids in a single dispatch. Load the halo once per tile:
+// a radial 13 by 13 convolution then needs only shared reads.
+struct Push { centre: vec4f, force: vec4f }
+struct Step {
+  shift: vec4f,
+  pushes: array<Push, 2>,
+  weights: array<vec4f, 14>,
+}
+struct Inputs { draw: vec4f, flow: vec4f, steps: array<Step> }
+struct Field { count: u32, cells: array<vec4f> }
+@group(0) @binding(0) var<storage, read> inputs: Inputs;
+@group(0) @binding(1) var<storage, read> before: Field;
+@group(0) @binding(2) var<storage, read_write> after: Field;
+var<workgroup> tile: array<f32, 784>;
+
+fn read_cell(p: vec2i, side: i32, base: i32, clear: bool) -> vec4f {
+  if (clear || any(p < vec2i(0)) || any(p >= vec2i(side))) { return vec4f(0.0); }
+  return before.cells[base + p.y * side + p.x];
+}
+
+fn pair(m: i32, d: i32) -> f32 { return tile[m - d] + tile[m + d]; }
+fn cross_at(m: i32, a: i32) -> f32 { return pair(m, a) + pair(m, a * 28); }
+fn diagonal(m: i32, a: i32) -> f32 { return pair(m, a * 27) + pair(m, a * 29); }
+fn eight(m: i32, a: i32, b: i32) -> f32 {
+  return pair(m, a * 28 - b) + pair(m, a * 28 + b) + pair(m, b * 28 - a) + pair(m, b * 28 + a);
+}
+
+@compute @workgroup_size(16, 16)
+fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u,
+      @builtin(local_invocation_index) lane: u32) {
+  let fine = group.y >= 32u;
+  let side = select(512, 256, fine);
+  let cell = select(0.025, 0.0125, fine);
+  let base = select(0, 262144, fine);
+  let first = vec2i(select(group.xy, vec2u(group.x % 16u, group.y * 2u - 64u + group.x / 16u), fine)) * 16;
+  let p = first + vec2i(local.xy);
+  let step_id = before.count;
+  let clear = step_id == 0u && inputs.draw.x > 0.5;
+  let scroll = vec2i(round(inputs.steps[step_id].shift.xy)) * select(1, 2, fine);
+  for (var i = lane; i < 784u; i += 256u) {
+    let source = first + scroll + vec2i(vec2u(i % 28u, i / 28u)) - 6;
+    tile[i] = read_cell(source, side, base, clear).x;
+  }
+  workgroupBarrier();
+
+  let m = i32(local.y + 6u) * 28 + i32(local.x + 6u);
+  let k = select(0u, 7u, fine);
+  var pull = 0.0;
+  for (var a = 0; a <= 6; a++) {
+    let start = u32(a * (a + 1) / 2);
+    var sum = tile[m];
+    if (a > 0) { sum = cross_at(m, a); }
+    pull += inputs.steps[step_id].weights[k + start / 4u][start % 4u] * sum;
+    for (var b = 1; b <= a; b++) {
+      let j = start + u32(b);
+      if (a == b) { sum = diagonal(m, a); } else { sum = eight(m, a, b); }
+      pull += inputs.steps[step_id].weights[k + j / 4u][j % 4u] * sum;
+    }
+  }
+
+  let prev = read_cell(p + scroll, side, base, clear);
+  let v = clamp((prev.y + pull / 60.0) * select(0.983116, 0.969918, fine), -2.6, 2.6);
+  var rise = prev.x + v / 60.0;
+  var foam = max(0.0, prev.z * 0.968876 - 0.0009);
+  let place = (vec2f(p) + 0.5 - f32(side) * 0.5) * cell;
+  for (var i = 0u; i < 2u; i++) {
+    let body = inputs.steps[step_id].pushes[i];
+    let delta = place - body.centre.xy;
+    let r = body.force.x;
+    let d2 = dot(delta, delta);
+    if (r <= 0.0 || d2 > r * r * 36.0) { continue; }
+    let d = sqrt(d2);
+    let ahead = dot(delta, body.centre.zw) / max(0.001, d);
+    let rim = (d / r - 0.78) * select(1.5, 2.4, fine);
+    let head = exp(-rim * rim) * ahead * abs(ahead);
+    let hole = d2 / (r * r);
+    let crown = (hole - 1.0) * exp(-hole);
+    rise += body.force.y * head + body.force.z * 0.016 * crown;
+    // Entrain a little of the white in the direction of travel.
+    let swept = vec2i(round(body.centre.zw * body.force.w * exp(-0.45 * hole) / cell));
+    let air = read_cell(p + scroll - swept, side, base, clear).z;
+    foam = max(foam, air * 0.94) + 5.5 * body.force.y * exp(-0.6 * hole);
+    foam += body.force.z * (1.0 - smoothstep(0.18, 0.60, d));
+  }
+  let rim = min(p, vec2i(side - 1) - p);
+  let keep = 0.8 + 0.2 * saturate(f32(min(rim.x, rim.y)) / 14.0);
+  // Keep the visual disturbance below two centimetres. Save the
+  // previous height at this very cell for pictures between steps.
+  after.cells[base + p.y * side + p.x] = vec4f(clamp(rise, -0.019, 0.019), v, min(foam, 1.5), prev.x) * keep;
+  if (base == 0 && all(p == vec2i(0))) { after.count = step_id + 1u; }
+}
+"#
+
+pub const SPLASH_SURFACE_WGSL: str = r#"// Resolve the two scales into the near layer of the ordinary wake map.
+// Its consumers already lift vertices and perturb reflected light.
+struct Field { count: u32, cells: array<vec4f> }
+@group(0) @binding(0) var<storage, read> state: Field;
+@group(0) @binding(1) var<storage, read> info: array<vec4f>;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+fn surface(i: i32, side: i32, cell: f32) -> vec4f {
+  let c = state.cells[i];
+  let x = state.cells[i + 1] - state.cells[i - 1];
+  let z = state.cells[i + side] - state.cells[i - side];
+  let t = info[0].y;
+  return vec4f(mix(vec2f(x.w, z.w), vec2f(x.x, z.x), t) * (0.5 / cell), mix(c.w, c.x, t), c.z);
+}
+
+@fragment fn fs(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+  let p = vec2i(pixel.xy) - 256;
+  let d = max(abs(p.x), abs(p.y));
+  let at = info[0].zw + (vec2f(p) + 0.5) * 0.025;
+  let dx = dpdx(at);
+  let dy = dpdy(at);
+  if (d >= 250) { return vec4f(0.0); }
+  var v = surface(256 * 512 + 256 + p.x + p.y * 512, 512, 0.025);
+  if (d < 63) {
+    let i = 262144 + 128 * 256 + 128 + 2 * (p.x + p.y * 256);
+    let small = 0.5 * (surface(i, 256, 0.0125) + surface(i + 257, 256, 0.0125));
+    v = mix(small, v, smoothstep(40.0, 62.0, f32(d)));
+  }
+  // Break the disc at the scale of air pockets, in the moving frame.
+  let q = floor(at * 34.0);
+  let seed = fract(vec3f(q.xyx) * vec3f(0.1031, 0.11369, 0.13787));
+  let grain = fract(dot(seed, seed.yzx + 19.19));
+  let white = foam_at(at, info[1].xy, v.w * (0.44 + 1.25 * grain), 0.0, info[1].z, dx, dy);
+  return vec4f(v.xy + white.lean, v.z, white.cover * 2.2) * (1.0 - smoothstep(224.0, 250.0, f32(d)));
 }
 "#
 

@@ -1,0 +1,39 @@
+namespace kit
+
+priv fn still_weights() -> RippleWeights {
+    let v: [f32; 28] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    RippleWeights { outer: v, inner: v }
+}
+
+test "a slow current carries the patch before it moves by a whole cell" {
+    let r = Ripples {}
+    let post = Plough { radius: 0.09 }
+    let flow = RIGHT.times(0.3)
+    r.step(1, Vec3 {}, flow, [post, Plough {}], still_weights())
+    r.step(2, Vec3 {}, flow, [post, Plough {}], still_weights())
+    r.step(3, Vec3 {}, flow, [post, Plough {}], still_weights())
+    assert (r.steps[1].at.x - 0.01).abs() < 0.0001
+    assert (r.steps[2].shift.x + 1.0).abs() < 0.0001
+    assert r.steps[2].pushes[0].speed == (Vec3 {})
+}
+
+test "seeks and a jump across the patch leave no old wave behind" {
+    let r = Ripples {}
+    let press = [Plough {}, Plough {}]
+    for i in 0..73u32 { r.step(i, RIGHT, AHEAD, press, still_weights()) }
+    assert r.steps.len() == RIPPLE_HISTORY && r.steps[0].tick == 9
+    r.step(4, RIGHT, AHEAD, press, still_weights())
+    assert r.steps.len() == 1
+    r.step(5, RIGHT.times(9.0), AHEAD, press, still_weights())
+    assert r.steps.len() == 1 && r.steps[0].shift == (Vec3 {})
+}
+
+test "a local wake still tells the rules a small ring and can be drawn farther away" {
+    let w = Waves {}
+    w.go(Water { wind: Vec3 {} }, 0.0)
+    let k = Wake {}
+    let _ = k.wade(mut w, UP.times(0.02), 0.17, true)
+    let _ = k.wade(mut w, UP.times(-0.02), 0.17, true)
+    let made = w.stirs()
+    assert made.len() == 1 && made[0].local && made[0].high.abs() <= 0.009
+}

@@ -377,6 +377,8 @@ pub struct Picture {
     pub water: Option<Water> = .None
     /// What has stirred that water lately: `p.stirs = g.waves.stirs()`. Without it the picture has no rings and no wakes.
     pub stirs: Vec<Stir> = []
+    /// The latest steps in a moving patch of water. Needs Game.clusters and Game.waters.
+    pub ripples: Option<Ripples> = .None
     /// Where a boat keeps the water out: `p.hollows.push(g.boat.hollow(p.between))`.
     pub hollows: Vec<Hollow> = []
     /// A wet floor that mirrors: `p.wet = .Some(kit.Wet { level: 0.0, much: 0.4 })`.
@@ -453,6 +455,8 @@ pub struct Picture {
     pub lines: Vec<Line> = []
     pub lamps: Vec<Lamp>
     pub sprites: Vec<Sprite>
+    pub lit_cards: Vec<LitCard> = []
+    pub sprays: Vec<Spray> = []
     pub screens: Vec<Screen> = []
     /// Depth-tested 3D text panels in the world.
     pub signs: Vec<Sign> = []
