@@ -23,16 +23,24 @@
   let fine = distance * length(frame.up.xyz) * 2.0 * frame.size.w;
   let noon = saturate(sun.to_sun.y);
   if (level <= 0.0) {
-    // An underside receives reflected sunlight only while it faces
-    // the water. Discard the sky, walls, tops and dry land first.
-    if (height <= 0.02 || height > 4.5 || span > select(17.0, 4.5, river) || normal.y >= 0.0 || noon == 0.0) { discard; }
+    // An upright face by the sea also catches light from the water,
+    // but only low down. A river has no chart of the bed beside it.
+    if (height <= 0.02 || height > 4.5 || span > select(17.0, 4.5, river) || noon == 0.0 || (river && normal.y >= 0.0)) { discard; }
+    let face = normal / max(length(normal), 0.000001);
+    if (face.y >= 0.32) { discard; }
     let ground = textureSampleLevel(bed, soft_, water.bed.xy + end.xz * water.bed.zw, 0.0).x;
     if (!river && ground >= water.foam.z) { discard; }
-    let facing = saturate(-normal.y / max(length(normal), 0.000001));
-    let focus = net_of_light(end.xz + sun.eye.xz, height, fine);
+    let below = saturate(-face.y);
+    let side = (1.0 - smoothstep(0.08, 0.32, abs(face.y))) * (1.0 - smoothstep(0.22, 1.02, height));
+    let across = select(side, 0.0, river);
+    let facing = below + across * (0.36 + 0.64 * saturate(dot(face.xz, sun.to_sun.xz)));
+    // Project up the side as well as across it. Otherwise a strand
+    // just below the post would run straight to its top.
+    let foot = end.xz + face.xz * (height * across * 0.86);
+    let focus = net_of_light(foot + sun.eye.xz, height + across * 0.17, fine);
     let strength = facing * (1.0 - smoothstep(0.3, 4.5, height)) * (1.0 - smoothstep(0.6, 1.0, span / select(17.0, 4.5, river)));
-    let colour = vec3f(0.24, 0.52, 0.48) * sun.sun_light.rgb * (noon / PI);
-    return vec4f(colour, strength * max(focus - 0.88, 0.0) * 0.11);
+    let colour = vec3f(0.29, 0.41, 0.44) * sun.sun_light.rgb * (noon / PI);
+    return vec4f(colour, saturate(strength * max(focus - 0.88, 0.0) * (0.11 + 0.045 * across)));
   }
 
   let air = level / max(ray.y, 0.0001);

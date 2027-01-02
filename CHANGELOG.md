@@ -27,6 +27,8 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 ### Breaks
 
+- Water looks different. Rapids turn round stones, gusts break up distant reflections and receding waves leave foam and a drying strip. With `Water.dive`, reflected sunlight also reaches the sides of posts. No change to game code.
+
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 
 ### New

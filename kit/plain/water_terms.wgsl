@@ -6,7 +6,7 @@ struct Term {
   at: vec4f,
   // how steep it is along x and z; the cosine and sine of its turn from one moment to the one before it
   lean: vec4f,
-  // how much of it each map shows, and how much it counts for the breaking in the first three
+  // how much of it each map shows, how much it counts for the breaking in the first three, then its height
   seen: vec4f,
   breaks: vec4f,
 }

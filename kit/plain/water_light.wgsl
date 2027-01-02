@@ -207,12 +207,12 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   var path = (metres_ahead(under) / here - 1.0) * far;
   // something before the water would show in it
   if (path <= 0.0) { under = uv; path = through; }
-  // Rays bend towards the normal on entering the water. Over a river
+  // Rays bend towards the normal on entering the water. Over a shallow
   // shelf an oblique line of sight can be several times longer than
   // the path to the stones. Use the depth at the refracted sample and
   // Snell's law (air to water, 3/4) for both legs of the light.
   let depth = path * max(down, 0.15);
-  let shelf = fresh * (1.0 - smoothstep(0.48, 1.48, depth));
+  let shelf = mix(1.0 - smoothstep(0.30, 0.66, depth), 1.0 - smoothstep(0.48, 1.48, depth), fresh);
   let sun_path = inverseSqrt(0.4375 + 0.5625 * risen * risen);
   let eye_path = inverseSqrt(0.4375 + 0.5625 * down * down);
   let travel = mix(path * (1.0 + max(view.y, 0.15) * 0.9), depth * (sun_path + eye_path), shelf);
@@ -220,7 +220,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   var ground = vec3f(0.0);
   if (max(kept.r, max(kept.g, kept.b)) > 0.003) {
     // The tint of a deep bed gives way to the stone's own colour.
-    let gravel = mix(stones, vec3f(dot(stones, vec3f(0.213, 0.715, 0.072))), shelf);
+    let tint = mix(mix(stones, vec3f(1.0), 0.56), vec3f(dot(stones, vec3f(0.213, 0.715, 0.072))), fresh);
+    let gravel = mix(stones, tint, shelf);
     ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * gravel;
     // only the sun's part of its light goes together in a net
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
@@ -260,6 +261,11 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let sheet = vec3f(0.43, 0.57, 0.78) * smoothstep(0.06, 0.35, r.y);
     sky = mix(sky, clear * sheet, quiet * fresh * 0.41 * smoothstep(0.12, 0.73, p.bed));
     sky = mix(sky, clear * cloud, fresh * open * (1.0 - 0.72 * smoothstep(0.16, 0.75, p.much)));
+  } else if (p.web.w < 0.0) {
+    // At grazing angles the waves in front hide the bright backs of
+    // the ones behind. Leave a still mirror and nearby reflections alone.
+    let distant = smoothstep(26.0, 170.0, far) * (1.0 - smoothstep(0.03, 0.24, down));
+    sky *= 1.0 - 0.52 * distant * saturate((rough - 0.035) * 15.0);
   }
   let facing = saturate(dot(n, view));
   let uneven = sqrt(p.lost * 0.5);
@@ -279,7 +285,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
   let shaded = mix(vec3f(1.0), stones, bank);
-  var color = mix(inside * mix(shaded, vec3f(1.0), fresh), sky * shaded, mirror) + glint;
+  var color = mix(inside * mix(shaded, vec3f(1.0), max(fresh, shelf)), sky * shaded, mirror) + glint;
 
   // foam: thick it is white all over, and where it gets old only threads of it are left
   if (much > 0.01) {
