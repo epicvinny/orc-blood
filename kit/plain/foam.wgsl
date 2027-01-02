@@ -6,6 +6,23 @@ fn milky(scatter: vec3f, air: f32) -> vec3f {
 }
 
 // Turn a repeating pattern away from the current so that it rarely repeats.
+// A bubble has a shaded hollow and a thin raised edge. Keep both
+// inside the same small cell. Millimetre detail leaves with its contrast
+// when the projected footprint grows larger than the hollow.
+fn hollow(at: vec2f, pixel: f32) -> vec2f {
+  let centre = floor(at);
+  let seed = fract(centre.xyx * vec3f(0.1031, 0.1137, 0.0973));
+  let noise = seed + dot(seed, seed.yzx + 19.19);
+  let jitter = fract((noise.xxy + noise.yzz) * noise.zyx);
+  let offset = fract(at) - 0.5 - (jitter.xy - 0.5) * 0.34;
+  let radius = mix(0.06, 0.25, jitter.z * jitter.z);
+  let edge = length(offset) - radius;
+  let width = max(pixel, 0.035);
+  let shadow = 1.0 - smoothstep(-width, width, edge);
+  let rim = 1.0 - smoothstep(0.0, width + 0.035, abs(edge));
+  return vec2f(shadow, rim) * smoothstep(0.04, 0.15, radius);
+}
+
 fn across_tile(p: vec2f) -> vec2f {
     return vec2f(dot(p, vec2f(0.8507, 0.5257)), dot(p, vec2f(-0.5257, 0.8507)));
 }
@@ -90,6 +107,17 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
         opacity = mix(opacity, full, core);
         dense = mix(dense, full, core);
     }
-    let lean = slope * (core * 0.95 + dense * (1.0 - core) * 0.18);
-    return Foam(opacity, colour, lean, dense, saturate(0.35 + large.b));
+    let pixel = max(length(dx), length(dy)) * 68.0;
+  let resolved = close * (1.0 - smoothstep(0.055, 0.21, pixel));
+  if (resolved > 0.0 && opacity > 0.04) {
+    // Advect the holes with the very same two rafts. They cluster
+    // where thin films join, away from the solid centres of the heaps.
+    let a = hollow(r.a * 68.0 + r.ja * 57.0, pixel);
+    let b = hollow(r.b * 68.0 + r.jb * 57.0, pixel);
+    let cups = mix(a, b, r.weight) * resolved * smoothstep(0.18, 0.62, grain);
+    colour *= 1.0 - cups.x * 0.28 + cups.y * 0.19;
+    opacity *= 1.0 - cups.x * (0.48 - 0.22 * core);
+  }
+  let lean = slope * (core * 0.95 + dense * (1.0 - core) * 0.18);
+    return Foam(opacity, colour, lean, dense, 0.35 + large.b);
 }
