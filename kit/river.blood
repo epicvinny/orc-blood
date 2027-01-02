@@ -198,14 +198,16 @@ fn River.at(r: River, x: f32, z: f32) -> Option<InRiver> {
             let (p, q, u0, v0) = (a.bank(t0), a.bank(t1), b.bank(t0), b.bank(t1))
             let where = vec3(x, 0.0, z)
             let first = area(q.minus(where), u0.minus(where)) * area(q.minus(p), u0.minus(p)) >= 0.0
-            let (origin, c, y) = if first { (p, r.cells[m], a.y) } else { (v0, r.cells[o + 1], b.y) }
+            let (origin, corner, y) = if first { (p, m, a.y) } else { (v0, o + 1, b.y) }
+            let c = r.cells[corner]
             let (east, south, delta) = (q.minus(origin), u0.minus(origin), where.minus(origin))
             let div = area(east, south)
             if div.abs() < 0.0000001 { continue }
             let (ue, vs) = (area(delta, south) / div, area(east, delta) / div)
             let weight = 1.0 - ue - vs
-            level = (y + c.over) * weight + (a.y + r.cells[m + 1].over) * ue + (b.y + r.cells[o].over) * vs
-            cell.deep = c.deep * weight + r.cells[m + 1].deep * ue + r.cells[o].deep * vs
+            let lift = r.arc(corner) * weight + r.arc(m + 1) * ue + r.arc(o) * vs
+            level = (y + c.over) * weight + (a.y + r.cells[m + 1].over) * ue + (b.y + r.cells[o].over) * vs + lift
+            cell.deep = c.deep * weight + r.cells[m + 1].deep * ue + r.cells[o].deep * vs + lift
         }
         // where two stretches lie over one another, as in a fall, one stands in the upper
         if best is .Some(old) && old.level >= level { continue }
@@ -220,6 +222,16 @@ fn River.at(r: River, x: f32, z: f32) -> Option<InRiver> {
         })
     }
     best
+}
+// A long drop throws the sheet clear of the rock. Measure over several
+// cuts so that the back of a single standing wave does not count.
+priv fn River.arc(r: River, i: u64) -> f32 {
+    if r.cells[i].deep <= 0.0 { return 0.0 }
+    let width = r.across.to_u64()
+    let (row, j) = (i / width, i % width)
+    let (lo, hi) = (row.saturating_sub(4), std.num.min(row + 4, r.cuts.len() - 1))
+    let drop = r.cuts[lo].y + r.cells[lo * width + j].over - r.cuts[hi].y - r.cells[hi * width + j].over
+    0.17 * soft(0.34, 0.74, drop / (r.cuts[hi].far - r.cuts[lo].far).max(0.5))
 }
 priv fn Across.bank(a: Across, t: f32) -> Vec3 { vec3(a.x - a.down_z * a.half * t, 0.0, a.z + a.down_x * a.half * t) }
 priv fn area(a: Vec3, b: Vec3) -> f32 { a.x * b.z - a.z * b.x }
@@ -276,11 +288,14 @@ pub fn River.points(r: River, close: f32) -> Vec<RiverPoint> {
                 // Charted cuts already form a grid. Use its neighbours without a search.
                 if r.chart.is_some() {
                     let row = i * places
+                    let lift = r.arc(row + j)
+                    at.y += lift
+                    cell.deep += lift
                     let (lo, hi) = (i.saturating_sub(1), std.num.min(i + 1, r.cuts.len() - 1))
                     let (l, h) = (j.saturating_sub(1), std.num.min(j + 1, places - 1))
                     let fall = (r.cuts[hi].y - r.cuts[lo].y + r.cells[hi * places + j].over - r.cells[lo * places + j].over) / (r.cuts[hi].far - r.cuts[lo].far).max(0.01)
                     let across = (r.cells[row + h].over - r.cells[row + l].over) * (places - 1).to_f32() / ((h - l).to_f32() * c.half * 2.0)
-                    out.push(RiverPoint { at, cell, down, far: c.far, side: t * c.half, lean_x: fall * down.x - across * down.z, lean_z: fall * down.z + across * down.x })
+                    out.push(RiverPoint { at, cell, down, far: c.far, side: t * c.half, lean_x: fall * down.x - across * down.z, lean_z: fall * down.z + across * down.x, lift })
                     continue
                 }
                 let inside = r.at(at.x, at.z)
@@ -292,6 +307,10 @@ pub fn River.points(r: River, close: f32) -> Vec<RiverPoint> {
     out
 }
 @derive(Copy)
-pub struct RiverPoint { pub at: Vec3, pub cell: RiverCell, pub down: Vec3, pub far: f32, pub side: f32, pub lean_x: f32, pub lean_z: f32 }
+pub struct RiverPoint {
+    pub at: Vec3, pub cell: RiverCell, pub down: Vec3, pub far: f32, pub side: f32, pub lean_x: f32, pub lean_z: f32
+    /// Metres of air below a falling sheet. Both at.y and cell.deep include this rise.
+    pub lift: f32 = 0.0
+}
 /// How many points stand from bank to bank.
 pub fn River.across(r: River) -> u32 { r.across }

@@ -769,8 +769,10 @@ priv fn Led.stands<G: Ground>(mut l: Led, a: Actor, set: MotionSet, size: f32, a
         if anew { f.seen = now ; f.was_at = f.at ; f.was_off = f.off ; f.was_ground = f.ground ; f.was_up = f.up ; f.was_lift = f.lift ; f.was_holds = f.holds ; f.was_turn = f.turn }
         l.feet[i] = f
     }
-    l.was_low = if anew { low } else { l.low }
-    let (x, v) = settles(if anew { low } else { l.low }, l.sinks, low, SINKS_FOR_IT)
+    // Where the ground falls away under a foot that stands, his hips go down softly and come up softly too, also when another recording takes him:
+    // a hip that jumps is seen. Critically damped (SINKS_FOR_IT): a change of 25 cm never moves them more than 1.3 cm in one step.
+    l.was_low = l.low
+    let (x, v) = settles(l.low, l.sinks, low, SINKS_FOR_IT)
     l.low = x.max(0.0)
     l.sinks = v
 }

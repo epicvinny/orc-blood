@@ -1115,7 +1115,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.end_pass()
     }
     if G.emitters() && !picture.emitters.is_empty() { p.paint_motes(picture) }
-    if !picture.lit_cards.is_empty() || !picture.sprays.is_empty() { p.paint_cards(picture) }
+    if !picture.lit_cards.is_empty() || !picture.sprays.is_empty() { p.paint_cards(picture, camera) }
     if smoke + sparks > 0 {
         p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
         p.out.use_group(0, FRAME_GROUP)

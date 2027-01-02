@@ -62,7 +62,7 @@ fn sky_along(way: vec3f, blur: f32) -> vec3f {
   let q = way.xz / (abs(way.x) + abs(way.y) + abs(way.z));
   return textureSampleLevel(around, soft_, q * 0.5 + 0.5, blur * f32(textureNumLevels(around) - 2u)).rgb;
 }
-fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
+fn mirror_cone(uv: vec2f, start: f32, way: vec3f, rough: f32, cone: vec2f) -> vec3f {
   let blur = sqrt(rough);
   let front = dot(way, frame.ahead.xyz);
   if (front <= 0.01 || water.more.w <= 0.0) { return sky_along(way, blur); }
@@ -73,6 +73,16 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   let p = vec2f(dot(way, frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), dot(way, frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz)) / front;
   let end = p * vec2f(0.5, -0.5) + 0.5;
   var at = end;
+  // Across a grazing ray even a steep facet turns the reflection very
+  // little. Along it the same tilt sweeps over much of the bank. Pick a
+  // level for the narrow axis and gather up and down the wider one.
+  var reach = vec2f(0.0);
+  if (cone.y > 0.0) {
+    let width = max(cone.x, 0.16 * cone.y);
+    size = log2(1.0 + width * f32(textureDimensions(scene).y));
+    let vertical = vec2f(frame.right.y, -frame.up.y);
+    reach = vertical * (0.5 * max(cone.y - width, 0.0) / max(0.001, dot(vertical, vertical) * front));
+  }
   // The far end of a reflected ray can miss a piling or the bow of
   // a boat standing just above its foot. Check the nearer span first.
   if (start < 25.0 && front > 0.1 && way.y > 0.04) {
@@ -86,16 +96,25 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   for (var i = 0; i < i32(water.wind.w); i++) {
     let deep = metres_ahead(at);
     // something stands before the water there and hides what the water sees: then a far blurred look, without the thing's edge
-    if (deep <= start) { size = 6.0; break; }
+    if (deep <= start) { size = 6.0; reach = vec2f(0.0); break; }
     at = end + (uv - end) * (start / min(deep, start + front * 50000.0));
   }
   // a mountain goes on above the upper edge of the picture: what stands at the edge is taken for what is beyond it
   let edge = abs(at * 2.0 - 1.0);
   let share = (1.0 - smoothstep(1.3, 2.6, max(edge.x, edge.y))) * water.more.w;
   if (share <= 0.0) { return sky_along(way, blur); }
-  let land = textureSampleLevel(scene, soft_, saturate(at), size).rgb;
+  var land = textureSampleLevel(scene, soft_, saturate(at), size).rgb;
+  if (cone.y > 0.0) {
+    let spread = reach * min(1.0, length(at - uv) / max(0.001, length(end - uv)));
+    let high = textureSampleLevel(scene, soft_, saturate(at + spread), size).rgb;
+    let low = textureSampleLevel(scene, soft_, saturate(at - spread), size).rgb;
+    land = 0.5 * land + 0.25 * (high + low);
+  }
   if (share >= 1.0) { return land; }
   return mix(sky_along(way, blur), land, share);
+}
+fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
+  return mirror_cone(uv, start, way, rough, vec2f(0.0));
 }
 
 // The net of light that the sun throws through the ripples on the ground, 1 on the whole: two pictures of lumps that go over each other, bright where both
@@ -157,7 +176,7 @@ struct Point {
   // how much foam of earlier waves still lies there
   old: f32,
 }
-fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
+fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f, local: Live) -> vec4f {
   let far = max(length(p.place), 0.0001);
   let look = p.place / far;
   let view = -look;
@@ -206,18 +225,22 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // shelf an oblique line of sight can be several times longer than
   // the path to the stones. Use the depth at the refracted sample and
   // Snell's law (air to water, 3/4) for both legs of the light.
-  let depth = path * max(down, 0.15);
+  let sea_water = p.web.w < 0.0;
+  // Nearly level with the sea, even a long look can cross a shallow bed.
+  let depth = path * max(down, select(0.15, 0.02, sea_water));
   let shelf = mix(1.0 - smoothstep(0.30, 0.66, depth), 1.0 - smoothstep(0.48, 1.48, depth), fresh);
   let sun_path = inverseSqrt(0.4375 + 0.5625 * risen * risen);
   let eye_path = inverseSqrt(0.4375 + 0.5625 * down * down);
   let refracted = depth * (sun_path + eye_path);
-  let travel = mix(path * (1.0 + max(view.y, 0.15) * 0.9), refracted, select(shelf, 1.0, p.web.w < 0.0));
+  // Both legs already count towards absorption. A further depth
+  // factor would make the stones vanish just past the shallows.
+  let travel = select(mix(path * (1.0 + max(view.y, 0.15) * 0.9), refracted, shelf), refracted, sea_water);
   let kept = exp(-water.absorbs.rgb * travel);
   var ground = vec3f(0.0);
   if (max(kept.r, max(kept.g, kept.b)) > 0.003) {
     // The tint of a deep bed gives way to the stone's own colour.
     let tint = mix(mix(stones, vec3f(1.0), 0.56), vec3f(dot(stones, vec3f(0.213, 0.715, 0.072))), fresh);
-    let gravel = mix(stones, tint, shelf);
+    let gravel = select(mix(stones, tint, shelf), stones, sea_water);
     ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * gravel;
     // only the sun's part of its light goes together in a net
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
@@ -225,28 +248,47 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   }
   // Red light is lost first. Keep the brightness of a low sun in the
   // scattered light without turning a green water column yellow.
-  let sea_water = p.web.w < 0.0;
   let noon = smoothstep(0.08, 0.67, sunny.b / max(0.0001, sunny.r));
   let luminance = dot(day, vec3f(0.213, 0.715, 0.072));
   let cold = mix(luminance * vec3f(0.64, 0.84, 1.14), day, noon);
-  let scatter = select(day, cold, sea_water);
+  let veil = smoothstep(0.35, 0.92, frame.tone.z);
+  // Under cloud the sky already colours the water seen in reflection.
+  // Scattered light comes up through the darker, greener depths.
+  let scatter = select(day, cold * mix(vec3f(1.0), vec3f(0.82, 0.91, 0.54), veil), sea_water);
   let body = water.deep.rgb * scatter * (1.0 - kept) * mix(vec3f(1.0), vec3f(0.96, 1.13, 0.83), fresh);
   // the low sun shines through the crests
   let lit_through = pow(saturate(dot(look.xz, normalize(sun.to_sun.xz + vec2f(0.0001, 0.0)))), 3.0) * p.crest * water.deep.w;
   let light = select(sunny, mix(vec3f(0.0, sunny.g * 0.46, sunny.b * 0.72), sunny, noon), sea_water);
-  let glow = water.deep.rgb * vec3f(0.74, 1.55, 1.32) * light / PI * lit_through * (1.0 - risen * 0.6);
-  // where it has just broken it is full of air, and lighter
-  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.054 + 0.068 * p.web.y, fresh);
+  let gale = select(0.0, smoothstep(8.0, 18.0, length(water.wind.xy)) * smoothstep(0.15, 0.70, water.rest.y), sea_water);
+  let back = smoothstep(-0.22, 0.40, (p.place.y - water.rest.x) / max(water.rest.y, 0.15));
+  // Diffuse sky light passes through the thin tops even in rain.
+  let crest_light = day * gale * back * water.deep.w * vec3f(0.024, 0.059, 0.042) * smoothstep(0.25, 1.6, p.bed);
+  let glow = water.deep.rgb * vec3f(0.74, 1.55, 1.32) * light / PI * lit_through * (1.0 - risen * 0.6) + crest_light;
+  // Air at sea follows the broken foam below. A rapid carries air throughout.
+  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * select(mix(0.35, 0.054 + 0.068 * p.web.y, fresh), 0.0, sea_water);
   let wash_light = fresh * smoothstep(0.41, 0.015, p.wild) * smoothstep(0.17, 0.60, depth) * (1.0 - smoothstep(0.64, 1.24, depth));
   let inside = (ground * kept + body) * mix(vec3f(1.0), vec3f(0.94, 1.08, 1.02), wash_light) + glow + airy;
 
   // what it mirrors, less where it is rough (Bruneton, Neyret and Holzschuch, "Real-time Realistic Ocean Lighting", 2010)
   let floor2 = select(0.0012, 0.00016, sea_water) + water.more.y * 0.012;
   let rough = clamp(sqrt(floor2 + p.lost), 0.012, 0.75);
-  var r = reflect(look, n);
+  let facing = saturate(dot(n, view));
+  let along = select(p.lost, max(0.0, -p.web.w - 1.0), sea_water);
+  let across = max(0.0, 2.0 * p.lost - along);
+  let cone = sqrt(vec2f(across, along) + floor2) * vec2f(facing, 1.0);
+  // A distant pixel spans many crests. In a light wind their mean
+  // keeps an upright bank in place while the ripples stretch it below.
+  let distant = smoothstep(24.0, 78.0, far);
+  let calm = select(0.0, 1.0 - smoothstep(6.0, 11.0, length(water.wind.xy)), sea_water);
+  let bank_view = calm * distant * smoothstep(0.045, 0.15, down);
+  var r = mix(reflect(look, n), vec3f(look.x, down, look.z), 0.72 * bank_view);
   r.y = max(r.y, 0.012 + 0.25 * max(-r.y, 0.0));
   r = normalize(r);
-  var sky = mirrored(uv, here, r, rough);
+  // At a distance the low side of the cone would sample the bottom
+  // in front of the bank. Keep its foot above the reflected horizon.
+  let rise = mix(cone.y, min(cone.y, max(0.025, r.y * 0.56)), distant);
+  let footprint = vec2f(cone.x, rise) * vec2f(1.0 - 0.64 * bank_view, 1.0 + 0.40 * bank_view);
+  var sky = mirror_cone(uv, here, r, rough, select(vec2f(0.0), footprint, sea_water));
   // Raised facets catch light above a dark bank. When that part of the
   // sky is outside the frame the last row of trees cannot stand for it.
   if (fresh > 0.0) {
@@ -266,16 +308,26 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let sheet = vec3f(0.43, 0.57, 0.78) * smoothstep(0.06, 0.35, r.y);
     sky = mix(sky, clear * sheet, quiet * fresh * 0.41 * smoothstep(0.12, 0.73, p.bed));
     sky = mix(sky, clear * cloud, fresh * open * (1.0 - 0.72 * smoothstep(0.16, 0.75, p.much)));
-  } else if (p.web.w < 0.0) {
-    // At grazing angles the waves in front hide the bright backs of
-    // the ones behind. Leave a still mirror and nearby reflections alone.
-    let distant = smoothstep(26.0, 170.0, far) * (1.0 - smoothstep(0.03, 0.24, down));
-    sky *= 1.0 - 0.52 * distant * saturate((rough - 0.035) * 15.0);
+  } else if (sea_water) {
+    // A slope can see cloud above the bank. Let the reflected direction
+    // reveal it, and the view through the surface take over below it.
+    let open = smoothstep(0.045, 0.18, down) * (1.0 - smoothstep(0.18, 0.43, down));
+    let lit = open * veil * smoothstep(0.012, 0.048, cone.y) * (1.0 - distant);
+    // Near the horizon waves hide the bright backs of those behind.
+    // The last slopes there see the pale sky through the haze.
+    let hidden = max(distant, 1.0 - smoothstep(0.04, 0.19, down)) * smoothstep(0.035, 0.10, cone.y);
+    let horizon = 1.0 - smoothstep(0.055, 0.15, down);
+    let shade = mix(vec3f(0.42, 0.56, 0.37), vec3f(1.55, 1.53, 1.34), horizon);
+    sky *= mix(vec3f(1.0), shade, distant * veil) * (1.0 - 0.52 * hidden) * (1.0 - 0.32 * bank_view);
+    if (lit > 0.0) {
+      let sunward = dot(look.xz, sun.to_sun.xz) * inverseSqrt(max(0.0001, dot(look.xz, look.xz) * dot(sun.to_sun.xz, sun.to_sun.xz)));
+      let halo = 0.06 + 0.38 * smoothstep(0.64, 0.98, sunward);
+      let cloud = ambient_from(vec3f(0.0, 1.0, 0.0)) * vec3f(1.65, 2.08, 3.16);
+      let visible = smoothstep(0.02, 0.36, r.y);
+      sky = mix(sky, cloud, lit * halo * (0.71 + 0.54 * visible));
+    }
   }
-  let facing = saturate(dot(n, view));
-  let along = select(p.lost, max(0.0, -p.web.w - 1.0), sea_water);
-  let across = max(0.0, 2.0 * p.lost - along);
-  let uneven = sqrt(0.5 * along);
+  let uneven = sqrt(0.5 * along) * (1.0 - 0.40 * bank_view);
   let margin = smoothstep(1.2, 14.0, p.bed);
   let sea = mix(water.paint.w * 0.82, 1.0 - pow(1.0 - water.paint.w, 1.54), margin);
   let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.7), fresh);
@@ -292,34 +344,56 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let tangent = normalize(cross(n, view) + vec3f(0.00001, 0.0, 0.0));
   // A veil of high cloud leaves no sharp image of the sun to mirror, only
   // a halo some ten degrees wide with a small part of its light.
-  let veil = smoothstep(0.35, 0.92, frame.tone.z);
   let axes = clamp(vec2f(across, along) + floor2 + 0.0076 * veil, vec2f(0.00015), vec2f(0.5625));
   let h = vec2f(dot(half_way, tangent), dot(half_way, cross(n, tangent)));
   let norm = nh * nh + dot(h * h, 1.0 / axes);
   let lobe = select(a2 / (spread * spread), 1.0 / max(0.00001, sqrt(axes.x * axes.y) * norm * norm), sea_water);
   // That halo has the pale colour of the cloud and not the sun's.
   let halo = mix(sunny, dot(sunny, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.90, 0.99, 1.10), veil);
-  let glint = halo * mix(1.0, 0.11, veil) * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), mix(400.0, 9.0, veil));
+  let glint = halo * mix(1.0, select(0.11, 0.03, sea_water), veil) * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), mix(400.0, 9.0, veil));
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
   let shaded = mix(vec3f(1.0), stones, bank);
   var color = mix(inside * mix(shaded, vec3f(1.0), max(fresh, shelf)), sky * shaded, mirror) + glint;
 
   // Fresh crests and last turn's lace have the same substance as a river.
-  let local = live_at(p.place.xz + sun.eye.xz);
   let fresh_foam = max(much, local.foam * local.share);
   let old_foam = max(p.old, local.old * local.share);
+  // Measure the current on both sides of a pixel, even at the edge of a
+  // raft. A tight turn must not fold the raft over itself.
+  var drift = mix(water.wind.xy * 0.02, local.flow, local.share);
+  let gx = dpdx(drift);
+  let gy = dpdy(drift);
+  shear = vec4f(gx, gy);
+  let strain = max(length(gx) / max(length(dpdx(p.web.xy)), 0.00001),
+                   length(gy) / max(length(dpdy(p.web.xy)), 0.00001));
+  drift *= min(1.0, 0.4 / max(strain, 0.001));
   if (fresh_foam + old_foam > 0.01) {
-    let drift = mix(water.wind.xy * 0.02, local.flow, local.share);
     let width = max(p.web.z, 0.0001);
     let froth = foam_at(p.web.xy, drift, fresh_foam, old_foam, far, vec2f(width, 0.0), vec2f(0.0, width));
     let top = normalize(n - vec3f(froth.lean.x, 0.0, froth.lean.y));
     let air = max(local.air * local.share, froth.air * froth.cover);
-    let milk = milky(vec3f(0.0), air * air);
-    color = mix(color, day * milk / (milk + 1.0), air * 0.26);
+    // Small waves leave no air. The rest lies under the torn lip,
+    // with the colour of the water above it.
+    let broken = smoothstep(0.15, 0.30, water.rest.y) * froth.cover;
+    let bubbles = select(air, min(air, broken), sea_water);
+    let milk = milky(vec3f(0.0), bubbles * bubbles);
+    let tint = select(day, scatter * exp(-water.absorbs.rgb * 1.6), sea_water);
+    color = mix(color, tint * milk / (milk + 1.0), bubbles * 0.26);
     let lit = sunny / PI * saturate(dot(top, sun.to_sun.xyz)) + ambient_from(top);
     color = mix(color, water.paint.rgb * lit * froth.colour, froth.cover);
   }
   // it goes out at the shore without an edge
+  if (sea_water && (risen < 0.28 || frame.more.x > 0.0)) {
+    let night = smoothstep(0.0, 0.25, frame.more.x);
+    let twilight = max(night, 1.0 - smoothstep(0.10, 0.28, risen));
+    // Where warm and blue sky meet, let the red end fade first.
+    color.r -= twilight * max(min(color.r, color.b) - color.g, 0.0);
+    // Leave room for glints above diffuse white. Scale the whole
+    // reflection and foam together so the brightest crests keep their hue.
+    let peak = max(color.r, max(color.g, color.b));
+    let limit = 2.0 * luminance;
+    color *= mix(1.0, min(1.0, limit / max(peak, 0.000001)), night);
+  }
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));
 }

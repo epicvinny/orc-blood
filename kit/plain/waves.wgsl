@@ -78,16 +78,24 @@ fn lifted(p: vec2f, many: u32, cell: f32) -> Lift {
 }
 // Keep the film left on the beach in step with the last breaker.
 fn surf_turn(shore: f32, at: vec2f) -> f32 {
+  return breaker_turn(shore,at,water.surf.w);
+}
+
+fn breaker_turn(shore: f32, at: vec2f, beat: f32) -> f32 {
   let faster = min(0.4, water.surf.x / (water.surf.x + 0.55));
   let travel = shore - faster * min(3.0, shore);
-  return water.surf.w + travel * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
+  return beat + travel * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
 }
 
 // How much higher the water stands for the waves that come in to the shore, so many seconds away from it, and how white they are. The same as `Surf.at` in
 // kit/water.blood; `at`: a place in the world.
 fn surf_at(shore: f32, at: vec2f) -> vec2f {
+  return breaker_at(shore,at,water.surf.w);
+}
+
+fn breaker_at(shore: f32, at: vec2f, beat: f32) -> vec2f {
   if (water.surf.x <= 0.0 || shore >= 9.0) { return vec2f(0.0); }
-  let turn = surf_turn(shore, at);
+  let turn = breaker_turn(shore,at,beat);
   let f = fract(turn);
   let wave = floor(turn) + smoothstep(0.55, 0.90, f);
   let many = 0.72 + 0.28 * of_turn(wave * 0.3876953125 + 0.011 * at.x - 0.017 * at.y).x;

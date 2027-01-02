@@ -356,6 +356,8 @@ pub struct Picture {
     pub mesh_updates: Vec<MeshUpdate> = []
     pub see: Option<See> = .None
     pub camera: Camera = Camera { at: Vec3 { x: 0.0, y: 5.0, z: 10.0 } }
+    /// The free camera, if any. Cull against inspection ?? camera, but still set camera as usual.
+    pub inspection: Option<Camera> = .None
     /// How far the screen is from the last step but one (0) to the last (1). 1 in every tool.
     pub between: f32 = 1.0
     /// The player wants less motion, on the page or in their whole system: leave out what shakes, sways or jerks the camera. `kit.Impact` does
@@ -457,6 +459,8 @@ pub struct Picture {
     pub sprites: Vec<Sprite>
     pub lit_cards: Vec<LitCard> = []
     pub sprays: Vec<Spray> = []
+    /// Drops where rain hits the sea and spray from breaking crests in a gale.
+    pub sea_spray: bool = false
     pub screens: Vec<Screen> = []
     /// Depth-tested 3D text panels in the world.
     pub signs: Vec<Sign> = []

@@ -13,3 +13,28 @@ test "a chart follows the diagonal of the drawn bed and surface" {
     assert b.level == 4.5 && (b.cell.deep - 0.65).abs() < 0.0001
     assert river_of(cuts, 2, [wet, wet, wet, shelf]).charted(0, [line]).across() == 0
 }
+
+test "the rules follow the sheet that clears a long drop" {
+    let cuts: Vec<RiverCut> = []
+    let cells: Vec<RiverCell> = []
+    let lines: Vec<Drift> = []
+    for i in 0..10u64 {
+        let at = vec3(0.0, 10.0 - i.to_f32(), -i.to_f32())
+        cuts.push(RiverCut { at, wide: 2.0 })
+        cells.push(RiverCell {})
+        cells.push(RiverCell { deep: 0.0 })
+        lines.push(Drift { beat: 0.0, first: 1.0, second: 1.0 })
+    }
+    let r = river_of(cuts, 2, cells).charted(0, lines)
+    let points = r.points(0.6)
+    assert (points[8].at.y - 6.17).abs() < 0.00001
+    assert (points[8].cell.deep - 0.67).abs() < 0.00001
+    assert (points[8].lift - 0.17).abs() < 0.00001
+    assert points[9].at.y == 6.0
+    assert points[9].cell.deep == 0.0
+    assert points[9].lift == 0.0
+    let .Some(h) = r.at(-0.5, -4.5) else { assert false ; return }
+    assert (h.level - 5.6275).abs() < 0.00001
+    assert (h.cell.deep - 0.5025).abs() < 0.00001
+    assert (h.cell.deep - 0.75 * points[8].cell.deep).abs() < 0.00001
+}

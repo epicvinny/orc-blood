@@ -8,6 +8,25 @@
 @group(2) @binding(8) var repeated: sampler;
 @group(2) @binding(9) var bed: texture_2d<f32>;
 @group(2) @binding(10) var stream: texture_2d<f32>;
+@group(2) @binding(11) var stirs: texture_2d_array<f32>;
+
+// A deck can overhang the waterline. On deep water the wash on
+// the bottom cannot reach it, even outside the open part of a hull.
+fn wash_share(above: f32, depth: f32, ring: f32) -> f32 {
+  return select(1.0, 0.0, ring < -1.0 || (depth > 0.0 && above + depth > 0.4));
+}
+
+fn hull_at(place: vec2f) -> f32 {
+  for (var i = 0u; i < 2u; i++) {
+    let map = water.stirs[i];
+    let uv = (place - map.xy) * map.z;
+    // The last number is set only for a map that holds boats.
+    if (map.w > 0.0 && max(abs(uv.x), abs(uv.y)) < 0.49) {
+      return textureSampleLevel(stirs, soft_, uv + 0.5, i, 0.0).w;
+    }
+  }
+  return 0.0;
+}
 
 struct Film {
   @builtin(position) at: vec4f,
@@ -19,7 +38,7 @@ struct Film {
   let angle = water.sheet.x + water.sheet.y * min(f32(v / 5u), water.sheet.z);
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
-  let place = vec3f(rest.x, water.rest.x + water.surf.y + water.stones.w, rest.y);
+  let place = vec3f(rest.x, water.rest.x + max(WASH_TOP,water.surf.y + water.stones.w), rest.y);
   // a triangle that is folded at one corner only is bent out of its place, so they fold well outside of where anything is to be seen
   // A post may stand well away from the nearest beach.
   if ((under.y > 9.0 && row.x > 24.0) || under.y < -14.0 || row.x > 300.0) { return Film(vec4f(0.0, 0.0, -1.0, 1.0), place); }
@@ -32,12 +51,13 @@ struct Film {
   let ground = f.place * (there / here);
   let n = normalize(cross(dpdy(ground), dpdx(ground)));
   let above = ground.y - water.rest.x;
-  let dx = dpdx(ground.xz);
-  let dy = dpdy(ground.xz);
-  if (above < -0.35 || above > water.surf.y + water.stones.w) { discard; }
+  if (above < -0.35 || above > max(WASH_TOP,water.surf.y + water.stones.w)) { discard; }
   // At a grazing angle the point on the ground can be many metres
   // behind the one on the raised sheet. Look up the shore there.
   let bed_at = textureSampleLevel(bed, soft_, water.bed.xy + ground.xz * water.bed.zw, 0.0);
+  // The sides of posts still take spray, even on deep water.
+  let depth = select(0.0, water.foam.z - bed_at.x, abs(n.y) > 0.45);
+  if (wash_share(above, depth, hull_at(ground.xz)) == 0.0) { discard; }
   let world = ground.xz + sun.eye.xz;
   let grain = textureSampleLevel(lace, repeated, world / 6.3, 0.0).ba;
   let run = surf_at(bed_at.y, world).x;
@@ -65,14 +85,26 @@ struct Film {
   let near = mark.w*smoothstep(0.45,0.82,abs(n.y));
   // Break the edge up at the grain scale. Fade before the top of
   // the wet pass, including where a sloping bar cuts its triangles.
-  let top = max(water.surf.y + water.stones.w,0.001);
-  let rim = 1.0-smoothstep(0.34,1.0,above/top+0.36*grain.y);
-  let stain = smoothstep(0.05,0.97,mark.x-0.17*grain.x) * rim;
+  let top = max(water.surf.y + water.stones.w,max(WASH_TOP,0.001));
+  let rim = 1.0-smoothstep(0.62,1.0,above/top+0.18*(grain.y-0.5));
+  let stain = smoothstep(0.05,0.92,mark.x-0.17*grain.x) * rim;
   let cover = mix(wet,stain,near) * (0.68 - 0.15 * across * across);
-  let torn = smoothstep(0.2,0.59,grain.x*0.55+grain.y*0.45);
-  let foam = foam_at(world,vec2f(0.0),mark.y,mark.z,there,dx,dy);
-  let left = near*stain*saturate(foam.cover*1.7)*torn;
-  let light = ambient_from(vec3f(0.0,1.0,0.0)) * water.paint.rgb;
+  // Stranded foam stays with the stones. Use fixed patches of lace
+  // with neutral light and leave the wet rock clear between them.
+  let torn = grain.x*0.58 + grain.y*0.42;
+  let pieces = smoothstep(0.53,0.65,torn+0.18*min(1.0,mark.y+mark.z));
+  // Small ripples move the ends of the lace without breaking.
+  // Leave only the bits caught on the last few wet stones.
+  let waterline = 1.0-smoothstep(0.035,0.14,abs(above));
+  let fresh = smoothstep(0.05,0.19,mark.x)*smoothstep(0.001,0.016,water.surf.x);
+  var left = 0.0;
+  if (near > 0.0 && mark.x > 0.0) {
+    let detail = textureSampleLevel(lace,repeated,world/0.73+grain*0.08,0.0).ba;
+    let bits = smoothstep(0.48,0.62,detail.x*0.65+detail.y*0.35);
+    let caught = waterline*fresh*smoothstep(0.42,0.56,torn);
+    left = bits*near*max(caught,stain*smoothstep(0.055,0.23,mark.y+mark.z*0.75)*pieces);
+  }
+  let light = dot(ambient_from(vec3f(0.0,1.0,0.0)),vec3f(0.21,0.72,0.07));
   let alpha = cover + left*(1.0-cover);
-  return vec4f(light*foam.colour*(left/max(0.001,alpha)),alpha);
+  return vec4f(vec3f(light*0.93)*(left/max(0.001,alpha)),alpha);
 }

@@ -21,6 +21,9 @@ pub struct Stir {
     pub drift: Vec3 = Vec3 {}
     /// A moving patch already carries this wake. Keep its rings outside the patch.
     pub local: bool = false
+    /// For a body parting a stream, the sine of the wake angle.
+    /// Then drift is the body's speed relative to the water.
+    pub bow: f32 = 0.0
 }
 /// So many of them at once. A new one takes the place of the oldest.
 pub const MOST_STIRS: u64 = 64
@@ -37,6 +40,23 @@ pub fn Waves.stir(mut w: Waves, at: Vec3, wide: f32, high: f32, foam: f32, local
 }
 /// For the picture: `p.stirs = g.waves.stirs()`.
 pub fn Waves.stirs(w: Waves) -> Vec<Stir> { w.stirred.clone() }
+
+/// A steady bow wave lasts one step. Call after go for each body
+/// crossing the surface. Speed is over the ground, width in metres.
+pub fn Waves.part(mut w: Waves, at: Vec3, speed: Vec3, wide: f32, here: WaterSpot) {
+    if here.kind == .Dry || !(here.depth > 0.0 && wide > 0.0 && wide.is_finite() && at.is_finite()) { return }
+    let drift = speed.minus(here.flow).level()
+    let v = drift.length()
+    if !v.is_finite() || v < 0.2 { return }
+    // Leave five centimetres for displacement by the moving feet.
+    let high = (v*v / (2.0*WATER_G)).min(0.2).min(here.depth*0.6) * 0.75
+    // The deep water Kelvin angle opens up towards critical flow.
+    // Faster than a long wave, the two crests travel at sqrt(g h).
+    let ratio = (WATER_G * here.depth).sqrt()/v
+    let bow = if ratio < 1.0 { ratio } else { (1.0 + 2.0*soft(0.45,1.0,1.0/ratio))/3.0 }
+    while w.stirred.len() >= MOST_STIRS { let _ = w.stirred.remove(0) catch { _ => return } }
+    w.stirred.push(Stir { at, drift, wide: wide.clamp(0.1, 2.0), high, when: w.seconds, bow })
+}
 
 /// How high a ring lifts the water so far from its middle, and how steep it is there outwards. The same as in plain/water_stir.wgsl.
 fn Stir.ring(s: Stir, far: f32, age: f32) -> (f32, f32) {
@@ -55,6 +75,21 @@ fn Stir.ring(s: Stir, far: f32, age: f32) -> (f32, f32) {
 fn Waves.rings(w: Waves, x: f32, z: f32) -> (f32, f32, f32) {
     let (high, lean_x, lean_z) = (0.0f32, 0.0f32, 0.0f32)
     for s in w.stirred {
+        if s.bow > 0.0 {
+            // A pressure maximum half a width upstream and a shallower
+            // trough behind. Same profile and gradient as water_stir.
+            let scale = 2.0/s.wide
+            let arm = vec3(x-s.at.x, 0.0, z-s.at.z).times(scale)
+            let rr = arm.dot(arm)
+            if rr > 25.0 { continue }
+            let way = s.drift.unit()
+            let along = arm.dot(way)
+            let lift = s.high * ((1.0-rr)*0.5).exp() * (if along < 0.0 { 0.4 } else { 1.0 })
+            high += lift*along
+            lean_x += scale*lift*(way.x-along*arm.x)
+            lean_z += scale*lift*(way.z-along*arm.z)
+            continue
+        }
         let age = w.seconds - s.when
         let (dx, dz) = (x - s.at.x - s.drift.x * age, z - s.at.z - s.drift.z * age)
         let far = (dx * dx + dz * dz).sqrt()
@@ -83,6 +118,11 @@ pub struct Wake {
 pub fn Wake.wade(mut k: Wake, mut w: Waves, at: Vec3, wide: f32, local: bool = false) -> f32 {
     if !at.is_finite() { return 0.0 }
     let here = w.at(at)
+    k.wade_in(mut w, at, wide, here, local)
+}
+/// As wade, when the game already asked Waves.at for this place in this step.
+pub fn Wake.wade_in(mut k: Wake, mut w: Waves, at: Vec3, wide: f32, here: WaterSpot, local: bool = false) -> f32 {
+    if !at.is_finite() { return 0.0 }
     let (is_in, was_in, last) = (here.kind != .Dry && at.y < here.level, k.was_in, k.last ?? at)
     k.last = .Some(at)
     k.was_in = is_in

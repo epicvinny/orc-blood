@@ -10,6 +10,7 @@ struct CardRoom {
     height: u32 = 0
     cards: u32 = 0
     drops: u32 = 0
+    weather: u32 = 0
 }
 
 fn Painter.card_files(mut p: Painter, move files: Vec<str>) {
@@ -63,6 +64,7 @@ priv fn Painter.prepare_cards(mut p: Painter, drops: bool) -> u32 {
     let attrs: Vec<(u32, u32, render.Attr)> = [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)]
     if drops {
         p.cards.drops = b
+        attrs.push((4, 64, .F32x2))
         p.shader(b, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$SPLASH_DROPS_WGSL")
     } else {
         p.cards.cards = b
@@ -73,7 +75,7 @@ priv fn Painter.prepare_cards(mut p: Painter, drops: bool) -> u32 {
         layouts.push(b + 3)
         attrs.push((4, 64, .F32x4))
     }
-    let stride = if drops { 64u32 } else { 80u32 }
+    let stride = if drops { 72u32 } else { 80u32 }
     p.out.buffer(b + 1, BATCH * stride.to_u64(), render.VERTEX)
     p.out.pipeline(b + 2, render.Pipeline { shader: b, layouts, slots: [render.VertexSlot { stride, per_instance: true, attrs }], targets: [.Rgba16Float], cull: 0, blend: 1 })
     b
@@ -84,59 +86,77 @@ fn fits_strip(s: kit.LightStrip, wide: u32, high: u32) -> bool {
     s.across <= (wide - s.x) / s.wide && (s.frames - 1) / s.across < (high - s.y) / s.high
 }
 
-priv fn Painter.send_cards(mut p: Painter, q: kit.Picture) -> u32 {
+// The sides of the view are already unit planes. A sphere leaves room
+// for a card to turn, or for the end of a throw to enter the picture.
+priv fn in_view(view: View, from: kit.Vec3, reach: f32) -> bool {
+    if view is .Camera(sight) {
+        for side in sight.bounds {
+            if from.dot(side.way) + side.off < -reach { return false }
+        }
+    }
+    true
+}
+
+priv fn spray_reach(s: kit.Spray) -> f32 {
+    let up = (s.speed.y + s.lift.max(0.0)).max(0.0)
+    let flight = 2.0 * up / 9.81
+    let far = (s.speed.level().length() + s.spread.abs()) * flight + up * flight * 0.25
+    let drift = if s.mist > 0.0 { s.wind.level().length() * 4.0 + 4.0 } else { 0.0f32 }
+    s.radius.abs() + (far + 0.2).max(drift).max(s.crown * 2.0 + 0.5)
+}
+
+priv fn Painter.send_cards(mut p: Painter, q: kit.Picture, view: View) -> u32 {
     if q.lit_cards.is_empty() { return 0 }
     if p.cards.files.is_empty() { p.says("A LitCard needs three pictures. Give them in Game.light_sheets.") ; return 0 }
     for id in p.cards.sheets { if id == 0 { return 0 } }
-    let order: Vec<(f32, u64)> = []
+    let bytes = std.bytes.Bytes.new()
     for i in 0..q.lit_cards.len() {
         let c = q.lit_cards[i]
         if !fits_strip(c.strip, p.cards.width, p.cards.height) { p.says("LightStrip $i lies outside the light sheet. Check its cell size, corner and frame count.") ; return 0 }
         if c.frame < 0.0 || c.frame >= c.strip.frames.to_f32() || c.opacity <= 0.0 { continue }
-        let at = c.at.minus(q.camera.at)
-        if at.dot(q.camera.ahead) < -c.height - c.width.abs() { continue }
-        order.push((at.length(), i))
-    }
-    if order.is_empty() { return 0 }
-    order.sort_by { (a: (f32, u64), b: (f32, u64)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
-    let bytes = std.bytes.Bytes.new()
-    for (_, i) in order {
-        let c = q.lit_cards[i]
         let a = c.at.minus(q.camera.at)
+        if !in_view(view, a, c.width.abs() + c.height.abs()) { continue }
         let s = c.strip
         if !put(mut bytes, [a.x, a.y, a.z, c.frame, c.width, c.height, s.pivot_x, s.pivot_y,
             s.x.to_f32(), s.y.to_f32(), s.wide.to_f32(), s.high.to_f32(), s.across.to_f32(), s.frames.to_f32(), s.motion, 0.0,
             c.floor - q.camera.at.y, c.softness.max(0.001), c.opacity, c.back]) { p.says("Check LitCard $i for a non-finite value.") ; return 0 }
     }
+    if bytes.len() == 0 { return 0 }
     if p.cards.cards == 0 { let _ = p.prepare_cards(false) }
     p.out.write_buffer(p.cards.cards + 1, 0, bytes.view_of())
-    order.len().to_u32()
+    (bytes.len() / 80).to_u32()
 }
 
-priv fn Painter.send_drops(mut p: Painter, q: kit.Picture) -> u32 {
+priv fn Painter.send_drops(mut p: Painter, q: kit.Picture, view: View) -> u32 {
+    if q.sprays.is_empty() { return 0 }
     let bytes = std.bytes.Bytes.new()
     for s in q.sprays {
+        if s.count == 0 || s.opacity <= 0.0 || s.age < 0.0 { continue }
         let at = s.at.minus(q.camera.at)
-        if s.steady && at.length() > 54.0 + s.radius { continue }
-        if s.count == 0 || s.opacity <= 0.0 || s.age < 0.0 || at.dot(q.camera.ahead) < -4.0 - s.radius { continue }
+        let limit = 54.0 + s.radius
+        if s.steady && at.dot(at) > limit * limit { continue }
+        if !in_view(view, at, spray_reach(s)) { continue }
         let n = std.num.min(s.count, 60).to_f32()
         if !put(mut bytes, [at.x, at.y, at.z, s.age, s.speed.x, s.speed.y, s.speed.z, s.spread,
             (s.seed % 65521).to_f32(), if s.steady { -n } else { n }, s.lift, s.opacity,
-            s.wind.x, s.wind.z, s.radius, s.mist]) { p.says("Check the spray for a non-finite position or speed.") ; return 0 }
+            s.wind.x, s.wind.z, s.radius, s.mist, s.crown, if s.bursts { 1.0 } else { 0.0 }]) {
+            p.says("Check the spray for a non-finite position, height or speed.")
+            return 0
+        }
     }
     if bytes.len() == 0 { return 0 }
     if p.cards.drops == 0 { let _ = p.prepare_cards(true) }
     p.out.write_buffer(p.cards.drops + 1, 0, bytes.view_of())
-    (bytes.len() / 64).to_u32()
+    (bytes.len() / 72).to_u32()
 }
 
-fn Painter.paint_cards(mut p: Painter, q: kit.Picture) {
+fn Painter.paint_cards(mut p: Painter, q: kit.Picture, view: View) {
     if q.lit_cards.len() > BATCH || q.sprays.len() > BATCH {
         p.says("Keep at most $BATCH lit cards and $BATCH spray sources in view.")
         return
     }
-    let cards = p.send_cards(q)
-    let drops = p.send_drops(q)
+    let cards = p.send_cards(q, view)
+    let drops = p.send_drops(q, view)
     if cards + drops == 0 { return }
     p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
     p.out.use_group(0, FRAME_GROUP)

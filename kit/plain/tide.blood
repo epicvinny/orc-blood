@@ -25,19 +25,25 @@ priv const TIDE_REST: u32 = TIDE + 18
 priv const TIDE_POUR: u32 = TIDE + 19
 priv const TIDE_PART: u32 = TIDE + 24
 priv const TIDE_STAGE: u32 = TIDE + 32
-priv const TIDE_BODIES: u64 = kit.MOST_STIRS + 16
+priv const TIDE_BODIES: u64 = kit.MOST_STIRS + 16 + 2 * kit.RIPPLE_HISTORY
 
 struct Tide {
     side: u32 = 0
     x: i32 = 0
     z: i32 = 0
     tick: i32 = 0
+    done: u32 = 0
     ready: bool = false
     room: u64 = 0
     level: f32 = 0.0
     rocks: Vec<TideRock> = []
+    solids: Vec<TideRock> = []
+    batches: Vec<(u32, u32)> = []
     hulls: Vec<kit.Vec3> = []
     seen: f32 = 0.0
+    carried: f32 = 0.0
+    pushes: Option<std.bytes.Bytes> = .None
+    basin: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
 }
 
 fn tide_side(level: u32) -> u32 {
@@ -47,13 +53,13 @@ fn tide_side(level: u32) -> u32 {
 fn Tide.shader(t: Tide) -> str {
     if t.side > 0 { return WATER_LIVE_WGSL.clone() }
     let header = WATER_LIVE_WGSL.split("struct LiveMap")[0]
-    "${header}fn live_damp(world: vec2f) -> vec4f { return vec4f(0.0); }\nfn live_at(world: vec2f) -> Live { return Live(); }\n"
+    "${header}const WASH_TOP = 0.0;\nfn live_damp(world: vec2f) -> vec4f { return vec4f(0.0); }\nfn live_at(world: vec2f) -> Live { return Live(); }\n"
 }
 
 fn Painter.prepare_tide(mut p: Painter) {
     let side = p.water.tide.side
     let bytes = side.to_u64() * side.to_u64() * 16
-    p.out.buffer(TIDE_GRID, 48, render.UNIFORM)
+    p.out.buffer(TIDE_GRID, 64, render.UNIFORM)
     p.out.buffer(TIDE_CLOCK, 16, render.STORAGE)
     p.out.buffer(TIDE_PUSH, TIDE_BODIES * 48, render.STORAGE)
     p.out.buffer(TIDE_FLOOR, 2 * bytes, render.STORAGE)
@@ -62,8 +68,7 @@ fn Painter.prepare_tide(mut p: Painter) {
     p.out.buffer(TIDE_TRAIL, 2 * bytes, render.STORAGE)
     p.prepare_tide_bed(side)
     let sea = WAVES_WGSL.replace("@group(2) @binding(0)", "@group(0) @binding(1)")
-    sea = sea.replace("water.surf.w + shore", "water.surf.w + wave_age*water.surf.z + shore")
-    p.out.shader(TIDE_FORCE + 100, "${TIDE_GRID_WGSL}const PI = 3.14159265; var<private> wave_age: f32;\n$sea$TIDE_FORCE_WGSL")
+    p.out.shader(TIDE_FORCE + 100, "${TIDE_GRID_WGSL}const PI = 3.14159265;\n$sea$TIDE_FORCE_WGSL")
     p.out.buffer(TIDE_POUR, bytes / 2, render.STORAGE)
     p.extra(32, [TIDE_FORCE, TIDE_FORCE + 100, TIDE_GRID, WATER_NUMBERS, TIDE_FLOOR, TIDE_STATE, TIDE_RIM, TIDE_CLOCK, TIDE_LAST, TIDE_PUSH, TIDE_POUR])
     p.out.shader(TIDE_PLAN + 100, "$TIDE_GRID_WGSL$TIDE_CLOCK_WGSL")
@@ -103,6 +108,10 @@ fn Tide.follow(t: Tide, eye: kit.Vec3, seconds: f32, level: f32) -> TideMove {
     let x = (eye.x / cell).floor().to_i32() - n / 2
     let z = (eye.z / cell).floor().to_i32() - n / 2
     let when = seconds * 60.0
+    // A rounded time for a whole step may multiply back to just
+    // over the integer. Do not borrow a push from the next step.
+    let whole = when.round()
+    if seconds == whole*kit.STEP || seconds == whole/60.0 { when = whole }
     let tick = when.ceil().to_i32()
     let steps = tick - t.tick
     let (dx, dz) = (x - t.x, z - t.z)
@@ -110,21 +119,70 @@ fn Tide.follow(t: Tide, eye: kit.Vec3, seconds: f32, level: f32) -> TideMove {
     TideMove { x, z, dx: if cold { n } else { dx }, dz: if cold { n } else { dz }, tick, count: if cold { 100 } else { steps.to_u32() }, blend: 1.0 - (tick.to_f32() - when), cell }
 }
 
+/// The two round bodies in each step displace the long waves too.
+/// Index them by step, so a cut need not scan a whole second of feet
+/// at every cell. The short waves still take the same input.
+fn tide_feet(mut bytes: std.bytes.Bytes, trail: kit.Ripples, count: u32) -> u32 {
+    let n = trail.steps.len()
+    let used = std.num.min(n, std.num.min(count.to_u64(), kit.RIPPLE_HISTORY))
+    if used == 0 { return 0 }
+    for i in (n - used)..n {
+        for foot in trail.steps[i].pushes {
+            if !put(mut bytes, [foot.at.x, foot.at.z, foot.radius.clamp(0.0, 0.45), foot.hit.clamp(0.0, 1.5),
+                foot.speed.x, foot.speed.z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) { return 0 }
+        }
+    }
+    count - used.to_u32() + 1
+}
+
+priv fn Tide.repeats(t: Tide, bytes: [u8]) -> bool {
+    if t.pushes is .Some(old) {
+        if bytes.len() != old.len() { return false }
+        let previous = old.view_of()
+        for i in 0..bytes.len() {
+            if previous[i] != bytes[i] { return false }
+        }
+        return true
+    }
+    false
+}
+
+fn Painter.tide_push(mut p: Painter, move data: std.bytes.Bytes) {
+    if data.len() == 0 || p.water.tide.repeats(data.view_of()) { return }
+    p.out.write_buffer(TIDE_PUSH, 0, data.view_of())
+    p.water.tide.pushes = .Some(move data)
+}
+
 fn Painter.paint_tide(mut p: Painter, q: kit.Picture, level: f32, basin: [f32; 5]) {
     let n = p.water.tide.side
     let eye = q.camera.at
     let at = p.water.tide.follow(eye, q.time, level)
+    // The view is persistent. A second look at the same instant can
+    // reuse it while the eye stays in the same cell.
+    if at.count == 0 && at.dx == 0 && at.dz == 0 && p.water.tide.seen == q.time { return }
     let first = (at.tick - at.count.to_i32() + 1).to_f32() / 60.0
     let push = std.bytes.Bytes.new()
+    let walking = if q.ripples is .Some(trail) { !trail.steps.is_empty() } else { false }
     for s in q.stirs {
+        if at.count == 0 { break }
+        if walking && s.local { continue }
         if s.when < first - 0.23 || push.len() >= kit.MOST_STIRS * 48 { continue }
+        if s.bow > 0.0 {
+            if at.near(s.at, 8.0) {
+                let _ = put(mut push, [s.at.x, s.at.z, s.when, s.wide, s.drift.x, s.drift.z, s.high, s.bow, 0.0, 0.0, 0.0, -1.0])
+            }
+            continue
+        }
+        if !at.near(s.at, 1.25*s.wide + at.cell*2.5 + 0.23*s.drift.length()) { continue }
         let _ = put(mut push, [s.at.x, s.at.z, s.when, s.wide, s.drift.x, s.drift.z, s.high, s.foam, 0.0, 0.0, 0.0, 0.0])
     }
     // The hollow follows the hull. A camera cut loses its velocity,
     // so a first picture begins with the boat standing in the current.
-    let elapsed = q.time - p.water.tide.seen
+    let elapsed = q.time - p.water.tide.carried
     for i in 0..std.num.min(16u64, q.hollows.len()) {
+        if at.count == 0 { break }
         let hull = q.hollows[i]
+        if !at.near(hull.at, 0.5*hull.long.max(hull.wide) + at.cell + 24.0*elapsed.clamp(0.0,0.25)) { continue }
         let dir = hull.turn.apply(kit.AHEAD).level().unit_or(kit.AHEAD)
         let drift = kit.Vec3 {}
         if elapsed > 0.0001 && elapsed < 0.25 && i < p.water.tide.hulls.len() && at.count < 100 {
@@ -133,13 +191,25 @@ fn Painter.paint_tide(mut p: Painter, q: kit.Picture, level: f32, basin: [f32; 5
         }
         let _ = put(mut push, [hull.at.x, hull.at.z, q.time, hull.wide, drift.x, drift.z, 0.0, 0.0, dir.x, dir.z, hull.long, 1.0])
     }
-    p.water.tide.hulls = [h.at for h in q.hollows]
+    if at.count > 0 {
+        p.water.tide.hulls = [h.at for h in q.hollows]
+        p.water.tide.carried = q.time
+    }
     p.water.tide.seen = q.time
-    if push.len() > 0 { p.out.write_buffer(TIDE_PUSH, 0, push.view_of()) }
+    let bodies = (push.len() / 48).to_u32()
+    let begin = 0u32
+    if walking && at.count > 0 && q.ripples is .Some(trail) {
+        begin = tide_feet(mut push, trail, at.count)
+        if begin == 0 { p.says("Non-finite moving body. Check Ripples.step.") ; return }
+    }
+    let pushed = push.len()
+    p.tide_push(move push)
     let b = std.bytes.Bytes.new()
     for i in [at.x, at.z, at.dx, at.dz, n.to_i32()] { b.push_u32_le(i.to_u32()) }
     let _ = put(mut b, [at.cell, level, at.blend, eye.x, eye.z, first])
-    b.push_u32_le((push.len() / 48).to_u32())
+    b.push_u32_le(bodies)
+    b.push_u32_le(begin)
+    b.push_u32_le(p.water.tide.done)
     p.out.write_buffer(TIDE_GRID, 0, b.view_of())
     let groups = n / 8
     let work = (n + 14) / 15
@@ -149,12 +219,11 @@ fn Painter.paint_tide(mut p: Painter, q: kit.Picture, level: f32, basin: [f32; 5
         p.extra(33, [TIDE_FILL, groups, groups, 1])
         p.extra(33, [TIDE_REST, work, work, 1])
         // Quiet inland water is already fully formed in its chart.
-        if count == 100 && inland && push.len() == 0 { count = 1 }
+        if count == 100 && inland && pushed == 0 { count = 1 }
     }
     if count > 0 {
-        let clock = std.bytes.Bytes.new()
-        for i in [0u32, 0, 0, (at.tick - count.to_i32()).to_u32() % 2] { clock.push_u32_le(i) }
-        p.out.write_buffer(TIDE_CLOCK, 0, clock.view_of())
+        // Follow the counter already on the card, including wrap.
+        p.water.tide.done = (p.water.tide.done.to_u64() + count.to_u64()).to_u32()
         for _ in 0..count {
             p.extra(33, [TIDE_FORCE, groups, groups, 1])
             p.extra(33, [TIDE_PLAN, 1, 1, 1])

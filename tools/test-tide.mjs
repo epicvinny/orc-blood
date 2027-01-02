@@ -13,9 +13,33 @@ const gridCode = source('tide_grid');
 const code = gridCode + source('tide_source') + source('tide_step');
 const foam = gridCode + source('tide_froth') + source('tide_source') + source('tide_foam');
 const more = {
+  hull:source('water_stir').match(/fn inside_hull[^]+?\n}/)[0] + '\n' +
+    source('water_wet').match(/fn wash_share[^]+?\n}/)[0] + `
+    @group(0) @binding(0) var<storage,read_write> white: array<vec4f>;
+    @compute @workgroup_size(1)
+    fn cs() {
+      // Even a foaming wake under the planks must not show through.
+      white[0] = vec4f(wash_share(0.0, 0.1, inside_hull(vec2f(0.0)) + 1.0),
+                       wash_share(0.1, 0.1, inside_hull(vec2f(0.6, 0.79))),
+                       wash_share(0.0, 0.1, inside_hull(vec2f(0.6, 0.81))),
+                       wash_share(1.0, 1.0, 0.0));
+    }`,
+  sample:source('water_live').replace('@group(2) @binding(15)','@group(0) @binding(0)')+`
+    @group(0) @binding(1) var<storage,read_write> shares: array<vec2f>;
+    @compute @workgroup_size(1)
+    fn cs(@builtin(global_invocation_id) id: vec3u) {
+      let side = vec2f(f32(live.n-1)*live.cell);
+      let inset = f32(id.x)-1.0;
+      let near = vec2f(inset,side.y*0.5);
+      let point = select(near,side-near,id.y>1u);
+      let at = live.start+select(point,point.yx,id.y%2u==1u);
+      shares[id.y*6u+id.x] = vec2f(live_at(at).share,live_damp(at).w);
+    }`,
+  chart:gridCode + source('tide_chart'),
+  fill:gridCode + source('tide_fill'),
   draw:gridCode + source('tide_froth') + source('water_live').split('@group(2)')[0] + source('tide_draw'),
   plan:gridCode + source('tide_clock'),
-  force:gridCode + 'const PI = 3.14159265; var<private> wave_age: f32;\n' +
+  force:gridCode + 'const PI = 3.14159265;\n' +
     source('waves').replace('@group(2) @binding(0)','@group(0) @binding(1)') + source('tide_force'),
 };
 const gauges = fs.readFileSync(path.join(here, 'tide_tests.blood'), 'utf8');
@@ -42,11 +66,12 @@ try {
   browser = await launch({card:true});
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const results = await page.evaluate(async ({code,foam,n,tanks,more}) => {
+  const {answers:results,trailMetres} = await page.evaluate(async ({code,foam,n,tanks,more}) => {
     const adapter = await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
     if (!adapter || adapter.info?.isFallbackAdapter) throw Error('A hardware WebGPU adapter is required.');
     const device = await adapter.requestDevice();
     const buffers = [];
+    const textures = [];
     try {
       device.pushErrorScope('validation');
       const module = device.createShaderModule({code});
@@ -60,17 +85,17 @@ try {
         return buffer;
       };
       const bytes = n*n*16;
-      const grid = make(48,U.UNIFORM|U.COPY_DST);
-      const shape = new Uint32Array(12);
+      const grid = make(64,U.UNIFORM|U.COPY_DST);
+      const shape = new Uint32Array(16);
       shape[4] = n;
       new Float32Array(shape.buffer)[5] = 0.0625;
       device.queue.writeBuffer(grid,0,shape);
       const state = make(bytes,U.STORAGE|U.COPY_DST|U.COPY_SRC);
       const trial = make(bytes,U.STORAGE);
-      const rim = make(bytes,U.STORAGE|U.COPY_DST);
+      const rim = make(bytes,U.STORAGE|U.COPY_DST|U.COPY_SRC);
       device.queue.writeBuffer(rim,0,new Float32Array(n*n*4).fill(-1));
       const clock = make(16,U.STORAGE|U.COPY_DST);
-      const floor = make(2*bytes,U.STORAGE|U.COPY_DST);
+      const floor = make(2*bytes,U.STORAGE|U.COPY_DST|U.COPY_SRC);
       const balance = make(bytes,U.STORAGE);
       const pour = make(bytes/2,U.STORAGE);
       const sea = new Float32Array(n*n*8);
@@ -167,9 +192,18 @@ try {
           pass.end();
         };
       }
-      const water = make(65536,U.UNIFORM);
+      const hull = make(16,U.STORAGE|U.COPY_SRC);
+      const mask = device.createCommandEncoder();
+      run(await kernel(more.hull),[hull],1)(mask);
+      mask.copyBufferToBuffer(hull,0,read,0,16);
+      device.queue.submit([mask.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const white = new Float32Array(read.getMappedRange()).slice(0,4);
+      read.unmap();
+      if (white.join() !== '0,0,1,0') throw Error('Foam inside, at the rim, outside and on deck: '+white);
+      const water = make(65536,U.UNIFORM|U.COPY_DST);
       const past = make(bytes,U.STORAGE);
-      const bodies = make(48,U.STORAGE|U.COPY_DST);
+      const bodies = make(2*12*48,U.STORAGE|U.COPY_DST);
       const live = make(2*bytes+16,U.STORAGE|U.COPY_SRC);
       const picture = make(2*bytes,U.MAP_READ|U.COPY_DST);
       const push = run(await kernel(more.force),[grid,water,floor,state,rim,clock,past,bodies,pour]);
@@ -185,6 +219,105 @@ try {
       }
       const rest = stage(0,2);
       const steps = Array.from({length:8},(_,i) => stage(i>>1,i%2));
+      // Rasterise actual river vertices. A mapped vertex has a travel
+      // time where an ordinary vertex has its speed. Check both axes
+      // after the bed has turned the measured velocity into momentum.
+      async function survey() {
+        const T = GPUTextureUsage;
+        function texture(format, size=[n,n]) {
+          const t = device.createTexture({size,format,usage:T.RENDER_ATTACHMENT|T.TEXTURE_BINDING|T.COPY_DST});
+          textures.push(t);
+          return t;
+        }
+        const current = texture('rgba8unorm',[3,1,2]);
+        const pixels = [153,51,0,0, 25,128,0,0, 102,204,0,0];
+        device.queue.writeTexture({texture:current},new Uint8Array(pixels),{},[3,1]);
+        const channel = texture('rgba16float');
+        const mouth = texture('r16float');
+        const bottom = texture('r16float',[1,1]);
+        const basin = make(32,U.UNIFORM|U.COPY_DST);
+        const module = device.createShaderModule({code:more.chart});
+        const chart = await device.createRenderPipelineAsync({layout:'auto',
+          vertex:{module,entryPoint:'vs',buffers:[{arrayStride:64,attributes:[0,1,2,3].map(
+            shaderLocation => ({shaderLocation,offset:16*shaderLocation,format:'float32x4'}))}]},
+          fragment:{module,entryPoint:'fs',targets:[channel,mouth].map(t => ({format:t.format}))}});
+        const fill = await kernel(more.fill);
+        const bind = (pipe,index,items) => device.createBindGroup({layout:pipe.getBindGroupLayout(index),
+          entries:items.map((item,binding) => ({binding,resource:item.createView ? item.createView() : {buffer:item}}))});
+        const vertices = [];
+        const cases = [
+          ['bend',0.3,0.4,0], ['eddy',0,1,0], ['mouth',-1,0,0.5], ['bad chart',1,0,0],
+        ];
+        for (let i=0;i<cases.length;i++) {
+          const [,x,z,sea] = cases[i];
+          for (const [u,v] of [[0,0],[1,0],[0,1],[1,0],[0,1],[1,1]]) {
+            vertices.push((i+u)*n/32,2,v*n/8,1, x,z,0,51, (i+0.5)/3,0.5,0,i===3?1:-1, 0,0,sea,2);
+          }
+        }
+        const verts = make(vertices.length*4,U.VERTEX|U.COPY_DST);
+        device.queue.writeBuffer(verts,0,new Float32Array(vertices));
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginRenderPass({colorAttachments:[channel,mouth].map(t =>
+          ({view:t.createView(),loadOp:'clear',storeOp:'store'}))});
+        pass.setPipeline(chart);
+        pass.setBindGroup(0,bind(chart,0,[grid]));
+        pass.setBindGroup(1,bind(chart,1,[current]));
+        pass.setVertexBuffer(0,verts);
+        pass.draw(vertices.length/16);
+        pass.end();
+        const compute = encoder.beginComputePass();
+        compute.setPipeline(fill);
+        compute.setBindGroup(0,bind(fill,0,[grid,bottom,channel,mouth,bottom,floor,basin]));
+        compute.dispatchWorkgroups(n/8,n/8);
+        compute.end();
+        push(encoder);
+        async function row(commands) {
+          commands.copyBufferToBuffer(state,n*n*8,read,0,n*16);
+          device.queue.submit([commands.finish()]);
+          await read.mapAsync(GPUMapMode.READ);
+          const result = new Float32Array(read.getMappedRange()).slice();
+          read.unmap();
+          return result;
+        }
+        const first = await row(encoder);
+        for (let i=0;i<cases.length;i++) {
+          const [name,x,z,sea] = cases[i];
+          const a = (pixels[i*4]??0)*10/255-2, b = (pixels[i*4+1]??0)*8/255-4;
+          const k = i===3 ? 0 : (1-sea)/Math.hypot(x,z);
+          const j = (i+0.5)*n;
+          const [h,mx,mz] = first.slice(j,j+3);
+          if (!(Math.abs(h-(1.8-2*sea))<0.001 && Math.abs(mx/h-k*(a*x-b*z))<0.005 &&
+                Math.abs(mz/h-k*(a*z+b*x))<0.005)) throw Error(name+' gave '+[h,mx/h,mz/h]);
+        }
+        // Corrupt just one column at a time. No neighbour should see it.
+        const bad = [[NaN,0,0,0],[1,Infinity,0,0],[1,0,-Infinity,0],[1,0,0,NaN],[1,9,9,0],[1,-12.01,0,0]];
+        for (let i=0;i<bad.length;i++) {
+          device.queue.writeBuffer(state,n*n*8+(8+i)*16,new Float32Array(bad[i]));
+        }
+        const repair = device.createCommandEncoder();
+        push(repair);
+        const fixed = await row(repair);
+        for (let i=0;i<bad.length;i++) {
+          const j = (8+i)*4;
+          if (!fixed.slice(j,j+4).every((x,k) => x===first[j+k])) throw Error('column '+i+' did not return to its chart');
+        }
+        // A bare bank can carry wash higher than the cut through a post.
+        const coast = device.createCommandEncoder();
+        coast.beginRenderPass({colorAttachments:[channel,mouth].map((t,i) => ({view:t.createView(),
+          loadOp:'clear',storeOp:'store',clearValue:[i,0,0,0]}))}).end();
+        device.queue.writeBuffer(basin,16,new Float32Array([-0.65]));
+        const land = coast.beginComputePass();
+        land.setPipeline(fill);
+        land.setBindGroup(0,bind(fill,0,[grid,bottom,channel,mouth,bottom,floor,basin]));
+        land.dispatchWorkgroups(n/8,n/8);
+        land.end();
+        coast.copyBufferToBuffer(floor,0,read,0,32);
+        device.queue.submit([coast.finish()]);
+        await read.mapAsync(GPUMapMode.READ);
+        const bank = new Float32Array(read.getMappedRange());
+        if (!(bank[0]>0.6 && bank[6]===1)) throw Error('The top of a bare bank cannot take wash');
+        read.unmap();
+      }
       const bed = new Float32Array(n*n*8);
       for (let y=0;y<n;y++) for (let x=0;x<n;x++) {
         const level = 4 - 0.001*x;
@@ -198,6 +331,7 @@ try {
       values[7] = 1;
       device.queue.writeBuffer(grid,0,shape);
       device.queue.writeBuffer(clock,0,new Uint32Array(4));
+      await survey();
       device.queue.writeBuffer(floor,0,bed);
       async function reach(start,length) {
         for (let i=0;i<length;i+=12) {
@@ -217,17 +351,21 @@ try {
         }
         await picture.mapAsync(GPUMapMode.READ);
         const p = new Uint32Array(picture.getMappedRange());
-        let moved = 0, white = 0, air = 0;
+        let moved = 0, white = 0, air = 0, high = 0, low = 0, furthest = 0;
+        const levels = new Float32Array(p.buffer);
         for (let j=0;j<n*n;j++) {
+          high = Math.max(high,levels[j*4]);
+          low = Math.min(low,levels[j*4]);
           if ((p[j*4]&0x7fffffff) || ((p[j*4+1]|p[j*4+2])&0x7fff7fff)) moved++;
           for (let k=0;k<4;k++) {
             const word = p[bytes/4+j*4+k];
+            if ((word&255)>12) furthest = Math.max(furthest,(j%n+0.5)*values[5]);
             if (word&65535) white++;
             if (word&0xff0000) air++;
           }
         }
         picture.unmap();
-        return {moved,white,air};
+        return {moved,white,air,high,low,furthest};
       }
       const still = await reach(0,600);
       if (still.moved || still.white || still.air) throw Error('A chart at rest changed '+JSON.stringify(still));
@@ -241,15 +379,124 @@ try {
       device.queue.writeBuffer(grid,0,shape);
       const faded = await reach(612,600);
       if (faded.white || faded.air) throw Error('Foam remained after ten seconds '+JSON.stringify(faded));
+      // Both legs cross the current for a fifth of a second. The bow
+      // rises and the hollow fills behind. The current takes the air on.
+      const legs = new Float32Array(2*12*12);
+      for (let i=0;i<12;i++) for (let k=0;k<2;k++) {
+        legs.set([13.8+k*0.35,11+i/20,0.13,i===3?0.65:0,0,3],(i*2+k)*12);
+      }
+      device.queue.writeBuffer(bodies,0,legs);
+      shape[13] = 1212;
+      shape[12] = 1;
+      device.queue.writeBuffer(grid,0,shape);
+      const bow = await reach(1212,12);
+      if (!(bow.high>0.01 && bow.low< -0.01 && bow.white>40 && bow.air>40)) throw Error('Weak bow '+JSON.stringify(bow));
+      shape[12] = 0;
+      device.queue.writeBuffer(grid,0,shape);
+      const behind = await reach(1224,30);
+      if (!(behind.furthest>bow.furthest && behind.air)) throw Error('Wake failed to travel '+JSON.stringify([bow,behind]));
+      const gone = await reach(1254,570);
+      if (gone.white || gone.air) throw Error('Both legs left permanent foam '+JSON.stringify(gone));
+      // A fixed body in a two metre per second reach. Count only
+      // fresh foam above 12/255, both on a cut and in steady flow.
+      for (let i=0;i<n*n;i++) bed.set([-0.8,0,0,0,2,0,1,1],8*i);
+      device.queue.writeBuffer(floor,0,bed);
+      device.queue.writeBuffer(clock,0,new Uint32Array(4));
+      shape[2] = shape[3] = n;
+      shape[11] = 1;
+      shape[13] = 0;
+      device.queue.writeBuffer(grid,0,shape);
+      device.queue.writeBuffer(bodies,0,new Float32Array([8,12,0,0.56,-2,0,0.15,0.6,0,0,0,-1]));
+      const firstWake = await reach(0,100);
+      shape[2] = shape[3] = 0;
+      device.queue.writeBuffer(grid,0,shape);
+      const steady = await reach(100,240);
+      for (const plume of [firstWake,steady]) {
+        const distance = plume.furthest-8;
+        if (distance < 5 || distance > 8) throw Error('Foam trail in metres '+[firstWake.furthest-8,steady.furthest-8]);
+      }
+      shape[11] = 0;
+      device.queue.writeBuffer(grid,0,shape);
+      // A single tall cell should draw halfway to its four neighbours.
+      // Read both buffers to make sure the step still gets the full peak.
+      const mid = n*n/2+n/2;
+      const spike = new Float32Array(4*n*n);
+      spike[4*mid] = 0.032;
+      device.queue.writeBuffer(state,0,spike);
+      device.queue.writeBuffer(rim,0,new Float32Array(4*n*n));
+      const peak = device.createCommandEncoder();
+      draw(peak);
+      peak.copyBufferToBuffer(live,16+(mid-1)*16,read,0,48);
+      peak.copyBufferToBuffer(state,mid*16,read,48,16);
+      device.queue.submit([peak.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const drawn = new Float32Array(read.getMappedRange());
+      if (!(drawn[4]===drawn[12]/2 && drawn[0]===drawn[8] && drawn[0]===drawn[12]/8 &&
+          drawn[12]===spike[4*mid])) throw Error('Drawing a peak changed its shape in the solve');
+      read.unmap();
+      // Both the water and the stain must vanish before the boundary
+      // on all four sides. Exercise the samplers used by the picture.
+      const sample = device.createCommandEncoder();
+      const shares = make(4*6*8,U.STORAGE|U.COPY_SRC);
+      const edges = await kernel(more.sample);
+      const edgeGroup = device.createBindGroup({layout:edges.getBindGroupLayout(0),
+        entries:[live,shares].map((buffer,binding) => ({binding,resource:{buffer}}))});
+      const pass = sample.beginComputePass();
+      pass.setPipeline(edges);
+      pass.setBindGroup(0,edgeGroup);
+      pass.dispatchWorkgroups(6,4);
+      pass.end();
+      sample.copyBufferToBuffer(shares,0,read,0,shares.size);
+      device.queue.submit([sample.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const fade = new Float32Array(read.getMappedRange(),0,48);
+      const expected = [0,0,0.15625,0.5,0.84375,1];
+      if (!fade.every((x,i) => x===expected[(i>>1)%6])) throw Error('Edge of the patch is visible '+fade);
+      read.unmap();
+      // At a cut the breaker must advance from its earlier phase.
+      // A thin film on dry land drains without a second uphill push.
+      shape[13] = 0;
+      device.queue.writeBuffer(grid,0,shape);
+      const beach = new Float32Array(n*n*8);
+      const wash = new Float32Array(n*n*4);
+      for (let i=0;i<n*n;i++) {
+        const bank = i%n<n/2;
+        beach.set([bank?0.18:-0.2,0,1,bank?-0.2:0.6,0,0,1,0],i*8);
+        wash[4*i] = bank?0.008:0.2;
+        wash[4*i+3] = beach[8*i];
+      }
+      device.queue.writeBuffer(state,0,wash);
+      device.queue.writeBuffer(floor,0,beach);
+      device.queue.writeBuffer(water,0,new Float32Array([0,0.5,0,1]));
+      device.queue.writeBuffer(water,14*16,new Float32Array([0.15,0.21,0.25,0.25]));
+      async function film(tick) {
+        device.queue.writeBuffer(clock,0,new Uint32Array([0,tick,0,0]));
+        const encoder = device.createCommandEncoder();
+        push(encoder);
+        encoder.copyBufferToBuffer(state,n*n*8,read,0,n*8);
+        encoder.copyBufferToBuffer(rim,n*n*8+n*8,read,n*8,n*8);
+        device.queue.submit([encoder.finish()]);
+        await read.mapAsync(GPUMapMode.READ);
+        const a = new Float32Array(read.getMappedRange()).slice();
+        read.unmap();
+        return a;
+      }
+      const early = await film(0);
+      const late = await film(60);
+      if (!(late[0]<early[0] && early[0]<0.008 && late.some((x,i) => i>=n*2 && Math.abs(x-early[i])>0.04))) {
+        throw Error('A stationary breaker or a stranded sheet');
+      }
       const error = await device.popErrorScope();
       if (error) throw Error(error.message);
-      return answers;
+      return {answers, trailMetres:[firstWake.furthest-8,steady.furthest-8]};
     } finally {
+      for (const t of textures) t.destroy();
       for (const b of buffers) b.destroy();
       device.destroy();
     }
   }, {code,foam,n,tanks,more});
-  console.log('chart unchanged for 600 steps, wake raised, foam and air gone in ten seconds');
+  console.log('bend, eddy, mouth and damaged cells checked, chart unchanged for 600 steps, wake raised, foam and air gone in ten seconds');
+  console.log('fresh foam after a cut and in steady flow, metres', ...trailMetres);
   const h = name => results[name].filter((_,i) => i%4 === 0);
   for (const [name,row] of Object.entries(results)) {
     assert(row.every(Number.isFinite) && h(name).every(x => x >= 0),name);

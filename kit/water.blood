@@ -31,8 +31,9 @@ pub struct Water {
     pub swell: f32 = 0.0
     pub swell_way: Vec3 = Vec3 { x: 0.5, y: 0.0, z: 1.0 }
     pub swell_long: f32 = 90.0
-    /// How white a wind makes it, from 0 to 4. At 1 it follows the observed share. Whitecaps last 0.2 to 4 seconds.
+    /// How white a wind makes it, from 0 to 4. At 1 it follows the observed share.
     pub foam: f32 = 1.0
+    /// Seconds to about a third of the old foam. The last streaks fade within 20 seconds.
     pub foam_lasts: f32 = 1.8
     pub foam_color: Color = Color { r: 214, g: 222, b: 224 }
     /// How much gusts ruffle it in patches and leave it smooth between them, 0 to 1. Only to be seen: no wave that lifts anything changes with it.
@@ -285,7 +286,7 @@ pub fn Waves.go(mut w: Waves, water: Water, time: f32) {
     // An old wake must go even if nothing else ever falls in.
     if !w.stirred.is_empty() {
         let now = w.seconds
-        w.stirred.retain { s => now - s.when < STIR_LASTS && s.when <= now }
+        w.stirred.retain { s => s.bow == 0.0 && now - s.when < STIR_LASTS && s.when <= now }
     }
     for i in 0..w.running.len() {
         let one = w.set[w.which[i]]

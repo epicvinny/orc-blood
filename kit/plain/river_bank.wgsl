@@ -10,8 +10,11 @@ struct Bank {
   @location(1) slope: vec2f,
   @location(2) river: f32,
 }
+// Spray reaches above the line left by still water. Keep the lift
+// and the height measured at the rock in the same units.
+fn wet_mark() -> f32 { return water.stones.w * 1.45; }
 @vertex fn vs(@location(0) at: vec4f, @location(3) lies: vec4f) -> Bank {
-  let place = at.xyz - sun.eye.xyz + vec3f(0.0, water.stones.w, 0.0);
+  let place = at.xyz - sun.eye.xyz + vec3f(0.0, wet_mark(), 0.0);
   return Bank(frame.matrix * vec4f(place, 1.0), place, lies.xy, 1.0 - lies.z);
 }
 @fragment fn fs(b: Bank) -> @location(0) vec4f {
@@ -21,10 +24,10 @@ struct Bank {
   // Measure up from a sloping surface, including where the stream falls.
   let delta = ground - b.place;
   let under = dot(delta.xz, b.slope) - delta.y;
-  let reach = water.stones.w;
+  let reach = wet_mark();
   if (under <= 0.0 || under >= reach + water.absorbs.w) { discard; }
   let grain = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 5.0, 0.0).b;
-  let wet = smoothstep(0.0, 0.58, under / max(reach, 0.001) - grain * 0.28);
+  let wet = smoothstep(0.0, 0.46, under / max(reach, 0.001) - grain * 0.20);
   let edge = 1.0 - smoothstep(reach, reach + water.absorbs.w, under);
-  return vec4f(0.0, 0.0, 0.0, 0.62 * b.river * wet * edge);
+  return vec4f(0.0, 0.0, 0.0, 0.78 * b.river * wet * edge);
 }

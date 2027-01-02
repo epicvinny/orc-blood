@@ -1,0 +1,71 @@
+namespace plain
+
+// At a cut use the value of a quadratic B-spline. Halfway along the
+// run it passes through the middle of the old edge. Leave the two end
+// cuts in place, and never pull a dry point into the water.
+priv const CREST_LIMIT: f32 = 0.044
+fn round_crest(points: [kit.RiverPoint], across: u64, i: u64) -> f32 {
+    if i < across || i + across >= points.len() || points[i].cell.deep <= 0.0 { return 0.0 }
+    let (a, b) = (points[i - across], points[i + across])
+    if a.cell.deep <= 0.0 || b.cell.deep <= 0.0 { return 0.0 }
+    ((a.at.y + b.at.y - 2.0 * points[i].at.y) * 0.125).clamp(-CREST_LIMIT, CREST_LIMIT)
+}
+
+// Only the water between the surface and the air gap absorbs light.
+priv fn sheet_depth(p: kit.RiverPoint) -> f32 { p.cell.deep - p.lift }
+
+// Keep the original diagonal. Every new corner stays on its edge in
+// plan, so the height error inside either triangle is bounded by the
+// largest error at a corner. A zero index leaves a straight edge whole.
+priv fn halfway(mut vertices: std.bytes.Bytes, points: [kit.RiverPoint], bends: [f32], lines: [kit.Drift], i: u64, j: u64, across: u64, level: f32, bend: f32) -> u64 {
+    if (bend - (bends[i] + bends[j]) * 0.5).abs() < 0.003 { return 0 }
+    let (a, b) = (points[i], points[j])
+    if a.cell.deep <= 0.0 || b.cell.deep <= 0.0 { return 0 }
+    let (p, q) = (lines[i / across], lines[j / across])
+    let at = a.at.mix(b.at, 0.5)
+    let down = a.down.mix(b.down, 0.5)
+    let u = ((i / across).to_f32() + 0.75) / lines.len().to_f32()
+    let v = ((i % across + j % across).to_f32() * 0.5 + 0.25) / across.to_f32()
+    let index = vertices.len() / RIVER_BYTES.to_u64()
+    let _ = put(mut vertices, [
+        at.x, at.y + bend, at.z, (a.far + b.far) * 0.5
+        down.x, down.z, (a.side + b.side) * 0.5, (p.beat + q.beat) * 0.5
+        u, v, (p.first + q.first) * 0.5, -(p.second + q.second) * 0.5
+        (a.lean_x + b.lean_x) * 0.5, (a.lean_z + b.lean_z) * 0.5
+        (kit.sea_share(a.at.y, level) + kit.sea_share(b.at.y, level)) * 0.5, (sheet_depth(a) + sheet_depth(b)) * 0.5
+    ])
+    index
+}
+
+// a and b are on one cut. Only the sides leading to c can be split,
+// so adjoining stretches share their entire edge at any distance.
+fn crest_face(mut out: std.bytes.Bytes, a: u64, b: u64, c: u64, ac: u64, bc: u64) {
+    if ac == 0 && bc == 0 {
+        for i in [a, b, c] { out.push_u32_le(i.to_u32()) }
+    } else if ac == 0 {
+        for i in [a, b, bc, a, bc, c] { out.push_u32_le(i.to_u32()) }
+    } else if bc == 0 {
+        for i in [a, b, ac, ac, b, c] { out.push_u32_le(i.to_u32()) }
+    } else {
+        for i in [a, b, ac, b, bc, ac, ac, bc, c] { out.push_u32_le(i.to_u32()) }
+    }
+}
+
+fn crest_rows(mut vertices: std.bytes.Bytes, mut corners: std.bytes.Bytes, points: [kit.RiverPoint], bends: [f32], lines: [kit.Drift], first: u64, last: u64, across: u64, level: f32) {
+    for row in first..last {
+        let start = row * across
+        let left = halfway(mut vertices, points, bends, lines, start, start + across, across, level, 0.0)
+        for j in 1..across {
+            let (a, b) = (start + j - 1, start + j)
+            let (c, d) = (a + across, b + across)
+            let right = halfway(mut vertices, points, bends, lines, b, d, across, level, 0.0)
+            // At a twisted cut the midpoint of the diagonal can lie
+            // well above the mean of the two sides. Round it too.
+            let twist = ((points[a].at.y - points[b].at.y) + (points[d].at.y - points[c].at.y)) * 0.25
+            let middle = halfway(mut vertices, points, bends, lines, b, c, across, level, twist.clamp(-CREST_LIMIT, CREST_LIMIT))
+            crest_face(mut corners, a, b, c, left, middle)
+            crest_face(mut corners, d, c, b, right, middle)
+            left = right
+        }
+    }
+}

@@ -8,6 +8,24 @@ priv fn highest(w: Waves, low: f32, high: f32) -> f32 {
 }
 priv fn pond() -> Waves { let w = Waves {} ; w.go(Water { wind: Vec3 {} }, 10.0) ; w }
 
+test "a body parts the stream by its speed through the water and leaves a hollow" {
+    let w = pond()
+    let flow = vec3(2.0, 0.0, 0.0)
+    let water = WaterSpot { depth: 0.8, flow, kind: .River }
+    w.part(Vec3 {}, flow, 0.56, water)
+    assert w.stirs().is_empty()
+    w.part(Vec3 {}, Vec3 {}, 0.56, water)
+    let high = w.at(vec3(-0.28, 0.0, 0.0)).level
+    assert high > 0.149 && high <= 0.151
+    assert w.at(vec3(0.28, 0.0, 0.0)).level < -0.059
+    assert w.at(vec3(-2.0, 0.0, 0.0)).level == 0.0
+    w.go(Water { wind: Vec3 {} }, 10.0+STEP)
+    assert w.stirs().is_empty()
+    w.part(Vec3 {}, vec3(2.0, 0.0, 4.0), 0.56, water)
+    assert w.at(vec3(0.0, 0.0, 0.28)).level > 0.149
+    assert (w.stirs()[0].bow - (WATER_G*water.depth).sqrt()/4.0).abs() < 0.001
+}
+
 test "a ring runs outwards, gets lower, and is gone after a while" {
     let w = pond()
     w.stir(vec3(2.0, 0.0, 3.0), 0.4, 0.06, 0.0)
@@ -88,6 +106,18 @@ test "whoever wades leaves rings, and whoever steps in from above strikes the wa
     for _ in 0..120u32 { let _ = resting.wade(mut still, vec3(0.0, -0.3, 0.0), 0.15) }
     assert still.stirs().is_empty()
 }
+test "sharing the water sample keeps the strike and every ring" {
+    let (a, b, left, right) = (pond(), pond(), Wake {}, Wake {})
+    for i in 0..24u32 {
+        let at = vec3(i.to_f32() * 0.04, 0.28 - i.to_f32() * 0.04, 0.0)
+        let here = b.at(at)
+        let one = left.wade(mut a, at, 0.17, true)
+        let two = right.wade_in(mut b, at, 0.17, here, true)
+        assert one == two && left == right
+    }
+    assert !a.stirs().is_empty() && a.stirs() == b.stirs()
+}
+
 test "the deeper one stands the slower one walks, and a river takes one along" {
     assert (WaterSpot { kind: .Dry, depth: -1.0 }).pace() == 1.0
     let (ankle, knee, chest) = (WaterSpot { depth: 0.1 }.pace(), WaterSpot { depth: 0.5 }.pace(), WaterSpot { depth: 1.2 }.pace())

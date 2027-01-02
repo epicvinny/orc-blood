@@ -10,6 +10,8 @@ struct LiveMap {
 }
 @group(2) @binding(15) var<storage,read> live: LiveMap;
 
+const WASH_TOP = 0.9;
+
 fn live_row(i: i32, f: f32) -> Live {
   let a = live.field[i];
   let b = live.field[i+1];

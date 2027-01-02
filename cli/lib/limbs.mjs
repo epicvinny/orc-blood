@@ -89,9 +89,10 @@ export function fit(source, target, { map, onto, turns = {}, start = 0, end = so
   const a = anatomy(source, map), b = anatomy(target, onto), size = b.leg/a.leg;
   const root = a.ids.root ?? a.ids.hips, begin = source.sample(start)[root];
   const heading = (n) => yaw(times(n.q, back(source.bind[root].q)));
-  // A separate root may already be turned at the first key of a sideways run.
-  // Its offset belongs to the pose. A capture of the pelvis alone has no such frame of reference.
-  const first = heading(begin), facing = turn(b.yaw-a.yaw), offset = root === a.ids.hips ? first : 0;
+  // A root already turned at the first key (a start that re-faces, a turn on the run, a spin) is turned back by
+  // that heading: the pose looks ahead at the first key, the path begins in the direction the take begins with,
+  // and the turn counts from zero. A capture of the pelvis alone has the same frame.
+  const first = heading(begin), facing = turn(b.yaw-a.yaw), offset = first;
   const axes = turn(-a.yaw-offset);
   const names = Object.keys(a.ids).filter((k) => k !== 'root' && b.ids[k] != null);
   const corrections = {};

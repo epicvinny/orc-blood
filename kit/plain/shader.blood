@@ -1646,31 +1646,71 @@ fn carried(tex: texture_2d<f32>, r: Rafts, scale: f32, swap: bool, sharp: f32) -
     return mix(a, b, r.weight);
 }
 
+// For broad shapes alone: one plain look for each patch, at the size that the shutter gathers anyway.
+fn carried_far(tex: texture_2d<f32>, r: Rafts, scale: f32, swap: bool) -> vec4f {
+    let texels = f32(textureDimensions(tex).x) / scale;
+    let wide = vec2f(max(length(r.ax), length(r.ay)), max(length(r.bx), length(r.by))) * texels;
+    let size = log2(max(wide, vec2f(1.0)));
+    let a = textureSampleLevel(tex, repeated, r.a / scale + select(r.ja, r.ja.yx, swap), size.x);
+    let b = textureSampleLevel(tex, repeated, r.b / scale + select(r.jb, r.jb.yx, swap), size.y);
+    return mix(a, b, r.weight);
+}
+
 // A current draws its foam out into strands. The caller shrinks p.y by this
 // much. Bubbles stay round.
 var<private> drawn_out: f32 = 1.0;
 // By how much the flow differs from one pixel to the next, to the right and
 // down. Where a current shears, it squeezes the foam it carries.
 var<private> shear: vec4f = vec4f(0.0);
-// How steeply the water falls, 0 to 1. Its threads are then softer.
+// How steeply the water falls, 0 to 1. It hangs in long threads then, which grow softer with the distance.
 var<private> falls: f32 = 0.0;
+// Only a few compact rafts remain on the surface in returning water.
+var<private> scattered: f32 = 0.0;
+// Metres above the water. A river uses the slope of the film to shade its rim.
+var<private> film_height: f32 = 0.0;
+
+// While the shutter is open the foam goes on: what one pixel gathers is its own footprint, longer by that way.
+// Frozen, a strand of foam two metres from the eye looks like torn paper.
+fn smeared(x: vec2f, y: vec2f, goes: vec2f) -> vec4f {
+    let much = length(goes);
+    if (much < 0.0001) { return vec4f(x, y); }
+    let u = goes / much;
+    let v = vec2f(-u.y, u.x);
+    let long = sqrt(dot(x, u) * dot(x, u) + dot(y, u) * dot(y, u) + much * much);
+    let wide = sqrt(dot(x, v) * dot(x, v) + dot(y, v) * dot(y, v));
+    return vec4f(u * long, v * wide);
+}
 
 fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
+    film_height = 0.0;
     let supply = max(fresh, 0.0) + 0.68 * max(old, 0.0);
     if (supply < 0.047) { return Foam(0.0, vec3f(0.0), vec2f(0.0), 0.0, 0.0); }
 
     // A patch resets only while hidden. Centre its age to bound shear.
-    let cycle = water.rest.w * 1.6 + vec2f(0.0, 0.5);
+    let silky = drawn_out < 0.9;
+    // Each stretch of a river turns its rafts over in its own time. All at once, the whole water would boil in a rhythm.
+    let own = select(0.0, 0.8 * (sin(dot(p, vec2f(0.105, 0.034))) + sin(dot(p, vec2f(-0.031, 0.112)) + 1.7)), silky);
+    let cycle = water.rest.w * 1.6 + own + vec2f(0.0, 0.5);
     let age = fract(cycle) - 0.5;
     var w = abs(age.x) * 2.0;
-    w += w * (1.0 - w) * (0.5 - w);
+    // At the instant a raft resets, both its weight and the rate at
+    // which it changes must be zero or a trail flashes for one frame.
+    w = select(w + w * (1.0 - w) * (0.5 - w), smoothstep(0.0, 1.0, w), silky);
     let gain = inverseSqrt(w * w + (1.0 - w) * (1.0 - w));
     let reach = 0.625 / (1.0 + length(flow) * 0.095);
     let step_ = flow * reach;
-    let ax = dx - shear.xy * (reach * age.x);
-    let ay = dy - shear.zw * (reach * age.x);
-    let bx = dx - shear.xy * (reach * age.y);
-    let by = dy - shear.zw * (reach * age.y);
+    // A river's film is soft and its strands are large. The sea's is laced finer.
+    // Seen from close by, the shutter smears it no farther across the picture than from eight metres, or it turns to milk.
+    // A fall stands upright before the eye, so its threads stay apart twice as far.
+    let crisp = select(0.0, max(1.0 - smoothstep(3.5, 9.5, far), falls * (1.0 - smoothstep(9.0, 17.0, far))), silky);
+    let most = min(1.0 / 60.0, 0.0052 * far * drawn_out / max(length(flow), 0.001));
+    let goes = flow * select(0.0, most, silky);
+    let wide_a = smeared(dx - shear.xy * (reach * age.x), dy - shear.zw * (reach * age.x), goes);
+    let wide_b = smeared(dx - shear.xy * (reach * age.y), dy - shear.zw * (reach * age.y), goes);
+    let ax = wide_a.xy;
+    let ay = wide_a.zw;
+    let bx = wide_b.xy;
+    let by = wide_b.zw;
     let long = vec2f(1.0, drawn_out);
     let seed = vec2f(0.618, 0.755);
     let r = Rafts(across_tile(p - step_ * age.x), across_tile(p - step_ * age.y),
@@ -1680,8 +1720,9 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
         across_tile(ax / long), across_tile(ay / long), across_tile(bx / long), across_tile(by / long), w);
     let seen = mix(max(length(ax), length(ay)), max(length(bx), length(by)), w);
     let blur = smoothstep(0.012, 0.15, seen);
-    let large = carried(lace, r, 2.9, false, 1.0);
-    let fine = carried(lace, r, 1.05, true, 1.0);
+    let size = select(2.9, 3.8, silky);
+    let large = carried(lace, r, size, false, 1.0);
+    let fine = carried(lace, r, size * 0.362, true, 1.0);
     // Thin foam lies in strands. Where it heaps up it tumbles and its lumps are nearly round.
     let half_ = vec2f(1.0, mix(1.0, drawn_out, 0.72));
     let lumps = Rafts(across_tile((p - step_ * age.x) / half_), across_tile((p - step_ * age.y) / half_), r.ja, r.jb,
@@ -1689,24 +1730,48 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     let heap = carried(stream, lumps, 2.4, true, 1.0);
     let lump = (large.b - 0.5) * gain + 0.5;
     let grain = fine.g;
-    var web = (mix(large.r, fine.r, 0.42) - 0.5) * gain * 1.30 + 0.5;
-    var flecks = (mix(large.b, fine.b, 0.55) - 0.5) * gain * 1.75 + 0.5;
+    let small = select(1.0, mix(0.6, 0.85, crisp), silky);
+    var web = (mix(large.r, fine.r, 0.42 * small) - 0.5) * gain * 1.30 + 0.5;
+    var flecks = (mix(large.b, fine.b, 0.55 * small) - 0.5) * gain * 1.75 + 0.5;
     let close = saturate(1.35 - far / 9.0) * (1.0 - smoothstep(7.0, 9.0, far));
     if (close > 0.01) {
         let bubbles = carried(lace, round_, 0.41, false, 0.7);
-        let rim = close * (bubbles.r * 0.6 + bubbles.g * 0.7 - 0.64) * 0.42;
+        let rim = close * (bubbles.r * 0.6 + bubbles.g * 0.7 - 0.64) * (0.42 + 1.1 * crisp);
         web += rim;
         flecks += rim;
     }
 
     // As the film thins its holes widen. Only the rim is translucent.
-    let white = max(supply * (0.56 + 0.70 * lump) - 0.06, 0.0);
+    var white = max(supply * (0.56 + 0.70 * lump) - 0.06, 0.0);
+    // In returning water the film gathers into a few rafts that turn with the eddies: as wide as they are long,
+    // with the torn lace of foam inside them and clear water between.
+    if (scattered > 0.01) {
+        let mass = (carried_far(lace, round_, 5.2, false).b - 0.5) * gain + 0.5;
+        let raft = smoothstep(0.80, 1.35, mix(mass, lump, 0.20) + 0.73 * supply) * smoothstep(0.10, 0.34, supply);
+        let torn = carried(lace, round_, 1.7, true, 1.2);
+        let fray = carried(lace, round_, 0.62, false, 0.8);
+        white = mix(white, raft * 1.15, scattered);
+        web = mix(web, (mix(torn.r, fray.r, 0.42) - 0.5) * gain * 1.30 + 0.5, scattered);
+        flecks = mix(flecks, (mix(torn.b, fray.b, 0.50) - 0.5) * gain * 1.75 + 0.5, scattered);
+    }
     let cover = saturate(white);
     let edge = 1.02 * (1.0 - cover);
-    let pattern = mix(flecks, web, smoothstep(0.20, 0.62, cover));
+    var pattern = mix(flecks, web, smoothstep(0.20, 0.62, cover));
+    // Falling water is pulled out further still, into threads a hand wide and as long as a man.
+    if (silky && falls > 0.01) {
+        let thin = vec2f(1.0, 0.30);
+        let t = Rafts(across_tile((p - step_ * age.x) * thin), across_tile((p - step_ * age.y) * thin), r.ja, r.jb,
+            across_tile(ax * thin), across_tile(ay * thin), across_tile(bx * thin), across_tile(by * thin), w);
+        let strand = carried(lace, t, 1.2, false, 1.0);
+        let thread = carried(lace, t, 0.5, true, 1.0);
+        pattern = mix(pattern, (mix(strand.b, thread.r, 0.4) - 0.5) * gain * 1.6 + 0.5, falls);
+    }
     // The thinner the film, the softer: a few bright peaks would look like grit.
-    let width = mix(mix(0.62, select(0.26, 0.44, drawn_out < 0.9), smoothstep(0.10, 0.55, cover)) + 0.34 * falls, 1.0, blur);
-    var dense = smoothstep(edge - width * 0.2, edge + width * 0.8, pattern) * smoothstep(0.0, 0.24, cover);
+    let soft = mix(mix(0.62, select(0.26, 1.10, silky), smoothstep(0.10, 0.55, cover)) + 0.34 * falls * (1.0 - crisp), 1.0, blur);
+    // From far away the soft edge stands for the torn rims within a pixel. Close by they are seen themselves.
+    let width = soft * mix(1.0, 0.36, crisp);
+    let middle = edge + soft * 0.3 - 0.14 * crisp;
+    var dense = smoothstep(middle - width * 0.5, middle + width * 0.5, pattern) * smoothstep(0.0, 0.24, cover);
     let thin = smoothstep(edge - 0.42, edge + 0.16, pattern) * smoothstep(0.0, 0.30, cover);
     let body = saturate(0.22 + 1.5 * (pattern - edge) + 0.9 * (grain - 0.5) + 0.5 * (lump - 0.5));
     var opacity = saturate(dense * mix(0.40, 0.84, body) + thin * 0.18 * (1.0 - dense));
@@ -1715,25 +1780,42 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     // The large heaps set the thickness. Small ones determine how much
     // sky the slopes see, so a thick raft can still have dark hollows.
     let core = smoothstep(0.55, 1.10, white);
+    let film = mix(0.002, 0.005, body);
+    film_height = film * dense;
     var slope = from_tile((heap.xy * 2.0 - 1.0) * gain * 1.6);
     if (core > 0.01) {
         let high = carried(stream, lumps, 5.3, false, 1.0);
         let low = carried(stream, lumps, 0.83, true, 1.0);
         let h = saturate((vec3f(high.b, heap.b, low.b) - 0.5) * gain * vec3f(1.35, 1.3, 1.25) + 0.5);
         let mass = dot(h, vec3f(0.58, 0.32, 0.10));
-        let skin = dot(h, vec3f(0.14, 0.42, 0.44));
-        var thick = saturate((mass + min(white, 1.35) * 0.62 - 0.80) * 2.0);
+        let skin = mix(dot(h, vec3f(0.14, 0.42, 0.44)), pattern, 0.7 * falls);
+        // Close by, the strands cut through the heaps and dark water shows between.
+        let cut = mix(mass, pattern, crisp * mix(0.5, 0.92, falls));
+        var thick = saturate((cut + min(white, 1.35) * 0.62 - 1.05) * mix(2.0, 5.2, crisp) + 0.5 + 0.40 * crisp);
         thick = saturate(thick + ((h.z - 0.5) * (h.y + 0.25) * 3.0 + (grain - 0.5) * 0.7 * close) * thick * (1.0 - thick));
         slope = from_tile(((high.xy * 2.0 - 1.0) * 1.5 + (heap.xy * 2.0 - 1.0) * 1.1 + (low.xy * 2.0 - 1.0) * 0.6) * gain);
         let light = smoothstep(0.24, 0.80, skin) / (1.0 + 0.22 * dot(slope, slope));
         let torn = mix(vec3f(0.29, 0.355, 0.335), vec3f(1.17), light) * mix(vec3f(0.62, 0.78, 0.72), vec3f(1.0), smoothstep(0.10, 0.75, thick));
-        let full = smoothstep(0.0, 0.72, thick) * 0.88;
+        let full = smoothstep(0.0, 0.72, thick) * mix(0.88, 0.97, crisp);
+        film_height = mix(film_height, mix(0.010, 0.030, thick) * full, core);
         colour = mix(colour, torn, core);
         opacity = mix(opacity, full, core);
         dense = mix(dense, full, core);
     }
     // The bubbles lie in metres, not in the strands' shrunk axis.
     let pixel = mix(max(length(ax / long), length(ay / long)), max(length(bx / long), length(by / long)), w) * 68.0;
+    // Where a strand runs out, a few bubbles still travel together. Lose
+    // the rings once the shutter carries them farther than their radius.
+    let chain = close * (1.0 - smoothstep(0.14, 0.72, pixel)) * smoothstep(0.04, 0.24, cover)
+        * (1.0 - smoothstep(0.42, 0.78, cover)) * smoothstep(0.38, 0.64, flecks);
+    if (silky && chain > 0.01) {
+        let a = hollow(round_.a * 29.0 + r.ja * 17.0, pixel * 0.42);
+        let b = hollow(round_.b * 29.0 + r.jb * 17.0, pixel * 0.42);
+        let cups = mix(a, b, w) * chain;
+        opacity = saturate(opacity * (1.0 - 0.45 * cups.x) + 0.48 * cups.y);
+        colour += vec3f(0.28 * cups.y);
+        film_height += 0.002 * cups.y;
+    }
   let resolved = close * (1.0 - smoothstep(0.055, 0.21, pixel));
   if (resolved > 0.0 && opacity > 0.04) {
     // Advect the holes with the very same two rafts. They cluster
@@ -1745,7 +1827,9 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     opacity *= 1.0 - cups.x * (0.48 - 0.22 * core);
   }
   let lean = slope * (core * 0.95 + dense * (1.0 - core) * 0.18);
-    return Foam(opacity, colour, lean, dense, 0.35 + large.b);
+    // Bubbles hang below the foam that brings them. Between two strands one looks into darker water.
+    let under = mix(0.35 + large.b, 0.10 + 1.3 * opacity * sqrt(opacity), 0.92 * crisp);
+    return Foam(opacity, colour, lean, dense, under);
 }
 "#
 
@@ -3454,6 +3538,7 @@ struct Source {
 @group(3) @binding(2) var air_sampler: sampler;
 const POLLEN = 0u;
 const RAIN = 1u;
+const RAIN_HIT = 9u;
 const SNOW = 2u;
 const LEAF = 3u;
 const DUST_MOTE = 4u;
@@ -3566,6 +3651,7 @@ fn contact(p: vec3f) -> f32 {
   if (reach < frame.matrix[3].z || fade <= 0.0001) { return out; }
   let right = normalize(frame.right.xyz);
   let up = normalize(frame.up.xyz);
+  var hit = false;
   if ((flags & 1u) != 0u) {
     // A short swept segment. Stop at the first visible crossing, not
     // behind the surface. A raindrop spreads out at the contact.
@@ -3577,9 +3663,26 @@ fn contact(p: vec3f) -> f32 {
       let along = -now / max(was - now, 0.00001);
       p -= back * along + frame.ahead.xyz * 0.015;
       fade *= 1.0 - along;
-      if (k == RAIN) { width *= 4.0 + 5.0 * along; long = width * 0.42; }
+      if (k == RAIN) {
+        hit = true;
+        width = (0.028 + 0.035 * along) * (0.8 + 0.4 * b.x);
+        long = 0.031 * (1.0 - along * along);
+        p.y += 0.42 * long;
+        fade *= 1.0 - smoothstep(4.0, 9.0, reach);
+      }
       end = vec3f(0.0);
     }
+  }
+  if (k == RAIN && !hit) {
+    // The veil is half resolution. Spread a thin drop over one sample.
+    // Keeping exactly the light that it covers hides all rain: a drop
+    // gathers the bright sky, so a wide streak keeps more than its share.
+    // Near the eye it is out of focus.
+    let pixel = 4.0 * reach * length(frame.up.xyz) * frame.size.w;
+    let blur = 0.012 * (1.0 - smoothstep(0.3, 2.8, reach));
+    let drawn = max(width + blur, pixel * 1.35);
+    fade *= 3.0 * pow(width / max(0.00001, drawn), 0.3) * smoothstep(0.4, 1.9, reach);
+    width = drawn;
   }
   let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1), vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
   // Let the top move sideways without widening the foot or its depth fade.
@@ -3596,7 +3699,7 @@ fn contact(p: vec3f) -> f32 {
   out.corner = q;
   out.centre = p;
   out.light = vec4f(e.look.rgb, fade);
-  out.look = vec4f(e.origin.w, age, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
+  out.look = vec4f(select(e.origin.w, f32(RAIN_HIT), hit), age, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
   return out;
 }
 
@@ -3693,7 +3796,18 @@ struct Veil { @location(0) color: vec4f, @location(1) weight: f32 }
   if (cover <= 0.0) { discard; }
   var light = m.light.rgb;
   let t = frame.more.w + m.look.z;
-  if (k == HEAT) {
+  if (k == RAIN || k == RAIN_HIT) {
+    let behind = textureSampleLevel(background, air_sampler, uv, 0.0).rgb;
+    let sky = sun.ambient_up.rgb + 0.07 * sun.sun_light.rgb * cloud_shade(m.centre);
+    light = max(behind, light * sky);
+    if (k == RAIN_HIT) {
+      let edge = 0.82 * q.x * q.x - 0.14 + 0.24 * sin(q.x * 16.0 + m.look.z);
+      cover *= (1.0 - smoothstep(edge - 0.22, edge + 0.1, q.y)) * smoothstep(0.0, 0.42, 1.0 - r2);
+    } else {
+      let skyward = textureLoad(solid, vec2i(uv * frame.size.xy), 0) == 0.0;
+      cover *= select(1.0, 0.09, skyward) * (1.0 - smoothstep(0.0, 1.0, r2));
+    }
+  } else if (k == HEAT) {
     // Read the scene before adding sparks. Do not pull a foreground
     // shape across the heat when it meets a wall.
     let curl = vec2f(flicker(q, t * 4.6), flicker(q.yx, -t * 3.2));
@@ -3902,8 +4016,29 @@ fn two_scales(p: vec2f, seed: vec2f, run: f32, dx: vec2f, dy: vec2f) -> vec2f {
   return (big.xy + small.xy - 1.0) * 2.0;
 }
 
+fn ripples_by(p: vec2f, seed: vec2f, run: f32, at: vec2f, gx: vec2f, gy: vec2f, dx: vec2f, dy: vec2f) -> vec2f {
+  let squeezed = sqrt(max(dot(dx, dx), dot(dy, dy)) / max(max(dot(gx, gx), dot(gy, gy)), 0.0000001));
+  let off = smoothstep(1.3, 2.2, squeezed);
+  var sum = vec2f(0.0);
+  if (off < 1.0) {
+    let most = sqrt(max(dot(dx, dx), dot(dy, dy)));
+    sum = two_scales(p, seed, run, vec2f(most, 0.0), vec2f(0.0, most)) * (1.0 - off);
+  }
+  if (off > 0.0) { sum += two_scales(at, seed, 0.9, gx, gy) * off; }
+  return sum;
+}
+
 fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   return go * p.y + vec2f(-go.y, go.x) * p.x;
+}
+
+// Find the slope in metres even at a grazing angle. A film can end
+// within one pixel. Limit that normal before it can turn upside down.
+fn film_slope(x: vec2f, y: vec2f) -> vec2f {
+  let d = x.x * y.y - x.y * y.x;
+  let rise = vec2f(dpdx(film_height), dpdy(film_height));
+  let slope = vec2f(y.y * rise.x - x.y * rise.y, x.x * rise.y - y.x * rise.x);
+  return slope * sign(d) / max(abs(d) + 1.6 * length(slope), 0.00000001);
 }
 
 // Small whirls that bend the strands. The straight blend between texels
@@ -3950,12 +4085,18 @@ fn eddies(uv: vec2f) -> vec2f {
   let a = across_tile(vec2f(lines.y, (lines.x - time) * runs.x));
   let b = across_tile(vec2f(lines.w, (lines.z - time) * runs.y));
   let seed = vec2f(0.618, 0.755);
-  let first = two_scales(a, fract(floor(beat) * seed), runs.x, dpdx(a), dpdy(a));
-  let second = two_scales(b, fract(floor(beat + 0.5) * seed + 0.37), runs.y, dpdx(b), dpdy(b));
+  // Where the current fans out or shears, the chart's own axes are squeezed and would draw the ripples into hatching.
+  // There they stand in the world instead, as boils do.
+  let gx = dpdx(world.xz);
+  let gy = dpdy(world.xz);
+  let first = ripples_by(a, fract(floor(beat) * seed), runs.x, world.xz, gx, gy, dpdx(a), dpdy(a));
+  let second = ripples_by(b, fract(floor(beat + 0.5) * seed + 0.37), runs.y, world.xz, gx, gy, dpdx(b), dpdy(b));
   var ripples = stream_axes(from_tile(mix(second, first, wa)), go) * (0.55 * gain);
 
   // The standing pillows move much less than the water passing over them.
   var still = vec2f(dot(r.lies.xy, way), dot(r.lies.xy, across));
+  var lip = 0.0;
+  var threads = 0.0;
   var rest = r.runs.w;
   var deep = r.lies.w;
   let sx = dpdx(r.down.zw);
@@ -3965,17 +4106,49 @@ fn eddies(uv: vec2f) -> vec2f {
     let shift = (ux * sx + uy * sy) / max(sx * sx + sy * sy, vec2f(0.0000001));
     let relief = textureSampleGrad(current, soft_, uv + shift * wobble * vec2f(0.34, 0.20) * saturate(speed), 1, ux, uy);
     let slope = relief.xy * 2.0 - 1.0;
-    still = slope * abs(slope) * 2.5 * (1.0 + wobble.y * 1.1 * saturate(speed * 0.7));
+    // The ribbon follows the standing waves over the bed. Its slopes
+    // carry their crests even where the current map was smoothed flat.
+    let surveyed = slope * abs(slope) * 2.5 * (1.0 + wobble.y * 1.1 * saturate(speed * 0.7));
+    still = mix(surveyed, still, 0.84 * (1.0 - smoothstep(0.18, 0.50, abs(still.x))));
     rest = relief.z * relief.z * 0.40;
     deep = relief.w * 2.5;
+    // Before a short drop the sheet bends while the water just
+    // upstream still lies flat. The first bubbles trail below that lip.
+    let drop = smoothstep(0.28, 0.70, -dot(r.lies.xy, way)) * (1.0 - smoothstep(2.2, 3.4, speed));
+    if (drop > 0.0) {
+      let back = vec2f(3.0 / f32(textureDimensions(current).x), 0.0);
+      let before = textureSampleLevel(current, soft_, uv - back, 1, 0.0).x * 2.0 - 1.0;
+      let bent = smoothstep(0.04, 0.34, -before * abs(before) * 2.5);
+      lip = drop * (1.0 - bent) * (1.0 - smoothstep(0.10, 0.34, air)) * (1.0 - smoothstep(0.25, 0.70, white));
+      threads = drop * bent;
+    }
   }
   ripples *= (mix(0.12, 1.35, smoothstep(0.2, 2.4, speed)) + rest * 4.0) * saturate(deep * 9.0) * water.banks.w;
 
   // Stretch the rafts along the run. Count the vertical drop as well as
   // the distance downstream so a steep face does not smear into a curtain.
   let grade = min(abs(dot(r.lies.xy, way)), 1.7);
-  let falling = smoothstep(0.22, 0.94, grade);
+  // A standing crest faces upstream on one side. Only the downhill
+  // face carries a thin sheet, and only a fast one breaks into streaks.
+  let falling = smoothstep(0.18, 0.78, -dot(r.lies.xy, way));
+  let pool = (1.0 - smoothstep(0.045, 0.20, grade)) * (1.0 - smoothstep(1.0, 2.1, speed));
   drawn_out = 0.24;
+  scattered = pool * (1.0 - smoothstep(0.37, 0.64, white));
+  let broken = smoothstep(1.4, 3.6, speed);
+  // Short, steep faces turn the sky in and out of view at the eye.
+  let near = (1.0 - smoothstep(5.0, 15.0, far)) * (1.0 - falling);
+  ripples *= 1.0 + near * 0.85;
+  // A texel spanning 7.5 cm leaves at least two samples per 15 cm wave.
+  let level = log2(f32(textureDimensions(ripple_tile).x) * (0.075 / 2.3));
+  // The long waves stand over the bed. Moving a world tile in one
+  // direction would carry the reflection upstream beyond a bend.
+  let long = textureSampleLevel(ripple_tile, repeated, world.xz / 2.3, level).xy - 0.5;
+  // In quiet water a dark bank reflected among the glints also breaks
+  // into lines. Gather the shortest waves in the width of the reflection.
+  let calm = near * (1.0 - smoothstep(0.45, 1.35, speed));
+  ripples = mix(ripples, vec2f(dot(long, way), dot(long, across)) * (0.65 * water.banks.w), 0.80 * calm);
+  ripples *= 1.0 - falling * 0.60 * (1.0 - broken);
+  ripples *= 1.0 - 0.74 * lip;
   // Bends much longer than they are deep: the strands swing and never fold.
   let sway = eddies(r.down.wz * vec2f(0.047, 0.026) + time * vec2f(0.006, -0.040)) * 0.62;
   falls = falling;
@@ -3986,21 +4159,34 @@ fn eddies(uv: vec2f) -> vec2f {
   // At the lip the water is still clear. A broken sheet picks up air
   // as it drops, then the air remains in the returning water at its foot.
   // Behind a stone a fall has fewer threads, never none.
-  white = max(white * mix(1.0, 0.56, falling), 0.30 * falling);
-  let torn = smoothstep(0.28, 0.73, white) * falling;
-  let boiled = smoothstep(0.66, 1.20, air) * smoothstep(0.68, 1.08, white);
-  let rafts = white * mix(0.82, 0.96, smoothstep(0.10, 0.62, white));
-  let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, wake_foam(ring.w)) + live.foam * live.share;
+  let beside = 1.0 - smoothstep(9.0, 17.0, far);
+  white = max(white * mix(1.0, mix(0.49, 0.75, beside), falling), falling * (0.10 + 0.14 * broken));
+  let torn = smoothstep(0.22, 0.72, white) * falling * broken;
+  let boiled = smoothstep(0.66, 1.20, air) * smoothstep(0.68, 1.08, white) * (1.0 - falling);
+  // Air leaves the returning water before the last rafts disappear.
+  // Follow the measured trail through the pool, including its bends.
+  let tail = pool * smoothstep(0.27, 0.61, deep) * smoothstep(0.035, 0.19, white)
+    * (1.0 - smoothstep(0.10, 0.38, air)) * mix(0.087, 0.275, smoothstep(0.22, 0.80, speed));
+  // The same trail of bubbles is spread through less water over a shelf.
+  let plume = mix(1.25, 1.0, smoothstep(0.75, 1.08, deep));
+  let gathered = pool * smoothstep(0.35, 0.76, deep) * plume;
+  let supply = white * mix(0.82, 0.96, smoothstep(0.10, 0.62, white)) * (1.0 + 0.20 * gathered);
+  let rafts = max(supply * (1.0 - 0.82 * lip), threads * 0.45);
+  let fresh = max((rafts + torn * 0.21 + boiled * 0.18 + tail) * water.banks.z, wake_foam(ring.w)) + live.foam * live.share;
   // Once it falls, the water flies straight on.
   let goes = mix(flow, vec2f(max(r.runs.w, 1.0), flow.y * 0.15), falling * select(0.0, 1.0, mapped));
   let carries = goes.yx * vec2f(1.0, drawn_out * (1.0 + grade));
   shear = vec4f(dpdx(carries), dpdy(carries));
-  let foam = foam_at(p, carries, fresh, live.old * live.share, far, dx, dy);
+  var foam = foam_at(p, carries, fresh, live.old * live.share, far, dx, dy);
+  let rim = film_slope(gx, gy) * near;
+  // The steep side away from the sun lies in the shadow of the heap.
+  let shade = max(dot(rim, sun.to_sun.xz), 0.0);
+  foam.colour *= 1.0 - shade * 0.65;
   let distance = saturate(far / 260.0);
   var slope = still + ripples * (1.0 - 0.7 * foam.rough) + stream_axes(foam.lean, go);
   slope *= mix(1.0, 0.55, distance);
   slope /= 1.0 + 0.12 * length(slope);
-  let lean = slope.x * way + slope.y * across + ring.xy + live.lean * live.share;
+  let lean = slope.x * way + slope.y * across + ring.xy + live.lean * live.share + rim;
   var n = normalize(vec3f(-lean.x, 1.0, -lean.y));
   var ray = reflect(-view, n);
   if (ray.y < 0.012) {
@@ -4015,53 +4201,94 @@ fn eddies(uv: vec2f) -> vec2f {
   let turn_x = dpdx(swell);
   let turn_y = dpdy(swell);
   let turn = select(turn_x, turn_y, dot(turn_y, turn_y) > dot(turn_x, turn_x));
-  let turns = vec3f(turn.x, 0.0, turn.y) * (-2.0 * min(1.0, 0.12 / max(length(turn), 0.0001))) * (1.0 - foam.rough);
+  let tilt = turn * (min(1.0, 0.12 / max(length(turn), 0.0001)) * (1.0 - foam.rough));
+  // A facet leaning along the view sends the ray up and down the bank. Across a grazing view it hardly turns it.
+  let heading = view.xz / max(length(view.xz), 0.0001);
+  let along = dot(tilt, heading);
+  let cone = vec2f(length(tilt - heading * along) * saturate(dot(n, view)), abs(along)) * 1.6;
   let churn = smoothstep(0.55, 2.3, speed) * saturate(deep * 9.0);
   let lost = smoothstep(0.03, 0.45, max(length(dx), length(dy))) * saturate(length(ripples) * 1.6);
-  let rough = mix(min(mix(0.045, 0.16, distance) + rest * 0.25 + churn * 0.13 + lost * 0.12, 0.42), 0.55, foam.rough);
-  let bubbles = saturate(max(air, live.air * live.share) * select(0.85, foam.air, foam.air > 0.0));
-  let colour = river_light(r, view, n, ray, rough, bubbles * bubbles * bubbles, foam, far, down, turns);
+  let rough = mix(min(mix(0.045, 0.16, distance) + rest * 0.25 + churn * 0.13 + lost * 0.12 + calm * 0.085, 0.42), 0.55, foam.rough);
+  let settled = air * (1.0 - 0.80 * lip) * (1.0 - falling * 0.33 - 0.44 * pool * (1.0 - smoothstep(0.08, 0.32, air)));
+  let bubbles = saturate(max(settled, live.air * live.share) * select(0.85, foam.air, foam.air > 0.0));
+  // A quiet shallow
+  // reach sees the sky between the banks and shows the stones below.
+  let shelf = pool * (1.0 - smoothstep(0.38, 0.83, speed)) * (1.0 - smoothstep(0.51, 0.73, deep));
+  let clear_run = pool * mix(0.50, 1.0, smoothstep(0.22, 0.58, speed)) * (1.0 - 0.65 * shelf);
+  // The chart carries the broad plume beyond the last breaking wave.
+  // Its rim billows with the eddies. The lace on the surface does not show in it.
+  let settled_out = mix(0.205, 0.055, smoothstep(0.42, 0.85, speed));
+  let cloud = eddies(r.down.wz * vec2f(0.19, 0.085) + time * vec2f(0.012, -0.17));
+  let billowed = white * (1.0 + 1.5 * sway.y) + 0.34 * cloud.x;
+  let milk = 0.66 * plume * tail * smoothstep(settled_out * 0.6, 0.55, billowed) * (1.0 + 1.3 * cloud.y);
+  // Running water stays pale between its strands. In a pool only the plume does.
+  let bed_lean = r.lies.xy + long * (0.32 * water.banks.w) + live.lean * live.share;
+  let silver = shelf * clamp(0.85 + 3.6 * dot(long, view.xz), 0.0, 1.7);
+  let reach = Reach(clear_run, milk, silver, lip);
+  let colour = river_light(r, view, n, ray, rough, pow(bubbles, 1.5 + 1.5 * pool), foam, far, down, cone, reach, bed_lean, churn);
   // Where a fall runs thin it tears into threads over the wet rock.
-  let sheet = r.lies.w + falling * (0.02 + 0.16 * foam.cover);
+  let sheet = r.lies.w + falling * (0.01 + 0.08 * foam.cover);
   return vec4f(colour.rgb, colour.a * covers(r, sheet) * step(-1.0, ring.w));
 }
 
-fn above(ray: vec3f) -> vec3f { return normalize(vec3f(ray.x, max(ray.y, 0.012), ray.z)); }
+struct Reach { pool: f32, milk: f32, silver: f32, lip: f32 }
+
+// Bubbles scatter light from a wide cone. A low sun can still glint
+// in the surface when very little of the sky illuminates the foam.
+fn foam_light(light: vec3f) -> vec3f {
+  let sky = dot(frame.sky.rgb, vec3f(0.2126, 0.7152, 0.0722));
+  let dome = mix(frame.sky.rgb, frame.horizon.rgb, 0.35);
+  return mix(min(light, dome), light, smoothstep(0.004, 0.13, sky));
+}
 
 // Coefficients per metre. The same light illuminates the milk and the raft.
-fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f32, foam: Foam, far: f32, down: f32, turns: vec3f) -> vec4f {
+fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f32, foam: Foam, far: f32, down: f32, cone: vec2f, reach: Reach, bed_lean: vec2f, churn: f32) -> vec4f {
   let uv = r.at.xy * frame.size.zw;
   let here = max(dot(r.place, frame.ahead.xyz), 0.0001);
   let path = max((metres_ahead(uv) / here - 1.0) * far, 0.0);
   let depth = path * max(down, 0.15);
-  let bend = vec2f(dot(n, frame.right.xyz), -dot(n, frame.up.xyz));
-  let offset = bend * min(path, 2.0) * 0.064 / max(here, 0.5);
+  // The chart carries the long waves. Short ripples widen the cone
+  // reaching the gravel. Using them to shift it would draw thin lines.
+  let wet = min(depth, max(r.lies.w, 0.0));
+  let shift = bed_lean * (0.25 * wet / max(1.0, length(bed_lean)));
+  let right = frame.right.xyz;
+  let up = frame.up.xyz;
+  let bend = vec2f(dot(shift, right.xz) / dot(right, right), -dot(shift, up.xz) / dot(up, up));
+  let offset = -bend * (0.5 / max(here, 0.5));
   var under = uv - offset * smoothstep(vec2f(0.0), abs(offset) + 0.001, min(uv, 1.0 - uv));
   if (metres_ahead(under) < here) { under = uv; }
-  let bed = textureSampleLevel(scene, soft_, under, 0.0).rgb * water.gravel.rgb;
+  let footprint = wet * (0.008 + churn * 0.013) * frame.size.y / (max(here, 0.5) * length(up));
+  let bed = textureSampleLevel(scene, soft_, under, clamp(log2(max(1.0, footprint)), 0.0, 2.5)).rgb * water.gravel.rgb;
   // Lose the dry sheen and some of the bottom colour beneath the surface.
   let stone = mix(bed, vec3f(dot(bed, vec3f(0.22, 0.68, 0.10))), 0.28) * vec3f(0.68, 0.63, 0.77);
   let day = sun_on(r.place, r.at.xy);
   let nl = saturate(dot(n, sun.to_sun.xyz));
   let sky = ambient_from(vec3f(0.0, 1.0, 0.0));
-  let lit = day * (max(sun.to_sun.y, 0.0) / PI) + sky;
-  let scatter = milky(vec3f(0.0042, 0.0070, 0.0056), air);
-  let absorb = vec3f(0.80, 0.45, 0.57) * mix(1.0, 0.40, air);
+  // The sky lights the milk from all sides. Flecks of warm sun would paint it lime.
+  let pale = mix(day, vec3f(dot(day, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.97, 1.0, 1.02), 0.7);
+  let lit = foam_light(pale * (max(sun.to_sun.y, 0.0) / PI) + sky);
+  // Clear water returns little light of its own. The bed shows through
+  // the shallows while the bank takes its place over deeper water.
+  let still = reach.pool * smoothstep(0.12, 0.44, r.lies.w) * (1.0 - smoothstep(0.0, 0.16, air + reach.milk));
+  let scatter = milky(vec3f(0.0042, 0.0070, 0.0056) * (1.0 - still * 0.91), air)
+    + vec3f(3.30, 3.62, 3.20) * reach.milk;
+  let absorb = vec3f(0.80, 0.45, 0.57) * mix(1.0 + mix(2.0, 9.0, smoothstep(0.4, 1.4, r.lies.w)) * still, 0.40, air);
   let extinction = scatter + absorb;
-  let travel = min(path, min(depth, max(r.lies.w, 0.0)) * inverseSqrt(0.4375 + 0.5625 * down * down));
+  let travel = min(path, wet * inverseSqrt(0.4375 + 0.5625 * down * down));
   let kept = exp(-extinction * travel);
-  let inside = stone * kept * exp(-extinction * clamp(r.lies.w, 0.0, depth)) + lit * scatter / extinction * (1.0 - kept);
+  let inside = stone * kept * exp(-extinction * clamp(r.lies.w, 0.0, depth)) * (1.0 - 0.16 * still)
+    + lit * (scatter / extinction * (1.0 - kept) + vec3f(0.0, 0.0008, 0.0) * still);
   let facing = saturate(dot(view, n));
   let spec = 0.255 * (1.0 - 0.75 * foam.rough);
   let fresnel = mix(0.08 * spec, 1.0, pow(1.0 - facing, 5.0));
-  // Waves narrower than a pixel cut what it mirrors into slivers. Look from three places of the pixel.
-  let bluntness = max(rough * rough, min(length(turns), 0.5) * 0.35);
-  var mirror = mirrored(uv, here, ray, bluntness);
-  if (dot(turns, turns) > 0.00002) {
-    mirror += mirrored(uv, here, above(ray + turns * 0.33), bluntness) + mirrored(uv, here, above(ray - turns * 0.33), bluntness);
-    mirror /= 3.0;
-  }
-  mirror *= 0.85;
+  // Waves narrower than a pixel cut what it mirrors into slivers. Follow one ray to the bank
+  // and gather there, up and down as far as those waves throw it.
+  let blunt = max(rough * rough, cone.x);
+  var mirror = mirror_cone(uv, here, ray, max(blunt, 0.44 * cone.y), vec2f(blunt, blunt + cone.y));
+  // The bank shuts out the sky. Preserve its silhouette in the mirror
+  // even where small ripples blur a dark bank into the bright sky.
+  let open = smoothstep(0.04, 0.46, dot(mirror, vec3f(0.22, 0.68, 0.10)) / max(sky.g, 0.0001));
+  mirror *= mix(0.85, mix(0.055, 1.14, open), still);
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.00001));
   let nh = saturate(dot(n, half_way));
   // A veil of high cloud leaves only a broad dim halo to mirror, as on the sea.
@@ -4070,14 +4297,26 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let spread = nh * nh * (a2 - 1.0) + 1.0;
   let halo = mix(day, dot(day, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.90, 0.99, 1.10), veil);
   let glint = halo * mix(0.6, 0.11, veil) * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), mix(32.0, 3.0, veil));
-  let clear = mix(inside, mirror, fresnel * (1.0 - rough * 0.60) * saturate(3.0 * water.paint.w)) + glint;
+  // Small smooth sheets transmit the colour of the water behind the
+  // lip. A bright reflection on every narrow rib looks like white hair.
+  let sheet = max(reach.lip, falls * (1.0 - smoothstep(0.005, 0.09, air)));
+  let shine = 1.0 - 0.77 * sheet;
+  let clear = mix(inside, mirror, fresnel * (1.0 - rough * 0.60) * saturate(3.0 * water.paint.w) * shine)
+    + glint * shine + lit * vec3f(0.008, 0.023, 0.016) * sheet;
   // Inside deep foam light also arrives through the adjacent crests.
   // Only scatter incident light, including under an overhang or after dark.
   let pile = smoothstep(0.25, 0.93, air) * foam.cover;
   let bounce = mix(ambient_from(n), sky, pile * 0.55) + sky * pile * 0.52;
   let white = vec3f(0.86, 0.92, 0.95) * mix(foam.colour, vec3f(0.94), pile * 0.36)
-    * (day * (nl / PI) + bounce);
-  let result = mix(clear, white, foam.cover);
+    * foam_light(day * (nl / PI) + bounce);
+  // Threads of air hang in the clear lip. Without them it is a sheet of green paint.
+  let hanging = smoothstep(0.55, 1.15, foam.air);
+  let glass = mix(clear, clear * vec3f(0.70, 0.90, 0.84)
+    + lit * (vec3f(0.030, 0.045, 0.037) + vec3f(0.115, 0.125, 0.115) * hanging), reach.lip);
+  let reflected = sky * vec3f(0.088, 0.087, 0.094) * reach.silver;
+  // At a distance the spray and the falling sheet share a pixel.
+  let spray = smoothstep(10.0, 22.0, far) * falls * (1.0 - reach.lip);
+  let result = mix(glass + reflected, white * (1.0 - 0.15 * falls), foam.cover) + sky * (0.12 * spray);
   // A thin fall ends in threads at the rock and not in a shade.
   let steep = smoothstep(0.22, 0.94, length(r.lies.xy));
   return vec4f(min(through_air(result, r.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w * mix(1.0, 0.15, steep), depth + steep * 0.05 * (foam.cover - 0.3)));
@@ -4096,8 +4335,11 @@ struct Bank {
   @location(1) slope: vec2f,
   @location(2) river: f32,
 }
+// Spray reaches above the line left by still water. Keep the lift
+// and the height measured at the rock in the same units.
+fn wet_mark() -> f32 { return water.stones.w * 1.45; }
 @vertex fn vs(@location(0) at: vec4f, @location(3) lies: vec4f) -> Bank {
-  let place = at.xyz - sun.eye.xyz + vec3f(0.0, water.stones.w, 0.0);
+  let place = at.xyz - sun.eye.xyz + vec3f(0.0, wet_mark(), 0.0);
   return Bank(frame.matrix * vec4f(place, 1.0), place, lies.xy, 1.0 - lies.z);
 }
 @fragment fn fs(b: Bank) -> @location(0) vec4f {
@@ -4107,12 +4349,12 @@ struct Bank {
   // Measure up from a sloping surface, including where the stream falls.
   let delta = ground - b.place;
   let under = dot(delta.xz, b.slope) - delta.y;
-  let reach = water.stones.w;
+  let reach = wet_mark();
   if (under <= 0.0 || under >= reach + water.absorbs.w) { discard; }
   let grain = textureSampleLevel(lace, repeated, (ground.xz + sun.eye.xz) / 5.0, 0.0).b;
-  let wet = smoothstep(0.0, 0.58, under / max(reach, 0.001) - grain * 0.28);
+  let wet = smoothstep(0.0, 0.46, under / max(reach, 0.001) - grain * 0.20);
   let edge = 1.0 - smoothstep(reach, reach + water.absorbs.w, under);
-  return vec4f(0.0, 0.0, 0.0, 0.62 * b.river * wet * edge);
+  return vec4f(0.0, 0.0, 0.0, 0.78 * b.river * wet * edge);
 }
 "#
 
@@ -5014,19 +5256,76 @@ fn toss(n: f32) -> vec3f {
   return fract((p.xxy + p.yzz) * p.zyx);
 }
 
+// Half width, half length and mean cover. A longer exposure spreads
+// the same light over the path. A larger pixel does the same across it.
+fn drop_trace(radius: f32, pixel: f32, speed: f32) -> vec3f {
+  let width = max(radius, 0.85 * pixel);
+  let reach = radius + speed / 120.0;
+  let half_length = max(width, reach);
+  return vec3f(width, half_length, (radius / width) * (radius / half_length));
+}
+
+// The light scattered towards the eye comes from the open sky. A warm
+// sunset may dim the veil, but the colour of the bank never enters it.
+fn mist_light(sky: vec3f, above: vec3f) -> vec3f {
+  let luma = vec3f(0.2126, 0.7152, 0.0722);
+  let tint = above / max(0.001, dot(above, luma));
+  let cool = clamp(tint, vec3f(0.74, 0.94, 1.02), vec3f(0.94, 1.0, 1.30));
+  return mix(vec3f(1.0), cool, 0.62) * (1.85 * dot(sky, luma));
+}
+
+// Neighbouring strips share each edge. Their tops curl outwards, so the
+// hole in the middle stays open even when seen from above.
+fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radius: f32, high: f32) -> Drop {
+  let steady = source.y < 0.0;
+  let u = (f32(index - 44u) + 0.5 * (uv.x + 1.0)) * (2.0 * PI / 16.0);
+  let v = uv.y * 0.5 + 0.5;
+  let t = saturate(root.w / (0.12 + 0.42 * sqrt(high)));
+  let growth = select(4.0 * t * (1.0 - t), 1.0, steady);
+  let forward = velocity.xz / max(0.001, length(velocity.xz));
+  let ray = vec2f(cos(u), sin(u));
+  let front = dot(ray, forward);
+  let turn = toss(source.x).x * 6.28 + root.w * 5.0;
+  let lip = 0.77 + 0.31 * front + 0.35 * sin(5.0 * u + turn) + 0.22 * sin(7.0 * u - turn);
+  let spread = select(t * (0.043 + 0.11 * velocity.w), 0.0, steady);
+  let width = radius + spread + v * (0.014 + high * 0.49) * growth * (0.56 + 0.47 * lip);
+  let side = ray * width + velocity.xz * select(root.w * 0.58, 0.0, steady);
+  let place = root.xyz + vec3f(side.x, -0.014 + v * high * lip * growth, side.y);
+  let fade = source.w * select(smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.62, 1.0, t)), 1.0, steady);
+  let clip = select(vec4f(0.0, 0.0, -1.0, 1.0), frame.matrix * vec4f(place, 1.0), fade > 0.001);
+  return Drop(clip, place, vec2f(u, v), vec3f(fade, 3.0, turn), vec2f(root.w, 0.0));
+}
+
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) root: vec4f, @location(1) velocity: vec4f,
-              @location(2) source: vec4f, @location(3) drift: vec4f) -> Drop {
+              @location(2) source: vec4f, @location(3) drift: vec4f, @location(4) shape: vec2f) -> Drop {
   let index = i / 6u;
   let j = i % 6u;
   let uv = vec2f(select(-1.0, 1.0, j == 1u || j == 2u || j == 4u), select(-1.0, 1.0, j == 2u || j == 4u || j == 5u));
+  if (index >= 44u && shape.x > 0.0) { return rim(index, uv, root, velocity, source, drift.z, shape.x); }
   let seed = f32(index) + source.x;
   let random = toss(seed);
   let mist = drift.w > 0.0 && index % 30u == 0u;
   let period = select(0.94, 2.0 + 2.0 * random.x, mist);
   let cycle = root.w / period + random.y;
   let steady = source.y < 0.0;
-  let clock = select(root.w - 0.09 * random.y, fract(cycle) * period, steady);
-  let a = toss(seed + 70.0 + select(0.0, floor(cycle), steady));
+  var clock = select(root.w - 0.065 * random.y, fract(cycle) * period, steady);
+  var a = toss(seed + 70.0 + select(0.0, floor(cycle), steady));
+  let burst = steady && shape.y > 0.5 && !mist;
+  let ribbon = burst && index % 10u < 2u;
+  var start = drift.z * random.z;
+  if (burst) {
+    // A blow ejects one torn piece and its satellites together. Change
+    // direction on the next blow, never in the middle of an arc.
+    let group = source.x + f32(index / 10u) * 17.0;
+    let beat = toss(group);
+    let interval = 0.94 + 0.34 * beat.x;
+    let n = (root.w - 0.038 * random.y) / interval + beat.y;
+    clock = fract(n) * interval;
+    let blow = toss(group + 137.0 * floor(n) + 31.0);
+    // The fan opens in flight. All its threads leave the same lip.
+    a = vec3f(blow.x + 0.085 * (random.x - 0.5), 0.66 + 0.34 * random.z, 0.43 + 0.39 * blow.y + 0.18 * random.x);
+    start = drift.z * (0.78 * blow.z + 0.04 * random.z);
+  }
   let theta = 2.0 * PI * a.x;
   let out = vec3f(cos(theta), 0.0, sin(theta));
   let speed = velocity.xyz + out * (velocity.w * sqrt(a.y)) + vec3f(0.0, source.z * (0.26 + 0.74 * a.z), 0.0);
@@ -5034,7 +5333,7 @@ fn toss(n: f32) -> vec3f {
   let ring = !steady && clock > life;
   let t = min(clock, life);
   var fade = source.w;
-  var centre = root.xyz + out * (drift.z * random.z) + t * (speed - vec3f(0.0, 4.905 * t, 0.0));
+  var centre = root.xyz + out * start + t * (speed - vec3f(0.0, 4.905 * t, 0.0));
   var radius = 0.001 + 0.004 * random.x * random.x;
   var x = normalize(frame.right.xyz);
   var y = normalize(frame.up.xyz);
@@ -5042,15 +5341,14 @@ fn toss(n: f32) -> vec3f {
   var tail = vec3f(0.0);
   if (mist) {
     kind = 1.0;
-    centre = root.xyz + out * (drift.z * random.z) + vec3f(drift.x, (1.0 + a.y) / period, drift.y) * clock;
-    radius = 0.75 + (0.74 + 0.51 * random.z) * sqrt(clock / period);
-    let angle = 6.28 * a.z + clock * (random.x - 0.5);
-    let across = x;
-    x = across * cos(angle) + y * sin(angle);
-    y = y * cos(angle) - across * sin(angle);
-    fade *= drift.w * smoothstep(0.0, 0.56, clock) * (1.0 - smoothstep(period * 0.48, period, clock));
-    fade *= 1.0 - smoothstep(1.35, 2.0, centre.y - root.y);
-    // Whoever stands in the mist sees through the puffs next to them.
+    let age = clock / period;
+    let rise = (0.84 + 0.80 * a.y) * age * (2.0 - age);
+    centre = root.xyz + out * (drift.z * random.z) + vec3f(drift.x * clock, rise, drift.y * clock);
+    radius = 1.35 + (1.26 + 0.45 * random.z) * sqrt(age);
+    // Shear the upper fringe downwind. The body travels at the speed
+    // of the air, even when its projected direction changes.
+    y = y * (0.28 + 0.08 * random.x) + vec3f(drift.x, 0.0, drift.y) * (0.18 * age);
+    fade *= drift.w * smoothstep(0.0, 0.18, age) * (1.0 - smoothstep(0.53, 1.0, age));
     fade *= smoothstep(1.0, 7.0, length(centre));
   } else if (ring) {
     kind = 2.0;
@@ -5062,18 +5360,29 @@ fn toss(n: f32) -> vec3f {
   } else {
     fade *= smoothstep(0.0, 0.016, clock) * (1.0 - smoothstep(life - 0.018, life, clock));
     let pixel = max(0.0, dot(centre, frame.ahead.xyz)) * length(frame.up.xyz) * frame.size.w;
-    fade *= min(1.0, radius / max(0.00001, pixel));
-    radius = max(radius, pixel);
     let velocity_now = speed - vec3f(0.0, 9.81 * t, 0.0);
-    tail = velocity_now * (0.002 * uv.y);
-    if (steady) {
-      let along = normalize(velocity_now - frame.ahead.xyz * dot(velocity_now, frame.ahead.xyz) + x * 0.0001);
-      y = along;
-      x = cross(y, frame.ahead.xyz);
-      let unit = max(0.001, pixel * frame.size.y / 1080.0);
-      tail = along * uv.y * unit * (1.5 + 3.5 * random.y);
-      fade = min(1.0, fade * 3.6);
+    let depth = max(0.1, dot(centre, frame.ahead.xyz));
+    let ray = select(frame.ahead.xyz, centre / depth, burst);
+    let flat = velocity_now - ray * dot(velocity_now, frame.ahead.xyz);
+    let pace = length(flat);
+    y = select(y, flat / max(0.0001, pace), pace > 0.0001);
+    x = cross(y, frame.ahead.xyz);
+    if (burst) {
+      let drop = drop_trace(0.001 + 0.002 * random.x * random.x, 2.0 * pixel, pace);
+      // A stretched sheet pinches down to the same drop as its neighbours.
+      let sheet = select(0.0, 1.0 - smoothstep(0.045, 0.22 + 0.09 * random.z, t), ribbon);
+      let span = (0.009 + 0.016 * random.z) * sheet;
+      radius = max(drop.x, span);
+      let reach = drop.y + sheet * pace * (0.018 + 0.014 * random.y);
+      tail = y * uv.y * (reach - radius);
+      fade *= mix(0.58 * drop.z, 0.16 * span / radius, sheet);
+      kind = 4.0;
+    } else {
+      fade *= min(1.0, radius / max(0.00001, pixel));
+      radius = max(radius, pixel * 1.15);
+      tail = y * uv.y * (0.0035 * pace);
     }
+    if (steady && shape.x > 0.0) { fade *= 0.65; }
   }
   let place = centre + (x * uv.x + y * uv.y) * radius + tail;
   let visible = f32(index) < abs(source.y) && fade > 0.001;
@@ -5090,29 +5399,50 @@ fn vapour(p: vec2f) -> f32 {
 
 @fragment fn fs(d: Drop) -> @location(0) vec4f {
   let r2 = dot(d.uv, d.uv);
-  if (r2 > 1.0) { discard; }
+  if (d.look.y != 3.0 && d.look.y != 1.0 && r2 > 1.0) { discard; }
   let there = frame.matrix[3].z / max(textureLoad(solids, vec2i(d.pixel.xy), 0), 0.0000001);
   let gap = there - dot(d.place, frame.ahead.xyz);
   let sky = sun.ambient_up.rgb;
+  if (d.look.y == 1.0) {
+    // A long fold splits into finer threads as it rises. Use the
+    // distance to each edge separately so no round outline survives.
+    let p = d.uv * vec2f(2.4, 3.2) + vec2f(d.look.z * 67.0, d.phase.x * 0.43);
+    let fold = vapour(p);
+    let wisps = vapour(p * vec2f(1.9, 2.6) + fold * 1.4);
+    let edge = 1.0 - smoothstep(vec2f(0.12), vec2f(1.0), abs(d.uv) + vec2f(0.0, 0.27 * (fold - 0.5)));
+    let density = smoothstep(0.12, 0.84, 0.64 * fold + 0.36 * wisps);
+    let cover = d.look.x * edge.x * edge.y * density * smoothstep(0.0, 0.72, gap);
+    return vec4f(in_haze(mist_light(sky, frame.sky.rgb), d.place), cover);
+  }
+  if (d.look.y == 4.0) {
+    let across = d.uv.x + d.uv.y * d.uv.y * (d.look.z - 0.5);
+    let edge = smoothstep(0.0, 0.86, 1.0 - across * across - d.uv.y * d.uv.y);
+    var cover = d.look.x * edge * smoothstep(0.0, 0.085, gap);
+    if (d.phase.x < 0.31 && d.look.x > 0.04) {
+      let tear = vapour(d.uv * vec2f(1.8, 4.0) + vec2f(d.look.z * 47.0, d.phase.x * 3.0));
+      cover *= smoothstep(0.16, 0.68, tear + 0.10 - d.phase.x);
+    }
+    return vec4f(in_haze(sky, d.place), cover);
+  }
   let day = sun.sun_light.rgb * cloud_shade(d.place);
   var lit = sky + day * (0.42 / PI);
-  var fade = d.look.x * smoothstep(0.0, select(0.012, 0.90, d.look.y == 1.0), gap);
-  if (d.look.y == 1.0) {
-    // A fold of the same vapour tears the puff into wisps. Between them
-    // one sees the rock, or many puffs would close up to a white wall.
-    let p = d.uv * 1.7 + vec2f(d.look.z * 67.0, d.phase.x * 0.3);
-    let fold = vec2f(vapour(p + 7.3), vapour(p + 31.7)) - 0.5;
-    let density = vapour(p + fold * 1.5) * 0.55 + vapour(p * 2.4 + fold * 2.2) * 0.30 + vapour(p * 5.3 - fold) * 0.15;
-    let body = 1.0 - r2;
-    fade *= body * smoothstep(0.34, 0.80, density + 0.24 * body - 0.08);
-    lit = vec3f(0.96, 0.99, 1.0) * dot(sky + day * 0.14, vec3f(0.2126, 0.7152, 0.0722));
+  var fade = d.look.x * smoothstep(0.0, 0.012, gap);
+  if (d.look.y == 3.0) {
+    let v = d.uv.y;
+    let wave = vec2f(cos(d.uv.x), sin(d.uv.x)) * 6.0;
+    let loose = vapour(wave + vec2f(d.look.z, 1.5 * v));
+    let lace = vapour(2.7 * wave - vec2f(d.look.z, v * 5.2));
+    let fingers = smoothstep(0.35, 0.64, 0.53 * loose + 0.47 * lace + 0.10 - 0.32 * v);
+    let contact = 0.2 * (1.0 - smoothstep(0.0, 0.34, v));
+    fade *= (contact + 0.67 * fingers) * (1.0 - smoothstep(0.74, 1.0, v));
+    lit = vec3f(0.93, 0.98, 1.0) * dot(sky * 0.84 + day * (0.055 + 0.13 * lace), vec3f(0.2126, 0.7152, 0.0722));
   } else if (d.look.y == 2.0) {
     fade *= 1.0 - smoothstep(0.0, 0.22, abs(r2 - 0.7));
   } else {
     let sparkle = max(0.0, 1.0 - 2.9 * distance(d.uv, vec2f(0.24, 0.32)));
     lit = lit * (0.5 + 0.48 * d.uv.y) + day * (sparkle * sparkle + 0.21 * r2);
     fade *= 1.0 - smoothstep(0.55, 1.0, r2);
-    if (d.phase.y > 0.5) { lit = vec3f(0.96, 0.99, 1.0) * dot(sky + day * 0.25, vec3f(0.2126, 0.7152, 0.0722)); }
+    if (d.phase.y > 0.5) { lit = vec3f(0.96, 0.99, 1.0) * dot(sky + day * 0.16, vec3f(0.2126, 0.7152, 0.0722)); }
   }
   return vec4f(in_haze(lit, d.place), fade);
 }
@@ -5247,6 +5577,103 @@ fn surface(i: i32, side: i32, cell: f32) -> vec4f {
   // Only how much there is. The sheet that reads it knows what foam looks like.
   let white = saturate(v.w * (0.44 + 1.25 * grain));
   return vec4f(v.xy, v.z, white * 2.2) * (1.0 - smoothstep(224.0, 250.0, f32(d)));
+}
+"#
+
+pub const SPLASH_WEATHER_WGSL: str = r#"// World cells stay put as the camera passes. The water under a splash
+// is the moving sheet, including the tide, shore and passing rings.
+@group(2) @binding(14) var breakers: texture_2d_array<f32>;
+struct Fleck {
+  @builtin(position) pixel: vec4f,
+  @location(0) place: vec3f,
+  @location(1) uv: vec2f,
+  @location(2) @interpolate(flat) life: vec4f,
+}
+
+fn scatter_seed(k: u32) -> vec3f {
+  var h = vec3u(k) * vec3u(2246822519u, 3266489917u, 668265263u);
+  h = (h ^ (h >> vec3u(15u))) * 2246822519u;
+  return vec3f(h >> vec3u(8u)) / 16777216.0;
+}
+
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Fleck {
+  let gale = i >= 1024u;
+  let crown = v >= 6u;
+  let cell = select(0.41, 0.87, gale);
+  let key = vec2i(floor(sun.eye.xz / cell)) + vec2i(vec2u(i % 32u, (i / 32u) % 32u)) - 16;
+  let seed = u32(key.x) * 2654435761u + u32(key.y) * 2246822519u;
+  let phase = water.rest.w * select(1.84, 1.47, gale) + scatter_seed(seed).x;
+  let t = fract(phase);
+  let a = scatter_seed(seed + u32(floor(phase)) * 3266489917u);
+  let rest = (vec2f(key) + 0.13 + 0.74 * a.xy) * cell - sun.eye.xz;
+  let far = length(rest);
+  var fade = 1.0 - smoothstep(cell * 11.0, cell * 15.0, far);
+  let hidden = Fleck(vec4f(0.0, 0.0, -1.0, 1.0), vec3f(0.0), vec2f(0.0), vec4f(0.0));
+  if (fade <= 0.0 || (!gale && (a.z > water.more.y || (crown && t > 0.32)))) { return hidden; }
+  let bed_here = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
+  let depth = water.foam.z - bed_here.x;
+  if (depth <= 0.0) { return hidden; }
+  let waves = lifted(rest, u32(water.rest.z), 0.035);
+  let by = waves.by * (1.0 - exp(-depth * water.foam.w));
+  let horizontal = rest + by.xz;
+  let tide = live_at(horizontal + sun.eye.xz);
+  let level = water.rest.x + by.y + surf_at(bed_here.y, rest + sun.eye.xz).x + stirred(horizontal).z + tide.rise * tide.share;
+  var centre = vec3f(horizontal.x, level + 0.008, horizontal.y);
+  let j = v % 6u;
+  let uv = vec2f(select(-1.0, 1.0, j == 1u || j == 2u || j == 4u), select(-1.0, 1.0, j == 2u || j == 4u || j == 5u));
+  var extent = vec3f(uv.x, 0.0, uv.y) * (0.019 + 0.155 * t);
+  var kind = 0.0;
+  if (gale) {
+    // Fresh white is stored twice, on the two sides of this instant.
+    // Wind tears it away on the rising face, never from a trough.
+    let map = water.caps[0];
+    let q = (rest - map.xy) * map.z + 0.5;
+    let cap = textureSampleLevel(breakers, soft_, q, i32(map.w), 0.0);
+    let fresh = mix(cap.z, cap.x, water.caps[2].x) * water.caps[2].y;
+    let strength = length(water.wind.xy);
+    fade *= smoothstep(11.0, 18.0, strength) * smoothstep(0.03, 0.35, fresh + tide.foam);
+    fade *= smoothstep(-0.03, 0.12, by.y + 0.055 * waves.goes.y);
+    if (fade < 0.01) { return hidden; }
+    let along = vec3f(water.wind.x, 0.0, water.wind.y) / strength;
+    let lift = 4.0 * t * (1.0 - t);
+    centre += along * (0.87 * t) + vec3f(0.0, lift * (0.22 + 0.39 * a.z), 0.0);
+    let slant = along * 0.17 + vec3f(0.0, 0.21 * (1.0 - 2.0 * t), 0.0);
+    extent = uv.x * normalize(frame.right.xyz) * (0.10 + 0.12 * a.y) + uv.y * slant;
+    fade *= lift;
+    kind = 2.0;
+  } else if (crown) {
+    let lift = 1.0 - abs(t * 6.25 - 1.0);
+    let h = lift * (0.017 + 0.032 * a.x);
+    centre.y += h;
+    extent = uv.x * normalize(frame.right.xyz) * (0.033 + 0.065 * t) + vec3f(0.0, uv.y * h, 0.0);
+    kind = 1.0;
+  }
+  let place = centre + extent;
+  return Fleck(frame.matrix * vec4f(place, 1.0), place, uv, vec4f(kind, t, fade, a.y));
+}
+
+@fragment fn fs(f: Fleck) -> @location(0) vec4f {
+  let r = length(f.uv);
+  let t = f.life.y;
+  let x = f.uv.x;
+  let y = f.uv.y;
+  var fade = f.life.z;
+  if (f.life.x == 0.0) {
+    let rim = 1.0 - smoothstep(0.018, 0.12, abs(r - 0.82));
+    let wake = 1.0 - smoothstep(0.02, 0.12, abs(r - 0.61));
+    fade *= (rim + 0.37 * wake) * (1.0 - t) * 0.64;
+  } else if (f.life.x == 1.0) {
+    let teeth = sin(18.0 * x + f.life.w * 61.0);
+    let lip = 0.86 * x * x - 0.47 + 0.32 * teeth;
+    fade *= (1.0 - smoothstep(lip - 0.23, lip + 0.14, y)) * (1.0 - smoothstep(0.74, 1.0, abs(x)));
+  } else {
+    let p = f.uv * vec2f(21.0, 12.0) + vec2f(f.life.w * 411.0, -t * 7.0);
+    let gap = scatter_seed(u32(i32(floor(p.x))) + u32(i32(floor(p.y))) * 197u);
+    fade *= (1.0 - smoothstep(0.12, 1.0, r)) * (0.23 + 0.74 * smoothstep(0.64, 0.9, gap.x));
+  }
+  let light = sun.ambient_up.rgb + 0.19 * sun.sun_light.rgb * cloud_shade(f.place);
+  let grey = vec3f(0.93, 0.98, 1.0) * dot(light, vec3f(0.2126, 0.7152, 0.0722));
+  return vec4f(in_haze(grey, f.place), fade);
 }
 "#
 
@@ -6085,7 +6512,9 @@ fn write_wave(p: vec3u, f: Fields) {
   let xz = chop * f.lean.w;
   let j = xx * zz - xz * xz;
   let lean = (vec2f(zz, xx) * f.lean.xy - xz * f.lean.yx) / max(j, 0.18);
-  textureStore(skin, p.xy, p.z, vec4f(lean, j, f.shape.x));
+  // The smaller copies average both slope and squared slope. Their
+  // difference tells the light how much a patch ripples even on a flat mean.
+  textureStore(skin, p.xy, p.z, vec4f(lean, j, dot(lean, lean)));
   textureStore(skin, p.xy, p.z + 4u, vec4f(chop * f.shape.z, f.shape.x, chop * f.shape.w, j));
 }
 "#
@@ -6930,7 +7359,10 @@ pub const TIDE_DRAW_WGSL: str = r#"@group(0) @binding(1) var<storage,read> state
 
 // The field is a correction to what the rules say. Give the thin
 // sheet washing up the beach room to run. Keep deeper water within
-// five centimetres even just after an impact.
+// five centimetres even just after an impact. At the sea the limit
+// follows the depth of still water and widens towards the bank: in a
+// storm the rules' own waterline runs over the beach, and a limit
+// that hung on it left one column standing half a metre over the next.
 fn rise(j: u32) -> f32 {
   let q = state[j];
   let h = mix(last[j].w,q.x,grid.blend);
@@ -6938,28 +7370,60 @@ fn rise(j: u32) -> f32 {
   let d = mix(last[j].x,(q.x-rim[j].x)*wet,grid.blend);
   // Only a shallow film can overtake the contour in the chart. Never
   // compress a few millimetres of run-up back into the ground.
-  let deep = smoothstep(0.045,0.15,h);
-  let bounded = d*inverseSqrt(1.0+400.0*d*d);
-  return mix(clamp(d,-0.4,0.4),bounded,deep);
+  // On a bank the depth of the arriving sheet is not the depth of
+  // the sea. Capping its lift would bury it at the peak of the run.
+  let b = floor_[j];
+  let still = b.level-b.bottom;
+  let deep = mix(smoothstep(0.045,0.15,h),smoothstep(0.0,0.35,still),b.sea);
+  let most = mix(0.05,mix(0.9,0.05,smoothstep(0.1,1.3,still)),b.sea);
+  let bounded = d/sqrt(1.0+d*d/(most*most));
+  let top = max(0.4,min(0.9,0.15-rim[j].x)*b.sea);
+  return mix(clamp(d,-0.4,top),bounded,deep);
 }
 
+// Eight by eight columns and two more on each side, worked out once.
+var<workgroup> near: array<f32,144>;
+
 @compute @workgroup_size(8,8)
-fn cs(@builtin(global_invocation_id) id: vec3u) {
+fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) group: vec3u,
+      @builtin(local_invocation_id) local: vec3u, @builtin(local_invocation_index) lane: u32) {
   let p = vec2i(id.xy);
+  let corner = vec2i(group.xy*8u)-2;
+  for (var k = lane; k < 144u; k += 64u) {
+    near[k] = rise(within(corner+vec2i(i32(k%12u),i32(k/12u))));
+  }
+  workgroupBarrier();
   let j = home(p);
   if (all(p == vec2i(0))) {
     drawn.start = world_at(p);
     drawn.n = grid.side;
     drawn.cell = grid.cell;
   }
-  let x = vec2i(1,0);
-  let y = vec2i(0,1);
-  let slope = vec2f(rise(within(p+x))-rise(within(p-x)),rise(within(p+y))-rise(within(p-y)))/(2.0*grid.cell);
+  // Soften the corners of a crest only for the picture. Use the
+  // same five heights for the centred normal. No wave loses mass.
+  let c = 12u*(local.y+2u)+local.x+2u;
+  var slope = vec2f(near[c+1u]-near[c-1u],near[c+12u]-near[c-12u])/(2.0*grid.cell);
+  var height = 0.5*near[c]+0.125*(near[c-1u]+near[c+1u]+near[c-12u]+near[c+12u]);
+  // A front steeper than this stands in steps where it crosses the
+  // square at an angle. Take it from five by five columns instead.
+  let steep = smoothstep(0.22,0.55,length(slope))*floor_[j].sea;
+  if (steep > 0.0) {
+    let hill = array<f32,5>(0.0625,0.25,0.375,0.25,0.0625);
+    let side = array<f32,5>(-0.125,-0.25,0.0,0.25,0.125);
+    var wide = vec3f(0.0);
+    for (var v = 0u; v < 5u; v++) {
+      for (var u = 0u; u < 5u; u++) {
+        wide += near[c+12u*v+u-26u]*vec3f(side[u]*hill[v],hill[u]*side[v],hill[u]*hill[v]);
+      }
+    }
+    slope = mix(slope,wide.xy/grid.cell,steep);
+    height = mix(height,wide.z,steep);
+  }
   let flow = mix(last[j].yz,extra_flow(state[j],floor_[j]),grid.blend);
   // A camera can move between two steps. Do not show the column
   // that used this address at the opposite edge in the meantime.
   let known = floor_[j].known * (1.0-floor_[j].fresh);
-  drawn.field[p.y*grid.side+p.x] = vec4u(bitcast<u32>(rise(j)),pack2x16float(slope),pack2x16float(flow),bitcast<u32>(known));
+  drawn.field[p.y*grid.side+p.x] = vec4u(bitcast<u32>(height),pack2x16float(slope),pack2x16float(flow),bitcast<u32>(known));
   // Put the interpolated tracer beside the heights. One binding for
   // both, including on devices with few vertex storage slots.
   let span = 4u*u32(grid.side*grid.side);
@@ -6968,7 +7432,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   for (var k = 0u; k < 4u; k++) {
     let now = froth(trail[4u*j + k + layer]);
     let then = froth(trail[4u*j + k + span-layer]);
-    let amount = select(mix(then,now,grid.blend),now,clock_.tick == 1u && new_ground(p));
+    let amount = select(mix(then,now,grid.blend),now,clock_.tick-grid.done == 1u && new_ground(p));
     white[k] = pack4x8unorm(vec4f(amount/1.5,pour[j].y));
   }
   drawn.field[(grid.side+p.y)*grid.side+p.x] = white;
@@ -6990,7 +7454,7 @@ fn under(p: vec2i) -> vec2f {
 fn cs(@builtin(global_invocation_id) id: vec3u) {
   let p = vec2i(id.xy);
   if (!new_ground(p)) { return; }
-  let uv = basin.bed.xy + (world_at(p)-grid.eye)*basin.bed.zw;
+  let uv = (world_at(p)+basin.bed.xy)*basin.bed.zw;
   let xy = uv*vec2f(textureDimensions(ground))-0.5;
   let q = vec2i(floor(xy));
   let a = fract(xy);
@@ -7000,15 +7464,22 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let se = under(q+vec2i(1));
   let side = select(under(q+vec2i(1,0)),under(q+vec2i(0,1)),a.y > a.x);
   let g = nw*(1.0-max(a.x,a.y)) + side*abs(a.x-a.y) + se*min(a.x,a.y);
-  let river = textureLoad(channel,p,0);
-  let sea = textureLoad(mouth,p,0).x;
+  var river = textureLoad(channel,p,0);
+  var sea = textureLoad(mouth,p,0).x;
+  if (!finite_pair(river.xw) || !finite_pair(vec2f(sea))) {
+    river = vec4f(0.0);
+    sea = 1.0;
+  }
   let height = textureLoad(solid,p,0).x;
   let base = select(river.x - river.w, g.x - basin.lift, sea >= 1.0);
   // Keep only the active layer of deep water. The long waves beyond
   // it are supplied by the sea. Dry cells retain their true elevation.
   let bottom = max(max(base,height),river.x-1.8);
-  let known = select(0.0,1.0,bottom < river.x+0.4);
-  floor_[home(p)] = Floor(bottom,river.x,sea,g.y,river.yz,known,1.0);
+  // A cut through a pier tops out at 40 cm. The ground itself may
+  // rise further along a beach. Let a thin sheet climb that slope.
+  let bank = sea > 0.0 && base > river.x+0.4 && base < river.x+0.9;
+  let known = select(0.0,1.0,bottom < river.x+0.4 || bank);
+  floor_[home(p)] = Floor(bottom,river.x,sea,g.y,safe_current(river.yz),known,1.0);
 }
 "#
 
@@ -7053,7 +7524,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     // bubbles settle where the tongue stopped, then break apart.
     for (var k = 0u; k < 4u; k++) {
       var word = 0u;
-      if (pour[j].y > 0.0 && !(clock_.tick == 1u && new_ground(p))) {
+      if (pour[j].y > 0.0 && !(clock_.tick-grid.done == 1u && new_ground(p))) {
         let was = froth(trail[span-layer+4u*j+k]);
         let lace = min(1.5,was.y*0.984 + 0.026*was.x);
         let amount = vec2u(vec2f(was.x*0.97,lace)*(2047.0/1.5));
@@ -7068,20 +7539,25 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let z = vec2i(0,1);
   let dx = (velocity(p+x,u)-velocity(p-x,u))*(0.5/grid.cell);
   let dz = (velocity(p+z,u)-velocity(p-z,u))*(0.5/grid.cell);
-  let source = max(0.0,foam_source(q,dx,dz) - balance[j].w) + pour[j].x;
-  let first = clock_.tick == 1u;
+  // A film left on a beach has shear but too little depth to roll
+  // air under. Keep the foam delivered there by a breaking crest.
+  let deep = mix(1.0,smoothstep(0.03,0.15,q.x),pour[j].y);
+  let source = max(0.0,foam_source(q,dx,dz) - balance[j].w)*deep + pour[j].x;
+  let first = clock_.tick-grid.done == 1u;
   let curl = clamp(dx.y-dz.x,-4.0,4.0);
   for (var k = 0u; k < 4u; k++) {
     let sub = vec2f(f32(k&1u),f32(k>>1u));
     let arm = (sub-0.5)*(grid.cell*0.5);
     let drift = u + (arm.x*dx + arm.y*dz)*0.7 + vec2f(-arm.y,arm.x)*(0.17*curl);
-    let foot = vec2f(2*p) + sub - drift/(30.0*grid.cell);
+    // The last bubbles catch on exposed grains while the wash recedes.
+    let free = mix(1.0,smoothstep(0.006,0.055,q.x),pour[j].y);
+    let foot = vec2f(2*p) + sub - drift*(free/(30.0*grid.cell));
     let was = carried(foot,span-layer,first);
     // Fresh foam opens up into lace. Entrained air clears sooner.
     let born = source*(1.5-was.x);
-    let fresh = was.x + (born-was.x*1.1)/60.0;
+    let fresh = was.x + (born-was.x*mix(0.78,1.1,pour[j].y))/60.0;
     let old = was.y + (was.x*0.79-was.y*0.65)/60.0;
-    let air = was.z + (source*0.9*(1.5-was.z)-was.z/1.5)/60.0;
+    let air = (was.z + (source*0.9*(1.5-was.z)-was.z/1.5)/60.0)*deep;
     let scale = vec3f(2047.0,2047.0,1023.0);
     let amount = vec3u(saturate(vec3f(fresh,old,air)/1.5)*scale);
     trail[layer+4u*j+k] = amount.x | (amount.y<<11u) | (amount.z<<22u);
@@ -7112,8 +7588,7 @@ fn offshore(world: vec2f, bed_: Floor, ago: f32) -> vec3f {
     wave += vec3f(w.at.w,w.by.xy*w.by.z)*cos(angle);
   }
   // The centre is free to run past the chart where the film is thin.
-  wave_age = ago;
-  let surf = surf_at(bed_.shore,world).x;
+  let surf = breaker_at(bed_.shore,world,water.surf.w + ago*water.surf.z).x;
   return vec3f(wave.x*part + surf, wave.yz*part);
 }
 
@@ -7124,7 +7599,8 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
   let j = home(p);
   let b = floor_[j];
   let world = world_at(p);
-  let now = grid.first + f32(clock_.tick)/60.0;
+  let elapsed = clock_.tick-grid.done;
+  let now = grid.first + f32(elapsed)/60.0;
   let ago = now-water.rest.w;
   var aim = vec3f(b.level,b.runs);
   if (b.sea > 0.0 && b.known > 0.0) { aim = mix(aim,offshore(world,b,ago),b.sea); }
@@ -7134,10 +7610,10 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
   let metres = f32(min(edge.x,edge.y))*grid.cell;
   // Open reaches lose a wake to the unresolved turbulent drag around
   // rocks. Otherwise a small disturbance can feed on a standing jump.
-  let rate = 60.0*(1.0-smoothstep(0.0,5.0,metres)) + 0.65*(1.0-b.sea);
-  var q = state[j];
+  let rate = 60.0*(1.0-smoothstep(0.0,5.0,metres)) + 0.9*(1.0-b.sea);
+  var q = checked_column(state[j],b);
   if (b.fresh != 0.0) {
-    q = select(vec4f(wanted,b.bottom),charted(b),b.sea == 0.0);
+    q = checked_column(select(vec4f(wanted,b.bottom),charted(b),b.sea == 0.0),b);
     floor_[j].fresh = 0.0;
     last[j] = vec4f(0.0,extra_flow(q,b),h);
   } else {
@@ -7149,19 +7625,25 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
   // horizontal momenta do not include the plunging part of the crest.
   // Release its lost head into a shoreward jet. Only momentum enters:
   // the rising tongue takes its water from the shallows behind it.
+  // The crest is 30 percent of the incident wave height. A ripple
+  // can wet a stone without rolling over or driving a jet up the bank.
+  let incident = water.surf.x/0.30;
+  let breaks = smoothstep(0.15,0.85,incident);
   var breaker = 0.0;
-  if (b.sea > 0.0 && water.surf.x > 0.0 && q.x > DRY && q.x < 0.85 && b.shore < 3.5) {
+  if (b.sea > 0.0 && breaks > 0.0 && q.x > DRY && q.x < 0.85 && b.shore < 3.5) {
     let x = vec2i(1,0);
     let z = vec2i(0,1);
     let into = vec2f(floor_[within(p-x)].shore - floor_[within(p+x)].shore,
                      floor_[within(p-z)].shore - floor_[within(p+z)].shore);
     let shoreward = into/max(0.01,length(into));
-    let phase = fract(surf_turn(b.shore,world) + 0.12) - 0.12;
-    let falls = exp(-phase*phase*69.0)*(1.0-smoothstep(1.3,3.5,b.shore));
+    let phase = fract(breaker_turn(b.shore,world,water.surf.w + ago*water.surf.z) + 0.12) - 0.12;
+    // The breaker gives up its momentum before the waterline. A push
+    // on land would keep the last centimetre climbing against gravity.
+    let falls = exp(-phase*phase*90.0)*(1.0-smoothstep(1.3,3.5,b.shore));
     let head = min(0.46,water.surf.x+water.surf.y);
-    let jet = sqrt(19.62*head);
+    let jet = 2.0*sqrt(9.81*head)*breaks;
     let present = dot(q.yz,shoreward)/q.x;
-    let plunge = falls*b.sea*(1.0-smoothstep(0.45,0.85,q.x));
+    let plunge = falls*b.sea*smoothstep(0.0,0.55,b.shore)*(1.0-smoothstep(0.45,0.85,q.x));
     let impulse = max(0.0,jet-present)*plunge;
     q = vec4f(q.x,q.yz + shoreward*(q.x*(6.0/60.0)*impulse),q.w);
     // The thin leading edge rolls air under as it climbs a bank.
@@ -7170,18 +7652,80 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
     // A crest spilling into water deeper than its breaking depth
     // still carries momentum, but entrains very little air.
     let breaking = smoothstep(0.58,1.12,water.surf.x/max(0.04,q.x));
-    breaker = impulse*breaking*min(0.85,head*3.6) + 1.9*b.sea*front;
+    breaker = 0.5*impulse*breaking*min(0.85,head*3.6) + 1.9*b.sea*front*breaks;
+  }
+  // Only a thin sheet runs beyond still water. Lose the excess
+  // momentum with the water so that the front cannot accelerate.
+  if (b.sea > 0.0 && b.bottom > b.level && q.x > 0.0) {
+    let above = b.bottom-b.level;
+    let reach = min(0.9,1.2*incident);
+    let film = min(mix(0.01,0.03,breaks),max(0.0,reach-above));
+    let left = min(q.x,mix(q.x,film,b.sea*smoothstep(0.0,0.035,above)));
+    q = vec4f(left,q.yz*(left/q.x),q.w);
+  }
+  // Land absorbs the stranded film. Take its momentum with it.
+  // Without this last loss the wet front can stick at the dry cutoff.
+  if (b.sea > 0.0 && b.bottom > b.level && q.x < 0.04) {
+    let left = max(0.0,q.x - b.sea*(0.024/60.0)*(1.0-smoothstep(0.01,0.04,q.x)));
+    q = vec4f(left,q.yz*(left/max(q.x,DRY)),q.w);
   }
   // A newly uncovered column retains a damp stain, even when the
   // water is already below the threshold for a moving sheet.
   let damp = select(pour[j].y,0.0,b.fresh != 0.0);
   let wet = smoothstep(0.003,0.019,q.x)*b.sea;
-  let stain = max(wet,max(0.0,damp-1.0/210.0));
+  let stain = max(wet,max(0.0,damp-1.0/144.0));
   var spray = 0.0;
   if (q.x > DRY) {
+    if (grid.walking > 0u && elapsed+1u >= grid.walking) {
+      let first = grid.bodies + 2u*(elapsed+1u-grid.walking);
+      for (var k = 0u; k < 2u; k++) {
+        let body = pushes[first+k];
+        let r = body.at.z;
+        let arm = world-body.at.xy;
+        let width = max(1.25*grid.cell,1.45*r);
+        let d = arm/width;
+        let rr = dot(d,d);
+        if (r <= 0.0 || rr > 5.0) { continue; }
+        // Stop the approaching flow at the bow. Leave the sides
+        // free to close behind it. A blow sends water out all round.
+        let relative = body.by.xy - q.yz/q.x;
+        let speed = min(8.0,length(relative));
+        let through = relative * (speed/max(0.01,length(relative)));
+        let face = max(0.0,dot(through,d))/max(0.18,rr);
+        let impact = body.at.w;
+        let weight = exp(-rr)*min(1.0,1.6*r/width);
+        let pull = through*0.14 + d*(face*0.63 + 3.6*impact);
+        q = vec4f(q.x,q.yz + pull*(weight*min(q.x,2.5*r)),q.w);
+        // Air is torn in at the shoulders, even on a submerged stride.
+        spray += weight*(min(12.0,speed*3.6)*(0.62+rr) + 28.0*impact);
+      }
+    }
     for (var i = 0u; i < grid.bodies; i++) {
       let body = pushes[i];
       let age = now - body.at.z;
+      if (body.hull.w < 0.0) {
+        // Reconstruct the last few steps in the frame of the stream.
+        // Once shed, the foam is transported by the solved velocity.
+        let velocity = body.by.xy;
+        let arm = world-body.at.xy-age*(velocity+b.runs);
+        let radius = 0.62*body.at.w;
+        let rr = dot(arm,arm)/(radius*radius);
+        if (rr < 6.0) { spray += 112.0*body.by.z*exp(-rr); }
+        // A cut lacks several seconds of drift. Start with the wake
+        // of this course, then let it advect and break up as usual.
+        if (elapsed == 0u && all(grid.shift == vec2i(grid.side))) {
+          let speed = max(0.2,length(velocity));
+          let way = velocity/speed;
+          let behind = -dot(arm,way);
+          let across = dot(arm,vec2f(-way.y,way.x));
+          let spread = radius+0.055*max(0.0,behind);
+          let seconds = max(0.0,behind)/speed;
+          if (behind > 0.0 && behind < 8.0) {
+            spray += 210.0*body.by.z*exp(-0.72*seconds-across*across/(spread*spread));
+          }
+        }
+        continue;
+      }
       if (body.hull.w > 0.0) {
         let dir = body.hull.xy;
         let delta = world - body.at.xy - age*body.by.xy;
@@ -7214,7 +7758,8 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
       }
     }
   }
-  pour[j] = vec2f(min(5.0,spray+breaker),stain);
+  pour[j] = vec2f(min(32.0,spray+min(16.0,breaker)),stain);
+  q = checked_column(q,b);
   state[j] = q;
   let speed = max(abs(q.y),abs(q.z))/max(q.x,DRY) + sqrt(9.81*q.x);
   atomicMax(&quickest,bitcast<u32>(speed));
@@ -7242,6 +7787,19 @@ struct TideGrid {
   eye: vec2f,
   first: f32,
   bodies: u32,
+  // First tick with two moving round bodies, counting from one.
+  walking: u32,
+  done: u32,
+}
+
+// Test the bits before doing arithmetic. A comparison with NaN alone
+// can disappear when a device assumes all its floats are finite.
+fn finite_pair(v: vec2f) -> bool {
+  return all((bitcast<vec2u>(v) & vec2u(0x7fffffffu)) < vec2u(0x7f800000u));
+}
+
+fn safe_current(u: vec2f) -> vec2f {
+  return select(vec2f(0.0),u,finite_pair(u) && dot(u,u) <= 144.0);
 }
 
 // The chart stores velocities. Recover the same momenta in every pass,
@@ -7249,6 +7807,16 @@ struct TideGrid {
 fn charted(b: Floor) -> vec4f {
   let h = max(0.0,b.level-b.bottom);
   return vec4f(h,select(vec2f(0.0),b.runs*h,h >= 0.004),b.bottom);
+}
+
+// A bad column must not feed the next stencil. Test the length, since
+// two individually plausible components can exceed 12 metres a second.
+fn checked_column(q: vec4f, b: Floor) -> vec4f {
+  let limit = 12.0*q.x;
+  if (!finite_pair(q.xw) || !finite_pair(q.yz) || q.x < 0.0 || dot(q.yz,q.yz) > limit*limit) {
+    return charted(b);
+  }
+  return q;
 }
 
 fn extra_flow(q: vec4f,b: Floor) -> vec2f {
@@ -7475,7 +8043,7 @@ fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: 
     let current = charted(b0).yz*(1.0-b0.sea);
     momentum = current + (q.yz-current) / max(drag,speed/stage.speed);
   }
-  let next = vec4f(q.x,momentum,old.w);
+  let next = checked_column(vec4f(q.x,momentum,old.w),b0);
   if (stage.finish == 0u) { trial[j] = next; } else { state[j] = next; }
 }
 "#
@@ -7523,7 +8091,7 @@ pub const WATER_WGSL: str = r#"@group(2) @binding(14) var caps: texture_2d_array
 
 // Read fresh white and fading lace at the same place on the moving water.
 // Both answers straddle the present moment by exactly one fixed step.
-fn white_at(rest: vec2f) -> vec2f {
+fn white_at(rest: vec2f, compression: f32, rise: f32) -> vec2f {
   let age = water.caps[2];
   if (age.w == 0.0) { return vec2f(0.0); }
   var foam = vec2f(0.0);
@@ -7534,11 +8102,26 @@ fn white_at(rest: vec2f) -> vec2f {
     let share = part * (1.0 - smoothstep(0.32, 0.48, max(abs(q.x), abs(q.y))));
     if (share > 0.0) {
       let amounts = textureSampleLevel(caps, soft_, q + 0.5, i32(grid.w), 0.0);
-      foam += share * mix(amounts.zw, amounts.xy, age.x) * age.yz;
+      let here = mix(amounts.zw, amounts.xy, age.x) * age.yz;
+      // The lip stays with its crest. Wind spreads the bubbles it left
+      // over a further three percent of its travel in their lifetime.
+      let drift = water.wind.xy * (grid.z * age.w);
+      let near = textureSampleLevel(caps, soft_, q + 0.5 - 0.5 * drift, i32(grid.w), 0.0);
+      let tip = textureSampleLevel(caps, soft_, q + 0.5 - drift, i32(grid.w), 0.0);
+      let trail = mix(near.yw, tip.yw, 0.36);
+      let old = saturate(max(here.y, mix(trail.y, trail.x, age.x) * age.z));
+      foam += share * vec2f(here.x, old * old * old);
       part -= share;
     }
   }
-  return foam + vec2f(0.0, part * water.foam.x);
+  if (part > 0.0) {
+    // Beyond the last map only the long crests can be resolved.
+    // Keep white on their crowded side instead of whitening every trough.
+    let high = rise / max(water.rest.y, 0.15);
+    let lip = smoothstep(0.12, 0.41, compression + high * 0.48);
+    foam += part * min(1.0, water.foam.x * 9.0) * lip * vec2f(lip, 1.0 - lip);
+  }
+  return foam;
 }
 
 // The sheet of the sea. Behind water_light.wgsl. After a change: node kit/plain/make-shader.mjs
@@ -7552,7 +8135,7 @@ struct Sheet {
   @location(2) shore: vec4f,
   // where it was in the last picture
   @location(3) old: vec4f,
-  // Gust strength, unresolved slope variance, sunlight past the land and past the clouds.
+  // Gust strength, sunlight past the land and past the clouds.
   @location(4) breeze: vec4f,
   // The tilt of a group of waves, still visible beyond the last slope map.
   @location(5) swell: vec2f,
@@ -7588,6 +8171,13 @@ fn small_lift(rest: vec2f, cell: f32) -> vec3f {
   let ring = stirred(rest + moved.xz);
   let curve = dot(rest, rest) / 12742000.0;
   var place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z - curve, rest.y + moved.z);
+  // A breaking lip falls forwards. Keep the shift small compared with
+  // a hull, and out of the surf where the beach sets the wave's shape.
+  let strength = length(water.wind.xy);
+  let gale = smoothstep(8.0, 18.0, strength) * smoothstep(0.15, 0.70, water.rest.y);
+  let lip = smoothstep(0.05, 0.38, moved.y / max(water.rest.y, 0.15)) * gale * part;
+  let spill = water.wind.xy * (lip * min(0.12, 0.06 * water.rest.y) / max(strength, 1.0));
+  place += vec3f(spill.x, 0.0, spill.y);
   let local = live_at(place.xz + sun.eye.xz);
   place.y += local.rise * local.share;
   let world = rest + sun.eye.xz;
@@ -7604,7 +8194,6 @@ fn small_lift(rest: vec2f, cell: f32) -> vec3f {
   let group = textureSampleLevel(lace, repeated, (world - gone * 0.31).yx / 164.0 + wide * 0.09, 0.0).ba;
   // At the horizon even a row of the mesh can span many streaks.
   // Slicks drift more slowly than the patches. Strong wind tears them apart.
-  let strength = length(water.wind.xy);
   let fetch = smoothstep(3.0, 19.0, under.y);
   let slick = smoothstep(0.47, 0.72, lanes.x * 0.72 + lanes.y * 0.28)
               * (1.0 - smoothstep(5.0, 14.0, strength)) * fetch * (1.0 - smoothstep(0.8, 4.0, span));
@@ -7616,10 +8205,11 @@ fn small_lift(rest: vec2f, cell: f32) -> vec3f {
   let far = max(length(place), 0.0001);
   let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
   let along = pixel / max(-place.y / far, 0.012);
-  let variance = vec2f(uneven_below(max(pixel, along * 0.25) * 2.2), uneven_below(along * 2.2)) * gust * gust;
-  let lost = 0.5 * (variance.x + variance.y);
+  // Each direction loses its own part of the spectrum. The sampler
+  // can follow a footprint up to four times as long as it is wide.
+  let variance = vec2f(uneven_below(max(pixel, along * 0.25) * 4.0), uneven_below(along * 4.0)) * gust * gust;
   let lit = sun_shadow_by(place, vec3f(0.0, 1.0, 0.0), vec2f(0.0), i32(water.wind.z));
-  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w), vec4f(gust, lost, lit, cloud_shade(place)), swell, variance);
+  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w), vec4f(gust, lit, cloud_shade(place), gale * part), swell, variance);
 }
 
 // The sheet itself has no edge. Only the ground and boats cut it off.
@@ -7634,6 +8224,10 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   let along = pixel / max(view.y, 0.012);
   let right = dpdx(s.rest);
   let down = dpdy(s.rest);
+  // Close by, the derivatives already span the long side of a pixel.
+  // Widen both filters together as reflected banks turn into thin lines.
+  let grazing = (1.0 - smoothstep(0.34, 0.74, view.y)) * mix(0.24, 1.0, smoothstep(30.0, 62.0, far));
+  let spread = 1.0 + 6.0 * grazing;
 
   // How steep it is. The long waves stand in the maps: the finest one that reaches this far, and towards its end more and more of the next
   var lean = vec2f(0.0);
@@ -7645,16 +8239,23 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
     let edge = max(abs(from_middle.x), abs(from_middle.y));
     let much = rest_of * (1.0 - smoothstep(0.36, 0.47, edge));
     if (much > 0.0) {
-      let m = textureSampleGrad(maps, repeated, from_middle + 0.5, i, right / map.z, down / map.z);
+      let m = textureSampleGrad(maps, repeated, from_middle + 0.5, i, right * (spread / map.z), down * (spread / map.z));
       lean += m.xy * much;
       compression += (1.0 - m.w) * much;
       rest_of -= much;
     }
   }
   lean = lean * s.shore.w * mix(1.0, s.breeze.x, 0.68) + s.swell;
-  let local = live_at(world);
+  let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
+  let depth = water.foam.z - ground;
+  // The simulated breaker replaces the chart's wash at the same point.
+  // Both should obey the shore's foam setting. Leave open wakes alone.
+  var local = live_at(s.place.xz + sun.eye.xz);
+  let wash = mix(water.banks.y, 1.0, smoothstep(0.45, 0.85, depth));
+  local.foam = min(1.5, local.foam * wash);
+  local.old = min(1.5, local.old * wash);
   let known = saturate(local.share);
-  let saved = white_at(s.rest) * s.shore.w;
+  let saved = white_at(s.rest, compression, s.place.y - water.rest.x) * smoothstep(0.08, 0.48, s.shore.w);
   var fringe = vec2f(0.0);
   var tear = vec2f(0.0);
   if (s.shore.x < 9.0) {
@@ -7674,50 +8275,62 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   let gust = s.breeze.x;
   // the short waves, each size only while a pixel can show it
   var skin = vec2f(0.0);
+  var blurred = 0.0;
   // Filter along the actual pixel axes. A grazing look sees far more
   // crests across a pixel than along its narrow side.
   let major = max(max(length(right), length(down)), 0.00001);
   let minor = abs(right.x * down.y - right.y * down.x) / major;
-  let footprint = max(minor, major * 0.25);
+  // Several pixels must follow the turn of a facet to show its
+  // reflection. Let finer ripples broaden it through their variance.
+  let filter_width = 1.0 + 4.0 * grazing;
+  let footprint = max(minor, major * 0.25) * filter_width;
   for (var i = 0u; i < 4u; i++) {
     let k = water.skins[i];
     if (k.x == 0.0 || footprint * k.x >= 0.065) { break; }
     let seen = 1.0 - smoothstep(0.025, 0.065, footprint * k.x);
     let uv = s.rest * k.x + k.zw + vec2f(0.5 * k.x / k.y);
-    let m = textureSampleGrad(skins, repeated, uv, i, right * k.x, down * k.x);
+    let m = textureSampleGrad(skins, repeated, uv, i, right * (filter_width * k.x), down * (filter_width * k.x));
     skin += m.xy * seen;
+    blurred += max(0.0, m.w - dot(m.xy, m.xy)) * seen * seen;
     compression += (1.0 - m.z) * seen;
   }
-  lean += skin * gust * mix(0.43, 1.0, s.shore.w);
+  let gale = s.breeze.w;
+  let crest_side = saturate((s.place.y - water.rest.x) / max(water.rest.y, 0.15) + 0.44);
+  let ripple = mix(gust, max(gust, 0.86), gale) * mix(0.43, 1.0, s.shore.w) * (1.0 + gale * crest_side * 0.68);
+  lean *= 1.0 + gale * (0.2 + 0.52 * crest_side);
+  lean += skin * ripple;
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
   lean += ring.xy + local.lean * known;
-  let drift = mix(0.02 * water.wind.xy, local.flow, known);
-  let trace = world - drift * water.rest.w;
-  let fresh = max(saved.x * clamp(0.76 + compression, 0.42, 1.28), max(wake_foam(ring.w), mix(fringe.x, local.foam, known)));
-  let old = max(saved.y * (1.0 - saved.x), mix(fringe.y, local.old, known));
+  // Only the wind moves every patch alike. A current that varies from cell
+  // to cell must act for just the life of a raft, in foam_at.
+  let trace = world - 0.02 * water.wind.xy * water.rest.w;
+  // A front piles up on the compressed face and opens into holes
+  // behind it. Count its bubbles only once where the two overlap.
+  let fresh = max(saved.x * clamp(1.62 + compression, 0.76, 2.1), max(wake_foam(ring.w), mix(fringe.x, local.foam, known)));
+  let old = max(min(1.5, saved.y * 1.88) * (1.0 - saved.x), mix(fringe.y, local.old, known));
 
-  // what is finer than a pixel makes it rough
-  let lost = max(s.breeze.y, 0.0);
-  // of waves that one can't tell apart, those that face the eye are seen most
-  let toward = -normalize(s.place.xz + vec2f(0.0001, 0.0));
-  lean -= toward * sqrt(lost) * 0.55 * smoothstep(0.35, 0.02, view.y);
+  // The spectrum also counts the bands we skipped. Only add what
+  // the footprint lost locally above that estimate, once per axis.
+  let extra = max(0.0, blurred * ripple * ripple - 0.5 * (s.variance.x + s.variance.y));
+  let variance = s.variance + extra;
+  let lost = 0.5 * (variance.x + variance.y);
   let much = fresh;
   // how high its ground is there, and how hard waves of this height break on what stands in it, now more, now less
-  let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
   let wild = smoothstep(0.04, 0.3, water.rest.y) * saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
-  let trail = trace;
+  let backwash = s.shore.yz * (0.48 * sin(6.2831853 * (water.surf.w + s.shore.x * water.surf.z)));
+  let trail = trace + (tear * 0.33 - backwash) * (1.0 - known);
   // The negative fourth channel distinguishes the sea from a river.
-  let web = vec4f(trail + tear * 0.33 - s.shore.yz * (0.48 * sin(6.2831853 * (water.surf.w + s.shore.x * water.surf.z))), along, -1.0 - s.variance.y);
+  let web = vec4f(trail, along, -1.0 - variance.y);
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
   let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
   // Over open water whole triangles see the sun. Look again at each pixel
   // on shadow edges, round boats and in the shallows under the trees.
-  var sunny = sun.sun_light.rgb * (s.breeze.z * s.breeze.w);
-  if (s.shore.x < 4.0 || ring.w != 0.0 || (s.breeze.z > 0.0001 && s.breeze.z < 0.9999)) {
+  var sunny = sun.sun_light.rgb * (s.breeze.y * s.breeze.z);
+  if (s.shore.x < 4.0 || ring.w != 0.0 || (s.breeze.y > 0.0001 && s.breeze.y < 0.9999)) {
     sunny = sun_on(s.place, s.at.xy);
   }
-  var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild, old), s.at.xy, crossing(s, view), sunny);
+  var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, depth, wild, old), s.at.xy, crossing(s, view), sunny, local);
   // none in a boat
   light.a *= step(-1.0, ring.w);
   return light;
@@ -7981,7 +8594,7 @@ fn sky_along(way: vec3f, blur: f32) -> vec3f {
   let q = way.xz / (abs(way.x) + abs(way.y) + abs(way.z));
   return textureSampleLevel(around, soft_, q * 0.5 + 0.5, blur * f32(textureNumLevels(around) - 2u)).rgb;
 }
-fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
+fn mirror_cone(uv: vec2f, start: f32, way: vec3f, rough: f32, cone: vec2f) -> vec3f {
   let blur = sqrt(rough);
   let front = dot(way, frame.ahead.xyz);
   if (front <= 0.01 || water.more.w <= 0.0) { return sky_along(way, blur); }
@@ -7992,6 +8605,16 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   let p = vec2f(dot(way, frame.right.xyz) / dot(frame.right.xyz, frame.right.xyz), dot(way, frame.up.xyz) / dot(frame.up.xyz, frame.up.xyz)) / front;
   let end = p * vec2f(0.5, -0.5) + 0.5;
   var at = end;
+  // Across a grazing ray even a steep facet turns the reflection very
+  // little. Along it the same tilt sweeps over much of the bank. Pick a
+  // level for the narrow axis and gather up and down the wider one.
+  var reach = vec2f(0.0);
+  if (cone.y > 0.0) {
+    let width = max(cone.x, 0.16 * cone.y);
+    size = log2(1.0 + width * f32(textureDimensions(scene).y));
+    let vertical = vec2f(frame.right.y, -frame.up.y);
+    reach = vertical * (0.5 * max(cone.y - width, 0.0) / max(0.001, dot(vertical, vertical) * front));
+  }
   // The far end of a reflected ray can miss a piling or the bow of
   // a boat standing just above its foot. Check the nearer span first.
   if (start < 25.0 && front > 0.1 && way.y > 0.04) {
@@ -8005,16 +8628,25 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   for (var i = 0; i < i32(water.wind.w); i++) {
     let deep = metres_ahead(at);
     // something stands before the water there and hides what the water sees: then a far blurred look, without the thing's edge
-    if (deep <= start) { size = 6.0; break; }
+    if (deep <= start) { size = 6.0; reach = vec2f(0.0); break; }
     at = end + (uv - end) * (start / min(deep, start + front * 50000.0));
   }
   // a mountain goes on above the upper edge of the picture: what stands at the edge is taken for what is beyond it
   let edge = abs(at * 2.0 - 1.0);
   let share = (1.0 - smoothstep(1.3, 2.6, max(edge.x, edge.y))) * water.more.w;
   if (share <= 0.0) { return sky_along(way, blur); }
-  let land = textureSampleLevel(scene, soft_, saturate(at), size).rgb;
+  var land = textureSampleLevel(scene, soft_, saturate(at), size).rgb;
+  if (cone.y > 0.0) {
+    let spread = reach * min(1.0, length(at - uv) / max(0.001, length(end - uv)));
+    let high = textureSampleLevel(scene, soft_, saturate(at + spread), size).rgb;
+    let low = textureSampleLevel(scene, soft_, saturate(at - spread), size).rgb;
+    land = 0.5 * land + 0.25 * (high + low);
+  }
   if (share >= 1.0) { return land; }
   return mix(sky_along(way, blur), land, share);
+}
+fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
+  return mirror_cone(uv, start, way, rough, vec2f(0.0));
 }
 
 // The net of light that the sun throws through the ripples on the ground, 1 on the whole: two pictures of lumps that go over each other, bright where both
@@ -8076,7 +8708,7 @@ struct Point {
   // how much foam of earlier waves still lies there
   old: f32,
 }
-fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
+fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f, local: Live) -> vec4f {
   let far = max(length(p.place), 0.0001);
   let look = p.place / far;
   let view = -look;
@@ -8125,18 +8757,22 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   // shelf an oblique line of sight can be several times longer than
   // the path to the stones. Use the depth at the refracted sample and
   // Snell's law (air to water, 3/4) for both legs of the light.
-  let depth = path * max(down, 0.15);
+  let sea_water = p.web.w < 0.0;
+  // Nearly level with the sea, even a long look can cross a shallow bed.
+  let depth = path * max(down, select(0.15, 0.02, sea_water));
   let shelf = mix(1.0 - smoothstep(0.30, 0.66, depth), 1.0 - smoothstep(0.48, 1.48, depth), fresh);
   let sun_path = inverseSqrt(0.4375 + 0.5625 * risen * risen);
   let eye_path = inverseSqrt(0.4375 + 0.5625 * down * down);
   let refracted = depth * (sun_path + eye_path);
-  let travel = mix(path * (1.0 + max(view.y, 0.15) * 0.9), refracted, select(shelf, 1.0, p.web.w < 0.0));
+  // Both legs already count towards absorption. A further depth
+  // factor would make the stones vanish just past the shallows.
+  let travel = select(mix(path * (1.0 + max(view.y, 0.15) * 0.9), refracted, shelf), refracted, sea_water);
   let kept = exp(-water.absorbs.rgb * travel);
   var ground = vec3f(0.0);
   if (max(kept.r, max(kept.g, kept.b)) > 0.003) {
     // The tint of a deep bed gives way to the stone's own colour.
     let tint = mix(mix(stones, vec3f(1.0), 0.56), vec3f(dot(stones, vec3f(0.213, 0.715, 0.072))), fresh);
-    let gravel = mix(stones, tint, shelf);
+    let gravel = select(mix(stones, tint, shelf), stones, sea_water);
     ground = textureSampleLevel(scene, soft_, under, 0.0).rgb * gravel;
     // only the sun's part of its light goes together in a net
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
@@ -8144,28 +8780,47 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   }
   // Red light is lost first. Keep the brightness of a low sun in the
   // scattered light without turning a green water column yellow.
-  let sea_water = p.web.w < 0.0;
   let noon = smoothstep(0.08, 0.67, sunny.b / max(0.0001, sunny.r));
   let luminance = dot(day, vec3f(0.213, 0.715, 0.072));
   let cold = mix(luminance * vec3f(0.64, 0.84, 1.14), day, noon);
-  let scatter = select(day, cold, sea_water);
+  let veil = smoothstep(0.35, 0.92, frame.tone.z);
+  // Under cloud the sky already colours the water seen in reflection.
+  // Scattered light comes up through the darker, greener depths.
+  let scatter = select(day, cold * mix(vec3f(1.0), vec3f(0.82, 0.91, 0.54), veil), sea_water);
   let body = water.deep.rgb * scatter * (1.0 - kept) * mix(vec3f(1.0), vec3f(0.96, 1.13, 0.83), fresh);
   // the low sun shines through the crests
   let lit_through = pow(saturate(dot(look.xz, normalize(sun.to_sun.xz + vec2f(0.0001, 0.0)))), 3.0) * p.crest * water.deep.w;
   let light = select(sunny, mix(vec3f(0.0, sunny.g * 0.46, sunny.b * 0.72), sunny, noon), sea_water);
-  let glow = water.deep.rgb * vec3f(0.74, 1.55, 1.32) * light / PI * lit_through * (1.0 - risen * 0.6);
-  // where it has just broken it is full of air, and lighter
-  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.054 + 0.068 * p.web.y, fresh);
+  let gale = select(0.0, smoothstep(8.0, 18.0, length(water.wind.xy)) * smoothstep(0.15, 0.70, water.rest.y), sea_water);
+  let back = smoothstep(-0.22, 0.40, (p.place.y - water.rest.x) / max(water.rest.y, 0.15));
+  // Diffuse sky light passes through the thin tops even in rain.
+  let crest_light = day * gale * back * water.deep.w * vec3f(0.024, 0.059, 0.042) * smoothstep(0.25, 1.6, p.bed);
+  let glow = water.deep.rgb * vec3f(0.74, 1.55, 1.32) * light / PI * lit_through * (1.0 - risen * 0.6) + crest_light;
+  // Air at sea follows the broken foam below. A rapid carries air throughout.
+  let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * select(mix(0.35, 0.054 + 0.068 * p.web.y, fresh), 0.0, sea_water);
   let wash_light = fresh * smoothstep(0.41, 0.015, p.wild) * smoothstep(0.17, 0.60, depth) * (1.0 - smoothstep(0.64, 1.24, depth));
   let inside = (ground * kept + body) * mix(vec3f(1.0), vec3f(0.94, 1.08, 1.02), wash_light) + glow + airy;
 
   // what it mirrors, less where it is rough (Bruneton, Neyret and Holzschuch, "Real-time Realistic Ocean Lighting", 2010)
   let floor2 = select(0.0012, 0.00016, sea_water) + water.more.y * 0.012;
   let rough = clamp(sqrt(floor2 + p.lost), 0.012, 0.75);
-  var r = reflect(look, n);
+  let facing = saturate(dot(n, view));
+  let along = select(p.lost, max(0.0, -p.web.w - 1.0), sea_water);
+  let across = max(0.0, 2.0 * p.lost - along);
+  let cone = sqrt(vec2f(across, along) + floor2) * vec2f(facing, 1.0);
+  // A distant pixel spans many crests. In a light wind their mean
+  // keeps an upright bank in place while the ripples stretch it below.
+  let distant = smoothstep(24.0, 78.0, far);
+  let calm = select(0.0, 1.0 - smoothstep(6.0, 11.0, length(water.wind.xy)), sea_water);
+  let bank_view = calm * distant * smoothstep(0.045, 0.15, down);
+  var r = mix(reflect(look, n), vec3f(look.x, down, look.z), 0.72 * bank_view);
   r.y = max(r.y, 0.012 + 0.25 * max(-r.y, 0.0));
   r = normalize(r);
-  var sky = mirrored(uv, here, r, rough);
+  // At a distance the low side of the cone would sample the bottom
+  // in front of the bank. Keep its foot above the reflected horizon.
+  let rise = mix(cone.y, min(cone.y, max(0.025, r.y * 0.56)), distant);
+  let footprint = vec2f(cone.x, rise) * vec2f(1.0 - 0.64 * bank_view, 1.0 + 0.40 * bank_view);
+  var sky = mirror_cone(uv, here, r, rough, select(vec2f(0.0), footprint, sea_water));
   // Raised facets catch light above a dark bank. When that part of the
   // sky is outside the frame the last row of trees cannot stand for it.
   if (fresh > 0.0) {
@@ -8185,16 +8840,26 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let sheet = vec3f(0.43, 0.57, 0.78) * smoothstep(0.06, 0.35, r.y);
     sky = mix(sky, clear * sheet, quiet * fresh * 0.41 * smoothstep(0.12, 0.73, p.bed));
     sky = mix(sky, clear * cloud, fresh * open * (1.0 - 0.72 * smoothstep(0.16, 0.75, p.much)));
-  } else if (p.web.w < 0.0) {
-    // At grazing angles the waves in front hide the bright backs of
-    // the ones behind. Leave a still mirror and nearby reflections alone.
-    let distant = smoothstep(26.0, 170.0, far) * (1.0 - smoothstep(0.03, 0.24, down));
-    sky *= 1.0 - 0.52 * distant * saturate((rough - 0.035) * 15.0);
+  } else if (sea_water) {
+    // A slope can see cloud above the bank. Let the reflected direction
+    // reveal it, and the view through the surface take over below it.
+    let open = smoothstep(0.045, 0.18, down) * (1.0 - smoothstep(0.18, 0.43, down));
+    let lit = open * veil * smoothstep(0.012, 0.048, cone.y) * (1.0 - distant);
+    // Near the horizon waves hide the bright backs of those behind.
+    // The last slopes there see the pale sky through the haze.
+    let hidden = max(distant, 1.0 - smoothstep(0.04, 0.19, down)) * smoothstep(0.035, 0.10, cone.y);
+    let horizon = 1.0 - smoothstep(0.055, 0.15, down);
+    let shade = mix(vec3f(0.42, 0.56, 0.37), vec3f(1.55, 1.53, 1.34), horizon);
+    sky *= mix(vec3f(1.0), shade, distant * veil) * (1.0 - 0.52 * hidden) * (1.0 - 0.32 * bank_view);
+    if (lit > 0.0) {
+      let sunward = dot(look.xz, sun.to_sun.xz) * inverseSqrt(max(0.0001, dot(look.xz, look.xz) * dot(sun.to_sun.xz, sun.to_sun.xz)));
+      let halo = 0.06 + 0.38 * smoothstep(0.64, 0.98, sunward);
+      let cloud = ambient_from(vec3f(0.0, 1.0, 0.0)) * vec3f(1.65, 2.08, 3.16);
+      let visible = smoothstep(0.02, 0.36, r.y);
+      sky = mix(sky, cloud, lit * halo * (0.71 + 0.54 * visible));
+    }
   }
-  let facing = saturate(dot(n, view));
-  let along = select(p.lost, max(0.0, -p.web.w - 1.0), sea_water);
-  let across = max(0.0, 2.0 * p.lost - along);
-  let uneven = sqrt(0.5 * along);
+  let uneven = sqrt(0.5 * along) * (1.0 - 0.40 * bank_view);
   let margin = smoothstep(1.2, 14.0, p.bed);
   let sea = mix(water.paint.w * 0.82, 1.0 - pow(1.0 - water.paint.w, 1.54), margin);
   let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.7), fresh);
@@ -8211,35 +8876,57 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let tangent = normalize(cross(n, view) + vec3f(0.00001, 0.0, 0.0));
   // A veil of high cloud leaves no sharp image of the sun to mirror, only
   // a halo some ten degrees wide with a small part of its light.
-  let veil = smoothstep(0.35, 0.92, frame.tone.z);
   let axes = clamp(vec2f(across, along) + floor2 + 0.0076 * veil, vec2f(0.00015), vec2f(0.5625));
   let h = vec2f(dot(half_way, tangent), dot(half_way, cross(n, tangent)));
   let norm = nh * nh + dot(h * h, 1.0 / axes);
   let lobe = select(a2 / (spread * spread), 1.0 / max(0.00001, sqrt(axes.x * axes.y) * norm * norm), sea_water);
   // That halo has the pale colour of the cloud and not the sun's.
   let halo = mix(sunny, dot(sunny, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.90, 0.99, 1.10), veil);
-  let glint = halo * mix(1.0, 0.11, veil) * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), mix(400.0, 9.0, veil));
+  let glint = halo * mix(1.0, select(0.11, 0.03, sea_water), veil) * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), mix(400.0, 9.0, veil));
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
   let shaded = mix(vec3f(1.0), stones, bank);
   var color = mix(inside * mix(shaded, vec3f(1.0), max(fresh, shelf)), sky * shaded, mirror) + glint;
 
   // Fresh crests and last turn's lace have the same substance as a river.
-  let local = live_at(p.place.xz + sun.eye.xz);
   let fresh_foam = max(much, local.foam * local.share);
   let old_foam = max(p.old, local.old * local.share);
+  // Measure the current on both sides of a pixel, even at the edge of a
+  // raft. A tight turn must not fold the raft over itself.
+  var drift = mix(water.wind.xy * 0.02, local.flow, local.share);
+  let gx = dpdx(drift);
+  let gy = dpdy(drift);
+  shear = vec4f(gx, gy);
+  let strain = max(length(gx) / max(length(dpdx(p.web.xy)), 0.00001),
+                   length(gy) / max(length(dpdy(p.web.xy)), 0.00001));
+  drift *= min(1.0, 0.4 / max(strain, 0.001));
   if (fresh_foam + old_foam > 0.01) {
-    let drift = mix(water.wind.xy * 0.02, local.flow, local.share);
     let width = max(p.web.z, 0.0001);
     let froth = foam_at(p.web.xy, drift, fresh_foam, old_foam, far, vec2f(width, 0.0), vec2f(0.0, width));
     let top = normalize(n - vec3f(froth.lean.x, 0.0, froth.lean.y));
     let air = max(local.air * local.share, froth.air * froth.cover);
-    let milk = milky(vec3f(0.0), air * air);
-    color = mix(color, day * milk / (milk + 1.0), air * 0.26);
+    // Small waves leave no air. The rest lies under the torn lip,
+    // with the colour of the water above it.
+    let broken = smoothstep(0.15, 0.30, water.rest.y) * froth.cover;
+    let bubbles = select(air, min(air, broken), sea_water);
+    let milk = milky(vec3f(0.0), bubbles * bubbles);
+    let tint = select(day, scatter * exp(-water.absorbs.rgb * 1.6), sea_water);
+    color = mix(color, tint * milk / (milk + 1.0), bubbles * 0.26);
     let lit = sunny / PI * saturate(dot(top, sun.to_sun.xyz)) + ambient_from(top);
     color = mix(color, water.paint.rgb * lit * froth.colour, froth.cover);
   }
   // it goes out at the shore without an edge
+  if (sea_water && (risen < 0.28 || frame.more.x > 0.0)) {
+    let night = smoothstep(0.0, 0.25, frame.more.x);
+    let twilight = max(night, 1.0 - smoothstep(0.10, 0.28, risen));
+    // Where warm and blue sky meet, let the red end fade first.
+    color.r -= twilight * max(min(color.r, color.b) - color.g, 0.0);
+    // Leave room for glints above diffuse white. Scale the whole
+    // reflection and foam together so the brightest crests keep their hue.
+    let peak = max(color.r, max(color.g, color.b));
+    let limit = 2.0 * luminance;
+    color *= mix(1.0, min(1.0, limit / max(peak, 0.000001)), night);
+  }
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));
 }
 "#
@@ -8255,6 +8942,8 @@ struct LiveMap {
   field: array<vec4u>,
 }
 @group(2) @binding(15) var<storage,read> live: LiveMap;
+
+const WASH_TOP = 0.9;
 
 fn live_row(i: i32, f: f32) -> Live {
   let a = live.field[i];
@@ -8349,7 +9038,7 @@ struct Ring {
   @location(0) spot: vec2f,
   // how wide and how high it began, how old it is, and its foam
   @location(1) @interpolate(flat) ring: vec4f,
-  // 1 for the inside of a boat: then `spot` goes from -1 to 1 along it and across
+  // 1 for a hollow, minus the width for a bow wave, 0 for a ring.
   @location(2) @interpolate(flat) hollow: f32,
 }
 // its middle in the map, -1 to 1, how much of the map a metre is, and 1 for the inside of a boat; then as above, or half the boat's length along x and z
@@ -8360,18 +9049,49 @@ struct Ring {
     let p = at.xy + (ring.xy * corner.y + ring.zw * corner.x) * at.z;
     return Ring(vec4f(p.x, -p.y, 0.0, 1.0), corner, ring, 1.0);
   }
-  let spot = corner * reach(ring);
+  var spot = corner * 5.0;
+  if (at.w == 0.0) { spot = corner * reach(ring); }
   let p = at.xy + spot * at.z;
-  return Ring(vec4f(p.x, -p.y, 0.0, 1.0), spot, ring, 0.0);
+  return Ring(vec4f(p.x, -p.y, 0.0, 1.0), spot, ring, at.w);
 }
 fn fast(wide: f32) -> f32 { return sqrt(9.81 * 2.6 * wide / 6.2831853); }
 fn front(r: vec4f) -> f32 { return r.x * 0.5 + 0.62 * fast(r.x) * r.z; }
 fn broad(r: vec4f) -> f32 { return r.x * (0.9 + 0.7 * r.z); }
 fn reach(r: vec4f) -> f32 { return max(front(r) + broad(r) * 2.6, r.x * 1.5 + 0.9); }
 
+fn inside_hull(spot: vec2f) -> f32 {
+  return select(0.0, -50.0, dot(spot, spot) < 1.0);
+}
+
+// Pressure at the bow and the diverging waves from the shoulders.
+// The latter are less than two centimetres high. The water below
+// carries away the air torn off at the bow, even after a turn.
+fn bow_wave(point: vec2f, width: f32, bow: vec4f) -> vec4f {
+  let way = bow.xy;
+  let arm = point * (2.0 / width);
+  let along = dot(arm, way);
+  let rr = dot(arm, arm);
+  let lift = bow.z * exp(0.5 * (1.0 - rr)) * select(0.4, 1.0, along >= 0.0);
+  let slope = (way - arm * along) * (2.0 * lift / width);
+  let side = vec2f(-way.y, way.x);
+  let across = dot(point, side);
+  let sine = bow.w;
+  let cosine = sqrt(max(0.0, 1.0 - sine * sine));
+  let normal = way * sine + side * (sign(across) * cosine);
+  let cross_ = (dot(point,normal) - 0.4 * width * cosine) / 0.11;
+  let distance = length(point);
+  let tail = smoothstep(0.18, 0.6, distance) * (1.0 - smoothstep(1.0, 5.0, distance));
+  let crest = tail * exp(-cross_ * cross_) * smoothstep(-0.05, 0.2, abs(across));
+  let wave = 0.12 * bow.z * crest;
+  let collar = exp(-2.0 * (length(arm) - 1.15) * (length(arm) - 1.15)) * smoothstep(-1.0, 0.4, along);
+  let foam = bow.z * (86.0 * collar + 28.0 * crest);
+  return vec4f(slope - normal * (2.0 * cross_ * wave / 0.11), along * lift + wave, foam);
+}
+
 // How steep the water is along x and z, how high, and how white. Far below 0 in the last: here is a boat and no water.
 @fragment fn fs(r: Ring) -> @location(0) vec4f {
-  if (r.hollow > 0.5) { return vec4f(0.0, 0.0, 0.0, select(0.0, -50.0, abs(r.spot.x) < sqrt(max(1.0 - r.spot.y * r.spot.y, 0.0)))); }
+  if (r.hollow > 0.5) { return vec4f(0.0, 0.0, 0.0, inside_hull(r.spot)); }
+  if (r.hollow < 0.0) { return bow_wave(r.spot, -r.hollow, r.ring); }
   let far = length(r.spot);
   let k = 6.2831853 / (2.6 * r.ring.x);
   let off = (far - front(r.ring)) / broad(r.ring);
@@ -8479,6 +9199,25 @@ pub const WATER_WET_WGSL: str = r#"// The wet ground at the shore, as high as th
 @group(2) @binding(8) var repeated: sampler;
 @group(2) @binding(9) var bed: texture_2d<f32>;
 @group(2) @binding(10) var stream: texture_2d<f32>;
+@group(2) @binding(11) var stirs: texture_2d_array<f32>;
+
+// A deck can overhang the waterline. On deep water the wash on
+// the bottom cannot reach it, even outside the open part of a hull.
+fn wash_share(above: f32, depth: f32, ring: f32) -> f32 {
+  return select(1.0, 0.0, ring < -1.0 || (depth > 0.0 && above + depth > 0.4));
+}
+
+fn hull_at(place: vec2f) -> f32 {
+  for (var i = 0u; i < 2u; i++) {
+    let map = water.stirs[i];
+    let uv = (place - map.xy) * map.z;
+    // The last number is set only for a map that holds boats.
+    if (map.w > 0.0 && max(abs(uv.x), abs(uv.y)) < 0.49) {
+      return textureSampleLevel(stirs, soft_, uv + 0.5, i, 0.0).w;
+    }
+  }
+  return 0.0;
+}
 
 struct Film {
   @builtin(position) at: vec4f,
@@ -8490,7 +9229,7 @@ struct Film {
   let angle = water.sheet.x + water.sheet.y * min(f32(v / 5u), water.sheet.z);
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
-  let place = vec3f(rest.x, water.rest.x + water.surf.y + water.stones.w, rest.y);
+  let place = vec3f(rest.x, water.rest.x + max(WASH_TOP,water.surf.y + water.stones.w), rest.y);
   // a triangle that is folded at one corner only is bent out of its place, so they fold well outside of where anything is to be seen
   // A post may stand well away from the nearest beach.
   if ((under.y > 9.0 && row.x > 24.0) || under.y < -14.0 || row.x > 300.0) { return Film(vec4f(0.0, 0.0, -1.0, 1.0), place); }
@@ -8503,12 +9242,13 @@ struct Film {
   let ground = f.place * (there / here);
   let n = normalize(cross(dpdy(ground), dpdx(ground)));
   let above = ground.y - water.rest.x;
-  let dx = dpdx(ground.xz);
-  let dy = dpdy(ground.xz);
-  if (above < -0.35 || above > water.surf.y + water.stones.w) { discard; }
+  if (above < -0.35 || above > max(WASH_TOP,water.surf.y + water.stones.w)) { discard; }
   // At a grazing angle the point on the ground can be many metres
   // behind the one on the raised sheet. Look up the shore there.
   let bed_at = textureSampleLevel(bed, soft_, water.bed.xy + ground.xz * water.bed.zw, 0.0);
+  // The sides of posts still take spray, even on deep water.
+  let depth = select(0.0, water.foam.z - bed_at.x, abs(n.y) > 0.45);
+  if (wash_share(above, depth, hull_at(ground.xz)) == 0.0) { discard; }
   let world = ground.xz + sun.eye.xz;
   let grain = textureSampleLevel(lace, repeated, world / 6.3, 0.0).ba;
   let run = surf_at(bed_at.y, world).x;
@@ -8536,16 +9276,28 @@ struct Film {
   let near = mark.w*smoothstep(0.45,0.82,abs(n.y));
   // Break the edge up at the grain scale. Fade before the top of
   // the wet pass, including where a sloping bar cuts its triangles.
-  let top = max(water.surf.y + water.stones.w,0.001);
-  let rim = 1.0-smoothstep(0.34,1.0,above/top+0.36*grain.y);
-  let stain = smoothstep(0.05,0.97,mark.x-0.17*grain.x) * rim;
+  let top = max(water.surf.y + water.stones.w,max(WASH_TOP,0.001));
+  let rim = 1.0-smoothstep(0.62,1.0,above/top+0.18*(grain.y-0.5));
+  let stain = smoothstep(0.05,0.92,mark.x-0.17*grain.x) * rim;
   let cover = mix(wet,stain,near) * (0.68 - 0.15 * across * across);
-  let torn = smoothstep(0.2,0.59,grain.x*0.55+grain.y*0.45);
-  let foam = foam_at(world,vec2f(0.0),mark.y,mark.z,there,dx,dy);
-  let left = near*stain*saturate(foam.cover*1.7)*torn;
-  let light = ambient_from(vec3f(0.0,1.0,0.0)) * water.paint.rgb;
+  // Stranded foam stays with the stones. Use fixed patches of lace
+  // with neutral light and leave the wet rock clear between them.
+  let torn = grain.x*0.58 + grain.y*0.42;
+  let pieces = smoothstep(0.53,0.65,torn+0.18*min(1.0,mark.y+mark.z));
+  // Small ripples move the ends of the lace without breaking.
+  // Leave only the bits caught on the last few wet stones.
+  let waterline = 1.0-smoothstep(0.035,0.14,abs(above));
+  let fresh = smoothstep(0.05,0.19,mark.x)*smoothstep(0.001,0.016,water.surf.x);
+  var left = 0.0;
+  if (near > 0.0 && mark.x > 0.0) {
+    let detail = textureSampleLevel(lace,repeated,world/0.73+grain*0.08,0.0).ba;
+    let bits = smoothstep(0.48,0.62,detail.x*0.65+detail.y*0.35);
+    let caught = waterline*fresh*smoothstep(0.42,0.56,torn);
+    left = bits*near*max(caught,stain*smoothstep(0.055,0.23,mark.y+mark.z*0.75)*pieces);
+  }
+  let light = dot(ambient_from(vec3f(0.0,1.0,0.0)),vec3f(0.21,0.72,0.07));
   let alpha = cover + left*(1.0-cover);
-  return vec4f(light*foam.colour*(left/max(0.001,alpha)),alpha);
+  return vec4f(vec3f(light*0.93)*(left/max(0.001,alpha)),alpha);
 }
 "#
 
@@ -8603,12 +9355,25 @@ fn cs(@builtin(global_invocation_id) p: vec3u) {
     else { left = textureLoad(wide, was, 0); }
     steps = i32(beat.y);
   }
-  // Integer lifetimes are exact in half precision, including after a
-  // cold start. A second front can renew lace without turning it solid.
-  for (var i = steps - 1; i >= 0; i--) {
-    let born = birth(at, beat.x - f32(i), p.z, band);
-    let age = max(left.xy - 1.0, round(born * beat.zw));
-    left = vec4f(age, left.xy);
+  if (steps > 0) {
+    // Visit the lip every step. Sample the trail every 0.4 s, staggered
+    // across the water so the streaks do not all appear at once.
+    // Searching backwards skips the gaps once no lip can still be white.
+    let offset = i32(floor(dot(at, vec2f(2.0, 1.0))));
+    var past = max(left.xy - f32(steps - 1), vec2f(0.0));
+    var now = max(past - 1.0, vec2f(0.0));
+    var i = 0;
+    while (i < steps) {
+      let tick = i32(beat.x) - i;
+      let phase = (((tick + offset) % 24) + 24) % 24;
+      let born = birth(at, f32(tick), p.z, band);
+      let trail = select(0.0, smoothstep(0.38, 0.94, born), phase == 0);
+      let age = round(vec2f(born, trail) * beat.zw) - f32(i);
+      now = max(now, age);
+      if (i > 0) { past = max(past, age + 1.0); }
+      i += select(select(phase, 24, phase == 0), 1, i < i32(beat.z));
+    }
+    left = vec4f(now, past);
   }
   if (p.z == 0u) { textureStore(near_out, p.xy, left); }
   else { textureStore(far_out, p.xy, left); }
@@ -8695,16 +9460,24 @@ fn lifted(p: vec2f, many: u32, cell: f32) -> Lift {
 }
 // Keep the film left on the beach in step with the last breaker.
 fn surf_turn(shore: f32, at: vec2f) -> f32 {
+  return breaker_turn(shore,at,water.surf.w);
+}
+
+fn breaker_turn(shore: f32, at: vec2f, beat: f32) -> f32 {
   let faster = min(0.4, water.surf.x / (water.surf.x + 0.55));
   let travel = shore - faster * min(3.0, shore);
-  return water.surf.w + travel * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
+  return beat + travel * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
 }
 
 // How much higher the water stands for the waves that come in to the shore, so many seconds away from it, and how white they are. The same as `Surf.at` in
 // kit/water.blood; `at`: a place in the world.
 fn surf_at(shore: f32, at: vec2f) -> vec2f {
+  return breaker_at(shore,at,water.surf.w);
+}
+
+fn breaker_at(shore: f32, at: vec2f, beat: f32) -> vec2f {
   if (water.surf.x <= 0.0 || shore >= 9.0) { return vec2f(0.0); }
-  let turn = surf_turn(shore, at);
+  let turn = breaker_turn(shore,at,beat);
   let f = fract(turn);
   let wave = floor(turn) + smoothstep(0.55, 0.90, f);
   let many = 0.72 + 0.28 * of_turn(wave * 0.3876953125 + 0.011 * at.x - 0.017 * at.y).x;

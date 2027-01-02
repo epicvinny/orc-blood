@@ -576,6 +576,7 @@ pub fn Run.preview<G: Game>(r: Run<G>, between: f32, measured: Option<u32> = .No
     let p = Picture.new()
     p.measured = measured
     p.measured_scale = scale
+    p.inspection = r.free
     p.words.own_letters = r.own_letters
     p.calm = r.calm
     p.between = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }

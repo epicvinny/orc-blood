@@ -1,0 +1,25 @@
+namespace plain
+
+// No list of drops crosses to the card. The grid follows the eye in
+// whole cells, so a turn or a new view does not restart the rain.
+fn Painter.surface_spray(mut p: Painter, w: kit.Water) {
+    let rain = w.rain > 0.0
+    let gale = w.wind.level().length() > 11.0
+    if !rain && !gale { return }
+    if p.cards.weather == 0 {
+        let b = p.next
+        p.next += 2
+        p.cards.weather = b
+        p.shader(b, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$SPLASH_WEATHER_WGSL")
+        p.out.pipeline(b + 1, render.Pipeline { shader: b, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
+            targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+    }
+    p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .Some(render.DepthTarget { texture: DEPTH, read_only: true }))
+    p.out.use_pipeline(p.cards.weather + 1)
+    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(1, p.light.group())
+    p.out.use_group(2, WATER_GROUP)
+    if rain { p.out.draw(12, 32 * 32, 0, 0) }
+    if gale { p.out.draw(6, 32 * 32, 0, 32 * 32) }
+    p.out.end_pass()
+}

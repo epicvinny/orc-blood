@@ -44,16 +44,18 @@ fn WaterRoom.breakers(mut r: WaterRoom, w: kit.Water, side: u32) {
     let origin = kit.Waves {}
     origin.go(w, 0.0)
     let waves = origin.list()
-    let duration = w.foam_lasts.clamp(0.2, 4.0)
-    // Some crests fold in the same place for several steps. Count new area, not the repeated hits.
-    let active = (r.white / (1.0 + 0.70 * duration)).clamp(0.000001, 0.20)
+    // Of the observed white area about a third is breaking now.
+    let active = r.white / 3.0
     for n in 0..2u64 {
         let cell = CAP_WIDTH[n] / side.to_f32()
         let order: Vec<(f32, u64)> = []
         for i in 0..waves.len() {
             let one = waves[i]
             let long = 1.0 / (one.x * one.x + one.z * one.z).sqrt()
-            let much = pushes(one) * softly(3.0, 6.0, long / cell) / (1.0 + r.least * r.least / (long * long))
+            // A long swell carries small breaking waves on its back.
+            // Do not let it take all the places on either map.
+            let span = long / (0.5 * r.least + 8.0 * cell)
+            let much = pushes(one) * softly(3.0, 6.0, long / cell) / (1.0 + span * span)
             if much > 0.000001 { order.push((much, i)) }
         }
         order.sort_by { (a: (f32, u64), b: (f32, u64)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { a.1.cmp(b.1) } }
@@ -69,7 +71,7 @@ fn WaterRoom.breakers(mut r: WaterRoom, w: kit.Water, side: u32) {
             sum += strength * strength * 0.5
         }
         let rms = sum.sqrt()
-        r.caps.bands.push([cell, above(active * 2.0) * rms, above(active * 0.32) * rms, count.to_f32()])
+        r.caps.bands.push([cell, above(active * 1.75) * rms, above(active * 0.38) * rms, count.to_f32()])
     }
 }
 
@@ -84,10 +86,13 @@ fn Painter.caps(mut p: Painter, mut numbers: std.bytes.Bytes, at: kit.Vec3, w: k
     let steps = if p.water.caps.previous.is_some() { tick - old.tick } else { -1.0f32 }
     let frame = CapFrame { tick, layer: 1 - old.layer }
     // With two decay speeds a front first opens into holes and then vanishes.
-    let lasts = (w.foam_lasts * 60.0).round().clamp(12.0, 240.0)
-    let solid = (lasts * 0.24).round()
+    let lasts = (w.foam_lasts * 60.0).round().clamp(12.0, 1200.0)
+    let solid = (lasts * 0.24).round().min(15.0)
+    // The last streaks disappear after three decay times. Keep the
+    // remaining whole steps exactly representable in half precision.
+    let tail = (3.0 * lasts).min(1200.0)
     let b = std.bytes.Bytes.with_capacity(CAP_BYTES)
-    let _ = put(mut b, [tick, steps, solid, lasts])
+    let _ = put(mut b, [tick, steps, solid, tail])
     let drift = w.wind.level().times(0.02 * time)
     let centre = at.minus(drift)
     for n in 0..2u64 {
@@ -98,7 +103,9 @@ fn Painter.caps(mut p: Painter, mut numbers: std.bytes.Bytes, at: kit.Vec3, w: k
         // Sample cell centres, including the half cell at the camera.
         let _ = put(mut numbers, [frame.x[n] * cell - centre.x - 0.5 * cell, frame.z[n] * cell - centre.z - 0.5 * cell, 1.0 / CAP_WIDTH[n], (2 * frame.layer).to_f32() + n.to_f32()])
     }
-    let _ = put(mut numbers, [now - now.floor(), 1.0 / solid, 1.0 / lasts, 1.0])
+    // A loose patch stretches with the wind for as long as it lives.
+    // The fourth word is zero on a sea with no breakers.
+    let _ = put(mut numbers, [now - now.floor(), 1.0 / solid, 1.0 / tail, 0.03 * lasts * kit.STEP])
     for band in p.water.caps.bands { let _ = put(mut b, band) }
     for crest in p.water.caps.ridges { let _ = put(mut b, crest) }
     p.out.write_buffer(BREAKERS, 0, b.view_of())

@@ -41,7 +41,7 @@ fn Painter.prepare_tide_chart(mut p: Painter) {
     p.out.pipeline(CHART_PASS, render.Pipeline { shader: CHART_PASS + 100, layouts: [CHART_LAYOUT, CURRENT_LAYOUT], slots: [slot], targets: [.Rgba16Float, .R16Float], cull: 0 })
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct TideRock { thing: kit.Thing, mesh: u32, middle: kit.Vec3, half: kit.Vec3 }
 
 fn Painter.tide_rocks(p: Painter, t: kit.Thing, mut list: Vec<TideRock>) {
@@ -65,6 +65,12 @@ fn Painter.tide_plants(mut p: Painter, all: [kit.Cluster]) {
     if !rocks.is_empty() { p.water.tide.ready = false }
 }
 
+fn TideMove.near(a: TideMove, at: kit.Vec3, margin: f32) -> bool {
+    let x = a.x.to_f32()*a.cell + 24.0
+    let z = a.z.to_f32()*a.cell + 24.0
+    (at.x-x).abs() <= 24.0+margin && (at.z-z).abs() <= 24.0+margin
+}
+
 priv fn TideMove.touches(a: TideMove, middle: kit.Vec3, half: kit.Vec3) -> bool {
     let x = middle.x - a.x.to_f32() * a.cell
     let z = middle.z - a.z.to_f32() * a.cell
@@ -74,10 +80,50 @@ priv fn TideMove.touches(a: TideMove, middle: kit.Vec3, half: kit.Vec3) -> bool 
     (old_x - 24.0).abs() + half.x >= 24.0 || (old_z - 24.0).abs() + half.z >= 24.0
 }
 
+// Rows are in world space. Only a different list of obstacles needs
+// new instance data. An empty strip leaves the last rows available.
+fn Painter.solid_rows(mut p: Painter, move list: Vec<TideRock>) {
+    if list.is_empty() { return }
+    let same = list.len() == p.water.tide.solids.len()
+    if same {
+        for i in 0..list.len() {
+            if list[i] != p.water.tide.solids[i] { same = false ; break }
+        }
+    }
+    if same { return }
+    let order: Vec<(u32, u64)> = []
+    for i in 0..list.len() { order.push((list[i].mesh,i)) }
+    order.sort_by { (a: (u32, u64), b: (u32, u64)) -> std.Ordering => a.0.cmp(b.0) }
+    let bytes = std.bytes.Bytes.with_capacity(order.len() * THING_BYTES.to_u64())
+    let batches: Vec<(u32, u32)> = []
+    let (last, count) = (0u32, 0u32)
+    for (mesh, i) in order {
+        if count != 0 && last != mesh { batches.push((last,count)) ; count = 0 }
+        last = mesh
+        count += 1
+        let _ = thing_bytes(mut bytes, list[i].thing, kit.Vec3 {})
+    }
+    batches.push((last,count))
+    p.water.tide.solids = list
+    p.water.tide.batches = batches
+    if bytes.len() > p.water.tide.room {
+        if p.water.tide.room > 0 { p.out.free(SOLID_ROWS) }
+        p.water.tide.room = std.num.max(16384u64, bytes.len() * 2)
+        p.out.buffer(SOLID_ROWS, p.water.tide.room, render.VERTEX)
+    }
+    p.out.write_buffer(SOLID_ROWS, 0, bytes.view_of())
+}
+
 fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, basin: [f32; 5]) -> bool {
-    let b = std.bytes.Bytes.new()
-    let _ = put(mut b, basin)
-    p.out.write_buffer(TIDE_BASIN, 0, b.view_of())
+    // This transform is in world metres. The eye cannot change it.
+    let changed = !p.water.tide.ready
+    for i in 0..5u64 { if p.water.tide.basin[i] != basin[i] { changed = true } }
+    if changed {
+        p.water.tide.basin = basin
+        let b = std.bytes.Bytes.new()
+        let _ = put(mut b, basin)
+        p.out.write_buffer(TIDE_BASIN, 0, b.view_of())
+    }
     p.out.pass(1, [render.ColorTarget { texture: CHANNEL, clear: .Some([0.0,0.0,0.0,0.0]) },
         render.ColorTarget { texture: MOUTH, clear: .Some([1.0,0.0,0.0,0.0]) }], .None)
     let (low, high) = (level, level)
@@ -110,33 +156,26 @@ fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, ba
         if (q.hollows.any { h => t.at.minus(h.at).length() < h.wide }) { continue }
         p.tide_rocks(t, mut things)
     }
-    let groups: Vec<Vec<kit.Thing>> = Vec.filled(p.counts.len(), [])
-    let rows = 0u64
+    let rows: Vec<TideRock> = []
     for list in [p.water.tide.rocks.view_of(), things.view_of()] {
         for r in list {
             if r.middle.y - r.half.y > high + 0.4 || r.middle.y + r.half.y < low - 3.0 || !at.touches(r.middle, r.half) { continue }
-            groups[r.mesh.to_u64()].push(r.thing)
-            rows += 1
+            rows.push(r)
         }
     }
-    let bytes = std.bytes.Bytes.with_capacity(rows * THING_BYTES.to_u64())
-    for group in groups { for t in group { let _ = thing_bytes(mut bytes, t, kit.Vec3 {}) } }
-    if bytes.len() > p.water.tide.room {
-        if p.water.tide.room > 0 { p.out.free(SOLID_ROWS) }
-        p.water.tide.room = std.num.max(16384u64, bytes.len() * 2)
-        p.out.buffer(SOLID_ROWS, p.water.tide.room, render.VERTEX)
-    }
-    if rows > 0 { p.out.write_buffer(SOLID_ROWS, 0, bytes.view_of()) }
+    let occupied = !rows.is_empty()
+    if occupied { p.solid_rows(move rows) }
     p.out.pass(1, [render.ColorTarget { texture: SOLID_TOP, clear: .Some([-60000.0,0.0,0.0,0.0]) }],
         .Some(render.DepthTarget { texture: SOLID_DEPTH, clear: .Some(0.0) }))
-    if rows > 0 {
+    if occupied {
         p.out.use_pipeline(SOLID_PASS)
         p.out.use_group(0, SOLID_GROUP)
         p.out.vertices(1, SOLID_ROWS, 0)
         let first = 0u32
-        for i in 0..groups.len() {
-            let count = groups[i].len().to_u32()
-            if count > 0 { p.mesh_draw(i.to_u32(), count, first) ; first += count }
+        for i in 0..p.water.tide.batches.len() {
+            let (mesh, count) = p.water.tide.batches[i]
+            p.mesh_draw(mesh, count, first)
+            first += count
         }
     }
     p.out.end_pass()

@@ -385,7 +385,7 @@ fn brook() -> kit.River {                                           // cuts from
   To follow a measured current more closely, use `river.charted(0, drift)` and name its pictures in `fn river_maps() -> Vec<kit.RiverMap>`.
   Put one `kit.Drift { beat, first, second }` at each cut. The beat advances by one between alternating lines.
   Each line keeps its speed in metres per second until its share reaches zero. Use positive speeds and set `uneven` to zero.
-  The rules use the same triangles as the near ribbon. Cell depths measure from the surface to the bed. Use negative depths on dry ground.
+  The rules and the ribbon include the same lift over a long drop, up to 17 cm. Near the eye the ribbon rounds crests within 5 cm of the surveyed triangles. Cell depths measure from the surface to the bed. Use negative depths on dry ground. At a falling sheet, subtract `RiverPoint.lift` from `cell.deep` to get the thickness of water above the air gap.
   The file layout is below.
   Bubbles from each wet cell travel with the current into the rows below, fading faster in slow water. A dry row stops the trail. This changes only the picture. Set `river_foam` to zero for clear water and `riffles` to zero to keep just the measured surface and wakes.
 
@@ -395,7 +395,9 @@ current part round solid things. Supply the ground in `basin`. The
 picture looks down at that ground, river cuts and solid triangles,
 including planted copies. A deck over 40 cm clear lets water through.
 These obstacles stay put. For a moving body use `p.stirs`, or
-`p.hollows` for a boat. Where the water breaks it carries foam and
+`p.hollows` for a boat. With `p.ripples`, the two pushes in each step
+also part the water and leave a wake. Mark the same bodies' stirs
+`local` so they do not push twice. Where the water breaks it carries foam and
 air downstream, even after the rush is over. A charted current already
 includes a steady fall and its foam. Only a change from that current
 adds lift, slope, speed, foam or air. A receding wave leaves a wet
@@ -411,6 +413,13 @@ Run `node tools/test-tide.mjs` in the engine to test the card.
 
 **What goes through water:** each foot, swimmer and keel gets a `kit.Wake`.
 
+For a body that stays in a stream, call `g.waves.part(at, speed, wide, here)`
+after `go` each step. Supply its speed over the ground, width in metres
+and the local `WaterSpot`. Even at rest the body parts a running stream.
+`Waves.at` includes the bow and hollow until the next `go`. The usual
+`p.stirs` draws them and the two diverging crests. With tides enabled
+the current carries away the foam.
+
 ```blood
 let struck = g.steps.wade(mut g.waves, foot, 0.16)                   // in each step: its lowest point, and metres across
 if struck > 1.2 { g.splashed = foot ; g.splashed_at = g.clock }     // it has just come down in the water, so many metres a second fast
@@ -419,6 +428,7 @@ p.stirs = g.waves.stirs()                                            // in draw
 p.splash(g.seed, g.splashed, since, 1.0)                             // drops and mist, `since` in seconds
 ```
 
+- If you already have `let here = g.waves.at(foot)` this step, use `g.steps.wade_in(mut g.waves, foot, 0.16, here)` to share that sample.
 - It leaves rings that run out, and many of them make a wake. `g.waves.stir(place, 0.5, 0.08, 0.6)` is one by hand, for a stone that falls in: metres wide, metres high, and how much foam stays for a while. There are 64 at most, each for 4 s. They lift what swims, too.
 
 **A moving patch of ripples.** With `waters()` and `clusters()` on, keep a `kit.Ripples {}` in the game. Call
@@ -437,7 +447,15 @@ straight alpha in both. The third holds motion to the next frame in red and gree
 Push a `kit.LitCard` into `p.lit_cards` with a strip, a position, width and height in metres and a fractional frame starting at zero.
 Cells run across, then down. A negative width mirrors the strip. Use `floor` for a soft cut at a given height.
 For flying drops push a `kit.Spray` into `p.sprays` with age in seconds and up to 60 drops. A steady source can add mist and wind.
-Allow up to 256 of each kind in one picture. Spray alone needs no files.
+Set `bursts: true` to throw groups of drops from a steady source. Set `crown` to a height in metres to use
+the last 16 of the 60 places for a torn rim. It opens once on impact or follows a steady source.
+Set `p.sea_spray = true` for rain to strike the sea and wind above 11 m/s to tear spray off crests.
+For falling rain, give a `.Rain` emitter the width of the drop in metres (try `size: 0.0015`)
+and the exposure time in seconds (`trail: 0.02`). Set `collide: true` for small crowns on solid surfaces.
+It uses the water's rain and wind on high and cinema when the eye is within 14 m above sea level.
+Allow up to 256 of each kind in one picture. Spray alone needs no files. Cards draw in the order supplied.
+When leaving out distant sources in draw, use `let eye = p.inspection ?? p.camera` after setting the game camera.
+This includes the free camera used by tools. Keep setting `p.camera` as usual.
 
 **What swims:**
 
@@ -476,7 +494,7 @@ let here = g.waves.at(g.man.at)
 | `color`, `bed_tint`, `absorbs`, `glow` | Deep colour, tint of wet stones, light lost per metre of red, green and blue (0.69 takes half), and low sun through the crests. Use white for a bed already painted wet. |
 | `river_bed` | Optional tint for the ground under a river. Set it to `.Some(kit.rgb(0xB8C5B0))` for clearer water over green stones. It fades to `bed_tint` at the mouth. |
 | `dive` | Off by default. A submerged camera sees light fade through water, a moving window into the air and the bed below. Within two metres above water it also sees reflected sunlight under low overhangs and on the sides of posts in the sea. `net` sets its strength. |
-| `foam`, `foam_color`, `foam_lasts` | Wind foam from 0 to 4 times the usual share, colour of froth and seconds to about a third of the foam, 0.2 to 20. River cells and wakes carry their own foam. |
+| `foam`, `foam_color`, `foam_lasts` | Wind foam from 0 to 4 times the usual share, colour of froth and seconds to about a third of the old foam. The streaks disappear after three times `foam_lasts`, at most 20 seconds. River cells and wakes carry their own foam. |
 | `mirrors`, `land`, `net` | Reflection strength, share of the reflection taken by land in the picture, and strength of the sun's moving pattern on the bed. Each runs from 0 to 1. |
 | `gusts`, `rain` | Patches of wind and rings from rain, each from 0 to 1. Gusts leave smooth lanes between groups of waves and break up distant reflections. Draw falling rain separately. |
 | `bank_shade` | Between 0 and 1, how much of the surrounding light takes the tint of the bed in water less than 1.35 m deep. White leaves the light alone. |

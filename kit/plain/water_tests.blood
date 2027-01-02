@@ -164,6 +164,43 @@ test "the sheet and the light follow the chosen water level without remaking the
         if level > 0 { assert !(of(all, 4).any { w => w[0] == WATER_MAPS }) }
     }
 }
+test "even the coarsest slope map moves by whole cells when the eye moves" {
+    for level in 0..4u32 {
+        let p = Painter.new(std.num.min(level, 2))
+        p.start_image(level)
+        p.prepare([])
+        let work = water_work(level)
+        let cells = work.side >> (work.sizes - 1)
+        let q = sea_picture(kit.Water.breeze())
+        q.camera.at = kit.vec3(-37.3, 3.0, 119.8)
+        let all = painted(mut p, q, 1280, 720)
+        let numbers = of(all, 3).filter { w => w[0] == WATER_NUMBERS }
+        let maps = of(all, 4).filter { w => w[0] == WATER_MAPS }
+        assert maps.len() == 1 && maps[0][1] == work.side && maps[0][2] == work.side
+        for i in 0..4u64 {
+            let at = 3 + (2 + i) * 4
+            let width = std.f32.from_bits(numbers[0][at + 2])
+            let x = std.f32.from_bits(numbers[0][at]) + q.camera.at.x
+            let z = std.f32.from_bits(numbers[0][at + 1]) + q.camera.at.z
+            for metres in [x, z] {
+                let place = metres * cells.to_f32() / width
+                assert (place - place.round()).abs() < 0.0001
+            }
+            if i == 0 && level >= 2 {
+                assert kit.WAVES_FULL * work.side.to_f32() >= 5.0 * width
+            }
+        }
+        assert p.wrong.is_empty()
+    }
+}
+test "a longer footprint loses more slope even when the mean stays flat" {
+    let p = ready([])
+    let _ = painted(mut p, sea_picture(kit.Water.breeze()), 640, 360)
+    let lost = p.water.lost
+    assert lost.len() == 16 && lost[0] > 0.0
+    for i in 1..16u64 { assert lost[i] >= lost[i - 1] }
+    assert lost[5] > lost[1] && lost[9] > lost[5]
+}
 test "the sea can stop at the first ripple map too fine for a pixel" {
     for i in 1..4u64 {
         let (wide, _, _, _) = SKINS[i]
@@ -171,6 +208,48 @@ test "the sea can stop at the first ripple map too fine for a pixel" {
         assert wide > 0.0 && wide < last
     }
 }
+test "the sea takes air under broken foam only above 15 cm of swell" {
+    let p = ready([])
+    for height in [0.0f32, 0.14, 0.16, 0.30] {
+        let w = kit.Water { wind: kit.Vec3 {}, swell: height }
+        let sent = of(painted(mut p, sea_picture(w), 640, 360), 3).filter { b => b[0] == WATER_NUMBERS }
+        let tall = std.f32.from_bits(sent[0][4])
+        assert (tall - height).abs() < 0.0001
+        assert (tall > 0.15) == (height > 0.15)
+    }
+    assert WATER_LIGHT_WGSL.contains("smoothstep(0.15, 0.30, water.rest.y) * froth.cover")
+    assert WATER_LIGHT_WGSL.contains("min(air, broken)")
+}
+test "a nearby ripple can still turn the reflection of a cloud" {
+    // At ten metres the first map must still contribute even at a low angle.
+    let (wide, _, _, _) = SKINS[0]
+    let pixel = 10.0f32 / 1080.0
+    let across = pixel.max(pixel * 0.25 / 0.1)
+    assert across * (1.0 + 4.0 * 0.24) / wide < 0.025
+    assert WATER_WGSL.contains("mix(0.24, 1.0, smoothstep(30.0, 62.0, far))")
+    assert WATER_LIGHT_WGSL.contains("smoothstep(0.02, 0.36, r.y)")
+}
+test "the reflection of a far bank grows along the view and narrows across it" {
+    assert WATER_LIGHT_WGSL.contains("vec3f(look.x, down, look.z)")
+    assert WATER_LIGHT_WGSL.contains("vec2f(1.0 - 0.64 * bank_view, 1.0 + 0.40 * bank_view)")
+    // Even at full stretch, the lower sample is above the reflected
+    // horizon. Otherwise it can catch the ground in front of the bank.
+    for up in [0.05f32, 0.10, 0.20, 0.50] {
+        let reach = (up * 0.56).max(0.025) * 1.40
+        assert reach < up
+    }
+}
+test "moonlight limits the sea and its foam together without clipping one channel" {
+    assert WATER_LIGHT_WGSL.contains("sea_water && (risen < 0.28 || frame.more.x > 0.0)")
+    assert WATER_LIGHT_WGSL.contains("let limit = 2.0 * luminance;")
+    assert WATER_LIGHT_WGSL.contains("color *= mix(1.0, min(1.0, limit / max(peak, 0.000001)), night);")
+    let light: f32 = 0.125
+    let peak: f32 = 1.0
+    let scale = (2.0 * light / peak.max(0.000001)).min(1.0)
+    assert peak * scale == 0.25
+    assert 0.5 * scale == 0.125
+}
+
 test "the short waves fit even the smallest map and tell the light their cells per metre" {
     for level in 0..4u32 {
         let p = Painter.new(std.num.min(level, 2))
@@ -389,6 +468,41 @@ test "a stone under forty centimetres of river keeps its red even at a grazing a
         assert ratio > 0.69 && ratio < 0.77
     }
 }
+test "each metre of clear sea takes the same share of light from the bed" {
+    let p = ready([])
+    let sent = of(painted(mut p, sea_picture(kit.Water {}), 640, 360), 3).filter { w => w[0] == WATER_NUMBERS }
+    let green = std.f32.from_bits(sent[0][3 + 16 * 4 + 1])
+    assert WATER_LIGHT_WGSL.contains("refracted, shelf), refracted, sea_water)")
+    // Twenty metres out from an eye two metres up. The fourth metre
+    // must still return enough green to sample the ground.
+    let down = 2.0f32 / (20.0f32 * 20.0 + 4.0).sqrt()
+    let metre = 1.0f32 / (0.4375 + 0.5625 * down * down).sqrt() + 1.0f32 / (0.4375f32 + 0.5625 * 0.6 * 0.6).sqrt()
+    let kept = (-green * metre).exp()
+    let four = (-4.0 * green * metre).exp()
+    assert (four - kept * kept * kept * kept).abs() < 0.00001
+    assert four > 0.003 && four < 0.02
+}
+test "neighbouring currents can pull sea foam apart for at most the life of a raft" {
+    // Check the split in the shader too. Carrying the local flow in trace
+    // as well as in the two rafts used to stretch them for the whole game.
+    assert WATER_WGSL.contains("let trace = world - 0.02 * water.wind.xy * water.rest.w;")
+    assert WATER_LIGHT_WGSL.contains("shear = vec4f(gx, gy);")
+    assert FOAM_WGSL.contains("p - step_ * age.x") && FOAM_WGSL.contains("p - step_ * age.y")
+    let life = 0.625f32
+    for seconds in [0.0f32, 8.0, 600.0, 600.125] {
+        for phase in [0.0f32, 0.5] {
+            let cycle = seconds / life + phase
+            let age = cycle - cycle.floor() - 0.5
+            for (a, b) in [(0.0f32, 1.0f32), (-0.4, 0.5), (1.5, 1.55)] {
+                let trace = 3.0 - 0.02 * 10.0 * seconds
+                let left = trace - a * life * age / (1.0 + a.abs() * 0.095)
+                let right = trace + 0.1 - b * life * age / (1.0 + b.abs() * 0.095)
+                assert (right - left - 0.1).abs() <= life * (a - b).abs() + 0.0001
+            }
+        }
+    }
+}
+
 /// What `lifted` in waves.wgsl makes of the numbers that the card gets: the same sum, written once more.
 priv fn lifted_by(words: [u32], first: u64, many: u64, x: f32, z: f32) -> kit.Vec3 {
     let out = kit.Vec3 {}
@@ -425,7 +539,10 @@ test "rings and boats are drawn into their maps only while there are any" {
     assert !(of(none, 13).any { w => w[0] == WATER_PIPELINES + 8 })
     q.time = 8.0
     q.stirs = [kit.Stir { at: kit.vec3(2.0, 0.0, -4.0), when: 7.0, wide: 0.4, high: 0.05 }, kit.Stir { at: kit.vec3(900.0, 0.0, 0.0), when: 7.5, wide: 0.4, high: 0.05 }]
+    assert rings_of(q, q.time, 512).maps[0][3] == 0.0
     q.hollows = [kit.Hollow { at: kit.vec3(0.0, 0.0, -6.0), long: 4.0, wide: 1.2 }]
+    let maps = rings_of(q, q.time, 512).maps
+    assert maps[0][3] == 1.0 && maps[1][3] == 1.0
     let some = painted(mut p, q, 640, 360)
     // the near map and the wide one, each with the ring that is near and the boat
     let squares = of(some, 17).filter { w => w[0] == 6 && w[1] == 2 }

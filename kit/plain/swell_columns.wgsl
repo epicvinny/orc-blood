@@ -12,6 +12,8 @@ fn write_wave(p: vec3u, f: Fields) {
   let xz = chop * f.lean.w;
   let j = xx * zz - xz * xz;
   let lean = (vec2f(zz, xx) * f.lean.xy - xz * f.lean.yx) / max(j, 0.18);
-  textureStore(skin, p.xy, p.z, vec4f(lean, j, f.shape.x));
+  // The smaller copies average both slope and squared slope. Their
+  // difference tells the light how much a patch ripples even on a flat mean.
+  textureStore(skin, p.xy, p.z, vec4f(lean, j, dot(lean, lean)));
   textureStore(skin, p.xy, p.z + 4u, vec4f(chop * f.shape.z, f.shape.x, chop * f.shape.w, j));
 }

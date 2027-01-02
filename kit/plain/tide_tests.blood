@@ -191,3 +191,52 @@ test "the water patch moves by whole cells and restarts after a cut" {
     assert a.dx == 1 && a.dz == 0 && a.count == 1 && a.blend == 0.5
     assert t.follow(kit.vec3(25.0,0.0,0.0),0.0,0.0).count == 100
 }
+
+test "a cut takes only the available pairs of moving bodies" {
+    let zero: [f32; 28] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let r = kit.Ripples {}
+    let feet = [kit.Plough { radius: 0.12, speed: kit.RIGHT }, kit.Plough {}]
+    for i in 0..6u32 { r.step(i, kit.AHEAD, kit.RIGHT, feet, kit.RippleWeights { outer: zero, inner: zero }) }
+    let b = std.bytes.Bytes.new()
+    assert tide_feet(mut b, r, 0) == 0 && b.len() == 0
+    assert tide_feet(mut b, r, 100) == 95 && b.len() == 6 * 96
+    assert tide_feet(mut b, r, 1) == 1 && b.len() == 7 * 96
+}
+
+test "the same obstacles and a second look need no new commands" {
+    let p = ready([])
+    let q = a_picture()
+    let at = kit.Vec3 {}
+    let rock = TideRock { thing: kit.Thing { shape: .Box, at }, mesh: 1, middle: at, half: kit.RIGHT }
+    p.solid_rows([rock, TideRock { mesh: 0, ..rock }, rock])
+    assert p.water.tide.batches.len() == 2 && p.water.tide.batches[1].1 == 2
+    let size = p.out.bytes().len()
+    p.solid_rows([rock, TideRock { mesh: 0, ..rock }, rock])
+    assert p.out.bytes().len() == size
+    p.solid_rows([rock])
+    assert p.out.bytes().len() > size
+    let start = p.out.bytes().len()
+    let once = 0u64
+    for n in [1u32, 1, 0, 1, 2] {
+        let data = std.bytes.Bytes.new()
+        if n != 0 { data.push_u32_le(n) }
+        p.tide_push(move data)
+        if once == 0 { once = p.out.bytes().len() - start }
+    }
+    assert once > 0 && p.out.bytes().len() - start == 2*once
+    q.camera.at = at
+    q.time = 1.0
+    p.water.tide = Tide { side: 384, ready: true, x: -192, z: -192, tick: 60, seen: 1.0 }
+    let before = p.out.bytes().len()
+    let commands = p.clusters.extra.len()
+    p.paint_tide(q,0.0,[0.0,0.0,0.0,0.0,0.0])
+    assert p.out.bytes().len() == before && p.clusters.extra.len() == commands
+    q.time += kit.STEP
+    p.paint_tide(q,0.0,[0.0,0.0,0.0,0.0,0.0])
+    assert p.clusters.extra.len() > commands && p.water.tide.done == 1
+    for i in 62..300u32 {
+        q.time = i.to_f32()*kit.STEP
+        p.paint_tide(q,0.0,[0.0,0.0,0.0,0.0,0.0])
+        assert p.water.tide.done == i-60
+    }
+}

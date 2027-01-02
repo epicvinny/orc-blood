@@ -133,6 +133,6 @@ fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: 
     let current = charted(b0).yz*(1.0-b0.sea);
     momentum = current + (q.yz-current) / max(drag,speed/stage.speed);
   }
-  let next = vec4f(q.x,momentum,old.w);
+  let next = checked_column(vec4f(q.x,momentum,old.w),b0);
   if (stage.finish == 0u) { trial[j] = next; } else { state[j] = next; }
 }

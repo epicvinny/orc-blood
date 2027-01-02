@@ -109,6 +109,25 @@ test "walls stop, and one slides along them" {
     assert w.at.x > 6.0
     assert w.at.y.abs() < 0.01
 }
+test "who is stuck between two stones has no speed left, and gets away as fast as ever" {
+    // the gap is a tenth of a metre too narrow
+    let level = [floor(), cylinder(vec3(-0.95, 0.5, -3.0), 0.6, 2.0), cylinder(vec3(0.95, 0.5, -3.0), 0.6, 2.0)]
+    let w = walker(Vec3 {})
+    for _ in 0..120u64 { w.step(AHEAD, false, false, level) }
+    let at = w.at
+    w.step(AHEAD, false, false, level)
+    assert w.bumped && w.on_ground()
+    assert w.at.far_from(at) < 0.0001
+    assert w.steer.velocity.level().length() < 0.001
+    let free = walker(Vec3 {})
+    rest(mut free, level, 5)
+    let from = free.at.z
+    for _ in 0..20u64 {
+        w.step(AHEAD.times(-1.0), false, false, level)
+        free.step(AHEAD.times(-1.0), false, false, level)
+    }
+    assert ((w.at.z - at.z) - (free.at.z - from)).abs() < 0.02
+}
 test "nobody runs out of a room, and it is as big as it says" {
     let level = room(13.0, 9.0, 2.4, 0.3)
     assert level.len() == 5

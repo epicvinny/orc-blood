@@ -8,6 +8,67 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- A fall hangs in long threads with dark glass between them, crisp beside the eye and softer from nine metres on. Until now it was one grey veil.
+- River foam seen from close by has crisp edges, holes and dark water between its strands. The open shutter and the soft edge that stand for detail within a pixel far away had turned it to milk in front of a player who wades. Each stretch of a river turns its rafts of foam over in its own time, so the water no longer boils in one rhythm.
+- The clear lip of a short river drop shows only at a real drop, carries threads of air and is no longer a green sheet. Milk in returning water takes the colour of the sky.
+- A river follows one mirrored ray instead of three and gathers up and down at its end. The picture stays and the river costs a fifth less.
+- A walker stuck between two walls has no speed left. Until now a part of it stayed, and a figure that goes by it walked on the spot.
+- Thin rain can be seen again. A drop narrower than one sample of the veil keeps more light than it covers, because it gathers the bright sky.
+- A storm wave runs up a beach as one rounded front: the drawn height of the simulated water follows the depth of still water instead of the moving waterline, which had left rows of teeth half a metre high.
+- The strands on a river fade smoothly as fresh foam replaces them. Long ripples stay over the bed through a bend.
+
+- At dusk and after dark the light scattered by river foam and submerged bubbles follows the dimming sky.
+
+- A short river drop runs clear over the lip before breaking into streaks.
+
+- Quiet shallows reflect more of the sky. In a pool the white gathers over shelves.
+
+- Short ripples soften the view through a river. Only longer waves shift the bed, by less in shallow water.
+
+- River reflections follow the crests of the ribbon up close. The film of foam shades its own edges and leaves strings of bubbles where the current slows.
+
+- River foam is seen through an open shutter of a sixtieth of a second and lies in softer, larger strands. The water between them carries its bubbles, and ripples no longer draw hatching where a current fans out.
+- At twilight the sea loses the purple cast where warm and blue sky mix. Moonlit foam and reflections share a brightness limit set by the light on the water.
+
+- A clear sea shows the bed farther from shore. Stones lose contrast with the light lost on the way down and back up.
+
+- In a light wind the sea keeps the shape of a distant bank and stretches its reflection towards the eye.
+
+- Strong wind tips the tops of waves forward and tears foam into streaks. Old foam fades over three times `Water.foam_lasts`, up to 20 seconds.
+
+- Close ripples break up the reflection of clouds at sea. Only breaking waves at least 15 cm high let air lighten the water beneath their foam.
+
+- Charted rivers round the crests of nearby standing waves. Where the sheet leaps clear of a long drop the rules now include its rise, up to 17 cm. No change to the map is needed.
+- Small waves only wet the foot of a bank. Breakers spread a thin clear film with patches of white on the stones.
+
+- A second view of the same nearby water reuses the first. Moving the patch uploads obstacles only when the list changes.
+
+- Waves advance through their earlier phases at a camera cut. The wash runs up a bank and drains, leaving broken foam on wet ground.
+
+- Nearby crests draw with softer corners. The water still advances with the full height of each wave.
+
+- With tides on, each moving body in `Ripples.step` parts the water and leaves a wake carried by the current.
+
+- A damaged column of nearby water returns to its chart before it can spread a bad number or a speed over 12 metres a second.
+
+- River pools show the dark bank and the last flecks of drifting foam. Thin falls let the rock show through. Spray extends the wet band on a river bank to 1.45 times `Water.damp`.
+- Charted rivers round the crests of nearby standing waves. Where the sheet leaps clear of a long drop, the water level and depth include its rise of up to 17 cm in both the rules and `River.points`. No change to the map is needed.
+- A current turning round a bank no longer stretches sea foam into finer and finer threads as time passes.
+
+- Short waves soften the sea's reflection more along the view than across it. Distant banks keep their outline, the bed fades past the shallows and foam trails downwind from breaking crests.
+- River pools show the dark bank behind drifting patches of foam. Suspended bubbles give the returning current a pale green tint. Thin falls let the rock show through. Spray extends the wet band on a river bank to 1.45 times `Water.damp`.
+- Charted rivers round the crests of nearby standing waves. Where the sheet leaps clear of a long drop, the water level and depth include its rise of up to 17 cm in both the rules and `River.points`. The painter leaves the air gap (`RiverPoint.lift`) out of the water thickness. No change to the map is needed.
+- Mist spreads along the surface and takes its colour from the sky.
+
+- Thin rain keeps its coverage below one pixel. It softens close to the eye and opens into a small crown on contact.
+
+- Set `Picture.sea_spray` on high or cinema for small crowns in rain and spray from breaking waves in strong wind.
+
+- A `Spray` can throw drops in `bursts` or raise a torn `crown` around a moving source or a single impact.
+
+- `Picture.inspection` gives draw the free camera for culling. `Wake.wade_in` shares a water sample. Cards and spray outside the view skip the pass.
+- **Breaks** Lit cards used to be sorted by distance. Supply overlapping cards in drawing order, furthest first.
+
 - A steady `Spray` carries its mist with the wind in torn wisps, throws short streaks, and is left out beyond 54 m of the last camera.
 - Strands of foam swing in long bends and no longer fold into loops. Where foam heaps up, its lumps are nearly round.
 - Nearby water follows the measured current of a river with a map. Smooth whirls bend the strands of foam, and the filter counts how much a shearing current squeezes them.
@@ -84,6 +145,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `Waves.part` raises a bow wave and parts the current around a moving or standing body. Nearby simulated water carries the foam downstream.
+
 - `kit.WalkView` turns another walker's place, speed and facing into a smooth step for his figure when his keys are unknown.
 - `actor.led(..)` lets recordings lead a body, in place of `treads`. It goes the way of the recorded person and is softly drawn to the walker, so it falls into a run, and runs on and plants a foot before it turns round. `MotionSet.leads` and `MotionSet.group` take the recordings, several blend at once, and a foot stays where it came down. Actors without it are as before. See "When the recordings lead" in the kit guide.
 
@@ -135,6 +198,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
 - Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
 - River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
+- `orc retarget` turns a capture whose root is already turned at its first key back by that heading: the pose looks ahead at the first key, the path begins in the direction the take begins with, and the turn counts from zero (a start that re-faces, a turn on the run, a spin).
 - `orc retarget` also carries collar bones, the upper arm, thigh and forearm twist joints, a second back joint and the three joints of each finger of both hands when the source and the figure name them alike.
 
 - The blade shader avoids a name reserved by the graphics card.
@@ -323,6 +387,10 @@ For those who change the engine: whoever changes something that a game notices w
 - `.High(much)` in a `.GoWith` of `orc make` says how high the feet go: 1 as they do by themselves, 2 for a runner who throws his heels up to his seat, 0.6 for somebody who shuffles. No knee folds further than people's do, however high.
 
 ### Mended
+- Wind draws spray mist out into thin folds. They take their light from the sky and fade into the surface behind them.
+- A burst of spray leaves thin, sky-lit threads. Drops share their light over the distance they fly in a sixtieth of a second and fade at solid surfaces.
+
+- Shore foam and the wet sheen leave the inside of a hull and high decks dry.
 
 - Layered ground skips texture reads where even the highest point of a tile would stay buried.
 - A tall inspection view keeps room on either side for the whole stride, even when a runner turns across the camera.

@@ -12,7 +12,18 @@ struct Veil { @location(0) color: vec4f, @location(1) weight: f32 }
   if (cover <= 0.0) { discard; }
   var light = m.light.rgb;
   let t = frame.more.w + m.look.z;
-  if (k == HEAT) {
+  if (k == RAIN || k == RAIN_HIT) {
+    let behind = textureSampleLevel(background, air_sampler, uv, 0.0).rgb;
+    let sky = sun.ambient_up.rgb + 0.07 * sun.sun_light.rgb * cloud_shade(m.centre);
+    light = max(behind, light * sky);
+    if (k == RAIN_HIT) {
+      let edge = 0.82 * q.x * q.x - 0.14 + 0.24 * sin(q.x * 16.0 + m.look.z);
+      cover *= (1.0 - smoothstep(edge - 0.22, edge + 0.1, q.y)) * smoothstep(0.0, 0.42, 1.0 - r2);
+    } else {
+      let skyward = textureLoad(solid, vec2i(uv * frame.size.xy), 0) == 0.0;
+      cover *= select(1.0, 0.09, skyward) * (1.0 - smoothstep(0.0, 1.0, r2));
+    }
+  } else if (k == HEAT) {
     // Read the scene before adding sparks. Do not pull a foreground
     // shape across the heat when it meets a wall.
     let curl = vec2f(flicker(q, t * 4.6), flicker(q.yx, -t * 3.2));

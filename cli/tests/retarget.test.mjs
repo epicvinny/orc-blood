@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { around, gltf, tree, up } from '../lib/capture.mjs';
+import { around, gltf, rotate, tree, up } from '../lib/capture.mjs';
 import { fit } from '../lib/limbs.mjs';
 import { moves } from '../lib/retarget.mjs';
 import { readGlb } from '../lib/glb.mjs';
@@ -63,6 +63,22 @@ test('explicit joint names and source seconds give a new take at 60 Hz', () => {
   assert.ok(Math.abs(m.path.at(-1)[2]+0.6) < 1e-6);
   assert.throws(() => fit(a, b, { map, rate: 0 }), /rate/);
   assert.throws(() => fit(a, b, { map, end: 2 }), /end/);
+});
+
+test('a root already turned at the first key is turned back: the pose looks ahead, the turn counts from zero', () => {
+  const base = person(1, false);
+  const turned = { ...base, sample(t) {
+    const local = structuredClone(base.rest);
+    local[0].p = [0, 0, t];
+    local[0].q = around(up, 0.5 - t);
+    return base.world(local);
+  } };
+  const b = person(1, false), m = fit(turned, b);
+  assert.ok(Math.abs(m.path[0][2]) < 1e-9 && Math.abs(m.path.at(-1)[2] + 1.01) < 1e-6, 'the turn counts from zero');
+  const expect = rotate(around(up, -0.5), [0, 0, 1.01]);
+  assert.ok(Math.abs(m.path.at(-1)[0] + expect[0]) < 1e-3 && Math.abs(m.path.at(-1)[1] - expect[2]) < 1e-3, 'the path begins in the direction the take begins with');
+  const sample = b.world(m.frames[0]);
+  for (const j of [1, 4, 5, 8, 11]) for (let k = 0; k < 3; k++) assert.ok(Math.abs(sample[j].p[k] - base.bind[j].p[k]) < 1e-6, `joint ${j} axis ${k} looks ahead`);
 });
 
 test('collar, twist, back and finger joints follow by name on both rigs', () => {

@@ -15,6 +15,7 @@ struct Source {
 @group(3) @binding(2) var air_sampler: sampler;
 const POLLEN = 0u;
 const RAIN = 1u;
+const RAIN_HIT = 9u;
 const SNOW = 2u;
 const LEAF = 3u;
 const DUST_MOTE = 4u;
@@ -127,6 +128,7 @@ fn contact(p: vec3f) -> f32 {
   if (reach < frame.matrix[3].z || fade <= 0.0001) { return out; }
   let right = normalize(frame.right.xyz);
   let up = normalize(frame.up.xyz);
+  var hit = false;
   if ((flags & 1u) != 0u) {
     // A short swept segment. Stop at the first visible crossing, not
     // behind the surface. A raindrop spreads out at the contact.
@@ -138,9 +140,26 @@ fn contact(p: vec3f) -> f32 {
       let along = -now / max(was - now, 0.00001);
       p -= back * along + frame.ahead.xyz * 0.015;
       fade *= 1.0 - along;
-      if (k == RAIN) { width *= 4.0 + 5.0 * along; long = width * 0.42; }
+      if (k == RAIN) {
+        hit = true;
+        width = (0.028 + 0.035 * along) * (0.8 + 0.4 * b.x);
+        long = 0.031 * (1.0 - along * along);
+        p.y += 0.42 * long;
+        fade *= 1.0 - smoothstep(4.0, 9.0, reach);
+      }
       end = vec3f(0.0);
     }
+  }
+  if (k == RAIN && !hit) {
+    // The veil is half resolution. Spread a thin drop over one sample.
+    // Keeping exactly the light that it covers hides all rain: a drop
+    // gathers the bright sky, so a wide streak keeps more than its share.
+    // Near the eye it is out of focus.
+    let pixel = 4.0 * reach * length(frame.up.xyz) * frame.size.w;
+    let blur = 0.012 * (1.0 - smoothstep(0.3, 2.8, reach));
+    let drawn = max(width + blur, pixel * 1.35);
+    fade *= 3.0 * pow(width / max(0.00001, drawn), 0.3) * smoothstep(0.4, 1.9, reach);
+    width = drawn;
   }
   let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1), vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
   // Let the top move sideways without widening the foot or its depth fade.
@@ -157,7 +176,7 @@ fn contact(p: vec3f) -> f32 {
   out.corner = q;
   out.centre = p;
   out.light = vec4f(e.look.rgb, fade);
-  out.look = vec4f(e.origin.w, age, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
+  out.look = vec4f(select(e.origin.w, f32(RAIN_HIT), hit), age, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
   return out;
 }
 

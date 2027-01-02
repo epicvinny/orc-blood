@@ -10,6 +10,19 @@ struct TideGrid {
   eye: vec2f,
   first: f32,
   bodies: u32,
+  // First tick with two moving round bodies, counting from one.
+  walking: u32,
+  done: u32,
+}
+
+// Test the bits before doing arithmetic. A comparison with NaN alone
+// can disappear when a device assumes all its floats are finite.
+fn finite_pair(v: vec2f) -> bool {
+  return all((bitcast<vec2u>(v) & vec2u(0x7fffffffu)) < vec2u(0x7f800000u));
+}
+
+fn safe_current(u: vec2f) -> vec2f {
+  return select(vec2f(0.0),u,finite_pair(u) && dot(u,u) <= 144.0);
 }
 
 // The chart stores velocities. Recover the same momenta in every pass,
@@ -17,6 +30,16 @@ struct TideGrid {
 fn charted(b: Floor) -> vec4f {
   let h = max(0.0,b.level-b.bottom);
   return vec4f(h,select(vec2f(0.0),b.runs*h,h >= 0.004),b.bottom);
+}
+
+// A bad column must not feed the next stencil. Test the length, since
+// two individually plausible components can exceed 12 metres a second.
+fn checked_column(q: vec4f, b: Floor) -> vec4f {
+  let limit = 12.0*q.x;
+  if (!finite_pair(q.xw) || !finite_pair(q.yz) || q.x < 0.0 || dot(q.yz,q.yz) > limit*limit) {
+    return charted(b);
+  }
+  return q;
 }
 
 fn extra_flow(q: vec4f,b: Floor) -> vec2f {

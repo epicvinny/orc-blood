@@ -69,12 +69,13 @@ priv fn water_work(level: u32) -> WaterWork {
     match level {
         0 => WaterWork { side: 256, white_side: 80, skin_side: 128, stir_side: 256, sizes: 4, sharp: 2, pixels: 8.0, looks: 1, shadow_looks: 2 }
         // The grid doubles at the highest level to keep the smallest crests round.
-        1 => WaterWork { side: 384, white_side: 96, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
-        2 => WaterWork { side: 448, white_side: 128, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.5, looks: 2, shadow_looks: 4 }
-        _ => WaterWork { side: 512, white_side: 160, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
+        1 => WaterWork { side: 352, white_side: 96, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 5.0, looks: 2, shadow_looks: 4 }
+        2 => WaterWork { side: 384, white_side: 128, skin_side: 128, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.5, looks: 2, shadow_looks: 4 }
+        _ => WaterWork { side: 416, white_side: 160, skin_side: 256, stir_side: 512, sizes: 5, sharp: 4, pixels: 4.0, looks: 3, shadow_looks: 4 }
     }
 }
-/// Metres across each map of slopes at 512 cells. Waves of eight cells and more are whole in it.
+/// Cell widths at a reference size of 512. Keep the same reach at
+/// every level. Five cells suffice once the short waves hand over.
 priv const MAP_CELLS: [f32; 4] = [0.066, 0.27, 1.14, 4.8]
 struct WaterRoom {
     tide: Tide = Tide {}
@@ -356,7 +357,8 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     for i in 0..4u64 {
         // their middle goes on by whole cells of their smallest size, or they would crawl
         let cell = MAP_CELLS[i]
-        let (step, wide) = (cell * 32.0, cell * 512.0)
+        let wide = cell * 512.0
+        let step = wide / maps_at.side.to_f32() * (1u32 << (maps_at.sizes - 1)).to_f32()
         let least = 3.2 / maps_at.side.to_f32()
         maps.push([(c.at.x / step).round() * step - c.at.x, (c.at.z / step).round() * step - c.at.z, wide, counted(reach.view_of(), least * wide)])
     }
@@ -415,7 +417,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         p.paint_water_maps(round, ripples)
     }
     if p.water.tide.side > 0 {
-        p.paint_tide(picture, w.level, [(c.at.x - corner_x + cell * 0.5) / wide, (c.at.z - corner_z + cell * 0.5) / long,
+        p.paint_tide(picture, w.level, [cell * 0.5 - corner_x, cell * 0.5 - corner_z,
             1.0 / wide, 1.0 / long, if cols > 0 { w.level - told } else { 0.0 }])
     }
     p.paint_rings(rings, patch)
@@ -445,6 +447,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     if w.damp > 0.0 { p.paint_rivers(rivers, RIVER_BANK) }
     p.paint_rivers(rivers, RIVER_PIPELINE)
     p.out.end_pass()
+    if picture.sea_spray && view.is_some() && work.side >= 448 && high < 14.0 { p.surface_spray(w) }
     if !p.shared.want.motion { return }
     // and where all of it was in the last picture
     p.out.pass(1, [render.ColorTarget { texture: MOTION }], .Some(render.DepthTarget { texture: DEPTH, read_only: true }))
@@ -490,6 +493,13 @@ priv fn rings_of(q: kit.Picture, time: f32, side: u32, patch: bool = false) -> R
         }
         for s in q.stirs {
             if local && s.local { continue }
+            if s.bow > 0.0 {
+                if out.counts[n].to_u64() < kit.MOST_STIRS && (s.at.x-x).abs() < wide*0.5+8.0 && (s.at.z-z).abs() < wide*0.5+8.0 {
+                    let way = s.drift.unit_or(kit.AHEAD)
+                    if put(mut out.bytes, [(s.at.x-x)*2.0/wide, (s.at.z-z)*2.0/wide, 2.0/wide, -s.wide, way.x, way.z, s.high, s.bow]) { out.counts[n] += 1 }
+                }
+                continue
+            }
             let age = time - s.when
             if age < 0.0 || age >= kit.STIR_LASTS || out.counts[n].to_u64() >= kit.MOST_STIRS { continue }
             let (at_x, at_z) = (s.at.x + s.drift.x * age, s.at.z + s.drift.z * age)
@@ -497,13 +507,14 @@ priv fn rings_of(q: kit.Picture, time: f32, side: u32, patch: bool = false) -> R
             if (at_x - x).abs() > wide * 0.5 + 14.0 || (at_z - z).abs() > wide * 0.5 + 14.0 { continue }
             if put(mut out.bytes, [(at_x - x) * 2.0 / wide, (at_z - z) * 2.0 / wide, 2.0 / wide, 0.0, s.wide, s.high, age, s.foam]) { out.counts[n] += 1 }
         }
+        let before = out.counts[n]
         for h in q.hollows {
             if (h.at.x - x).abs() > wide * 0.5 + h.long || (h.at.z - z).abs() > wide * 0.5 + h.long || out.counts[n].to_u64() >= MOST_RINGS { continue }
             // seen from above it is shorter when it pitches and narrower when it rolls
             let (along, across) = (h.turn.apply(kit.vec3(0.0, 0.0, h.long * 0.5)), h.turn.apply(kit.vec3(h.wide * 0.5, 0.0, 0.0)))
             if put(mut out.bytes, [(h.at.x - x) * 2.0 / wide, (h.at.z - z) * 2.0 / wide, 2.0 / wide, 1.0, along.x, along.z, across.x, across.z]) { out.counts[n] += 1 }
         }
-        out.maps.push([x - eye.x, z - eye.z, if local || out.counts[n] > 0 { 1.0 / wide } else { 0.0 }, 0.0])
+        out.maps.push([x - eye.x, z - eye.z, if local || out.counts[n] > 0 { 1.0 / wide } else { 0.0 }, if before < out.counts[n] { 1.0 } else { 0.0 }])
     }
     out
 }

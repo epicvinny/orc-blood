@@ -1,0 +1,141 @@
+namespace plain
+
+test "a river raft resets out of sight with no sudden change in weight" {
+    let tick = 2.0f32 * 1.6 / 60.0
+    let next = tick * tick * (3.0 - 2.0 * tick)
+    let before = (1.0 - tick) * (1.0 - tick) * (1.0 + 2.0 * tick)
+    assert next < 0.01
+    assert (next + before - 1.0).abs() < 0.00001
+    assert FOAM_WGSL.contains("smoothstep(0.0, 1.0, w), silky")
+    assert RIVER_WGSL.contains("world.xz / 2.3, level")
+}
+
+test "the sky limits light scattered by bubbles in dim water" {
+    for light in [0.0f32, 0.025, 0.75] {
+        let dome = 0.006f32
+        assert light.min(dome) <= light && light.min(dome) <= dome
+    }
+    assert RIVER_WGSL.contains("mix(min(light, dome), light, smoothstep(")
+    assert RIVER_WGSL.contains("let lit = foam_light(pale")
+    assert RIVER_WGSL.contains("* foam_light(day * (nl / PI) + bounce)")
+}
+
+test "a short drop stays clear until the upstream water tips over too" {
+    for bent in [0.0f32, 0.25, 1.0] {
+        let drop = 0.8f32
+        let (lip, threads) = (drop * (1.0 - bent), drop * bent)
+        assert (lip + threads - drop).abs() < 0.00001
+        if bent == 0.0 { assert threads == 0.0 }
+        if bent == 1.0 { assert lip == 0.0 }
+    }
+    assert RIVER_WGSL.contains("uv - back, 1, 0.0")
+    assert RIVER_WGSL.contains("lip = drop * (1.0 - bent)")
+    assert RIVER_WGSL.contains("threads = drop * bent")
+}
+
+test "close foam keeps narrow edges and its shutter smears no farther than from eight metres" {
+    // The smear as a share of the distance is what an eye sees. A river runs 5 m/s here.
+    let (open, fast, angle) = (1.0f32 / 60.0, 5.0f32, 0.0052f32)
+    let near = fast * (angle * 3.0 / fast).min(open)
+    let far = fast * (angle * 20.0 / fast).min(open)
+    assert near / 3.0 <= angle + 0.00001
+    assert near < far
+    assert (far - fast * open).abs() < 0.00001
+    // From nine and a half metres on nothing is changed: the middle of the edge lies where it lay.
+    let (edge, soft) = (0.4f32, 1.1f32)
+    let middle = edge + soft * 0.3
+    assert (middle - soft * 0.5 - (edge - soft * 0.2)).abs() < 0.00001
+    assert (middle + soft * 0.5 - (edge + soft * 0.8)).abs() < 0.00001
+    assert FOAM_WGSL.contains("min(1.0 / 60.0, 0.0052 * far * drawn_out / max(length(flow), 0.001))")
+    assert FOAM_WGSL.contains("max(1.0 - smoothstep(3.5, 9.5, far), falls * (1.0 - smoothstep(9.0, 17.0, far))), silky)")
+}
+
+test "a fall hangs in threads longer than the strands of a current and softens with the distance" {
+    // Both stretches together: a thread is pulled out three times as far as a strand.
+    let (strand, thin) = (0.24f32, 0.30f32)
+    assert 1.0 / (strand * thin) > 3.0 / strand
+    // At seven metres the edge is narrow, at seventeen it is as soft as before.
+    let soft = 1.10f32
+    let (beside, away) = (soft * 0.36, soft + 0.34)
+    assert beside < 0.4
+    assert away > 3.0 * beside
+    assert FOAM_WGSL.contains("let thin = vec2f(1.0, 0.30);")
+    assert FOAM_WGSL.contains("0.34 * falls * (1.0 - crisp)")
+    assert RIVER_WGSL.contains("mix(1.0, mix(0.49, 0.75, beside), falling)")
+}
+
+test "a shelf gathers the trail that a deeper pool spreads out" {
+    let white = 0.3f32
+    let deep = white * (1.0 + 0.20)
+    let shelf = white * (1.0 + 0.20 * 1.25)
+    assert white < deep && deep < shelf && shelf < 0.5
+    assert RIVER_WGSL.contains("smoothstep(0.35, 0.76, deep) * plume")
+    assert RIVER_WGSL.contains("reach.silver")
+    assert RIVER_WGSL.contains("sky * (0.12 * spray)")
+}
+
+test "only long ripples shift the bottom and the shift ends in dry ground" {
+    let tile = 2.3f32
+    let samples = 1024.0f32 * 0.075 / tile
+    assert (2.0 * samples * tile / 1024.0 - 0.15).abs() < 0.00001
+    for depth in [0.0f32, 0.12, 0.70] {
+        for lean in [0.0f32, 0.1, 3.0] {
+            let shift = lean * 0.25 * depth / lean.max(1.0)
+            assert shift <= depth * 0.25 + 0.00001
+        }
+    }
+    assert RIVER_WGSL.contains("0.075 / 2.3")
+    assert RIVER_WGSL.contains("0.25 * wet / max(1.0, length(bed_lean))")
+    assert RIVER_WGSL.contains("under, clamp(log2(max(1.0, footprint))")
+}
+
+test "a thin film and a heap lean the light with their own height in metres" {
+    let (pixel, rise) = (0.01f32, 0.02f32)
+    let lean = rise / (pixel + 1.6 * rise)
+    assert lean > 0.45 && lean < 0.5
+    assert FOAM_WGSL.contains("mix(0.002, 0.005, body)")
+    assert FOAM_WGSL.contains("mix(0.010, 0.030, thick)")
+    assert RIVER_WGSL.contains("film_slope(gx, gy)")
+    assert RIVER_WGSL.contains("dot(rim, sun.to_sun.xz)")
+}
+
+test "the crest rounds off within five centimetres of the survey" {
+    let points: Vec<kit.RiverPoint> = []
+    for y in [0.0f32, 0.0, 0.16, 1.0, 0.0, 0.0] {
+        points.push(kit.RiverPoint { at: kit.vec3(0.0, y, 0.0), cell: kit.RiverCell {}, down: kit.AHEAD, far: 0.0, side: 0.0, lean_x: 0.0, lean_z: 0.0 })
+    }
+    assert round_crest(points, 2, 0) == 0.0
+    assert round_crest(points, 2, 2) == -0.04
+    assert round_crest(points, 2, 3) == -CREST_LIMIT
+    assert CREST_LIMIT < 0.05
+    points[4].cell.deep = 0.0
+    assert round_crest(points, 2, 2) == 0.0
+}
+
+test "the air beneath a falling sheet adds no water to see through" {
+    let p = kit.RiverPoint { at: kit.vec3(0.0, 1.0, 0.0), cell: kit.RiverCell { deep: 0.21 }, down: kit.AHEAD, far: 0.0, side: 0.0, lean_x: 0.0, lean_z: 0.0 }
+    assert sheet_depth(p) == 0.21
+    p.lift = 0.17
+    assert (sheet_depth(p) - 0.04).abs() < 0.00001
+}
+
+test "the two sides of a split diagonal meet at the same corner" {
+    let out = std.bytes.Bytes.new()
+    crest_face(mut out, 0, 1, 2, 0, 4)
+    crest_face(mut out, 3, 2, 1, 5, 4)
+    let want = [0u8, 1, 4, 0, 4, 2, 3, 2, 5, 2, 4, 5, 5, 4, 1]
+    assert out.len() == want.len() * 4
+    for i in 0..want.len() { assert out.view_of()[i * 4] == want[i] }
+}
+
+test "a facet along a grazing view spreads the mirror up and down, one across it hardly sideways" {
+    let facing = 0.12f32
+    for lean in [0.01f32, 0.04, 0.12] {
+        let (aside, along) = (lean * facing * 1.6, lean * 1.6)
+        assert along > aside * 8.0
+        // One ray takes in what three did: a third of twice the lean to either side.
+        assert (along - lean * 2.0 * 0.33 * 2.0).abs() < lean * 0.30
+    }
+    assert RIVER_WGSL.contains("abs(along)) * 1.6")
+    assert RIVER_WGSL.contains("vec2f(blunt, blunt + cone.y)")
+}

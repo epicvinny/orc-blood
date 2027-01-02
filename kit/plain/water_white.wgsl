@@ -52,12 +52,25 @@ fn cs(@builtin(global_invocation_id) p: vec3u) {
     else { left = textureLoad(wide, was, 0); }
     steps = i32(beat.y);
   }
-  // Integer lifetimes are exact in half precision, including after a
-  // cold start. A second front can renew lace without turning it solid.
-  for (var i = steps - 1; i >= 0; i--) {
-    let born = birth(at, beat.x - f32(i), p.z, band);
-    let age = max(left.xy - 1.0, round(born * beat.zw));
-    left = vec4f(age, left.xy);
+  if (steps > 0) {
+    // Visit the lip every step. Sample the trail every 0.4 s, staggered
+    // across the water so the streaks do not all appear at once.
+    // Searching backwards skips the gaps once no lip can still be white.
+    let offset = i32(floor(dot(at, vec2f(2.0, 1.0))));
+    var past = max(left.xy - f32(steps - 1), vec2f(0.0));
+    var now = max(past - 1.0, vec2f(0.0));
+    var i = 0;
+    while (i < steps) {
+      let tick = i32(beat.x) - i;
+      let phase = (((tick + offset) % 24) + 24) % 24;
+      let born = birth(at, f32(tick), p.z, band);
+      let trail = select(0.0, smoothstep(0.38, 0.94, born), phase == 0);
+      let age = round(vec2f(born, trail) * beat.zw) - f32(i);
+      now = max(now, age);
+      if (i > 0) { past = max(past, age + 1.0); }
+      i += select(select(phase, 24, phase == 0), 1, i < i32(beat.z));
+    }
+    left = vec4f(now, past);
   }
   if (p.z == 0u) { textureStore(near_out, p.xy, left); }
   else { textureStore(far_out, p.xy, left); }

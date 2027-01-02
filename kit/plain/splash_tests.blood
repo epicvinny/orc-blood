@@ -31,8 +31,36 @@ test "two steady sources share one drawing and need no light sheet" {
     let q = a_picture()
     let s = kit.Spray { at: q.camera.at, speed: kit.UP, age: 0.5, seed: 12, count: 30, spread: 0.6, lift: 1.7, steady: true }
     q.sprays = [s, s]
-    p.paint_cards(q)
+    p.paint_cards(q, .Camera(sight_of(q.camera.matrix(1.0), q.camera.at)))
     let draws = of(read(p.out.bytes()), 17)
     assert draws.any { w => w[0] == 360 && w[1] == 2 }
     assert p.cards.cards == 0 && p.cards.drops != 0
+}
+
+test "only spray that can reach the view needs a buffer or a pass" {
+    let p = ready([])
+    let q = a_picture()
+    q.camera = kit.camera(kit.Vec3 {}, kit.AHEAD, 60.0)
+    let view = View.Camera(sight_of(q.camera.matrix(1.0), q.camera.at))
+    let s = kit.Spray { at: kit.vec3(9.0, 0.0, -6.0), speed: kit.Vec3 {}, age: 0.3, seed: 1, count: 12, spread: 0.5, lift: 2.5, steady: true }
+    q.sprays = [s, kit.Spray { at: kit.AHEAD.times(55.0), ..s }]
+    p.paint_cards(q, view)
+    assert p.cards.drops == 0 && of(read(p.out.bytes()), 17).is_empty()
+    q.sprays.push(kit.Spray { speed: kit.RIGHT.times(-12.0), ..s })
+    p.paint_cards(q, view)
+    assert of(read(p.out.bytes()), 17).any { w => w[0] == 360 && w[1] == 1 }
+}
+
+test "rain and gale use the same pipeline and clear weather needs neither" {
+    let p = ready([])
+    p.surface_spray(kit.Water { wind: kit.Vec3 {} })
+    assert p.cards.weather == 0
+    p.surface_spray(kit.Water { rain: 1.0, wind: kit.Vec3 {} })
+    let first = p.cards.weather
+    assert first != 0
+    p.surface_spray(kit.Water { wind: kit.RIGHT.times(17.0) })
+    let draws = of(read(p.out.bytes()), 17)
+    assert p.cards.weather == first
+    assert draws.any { w => w[0] == 12 && w[1] == 1024 && w[3] == 0 }
+    assert draws.any { w => w[0] == 6 && w[1] == 1024 && w[3] == 1024 }
 }

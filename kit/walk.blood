@@ -393,8 +393,13 @@ priv fn glide<G: Ground>(land: G, mut s: Slid, slope: Option<Vec3>, radius: f32,
         }
         for other in walls {
             if rest.dot(other) >= -0.00001 * most { continue }
-            // between two walls there is only the way along their corner, and on the ground none
-            if floor.is_some() { return }
+            // between two walls there is only the way along their corner, and on the ground none:
+            // no speed is left either, or a figure would go on walking on the spot
+            if floor.is_some() {
+                s.velocity.x = 0.0
+                s.velocity.z = 0.0
+                return
+            }
             let corner = wall.cross(other).unit()
             rest = corner.times(before.dot(corner))
         }

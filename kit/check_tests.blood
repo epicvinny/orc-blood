@@ -181,7 +181,11 @@ test "asking for the camera gives the newest one, a free one while there is one,
     let free = camera(vec3(9.0, 9.0, 9.0), Vec3 {}, 50.0)
     r.look_from(.Some(free))
     assert r.eye() == free
+    let shown = r.preview(1.0)
+    assert shown.inspection == .Some(free) && !(shown.camera == free)
+    assert r.picture(1.0).camera == free
     r.look_from(.None)
+    assert r.preview(1.0).inspection.is_none()
     r.game.how = 4
     r.step(Moves {})
     r.eye()

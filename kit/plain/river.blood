@@ -11,7 +11,11 @@ priv const RIVER_ROWS: u64 = 24
 /// A stretch this far away is drawn with every fourth row.
 priv const RIVER_FAR: f32 = 170.0
 
-struct RiverStretch { middle: kit.Vec3, half: kit.Vec3, first: u32, count: u32, far_first: u32, far_count: u32 }
+struct RiverStretch {
+    middle: kit.Vec3, half: kit.Vec3
+    close_first: u32, close_count: u32
+    first: u32, count: u32, far_first: u32, far_count: u32
+}
 struct RiverMesh { stretches: Vec<RiverStretch>, group: u32 = CURRENT_DEFAULT }
 
 // Trace one row back along the measured current. A standing wave can
@@ -133,21 +137,24 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
             group = CURRENT_MAPS + map * CURRENT_STRIDE + 5
         }
         let trail: Vec<f32> = if chart.is_none() { wash(points, across) } else { [] }
+        let bends: Vec<f32> = []
         for i in 0..points.len() {
             let q = points[i]
-            let high = q.at.y + leap(points, across, i)
             if chart.is_some() {
+                let bend = round_crest(points, across, i)
+                bends.push(bend)
                 let line = p.water.waves.basin.rivers[n].drift[i / across]
                 // A negative second speed marks the mapped cuts. Use the
                 // centres of the samples, including at the two banks.
                 let u = ((i / across).to_f32() + 0.25) / (points.len() / across).to_f32()
                 let v = ((i % across).to_f32() + 0.25) / across.to_f32()
                 let _ = put(mut b, [
-                    q.at.x, high, q.at.z, q.far, q.down.x, q.down.z, q.side, line.beat,
-                    u, v, line.first, -line.second, q.lean_x, q.lean_z, kit.sea_share(q.at.y, level), q.cell.deep,
+                    q.at.x, q.at.y + bend, q.at.z, q.far, q.down.x, q.down.z, q.side, line.beat,
+                    u, v, line.first, -line.second, q.lean_x, q.lean_z, kit.sea_share(q.at.y, level), sheet_depth(q),
                 ])
                 continue
             }
+            let high = q.at.y + leap(points, across, i)
             let (x, z, white) = river_surface(points, trail, across, i)
             let _ = put(mut b, [
                 q.at.x, high, q.at.z, q.far, q.down.x, q.down.z, q.side, q.cell.along,
@@ -165,12 +172,21 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
                 low = kit.vec3(low.x.min(q.at.x), low.y.min(q.at.y), low.z.min(q.at.z))
                 high = kit.vec3(high.x.max(q.at.x), high.y.max(q.at.y + LEAP), high.z.max(q.at.z))
             }
+            let close_from = corners.len() / 4
+            if chart.is_some() {
+                crest_rows(mut b, mut corners, points, bends, p.water.waves.basin.rivers[n].drift, first, last, across, level)
+            }
             let near_from = corners.len() / 4
             river_rows(mut corners, first, last, 1, across, 1)
             let far_from = corners.len() / 4
             river_rows(mut corners, first, last, 4, across, if chart.is_some() { 4u64 } else { 1u64 })
             let room = kit.vec3(1.0, 1.0, 1.0)
-            stretches.push(RiverStretch { middle: low.plus(high).times(0.5), half: high.minus(low).times(0.5).plus(room), first: near_from.to_u32(), count: (far_from - near_from).to_u32(), far_first: far_from.to_u32(), far_count: (corners.len() / 4 - far_from).to_u32() })
+            stretches.push(RiverStretch {
+                middle: low.plus(high).times(0.5), half: high.minus(low).times(0.5).plus(room)
+                close_first: close_from.to_u32(), close_count: (near_from - close_from).to_u32()
+                first: near_from.to_u32(), count: (far_from - near_from).to_u32()
+                far_first: far_from.to_u32(), far_count: (corners.len() / 4 - far_from).to_u32()
+            })
             first = last
         }
         let id = RIVER_BUFFERS + n.to_u32() * 2
@@ -208,8 +224,12 @@ fn Painter.rivers_seen(p: Painter, c: kit.Camera, aspect: f32) -> Vec<RiverDraw>
         for s in p.water.rivers[n].stretches {
             if !sight.sees(Block { middle: s.middle, halves: [kit.vec3(s.half.x, 0.0, 0.0), kit.vec3(0.0, s.half.y, 0.0), kit.vec3(0.0, 0.0, s.half.z)] }) { continue }
             let away = s.middle.far_from(c.at)
-            let far = away - s.half.length() > (if p.water.rivers[n].group == CURRENT_DEFAULT { RIVER_FAR } else { 46.0f32 })
-            out.push(RiverDraw { away, buffers: RIVER_BUFFERS + n.to_u32() * 2, first: if far { s.far_first } else { s.first }, count: if far { s.far_count } else { s.count } })
+            let nearest = away - s.half.length()
+            let far = nearest > (if p.water.rivers[n].group == CURRENT_DEFAULT { RIVER_FAR } else { 46.0f32 })
+            let (first, count) = if far { (s.far_first, s.far_count) }
+                else if s.close_count > 0 && nearest <= 15.0 { (s.close_first, s.close_count) }
+                else { (s.first, s.count) }
+            out.push(RiverDraw { away, buffers: RIVER_BUFFERS + n.to_u32() * 2, first, count })
         }
     }
     out.sort_by { (a: RiverDraw, b: RiverDraw) -> std.Ordering => if a.away > b.away { .Less } else if a.away < b.away { .Greater } else { .Equal } }
