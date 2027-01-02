@@ -1,0 +1,107 @@
+/// Two squares of foam, anchored on parcels of water. Lost cells and
+/// a still picture get the same history as a continuous run.
+namespace plain
+
+priv const BREAKERS: u32 = WATER + 270
+priv const CAP_VIEWS: u32 = BREAKERS + 1
+priv const CAP_RUN: u32 = BREAKERS + 5
+priv const CAP_BYTES: u64 = 1616
+priv const CAP_WAVES: u64 = 24
+priv const CAP_WIDTH: [f32; 2] = [52.0, 234.0]
+
+@derive(Copy)
+struct CapFrame {
+    tick: f32 = 0.0
+    x: [f32; 2] = [0.0, 0.0]
+    z: [f32; 2] = [0.0, 0.0]
+    layer: u32 = 0
+}
+
+struct Caps {
+    previous: Option<CapFrame> = .None
+    bands: Vec<[f32; 4]> = []
+    ridges: Vec<[f32; 8]> = []
+}
+
+fn Painter.prepare_caps(mut p: Painter, side: u32) {
+    p.out.buffer(BREAKERS, CAP_BYTES, render.UNIFORM)
+    p.out.texture(WATER_WHITE, side, side, 4, 1, .Rgba16Float, render.SAMPLED | 0x08)
+    p.out.shader(WATER_SHADERS + 1, WATER_WHITE_WGSL)
+    for i in 0..4u32 { p.out.view(CAP_VIEWS + i, WATER_WHITE, 0, i) }
+    for i in 0..2u32 {
+        let old = 0x80000000 | (CAP_VIEWS + (1 - i) * 2)
+        let now = 0x80000000 | (CAP_VIEWS + i * 2)
+        p.extra(32, [CAP_RUN + i, WATER_SHADERS + 1, BREAKERS, old, old + 1, now, now + 1])
+    }
+}
+
+/// Retain the waves that account for most compression at each scale.
+/// The broad map must not turn unresolved short crests into single white dots.
+fn WaterRoom.breakers(mut r: WaterRoom, w: kit.Water, side: u32) {
+    r.caps = Caps {}
+    if r.white == 0.0 { return }
+    let wind = w.wind.level()
+    let origin = kit.Waves {}
+    origin.go(w, 0.0)
+    let waves = origin.list()
+    let duration = w.foam_lasts.clamp(0.2, 4.0)
+    // Some crests fold in the same place for several steps. Count new area, not the repeated hits.
+    let active = (r.white / (1.0 + 0.70 * duration)).clamp(0.000001, 0.20)
+    for n in 0..2u64 {
+        let cell = CAP_WIDTH[n] / side.to_f32()
+        let order: Vec<(f32, u64)> = []
+        for i in 0..waves.len() {
+            let one = waves[i]
+            let long = 1.0 / (one.x * one.x + one.z * one.z).sqrt()
+            let much = pushes(one) * softly(3.0, 6.0, long / cell) / (1.0 + r.least * r.least / (long * long))
+            if much > 0.000001 { order.push((much, i)) }
+        }
+        order.sort_by { (a: (f32, u64), b: (f32, u64)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { a.1.cmp(b.1) } }
+        let count = std.num.min(CAP_WAVES, order.len())
+        let sum = 0.0f32
+        for i in 0..CAP_WAVES {
+            if i >= count { r.caps.ridges.push([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) ; continue }
+            let (strength, slot) = order[i]
+            let a = waves[slot]
+            let rate = a.fast / std.f32.TAU - 0.02 * (wind.x * a.x + wind.z * a.z)
+            let scale = strength / (a.x * a.x + a.z * a.z)
+            r.caps.ridges.push([a.x, a.z, a.turn, rate / 60.0, a.x * a.x * scale, a.z * a.z * scale, a.x * a.z * scale, 0.0])
+            sum += strength * strength * 0.5
+        }
+        let rms = sum.sqrt()
+        r.caps.bands.push([cell, above(active * 2.0) * rms, above(active * 0.32) * rms, count.to_f32()])
+    }
+}
+
+fn Painter.caps(mut p: Painter, mut numbers: std.bytes.Bytes, at: kit.Vec3, w: kit.Water, time: f32, side: u32, visible: bool) {
+    if !visible || p.water.white == 0.0 {
+        for i in 0..3u32 { let _ = put(mut numbers, [0.0, 0.0, 0.0, 0.0]) }
+        return
+    }
+    let now = time * 60.0
+    let tick = now.floor() + 1.0
+    let old = p.water.caps.previous ?? CapFrame {}
+    let steps = if p.water.caps.previous.is_some() { tick - old.tick } else { -1.0f32 }
+    let frame = CapFrame { tick, layer: 1 - old.layer }
+    // With two decay speeds a front first opens into holes and then vanishes.
+    let lasts = (w.foam_lasts * 60.0).round().clamp(12.0, 240.0)
+    let solid = (lasts * 0.24).round()
+    let b = std.bytes.Bytes.with_capacity(CAP_BYTES)
+    let _ = put(mut b, [tick, steps, solid, lasts])
+    let drift = w.wind.level().times(0.02 * time)
+    let centre = at.minus(drift)
+    for n in 0..2u64 {
+        let cell = CAP_WIDTH[n] / side.to_f32()
+        frame.x[n] = (centre.x / cell).round()
+        frame.z[n] = (centre.z / cell).round()
+        let _ = put(mut b, [frame.x[n], frame.z[n], frame.x[n] - old.x[n], frame.z[n] - old.z[n]])
+        // Sample cell centres, including the half cell at the camera.
+        let _ = put(mut numbers, [frame.x[n] * cell - centre.x - 0.5 * cell, frame.z[n] * cell - centre.z - 0.5 * cell, 1.0 / CAP_WIDTH[n], (2 * frame.layer).to_f32() + n.to_f32()])
+    }
+    let _ = put(mut numbers, [now - now.floor(), 1.0 / solid, 1.0 / lasts, 1.0])
+    for band in p.water.caps.bands { let _ = put(mut b, band) }
+    for crest in p.water.caps.ridges { let _ = put(mut b, crest) }
+    p.out.write_buffer(BREAKERS, 0, b.view_of())
+    p.extra(33, [CAP_RUN + frame.layer, side / 8, side / 8, 2])
+    p.water.caps.previous = .Some(frame)
+}

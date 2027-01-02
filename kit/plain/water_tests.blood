@@ -189,7 +189,7 @@ test "its numbers fill their buffers to the byte" {
         assert many <= WAVES_ROOM
         // the waves stand last, so whatever comes before them has its whole room
         assert numbers[0][2] == WATER_BYTES.to_u32() - (WAVES_ROOM - many) * 32
-        assert terms[0][2] == TERMS_BYTES.to_u32() - (WAVES_ROOM - many) * 64
+        assert terms[0][2] == TERMS_BYTES.to_u32() - (WAVES_ROOM - many) * 48
         assert sent.filter { w => w[0] == SWELL }[0][2] == SWELL_BYTES.to_u32()
     }
 }
@@ -204,9 +204,9 @@ test "a wet face sees the same turns and heights on the near map as on the sheet
     assert many > 0 && maps.len() == 1 && sheet.len() == 1
     for i in 0..many {
         let a = sheet[0].len() - (many - i) * 8
-        let b = maps[0].len() - (many - i) * 16
+        let b = maps[0].len() - (many - i) * 12
         assert sheet[0][a + 2] == maps[0][b + 2]
-        assert sheet[0][a + 3] == maps[0][b + 15]
+        assert sheet[0][a + 3] == maps[0][b + 7]
     }
 }
 test "the tint of the bed and the two edges reach the water" {

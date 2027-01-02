@@ -47,6 +47,8 @@ struct Water {
   lost: array<vec4f, 4>,
   // for each row: metres from the camera, metres to the next, how many waves it can follow
   rows: array<vec4f, 384>,
+  // centres on the drifting water and interpolation between two fixed steps
+  caps: array<vec4f, 3>,
   waves: array<Running, 294>,
 }
 @group(2) @binding(0) var<uniform> water: Water;
@@ -76,7 +78,9 @@ fn lifted(p: vec2f, many: u32, cell: f32) -> Lift {
 }
 // Keep the film left on the beach in step with the last breaker.
 fn surf_turn(shore: f32, at: vec2f) -> f32 {
-  return water.surf.w + shore * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
+  let faster = min(0.4, water.surf.x / (water.surf.x + 0.55));
+  let travel = shore - faster * min(3.0, shore);
+  return water.surf.w + travel * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
 }
 
 // How much higher the water stands for the waves that come in to the shore, so many seconds away from it, and how white they are. The same as `Surf.at` in
@@ -87,12 +91,16 @@ fn surf_at(shore: f32, at: vec2f) -> vec2f {
   let f = fract(turn);
   let wave = floor(turn) + smoothstep(0.55, 0.90, f);
   let many = 0.72 + 0.28 * of_turn(wave * 0.3876953125 + 0.011 * at.x - 0.017 * at.y).x;
-  // steep before its crest and long behind it
+  // Match Surf.at, including the change of pieces in the trough.
+  let rough = smoothstep(0.20, 0.42, water.surf.x);
+  let piece = 0.5 + 0.5 * sin(TURN * (wave * 0.345703125) + 0.37 * at.x + 0.19 * at.y + 1.4 * sin(0.21 * at.y - 0.08 * at.x));
+  let part = 1.0 - 0.43 * smoothstep(1.6, 3.4, shore) * (1.0 - piece);
   let behind = f / 0.20; let before = (1.0 - f) / 0.085;
   let crest = exp(-behind * behind) + exp(-before * before);
   let climb = sin(PI * sqrt(f));
-  let high = many * (water.surf.x * smoothstep(9.0, 3.0, shore) * smoothstep(0.0, 1.2, shore) * crest + water.surf.y * smoothstep(2.0, 0.2, shore) * climb * climb);
-  // it breaks when it comes near, and its foam lies behind it until the next one
-  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 5.1)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
+  let high = many * (water.surf.x * smoothstep(9.0, 3.0, shore) * smoothstep(0.0, 1.2, shore) * part * crest + water.surf.y * smoothstep(2.0, 0.2, shore) * climb * climb);
+  let breaks = smoothstep(5.8, 2.5, shore) * smoothstep(-0.2, 0.55, shore);
+  let tumble = max(exp(-before * before * 3.8), exp(-f * (4.4 + 2.2 * piece)));
+  let white = breaks * smoothstep(0.23, 0.79, piece) * many * tumble * smoothstep(0.055, 0.25, water.rest.y) * (1.65 * water.banks.y);
   return vec2f(high, white);
 }

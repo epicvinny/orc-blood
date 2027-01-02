@@ -9,6 +9,7 @@ For those who change the engine: whoever changes something that a game notices w
 ## Unreleased
 
 - **Breaks**. Wind seas have a new directional spectrum. Waves from 0.38 m lift bodies, with four shorter bands drawn by compute. Recheck boats and swimming in saved plays. No change to game code is needed.
+- Offshore whitecaps form at compressing crests in winds above about 6 m/s. They drift, fade over 0.2 to 4 seconds and start with the same history in still pictures as in play. Breakers run up the beach in patches.
 
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
 - `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.

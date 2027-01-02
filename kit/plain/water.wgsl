@@ -1,3 +1,25 @@
+@group(2) @binding(14) var caps: texture_2d_array<f32>;
+
+// Read fresh white and fading lace at the same place on the moving water.
+// Both answers straddle the present moment by exactly one fixed step.
+fn white_at(rest: vec2f) -> vec2f {
+  let age = water.caps[2];
+  if (age.w == 0.0) { return vec2f(0.0); }
+  var foam = vec2f(0.0);
+  var part = 1.0;
+  for (var i = 0u; i < 2u; i++) {
+    let grid = water.caps[i];
+    let q = (rest - grid.xy) * grid.z;
+    let share = part * (1.0 - smoothstep(0.32, 0.48, max(abs(q.x), abs(q.y))));
+    if (share > 0.0) {
+      let amounts = textureSampleLevel(caps, soft_, q + 0.5, i32(grid.w), 0.0);
+      foam += share * mix(amounts.zw, amounts.xy, age.x) * age.yz;
+      part -= share;
+    }
+  }
+  return foam + vec2f(0.0, part * water.foam.x);
+}
+
 // The sheet of the sea. Behind water_light.wgsl. After a change: node kit/plain/make-shader.mjs
 
 struct Sheet {
@@ -43,8 +65,9 @@ fn small_lift(rest: vec2f, cell: f32) -> vec3f {
   let lift = lifted(rest, u32(row.z), span);
   let moved = (lift.by + small_lift(rest, span)) * part;
   let ring = stirred(rest + moved.xz);
+  let local = live_at(rest + sun.eye.xz);
   let curve = dot(rest, rest) / 12742000.0;
-  let place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z - curve, rest.y + moved.z);
+  let place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z + local.rise * local.share - curve, rest.y + moved.z);
   let world = rest + sun.eye.xz;
   // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
   let gone = water.wind.xy * water.rest.w;
@@ -92,7 +115,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
 
   // How steep it is. The long waves stand in the maps: the finest one that reaches this far, and towards its end more and more of the next
   var lean = vec2f(0.0);
-  var white = 0.0;
+  var compression = 0.0;
   var rest_of = 1.0;
   for (var i = 0u; i < 4u && rest_of > 0.0; i++) {
     let map = water.maps[i];
@@ -102,12 +125,15 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
     if (much > 0.0) {
       let m = textureSampleGrad(maps, repeated, from_middle + 0.5, i, right / map.z, down / map.z);
       lean += m.xy * much;
-      white += m.w * much;
+      compression += (1.0 - m.w) * much;
       rest_of -= much;
     }
   }
   lean = lean * s.shore.w * mix(1.0, s.breeze.x, 0.68) + s.swell;
-  white *= s.shore.w * select(0.0, 1.0, water.foam.x > 0.0);
+  let local = live_at(world);
+  let known = saturate(local.share);
+  let saved = white_at(s.rest) * s.shore.w;
+  var fringe = vec2f(0.0);
   var tear = vec2f(0.0);
   if (s.shore.x < 9.0) {
     let surf = surf_at(s.shore.x, world);
@@ -119,10 +145,9 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
       let age = fract(surf_turn(s.shore.x, world));
       let after = smoothstep(0.0, 0.18, age) * (1.0 - smoothstep(0.36, 0.94, age));
       let lace_left = after * smoothstep(2.4, 0.48, s.shore.x) * smoothstep(0.04, 0.19, water.rest.y);
-      let fringe = lace_left * saturate(0.42 + dot(tear, vec2f(1.37, 0.83))) * water.banks.y;
-      white = max(white, fringe);
+      fringe.y = lace_left * saturate(0.42 + dot(tear, vec2f(1.37, 0.83))) * water.banks.y;
     }
-    white = max(white, surf.y * (1.0 + tear.x));
+    fringe.x = surf.y * saturate(0.64 + dot(tear, vec2f(1.65, 0.9)));
   }
   let gust = s.breeze.x;
   // the short waves, each size only while a pixel can show it
@@ -139,24 +164,30 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
     let uv = s.rest * k.x + k.zw + vec2f(0.5 * k.x / k.y);
     let m = textureSampleGrad(skins, repeated, uv, i, right * k.x, down * k.x);
     skin += m.xy * seen;
+    compression += (1.0 - m.z) * seen;
   }
   lean += skin * gust * mix(0.43, 1.0, s.shore.w);
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
-  lean += ring.xy;
-  white = max(white, wake_foam(ring.w));
+  lean += ring.xy + local.lean * known;
+  let drift = mix(0.02 * water.wind.xy, local.flow, known);
+  let trace = world - drift * water.rest.w;
+  let fresh = max(saved.x * clamp(0.76 + compression, 0.42, 1.28), max(wake_foam(ring.w), mix(fringe.x, local.foam, known)));
+  let old = max(saved.y * (1.0 - saved.x), mix(fringe.y, local.old, known));
+  let froth = foam_at(trace, drift, fresh, old, far, right, down);
+  lean += froth.lean;
 
   // what is finer than a pixel makes it rough
   let lost = max(s.breeze.y, 0.0);
   // of waves that one can't tell apart, those that face the eye are seen most
   let toward = -normalize(s.place.xz + vec2f(0.0001, 0.0));
   lean -= toward * sqrt(lost) * 0.55 * smoothstep(0.35, 0.02, view.y);
-  // farther out than the maps know it there is only its share of all the water
-  let much = saturate(mix(white, water.foam.x * (0.5 + gust * 0.5), rest_of));
+  // The simple foam material leaves old lace to the existing thread mask.
+  let much = froth.cover;
   // how high its ground is there, and how hard waves of this height break on what stands in it, now more, now less
   let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
-  let wild = saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
-  let trail = world - water.wind.xy * 0.02 * water.rest.w;
+  let wild = smoothstep(0.04, 0.3, water.rest.y) * saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
+  let trail = trace;
   // The negative fourth channel distinguishes the sea from a river.
   let web = vec4f(trail + tear * 0.33 - s.shore.yz * (0.48 * sin(6.2831853 * (water.surf.w + s.shore.x * water.surf.z))), along, -1.0 - s.variance.y);
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
