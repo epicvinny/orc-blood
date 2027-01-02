@@ -47,8 +47,16 @@ export function lacks(module) {
 
 /** One instance of a module, with byte buffers in and out. */
 export class Instance {
-  constructor(module) {
-    try { this.e = new WebAssembly.Instance(module, {}).exports; } catch (e) {
+  // Browsers limit the size of a module created synchronously on the main thread.
+  // Have the page bring an instance along, including for restarts and background work.
+  static async prepare(module) {
+    try { return await WebAssembly.instantiate(module, {}); } catch (e) {
+      if (e instanceof RangeError) throw new GameError('not enough memory to start the game', memoryFix('trap'), 'trap', { memory: true, wasmBytes: 0 });
+      throw e;
+    }
+  }
+  constructor(module, ready) {
+    try { this.e = (ready ?? new WebAssembly.Instance(module, {})).exports; } catch (e) {
       if (e instanceof RangeError) throw new GameError('not enough memory to start the game', memoryFix('trap'), 'trap', { memory: true, wasmBytes: 0 });
       throw e;
     }
@@ -62,10 +70,10 @@ export class Instance {
     } catch { this.trapPtr = 0; }
   }
   /** Another one that stands exactly where this one stands. A module without imports keeps nothing between two calls but its memory. */
-  twin(module) {
+  twin(module, ready) {
     const its = this.e.memory.buffer, t = Object.create(Instance.prototype);
     try {
-      t.e = new WebAssembly.Instance(module, {}).exports;
+      t.e = (ready ?? new WebAssembly.Instance(module, {})).exports;
       t.e.memory.grow((its.byteLength - t.e.memory.buffer.byteLength) / 65536);
     } catch (e) { if (e instanceof RangeError) throw new GameError('not enough memory for a second game', memoryFix('trap'), 'trap', { memory: true, wasmBytes: its.byteLength }); throw e; }
     new Uint8Array(t.e.memory.buffer).set(new Uint8Array(its));
@@ -373,13 +381,13 @@ export function soundWhere(name, why) {
 /** A running game. */
 export class Game {
   /** `voice`: who speaks for its people, a name of VOICES, or a voice itself. The tools only pretend, so nothing they do needs a key, the net or money. */
-  constructor(module, { seed = 1n, level = 1, scene = null, voice = 'pretend', diary = null, opening = null } = {}) {
+  constructor(module, { seed = 1n, level = 1, scene = null, voice = 'pretend', diary = null, opening = null, ready } = {}) {
     const wrong = lacks(module);
     if (wrong.length) throw new GameError(wrong[0].what, wrong[0].fix);
     this.module = module;
     /** What goes into it is written down here, if somebody wants that: a Diary (diary.js). */
     this.diary = diary;
-    this.i = opening?.instance ?? new Instance(module);
+    this.i = opening?.instance ?? new Instance(module, ready);
     const abi = this.i.call('orc_abi') >>> 0;
     if (abi !== ABI) throw new GameError(`the game was made for version ${abi} of the contract, and this orc knows ${ABI}`, 'Use the engine copy and the orc of the same version.');
     this.about = this.readAbout();
@@ -421,9 +429,9 @@ export class Game {
   }
   /** A second game that stands exactly where this one does, in the time that it takes to copy its memory. Only before the first step: from then on people and the line may be under way.
    *  `later`: also after that, for a step or two that are only looked at. */
-  twin({ later = false } = {}) {
+  twin({ later = false, ready } = {}) {
     if (this.steps && !later) throw Error('a game has a twin only before its first step');
-    const g = Object.assign(Object.create(Game.prototype), this, { i: this.i.twin(this.module), diary: null, helper: null, files: [...this.files], loadedFiles: [...this.loadedFiles], loadedSet: new Set(this.loadedSet), knownFiles: new Set(this.knownFiles), asked: new Map(this.asked), begun: { ...this.begun }, unheard: new Map(this.unheard) });
+    const g = Object.assign(Object.create(Game.prototype), this, { i: this.i.twin(this.module, ready), diary: null, helper: null, files: [...this.files], loadedFiles: [...this.loadedFiles], loadedSet: new Set(this.loadedSet), knownFiles: new Set(this.knownFiles), asked: new Map(this.asked), begun: { ...this.begun }, unheard: new Map(this.unheard) });
     if (this.talks) g.talks = new Talks(g, this.talks.voice, this.talks.strict);
     return g;
   }
@@ -778,7 +786,7 @@ export class Game {
         }
       } else for (let job; (job = this.job()); busy = true) {
         // With `forgets`, a new instance does each job: a job must not count on what another one left behind.
-        if (!this.helper || this.forgets) this.helper = new Instance(this.module);
+        if (!this.helper || this.forgets) this.helper = new Instance(this.module, await Instance.prepare(this.module));
         this.jobDone(runJob(this.helper, job));
         await this.flushing;
       }
@@ -796,9 +804,9 @@ export class Game {
 
 /** Only a game with independent opening work needs extra workers. Start
  *  its files at the same time, but leave delivery to the usual wants. */
-export function prepareOpening(module, level, makeWorker, fetchFile, most) {
+export async function prepareOpening(module, level, makeWorker, fetchFile, most) {
   if (!WebAssembly.Module.exports(module).some((e) => e.name === 'orc_open_plan')) return null;
-  const instance = new Instance(module), text = instance.text('orc_open_plan', level);
+  const instance = new Instance(module, await Instance.prepare(module)), text = instance.text('orc_open_plan', level);
   if (!text) return null;
   let plan;
   try { plan = JSON.parse(text); } catch { /* the same message as a plan of the wrong shape */ }

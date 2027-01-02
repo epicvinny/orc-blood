@@ -50,6 +50,8 @@ pub trait Game {
     fn waters() -> bool { false }
     /// The ground that this water lies in and the rivers that run into it. Asked for once. Without it there is open water everywhere. See `kit.Basin`.
     fn basin() -> Basin { Basin {} }
+    /// Linear pictures for charted rivers, in the order used by River.charted.
+    fn river_maps() -> Vec<RiverMap> { [] }
     /// False when the ground hides the whole sea from this camera, including
     /// its wet shore. Rivers and the waves used by play are independent of it.
     fn sea_visible(camera: Camera, aspect: f32) -> bool { true }

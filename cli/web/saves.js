@@ -102,8 +102,10 @@ export class Keeper {
       this.blamed = all[0].text;
       return game;
     }
-    const refused = [];
-    for (const { text, key } of all) {
+    return this.trySaves(game, anew, all, []);
+  }
+  trySaves(game, anew, all, refused) {
+    for (const { text, key } of all.slice(refused.length)) {
       let why = 'it is broken, or newer than this game';
       this.enter(true);
       try { this.loaded = game.load(text); } catch (e) { why = e.message; }
@@ -124,6 +126,7 @@ export class Keeper {
       refused.push({ text, key, why });
       if (!game.i.dead) game.free();
       game = anew();
+      if (game instanceof Promise) return game.then((next) => this.trySaves(next, anew, all, refused));
     }
     this.putAside(refused[0].text, refused[0].why);
     return game;

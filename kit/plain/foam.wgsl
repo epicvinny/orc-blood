@@ -1,0 +1,95 @@
+// Position and flow share axes and metres. The caller lights the foam.
+struct Foam { cover: f32, colour: vec3f, lean: vec2f, rough: f32, air: f32 }
+
+fn milky(scatter: vec3f, air: f32) -> vec3f {
+    return scatter + vec3f(3.30, 3.70, 3.45) * saturate(air);
+}
+
+// Turn a repeating pattern away from the current so that it rarely repeats.
+fn across_tile(p: vec2f) -> vec2f {
+    return vec2f(dot(p, vec2f(0.8507, 0.5257)), dot(p, vec2f(-0.5257, 0.8507)));
+}
+
+fn from_tile(p: vec2f) -> vec2f {
+    return vec2f(dot(p, vec2f(0.8507, -0.5257)), dot(p, vec2f(0.5257, 0.8507)));
+}
+
+struct Rafts {
+    a: vec2f, b: vec2f, ja: vec2f, jb: vec2f,
+    dx: vec2f, dy: vec2f, weight: f32,
+}
+
+fn carried(tex: texture_2d<f32>, r: Rafts, scale: f32, swap: bool, sharp: f32) -> vec4f {
+    let x = r.dx * (sharp / scale);
+    let y = r.dy * (sharp / scale);
+    let a = textureSampleGrad(tex, repeated, r.a / scale + select(r.ja, r.ja.yx, swap), x, y);
+    let b = textureSampleGrad(tex, repeated, r.b / scale + select(r.jb, r.jb.yx, swap), x, y);
+    return mix(a, b, r.weight);
+}
+
+fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
+    let supply = max(fresh, 0.0) + 0.68 * max(old, 0.0);
+    if (supply < 0.047) { return Foam(0.0, vec3f(0.0), vec2f(0.0), 0.0, 0.0); }
+
+    // A patch resets only while hidden. Centre its age to bound shear.
+    let cycle = water.rest.w * 1.6 + vec2f(0.0, 0.5);
+    let age = fract(cycle) - 0.5;
+    var w = abs(age.x) * 2.0;
+    w += w * (1.0 - w) * (0.5 - w);
+    let gain = inverseSqrt(w * w + (1.0 - w) * (1.0 - w));
+    let step_ = flow * (0.625 / (1.0 + length(flow) * 0.095));
+    let seed = vec2f(0.618, 0.755);
+    let r = Rafts(across_tile(p - step_ * age.x), across_tile(p - step_ * age.y),
+        fract(floor(cycle.x) * seed), fract(floor(cycle.y) * seed + 0.37),
+        across_tile(dx), across_tile(dy), w);
+    let blur = smoothstep(0.012, 0.15, max(length(dx), length(dy)));
+    let large = carried(lace, r, 2.9, false, 1.0);
+    let fine = carried(lace, r, 1.05, true, 1.0);
+    let heap = carried(stream, r, 2.4, true, 1.0);
+    let lump = (large.b - 0.5) * gain + 0.5;
+    let grain = fine.g;
+    var web = (mix(large.r, fine.r, 0.42) - 0.5) * gain * 1.30 + 0.5;
+    var flecks = (mix(large.b, fine.b, 0.55) - 0.5) * gain * 1.75 + 0.5;
+    let close = saturate(1.35 - far / 9.0) * (1.0 - smoothstep(7.0, 9.0, far));
+    if (close > 0.01) {
+        let bubbles = carried(lace, r, 0.41, false, 0.7);
+        let rim = close * (bubbles.r * 0.6 + bubbles.g * 0.7 - 0.64) * 0.42;
+        web += rim;
+        flecks += rim;
+    }
+
+    // As the film thins its holes widen. Only the rim is translucent.
+    let white = max(supply * (0.56 + 0.70 * lump) - 0.06, 0.0);
+    let cover = saturate(white);
+    let edge = 1.02 * (1.0 - cover);
+    let pattern = mix(flecks, web, smoothstep(0.20, 0.62, cover));
+    let width = mix(0.20, 1.0, blur);
+    var dense = smoothstep(edge - width * 0.2, edge + width * 0.8, pattern) * smoothstep(0.0, 0.06, cover);
+    let thin = smoothstep(edge - 0.42, edge + 0.16, pattern) * smoothstep(0.0, 0.30, cover);
+    let body = saturate(0.22 + 1.5 * (pattern - edge) + 0.9 * (grain - 0.5) + 0.5 * (lump - 0.5));
+    var opacity = saturate(dense * mix(0.40, 0.84, body) + thin * 0.18 * (1.0 - dense));
+    var colour = mix(vec3f(0.48, 0.56, 0.52), vec3f(1.0), saturate(dense * (0.35 + 0.75 * body))) * (0.70 + 0.36 * grain);
+
+    // The large heaps set the thickness. Small ones determine how much
+    // sky the slopes see, so a thick raft can still have dark hollows.
+    let core = smoothstep(0.55, 1.10, white);
+    var slope = from_tile((heap.xy * 2.0 - 1.0) * gain * 1.6);
+    if (core > 0.01) {
+        let high = carried(stream, r, 5.3, false, 1.0);
+        let low = carried(stream, r, 0.83, true, 1.0);
+        let h = saturate((vec3f(high.b, heap.b, low.b) - 0.5) * gain * vec3f(1.35, 1.3, 1.25) + 0.5);
+        let mass = dot(h, vec3f(0.58, 0.32, 0.10));
+        let skin = dot(h, vec3f(0.14, 0.42, 0.44));
+        var thick = saturate((mass + min(white, 1.35) * 0.62 - 0.80) * 2.0);
+        thick = saturate(thick + ((h.z - 0.5) * (h.y + 0.25) * 3.0 + (grain - 0.5) * 0.7 * close) * thick * (1.0 - thick));
+        slope = from_tile(((high.xy * 2.0 - 1.0) * 1.5 + (heap.xy * 2.0 - 1.0) * 1.1 + (low.xy * 2.0 - 1.0) * 0.6) * gain);
+        let light = smoothstep(0.24, 0.80, skin) / (1.0 + 0.22 * dot(slope, slope));
+        let torn = mix(vec3f(0.28, 0.345, 0.325), vec3f(1.10), light) * mix(vec3f(0.62, 0.78, 0.72), vec3f(1.0), smoothstep(0.10, 0.75, thick));
+        let full = smoothstep(0.0, 0.72, thick) * 0.88;
+        colour = mix(colour, torn, core);
+        opacity = mix(opacity, full, core);
+        dense = mix(dense, full, core);
+    }
+    let lean = slope * (core * 0.95 + dense * (1.0 - core) * 0.18);
+    return Foam(opacity, colour, lean, dense, saturate(0.35 + large.b));
+}

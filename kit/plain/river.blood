@@ -12,7 +12,7 @@ priv const RIVER_ROWS: u64 = 24
 priv const RIVER_FAR: f32 = 170.0
 
 struct RiverStretch { middle: kit.Vec3, half: kit.Vec3, first: u32, count: u32, far_first: u32, far_count: u32 }
-struct RiverMesh { stretches: Vec<RiverStretch> }
+struct RiverMesh { stretches: Vec<RiverStretch>, group: u32 = CURRENT_DEFAULT }
 
 // Trace one row back along the measured current. A standing wave can
 // keep shedding bubbles for many metres into a pool. Store their supply
@@ -86,9 +86,15 @@ priv fn river_surface(points: [kit.RiverPoint], trail: [f32], across: u64, i: u6
 
 fn Painter.prepare_rivers(mut p: Painter, level: f32) {
     if p.water.waves.basin.rivers.is_empty() { return }
-    p.shader(WATER_SHADERS + 7, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$RIVER_WGSL")
+    if p.water.charts.is_empty() { p.out.layout(CURRENT_LAYOUT, [.TextureArray, .Texture, .Texture]) }
+    // Keep the same pipeline for a small uncharted brook beside a mapped river.
+    let pattern = if p.water.charts.is_empty() { WATER_STREAM } else { WATER_MAPS }
+    if p.water.charts.is_empty() {
+        p.out.group(CURRENT_DEFAULT, CURRENT_LAYOUT, [(.TextureArray, WATER_MAPS), (.Texture, pattern), (.Texture, pattern)])
+    }
+    p.shader(WATER_SHADERS + 7, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIVE_WGSL$FOAM_WGSL$WATER_LIGHT_WGSL$RIVER_WGSL")
     let slot = render.VertexSlot { stride: RIVER_BYTES, per_instance: false, attrs: [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)] }
-    p.out.pipeline(RIVER_PIPELINE, render.Pipeline { shader: WATER_SHADERS + 7, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+    p.out.pipeline(RIVER_PIPELINE, render.Pipeline { shader: WATER_SHADERS + 7, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT, CURRENT_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     p.out.shader(WATER_SHADERS + 9, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$RIVER_BANK_WGSL")
     p.out.pipeline(RIVER_BANK, render.Pipeline { shader: WATER_SHADERS + 9, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots: [slot.clone()], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     if p.shared.want.motion { p.water_travels(RIVER_TRAVEL, RIVER_WGSL, "Ribbon", [slot]) }
@@ -97,9 +103,35 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
         let points = p.water.waves.basin.rivers[n].points(RIVER_CLOSE)
         if points.is_empty() { p.water.rivers.push(RiverMesh { stretches: [] }) ; continue }
         let b = std.bytes.Bytes.with_capacity(points.len() * RIVER_BYTES.to_u64())
-        let trail = wash(points, across)
+        let chart = p.water.waves.basin.rivers[n].chart
+        let group = if p.water.charts.is_empty() { CURRENT_DEFAULT } else { CURRENT_MAPS + 5 }
+        if chart is .Some(map) {
+            if map.to_u64() >= p.water.charts.len() {
+                p.says("River $n asks for map $map. Name it in river_maps().")
+                return
+            }
+            let m = p.water.charts[map.to_u64()]
+            if m.across.to_u64() != across * 2 || m.along.to_u64() != points.len() / across * 2 {
+                p.says("River $n needs twice as many texels as points along each side of its map.")
+                return
+            }
+            group = CURRENT_MAPS + map * CURRENT_STRIDE + 5
+        }
+        let trail: Vec<f32> = if chart.is_none() { wash(points, across) } else { [] }
         for i in 0..points.len() {
             let q = points[i]
+            if chart.is_some() {
+                let line = p.water.waves.basin.rivers[n].drift[i / across]
+                // A negative second speed marks the mapped cuts. Use the
+                // centres of the samples, including at the two banks.
+                let u = ((i / across).to_f32() + 0.25) / (points.len() / across).to_f32()
+                let v = ((i % across).to_f32() + 0.25) / across.to_f32()
+                let _ = put(mut b, [
+                    q.at.x, q.at.y, q.at.z, q.far, q.down.x, q.down.z, q.side, line.beat,
+                    u, v, line.first, -line.second, q.lean_x, q.lean_z, kit.sea_share(q.at.y, level), q.cell.deep,
+                ])
+                continue
+            }
             let (x, z, white) = river_surface(points, trail, across, i)
             let _ = put(mut b, [
                 q.at.x, q.at.y, q.at.z, q.far, q.down.x, q.down.z, q.side, q.cell.along,
@@ -110,16 +142,17 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
         let stretches: Vec<RiverStretch> = []
         let first = 0u64
         while first + 1 < rows {
-            let last = std.num.min(first + RIVER_ROWS, rows - 1)
+            let span = if chart.is_some() { 64u64 } else { RIVER_ROWS }
+            let last = std.num.min(first + span, rows - 1)
             let (low, high) = (points[first * across].at, points[first * across].at)
             for q in points[first * across..(last + 1) * across] {
                 low = kit.vec3(low.x.min(q.at.x), low.y.min(q.at.y), low.z.min(q.at.z))
                 high = kit.vec3(high.x.max(q.at.x), high.y.max(q.at.y), high.z.max(q.at.z))
             }
             let near_from = corners.len() / 4
-            river_rows(mut corners, first, last, 1, across)
+            river_rows(mut corners, first, last, 1, across, 1)
             let far_from = corners.len() / 4
-            river_rows(mut corners, first, last, 4, across)
+            river_rows(mut corners, first, last, 4, across, if chart.is_some() { 4u64 } else { 1u64 })
             let room = kit.vec3(1.0, 1.0, 1.0)
             stretches.push(RiverStretch { middle: low.plus(high).times(0.5), half: high.minus(low).times(0.5).plus(room), first: near_from.to_u32(), count: (far_from - near_from).to_u32(), far_first: far_from.to_u32(), far_count: (corners.len() / 4 - far_from).to_u32() })
             first = last
@@ -129,16 +162,19 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
         p.out.write_buffer(id, 0, b.view_of())
         p.out.buffer(id + 1, corners.len(), render.INDEX)
         p.out.write_buffer(id + 1, 0, corners.view_of())
-        p.water.rivers.push(RiverMesh { stretches })
+        p.water.rivers.push(RiverMesh { stretches, group })
     }
 }
-priv fn river_rows(mut out: std.bytes.Bytes, first: u64, last: u64, step: u64, across: u64) {
+priv fn river_rows(mut out: std.bytes.Bytes, first: u64, last: u64, step: u64, across: u64, wide: u64) {
     let row = first
     while row < last {
         let next = std.num.min(row + step, last)
-        for j in 0..across - 1 {
+        let j = 0u64
+        while j + 1 < across {
+            let by = std.num.min(wide, across - 1 - j)
             let (a, c) = (row * across + j, next * across + j)
-            for i in [a, a + 1, c, a + 1, c + 1, c] { out.push_u32_le(i.to_u32()) }
+            for i in [a, a + by, c, a + by, c + by, c] { out.push_u32_le(i.to_u32()) }
+            j += by
         }
         row = next
     }
@@ -156,7 +192,7 @@ fn Painter.rivers_seen(p: Painter, c: kit.Camera, aspect: f32) -> Vec<RiverDraw>
         for s in p.water.rivers[n].stretches {
             if !sight.sees(Block { middle: s.middle, halves: [kit.vec3(s.half.x, 0.0, 0.0), kit.vec3(0.0, s.half.y, 0.0), kit.vec3(0.0, 0.0, s.half.z)] }) { continue }
             let away = s.middle.far_from(c.at)
-            let far = away - s.half.length() > RIVER_FAR
+            let far = away - s.half.length() > (if p.water.rivers[n].group == CURRENT_DEFAULT { RIVER_FAR } else { 46.0f32 })
             out.push(RiverDraw { away, buffers: RIVER_BUFFERS + n.to_u32() * 2, first: if far { s.far_first } else { s.first }, count: if far { s.far_count } else { s.count } })
         }
     }
@@ -170,6 +206,7 @@ fn Painter.paint_rivers(mut p: Painter, draws: [RiverDraw], pipeline: u32) {
     let last = 0u32
     for d in draws {
         if d.buffers != last {
+            if pipeline == RIVER_PIPELINE { p.out.use_group(3, p.water.rivers[((d.buffers - RIVER_BUFFERS) / 2).to_u64()].group) }
             p.out.vertices(0, d.buffers, 0)
             p.out.indices(d.buffers + 1, 0)
             last = d.buffers

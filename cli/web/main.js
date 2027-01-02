@@ -100,7 +100,7 @@ async function invited(id, keeper, anew) {
   history.replaceState(history.state, '', location.pathname + location.search);
   let good = false;
   if (text !== null) {
-    const trial = anew();
+    const trial = await anew();
     try { good = trial.load(text); } catch { /* then it is none that can be used */ }
     try { if (!trial.i.dead) trial.free(); } catch { /* it goes with its memory */ }
   }
@@ -143,10 +143,10 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
   const token = dev && !tool ? document.querySelector('meta[name="orc-voice"]')?.content : null;
   // The key F8 of ?stats: whatever goes into the game is written down from its first step on. ?truth has that key for itself.
   const marking = params.has('stats') && !tool && !params.has('truth') && !globalThis.orcInside ? await import('./marks.js').catch(() => null) : null;
-  const begin = (opening) => new Game(module, { opening, seed, level, scene, diary: marking?.diary(), voice: token ? asking(token, undefined, () => told('No AI answers for now. The ready questions still work.')) : dev ? 'pretend' : 'none' });
+  const begin = async (opening) => new Game(module, { opening, ready: opening ? undefined : await Instance.prepare(module), seed, level, scene, diary: marking?.diary(), voice: token ? asking(token, undefined, () => told('No AI answers for now. The ready questions still work.')) : dev ? 'pretend' : 'none' });
   const anew = () => begin(null);
-  const parts = tool ? null : prepareOpening(module, level, worker, file, mostWorkers());
-  let game = begin(parts);
+  const parts = tool ? null : await prepareOpening(module, level, worker, file, mostWorkers());
+  let game = await begin(parts);
   // Whoever names a seed or a scene wants that game from its beginning, and the tools want it every time.
   const { saves, link } = game.about;
   let keeper = saves && !tool && !params.has('seed') && !game.scene ? new Keeper(saves, { say: (text) => note({ kind: 'save', text }), held, away: () => stop('The game goes on in another tab', 'It was played further there. This page has stopped, so that nothing of that gets lost.', { label: 'Go on here', href: location.href.split('#')[0] }) }) : null;
@@ -155,9 +155,9 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
     keeper = null;
     let good = false;
     try { good = game.load(guest); } catch { /* the trial before took it, so this can't be */ }
-    if (!good) { guest = null; game = anew(); }
+    if (!good) { guest = null; game = await anew(); }
   }
-  if (keeper) game = keeper.begin(game, anew);
+  if (keeper) game = await keeper.begin(game, anew);
   document.title = game.about.name;
   if (!tool) device.pushErrorScope('out-of-memory');
   const ref = { game, level };
@@ -1031,7 +1031,7 @@ function crewOf(module) {
     ahead(paths) { for (const p of paths) early(p).catch(() => {}); },
     read: (path) => file(path, early(path)),
     // what fails beside the page is done once more here, and then it is told in the usual words
-    async run(job) { return await (workers[turn++ % most] ??= begin())(job) ?? runJob(here ??= new Instance(module), job); },
+    async run(job) { return await (workers[turn++ % most] ??= begin())(job) ?? runJob(here ??= new Instance(module, await Instance.prepare(module)), job); },
   };
 }
 /** For the tools: everything happens when it is asked for, and nothing by the clock. */
@@ -1061,8 +1061,8 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
       if (play.level !== undefined) ref.level = play.level;
       // Making the world is most of the work of a beginning. So the next scene with the same seed and level is a twin of it.
       const how = `${play.seed} ${play.level}`;
-      if (world?.how !== how) { world = null; world = { how, game: new Game(module, { ...play, scene: null }) }; }
-      const next = world.game.twin();
+      if (world?.how !== how) { world = null; world = { how, game: new Game(module, { ...play, scene: null, ready: await Instance.prepare(module) }) }; }
+      const next = world.game.twin({ ready: await Instance.prepare(module) });
       next.enter(play.scene);
       next.speaks(play.voice ?? 'pretend');
       next.flush = flush;
@@ -1145,7 +1145,7 @@ function driven({ game, host, words, module, level, ref, letters, card }) {
           if (!raw) continue;
           try { buffers.set(s.name, await decoded(new Uint8Array(raw.slice(0)), !s.loops)); } catch { note({ kind: 'file', text: `assets/${s.file} can't be read as a sound` }); }
         } else if (used.has(s.name)) {
-          synth ??= new Instance(module);
+          synth ??= new Instance(module, await Instance.prepare(module));
           const samples = makeSound(synth, i);
           if (samples.length) buffers.set(s.name, samples);
           else audioHints.push({ where: `the sound ${s.name}`, what: 'orc_sound returned 0 samples, so it was skipped in the film', fix: 'Return non-empty samples from orc_sound, or run: orc check' });

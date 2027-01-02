@@ -382,6 +382,11 @@ fn brook() -> kit.River {                                           // cuts from
 - The corner, the metres between two points and how many there are along x and z: 2 m is right for a shore that one walks on. Beyond its edges the ground goes on as it is there, so let the edges lie in deep water or far inland.
 - The same water goes through each cut of a river: it runs fast where it is narrow or shallow, is slow in a pool, and turns white where it falls. Lay the ground under it, `deep` metres below the height of the cut. Where it ends at the level of the sea it takes its waves, without a step.
 - From measured numbers or from a simulation of your own, `kit.river_of(cuts, across, cells)` takes height, depth, current and foam for each point.
+  To follow a measured current more closely, use `river.charted(0, drift)` and name its pictures in `fn river_maps() -> Vec<kit.RiverMap>`.
+  Put one `kit.Drift { beat, first, second }` at each cut. The beat advances by one between alternating lines.
+  Each line keeps its speed in metres per second until its share reaches zero. Use positive speeds and set `uneven` to zero.
+  The rules use the same triangles as the near ribbon. Cell depths measure from the surface to the bed. Use negative depths on dry ground.
+  The file layout is below.
   Bubbles from each wet cell travel with the current into the rows below, fading faster in slow water. A dry row stops the trail. This changes only the picture. Set `river_foam` to zero for clear water and `riffles` to zero to keep just the measured surface and wakes.
 
 **What goes through water:** each foot, swimmer and keel gets a `kit.Wake`.
@@ -438,6 +443,35 @@ let here = g.waves.at(g.man.at)
 | `gusts`, `rain` | Patches of wind and rings from rain, each from 0 to 1. Gusts leave smooth lanes between groups of waves and break up distant reflections. Draw falling rain separately. |
 | `bank_shade` | Between 0 and 1, how much of the surrounding light takes the tint of the bed in water less than 1.35 m deep. White leaves the light alone. |
 | `surf_foam`, `river_foam`, `riffles` | Foam at the beach, foam in rapids, and small ripples on the stream. Each runs from 0 to 4, with 1 the usual amount. They leave the rules and the wakes alone. |
+
+### Linear river maps
+
+For a 1024 by 128 strip, give 512 cuts with 64 cells each. Sample the centres of texels 0, 2, 4 and so on in each direction.
+
+```blood
+fn river_maps() -> Vec<kit.RiverMap> {
+    [kit.RiverMap { file: "rapids.bin", along: 1024, across: 128, tile: 512 }]
+}
+```
+
+Store the pictures in that order in a single file under `assets/`, with no header or padding.
+Columns run downstream, rows start at the left bank. Both lengths are multiples of 128 up to 8192.
+The square tile side is a multiple of 256 up to 4096. Each byte picture has four linear channels
+and eight sizes, largest first, halving the dimensions each time. Keep all sizes of one picture together.
+Do not apply a colour transfer function, multiply by alpha or compress the blocks.
+
+| Picture | Size | Channels in order |
+|---|---|---|
+| Current | along by across | (downstream speed + 2) / 10, (speed to the right + 4) / 8, foam / 1.5, air / 1.5 |
+| Relief | along by across | slope downstream and across, square root of unrest in metres / 0.40, depth in metres / 2.5 |
+| Drift | half of both dimensions, one size only | seconds and transverse metres from the first line, then the same for the second line. Four little-endian half floats |
+| Lace | tile | coverage rank, bubbles, clump rank, height |
+| Heaps | tile | two slopes centred at half, height rank, drops |
+| Ripples | half a tile | two slopes centred at half, height, spare |
+
+Encode each relief slope `s` as `0.5 + 0.5 * sign(s) * sqrt(abs(s) / 2.5)`.
+Clamp the byte channels to zero through one, multiply by 255 and round. Speeds are metres per second.
+All water shares the first map's lace and heaps. A game without maps makes both at start.
 
 For a spring or pool use slow cuts and a deep, wide bed. For a fall lower successive cuts and narrow them. A cut normally lies square to the line between the previous and next centres. Where one bank widens suddenly, give `RiverCut.down` the horizontal direction downstream, square to the measured cut. Keep neighbouring cuts from crossing. In `kit.river_of` a `RiverCell` gives the height over the cut, depth, speed downstream and to the right, foam and local wave height (`over`, `deep`, `along`, `aside`, `white`, `uneven`). A negative speed makes an eddy. End at sea level for a mouth without a step.
 

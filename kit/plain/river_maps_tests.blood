@@ -1,0 +1,38 @@
+namespace plain
+
+test "linear charts count both layers, half drift and all three chains" {
+    let m = kit.RiverMap { file: "flow.bin", along: 256, across: 128, tile: 256 }
+    let pixels = 128u64 * 128 + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1
+    assert river_size(m) == 128 * 64 * 8 + pixels * (2 * 8 + 4 * 9)
+    let p = Painter.new(2, .Usual)
+    p.water.charts.push(m)
+    p.river_came(0, true, [0u8, 1])
+    assert p.wrong.contains("flow.bin")
+}
+
+struct ChartGame {}
+impl kit.Game for ChartGame {
+    fn about() -> kit.About { kit.about("Rapids").model("rock.glb").sky("sky.png") }
+    fn waters() -> bool { true }
+    fn river_maps() -> Vec<kit.RiverMap> { [kit.RiverMap { file: "strip.bin", along: 128, across: 128, tile: 256 }] }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { [] }
+    fn start(seed: u64, level: u32) -> Self { ChartGame {} }
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {}
+    fn draw(g: Self, mut p: kit.Picture) {}
+    fn state(g: Self) -> kit.State { .Playing }
+    fn numbers(g: Self, mut n: kit.Numbers) {}
+    fn auto(g: Self) -> Option<kit.Moves> { .None }
+}
+
+test "a chart follows sky files and goes straight to linear textures" {
+    let s = open<ChartGame>(1, 1)
+    assert s.file_name(0) == "rock.glb" && s.file_name(1) == "sky.png"
+    assert s.file_name(2) == "strip.bin" && s.file_name(3) == ""
+    let n = river_size(s.painter.water.charts[0])
+    let bytes: Vec<u8> = [0u8 for _ in 0..n]
+    s.file(2, true, bytes)
+    assert s.painter.wrong.is_empty() && s.painter.jobs.is_empty()
+    let commands = read(s.painter.out.bytes())
+    assert of(commands, 4).any { words => words[0] == CURRENT_MAPS && words[3] == 2 && words[4] == 8 }
+    assert of(commands, 10).any { words => words[0] == CURRENT_MAPS + 5 }
+}

@@ -1,0 +1,60 @@
+/// Linear maps have no colour space, alpha conversion or block compression.
+namespace plain
+
+const CURRENT_LAYOUT: u32 = WATER + 60
+const CURRENT_DEFAULT: u32 = WATER + 61
+const CURRENT_MAPS: u32 = WATER + 62
+const CURRENT_LACE: u32 = CURRENT_MAPS + 2
+const CURRENT_TORN: u32 = CURRENT_MAPS + 3
+const CURRENT_STRIDE: u32 = 6
+
+/// Both strips have eight sizes. The drift carries times and distances, so
+/// averaging across a reset would send the current the wrong way.
+priv fn river_size(m: kit.RiverMap) -> u64 {
+    if m.along < 128 || m.along > 8192 || m.across < 128 || m.across > 8192 || m.tile < 256 || m.tile > 4096 { return 0 }
+    if m.along % 128 != 0 || m.across % 128 != 0 || m.tile % 256 != 0 { return 0 }
+    let n = m.along.to_u64() * m.across.to_u64() * 2
+    for level in 0..8u32 {
+        let side = (m.tile >> level).to_u64()
+        n += (m.along >> level).to_u64() * (m.across >> level).to_u64() * 8 + side * side * 9
+    }
+    n
+}
+
+fn Painter.river_came(mut p: Painter, index: u64, ok: bool, bytes: [u8]) {
+    let m = p.water.charts[index]
+    let need = river_size(m)
+    if !ok || need == 0 || bytes.len() != need {
+        p.says("Check the river map assets/${m.file}, its dimensions and linear mip levels. Expected $need bytes, got ${bytes.len()}.")
+        return
+    }
+    let id = CURRENT_MAPS + index.to_u32() * CURRENT_STRIDE
+    let at = 0u64
+    p.out.texture(id, m.along, m.across, 2, 8, .Rgba8, render.SAMPLED)
+    for layer in 0..2u32 {
+        for level in 0..8u32 {
+            let (w, h) = (m.along >> level, m.across >> level)
+            let end = at + (w * h * 4).to_u64()
+            p.out.write_texture(id, level, layer, w, h, w * 4, bytes[at..end])
+            at = end
+        }
+    }
+    let (wide, high) = (m.along / 2, m.across / 2)
+    p.out.texture(id + 1, wide, high, 1, 1, .Rgba16Float, render.SAMPLED)
+    let next = at + (wide * high * 8).to_u64()
+    p.out.write_texture(id + 1, 0, 0, wide, high, wide * 8, bytes[at..next])
+    at = next
+    // Lace and heaps are common to all water. Only the first set supplies them.
+    for which in 2..5u32 {
+        let side = if which == 4 { m.tile / 2 } else { m.tile }
+        let used = index == 0 || which == 4
+        if used { p.out.texture(id + which, side, side, 1, 8, .Rgba8, render.SAMPLED) }
+        for level in 0..8u32 {
+            let w = side >> level
+            let end = at + (w * w * 4).to_u64()
+            if used { p.out.write_texture(id + which, level, 0, w, w, w * 4, bytes[at..end]) }
+            at = end
+        }
+    }
+    p.out.group(id + 5, CURRENT_LAYOUT, [(.TextureArray, id), (.Texture, id + 1), (.Texture, id + 4)])
+}

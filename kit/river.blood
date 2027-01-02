@@ -41,7 +41,21 @@ pub struct RiverCell {
 @derive(Copy)
 struct Across { x: f32, y: f32, z: f32, down_x: f32, down_z: f32, half: f32, far: f32 }
 
+/// One strip of linear data and the repeating patterns it carries.
+pub struct RiverMap {
+    pub file: str
+    pub along: u32
+    pub across: u32
+    pub tile: u32
+}
+
+/// Alternating lines of drift. Each line keeps one speed until its weight is zero.
+@derive(Copy)
+pub struct Drift { pub beat: f32, pub first: f32, pub second: f32 }
+
 pub struct River {
+    pub chart: Option<u32> = .None
+    pub drift: Vec<Drift> = []
     cuts: Vec<Across> = []
     across: u32 = 0
     /// Cut after cut, each from its left bank to its right.
@@ -96,6 +110,15 @@ pub fn river_of(cuts: [RiverCut], across: u32, move cells: Vec<RiverCell>) -> Ri
     r.sort_in()
     r
 }
+/// Map the first and last samples onto the centres of every other texel.
+/// Keep exactly one row per cut so the rules can use the same triangles.
+pub fn River.charted(move r: River, map: u32, move drift: Vec<Drift>) -> River {
+    if drift.len() != r.cuts.len() || !(drift.all { d => d.beat.is_finite() && d.first.is_finite() && d.second.is_finite() && d.first > 0.0 && d.second > 0.0 }) { return River {} }
+    r.chart = .Some(map)
+    r.drift = drift
+    r
+}
+
 /// Which squares of the ground each stretch touches.
 priv fn River.sort_in(mut r: River) {
     let (low_x, low_z, high_x, high_z) = (std.f32.MAX, std.f32.MAX, -std.f32.MAX, -std.f32.MAX)
@@ -167,6 +190,23 @@ fn River.at(r: River, x: f32, z: f32) -> Option<InRiver> {
         let cell = left.mix(right, f)
         let (up, low) = (a.y + r.cells[m].mix(r.cells[m + 1], f).over, b.y + r.cells[o].mix(r.cells[o + 1], f).over)
         let level = up + (low - up) * k
+        // A bilinear patch bows away from its two triangles at a broken lip.
+        // Find barycentric weights on the actual side of the diagonal.
+        if r.chart.is_some() {
+            let t0 = j.to_f32() * 2.0 / places - 1.0
+            let t1 = t0 + 2.0 / places
+            let (p, q, u0, v0) = (a.bank(t0), a.bank(t1), b.bank(t0), b.bank(t1))
+            let where = vec3(x, 0.0, z)
+            let first = area(q.minus(where), u0.minus(where)) * area(q.minus(p), u0.minus(p)) >= 0.0
+            let (origin, c, y) = if first { (p, r.cells[m], a.y) } else { (v0, r.cells[o + 1], b.y) }
+            let (east, south, delta) = (q.minus(origin), u0.minus(origin), where.minus(origin))
+            let div = area(east, south)
+            if div.abs() < 0.0000001 { continue }
+            let (ue, vs) = (area(delta, south) / div, area(east, delta) / div)
+            let weight = 1.0 - ue - vs
+            level = (y + c.over) * weight + (a.y + r.cells[m + 1].over) * ue + (b.y + r.cells[o].over) * vs
+            cell.deep = c.deep * weight + r.cells[m + 1].deep * ue + r.cells[o].deep * vs
+        }
         // where two stretches lie over one another, as in a fall, one stands in the upper
         if best is .Some(old) && old.level >= level { continue }
         let down = vec3(a.down_x + (b.down_x - a.down_x) * k, 0.0, a.down_z + (b.down_z - a.down_z) * k).unit_or(AHEAD)
@@ -181,6 +221,8 @@ fn River.at(r: River, x: f32, z: f32) -> Option<InRiver> {
     }
     best
 }
+priv fn Across.bank(a: Across, t: f32) -> Vec3 { vec3(a.x - a.down_z * a.half * t, 0.0, a.z + a.down_x * a.half * t) }
+priv fn area(a: Vec3, b: Vec3) -> f32 { a.x * b.z - a.z * b.x }
 priv fn RiverCell.mix(a: RiverCell, b: RiverCell, k: f32) -> RiverCell {
     RiverCell {
         over: a.over + (b.over - a.over) * k
@@ -210,7 +252,7 @@ priv fn upwards(y: f32) -> Vec3 { vec3(0.0, y, 0.0) }
 
 /// For the painter: points so close together that the ribbon can go up and down with its waves, cut after cut from bank to bank.
 pub fn River.points(r: River, close: f32) -> Vec<RiverPoint> {
-    let out: Vec<RiverPoint> = []
+    let out: Vec<RiverPoint> = Vec.with_capacity(r.cells.len())
     if r.cuts.is_empty() { return out }
     let places = r.across.to_u64()
     for i in 0..r.cuts.len() {
@@ -219,7 +261,7 @@ pub fn River.points(r: River, close: f32) -> Vec<RiverPoint> {
         let last = i + 1 == r.cuts.len()
         let n = if last { i } else { i + 1 }
         let o = r.cuts[n]
-        let many = if last { 1u32 } else { ((o.far - c.far) / close.max(0.1)).ceil().clamp(1.0, 64.0).to_u32() }
+        let many = if last || r.chart.is_some() { 1u32 } else { ((o.far - c.far) / close.max(0.1)).ceil().clamp(1.0, 64.0).to_u32() }
         for step in 0..many {
             let k = step.to_f32() / many.to_f32()
             let down = vec3(c.down_x + (o.down_x - c.down_x) * k, 0.0, c.down_z + (o.down_z - c.down_z) * k).unit_or(AHEAD)
@@ -231,6 +273,16 @@ pub fn River.points(r: River, close: f32) -> Vec<RiverPoint> {
                 let (x0, z0) = (c.x - c.down_z * c.half * t, c.z + c.down_x * c.half * t)
                 let (x1, z1) = (o.x - o.down_z * o.half * t, o.z + o.down_x * o.half * t)
                 let at = vec3(x0 + (x1 - x0) * k, c.y + a.over + (o.y + b.over - c.y - a.over) * k, z0 + (z1 - z0) * k)
+                // Charted cuts already form a grid. Use its neighbours without a search.
+                if r.chart.is_some() {
+                    let row = i * places
+                    let (lo, hi) = (i.saturating_sub(1), std.num.min(i + 1, r.cuts.len() - 1))
+                    let (l, h) = (j.saturating_sub(1), std.num.min(j + 1, places - 1))
+                    let fall = (r.cuts[hi].y - r.cuts[lo].y + r.cells[hi * places + j].over - r.cells[lo * places + j].over) / (r.cuts[hi].far - r.cuts[lo].far).max(0.01)
+                    let across = (r.cells[row + h].over - r.cells[row + l].over) * (places - 1).to_f32() / ((h - l).to_f32() * c.half * 2.0)
+                    out.push(RiverPoint { at, cell, down, far: c.far, side: t * c.half, lean_x: fall * down.x - across * down.z, lean_z: fall * down.z + across * down.x })
+                    continue
+                }
                 let inside = r.at(at.x, at.z)
                 let (lean_x, lean_z) = if inside is .Some(h) { (h.lean_x, h.lean_z) } else { (0.0f32, 0.0f32) }
                 out.push(RiverPoint { at, cell, down, far: c.far + (o.far - c.far) * k, side: t * (c.half + (o.half - c.half) * k), lean_x, lean_z })
