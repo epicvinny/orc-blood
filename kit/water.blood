@@ -137,7 +137,8 @@ const WATER_G: f32 = 9.81
 pub struct WindSea {
     /// The commonest wave, radians a second. 0: there is no wind.
     pub peak: f32 = 0.0
-    strength: f32 = 0.0
+    /// Spectral scale including gravity squared, shared with the short waves.
+    pub strength: f32 = 0.0
     straight: f32 = 1.0
     /// Where it goes, as the angle with this cosine in x and this sine in z.
     way: f32 = 0.0
@@ -157,29 +158,38 @@ pub fn Water.sea(w: Water) -> WindSea {
 /// How uneven waves make the water that go `turns` up and down on a metre: square metres for each time that their length doubles, times 1.44.
 pub fn WindSea.unrest(s: WindSea, turns: f32) -> f32 {
     if s.peak <= 0.0 { return 0.0 }
-    let w = (WATER_G * std.f32.TAU * turns).sqrt()
+    let k = std.f32.TAU * turns
+    let pull = 0.000074 * k * k
+    let w = ((WATER_G + pull) * k).sqrt()
     let (r, w2) = (s.peak / w, w * w)
     let off = (w - s.peak) / ((if w <= s.peak { 0.07f32 } else { 0.09 }) * s.peak)
-    s.strength / (2.0 * w2 * w2) * (-1.25 * r * r * r * r + 1.1939 * (-0.5 * off * off).exp()).exp()
+    let growth = (WATER_G + 3.0 * pull) / (WATER_G + pull)
+    growth * s.strength / (2.0 * w2 * w2) * (-1.25 * r * r * r * r + 1.1939 * (-0.5 * off * off).exp()).exp()
 }
 /// The share of it that goes along an angle, for each radian. All the way round it comes to 1.
 pub fn WindSea.share(s: WindSea, turns: f32, angle: f32) -> f32 {
     if s.peak <= 0.0 { return 0.0 }
-    let r = (WATER_G * std.f32.TAU * turns).sqrt() / s.peak
-    let sharp = (9.8 * s.straight * r.pow(if r < 1.0 { 5.0 } else { -2.5 })).clamp(0.8, 60.0)
-    ((angle - s.way) * 0.5).cos().abs().max(0.0001).pow(2.0 * sharp) * (sharp * sharp + sharp * 0.5 + 0.125).sqrt().sqrt() * 0.28209479
+    // Directional spectra of wind-generated waves (1985), with the short-wave
+    // extension from Equilibrium spectra of wind waves (1990). Normalise over a full turn.
+    let k = std.f32.TAU * turns
+    let r = ((WATER_G + 0.000074 * k * k) * k).sqrt() / s.peak
+    let b = if r < 0.95 { 2.61 * r.pow(1.3) } else if r < 1.6 { 2.28 * r.pow(-1.3) } else { 10.0f32.pow(-0.4 + 0.8393 * r.pow(-1.134)) }
+    let beta = (b * s.straight.sqrt()).clamp(0.25, 6.0)
+    let edge = (-std.f32.TAU * beta).exp()
+    let e = (-2.0 * beta * turn_between(s.way, angle).abs()).exp()
+    2.0 * beta * (1.0 + edge) / (1.0 - edge) * e / ((1.0 + e) * (1.0 + e))
 }
 
-// The waves that lift things: from 256 m down to 2 m, three lengths each time it halves and fourteen ways round, each a little off its place.
+// The waves that lift things: 9.4 octaves and fourteen ways round, each a little off its place.
 // A hundred of them look like a thousand.
 priv const LONGEST_WAVE: f32 = 256.0
 priv const WAVE_LENGTHS: u32 = 21
 priv const WAVE_WAYS: u32 = 14
 /// How much of all lengths and ways one of them stands for.
-priv const WAVE_SHARE: f32 = 0.10369
+priv const WAVE_SHARE: f32 = 0.139247
 /// Waves from here on are in the sum, and from there on with their full height, metres. The picture has the shorter ones in its shading.
-pub const WAVES_FROM: f32 = 2.0
-pub const WAVES_FULL: f32 = 2.8
+pub const WAVES_FROM: f32 = 0.38
+pub const WAVES_FULL: f32 = 0.52
 
 /// One of the waves that any water may have: turns a metre, radians, its way, turns a second, and where in its turn it began.
 @derive(Copy)
@@ -192,7 +202,7 @@ priv fn wave_set(seed: u64) -> Vec<Wave> {
         // each length's ways begin somewhere else, or they would stand in rays
         let first = r.unit_f32()
         for i in 0..WAVE_WAYS {
-            let turns = ((n.to_f32() + r.unit_f32()) / 3.0).exp2() / LONGEST_WAVE
+            let turns = ((n.to_f32() + r.unit_f32()) * (9.4 / 21.0)).exp2() / LONGEST_WAVE
             let angle = (i.to_f32() + first + 0.9 * r.unit_f32()) * std.f32.TAU / WAVE_WAYS.to_f32()
             let rate = (WATER_G * std.f32.TAU * turns).sqrt().to_f64() / 6.283185307179586
             all.push(Wave { turns, angle, x: angle.cos(), z: angle.sin(), rate, start: r.unit_f32().to_f64() })
@@ -315,7 +325,8 @@ priv fn Waves.rise(mut w: Waves) {
     w.which.clear()
     for i in 0..w.set.len() {
         // the lowest ones fade out, for one that is suddenly gone would be seen
-        let high = highs[i] * smooth(least, 2.0 * least, highs[i])
+        // Discarding small terms at the cut would leave a hole in the spectrum.
+        let high = highs[i] * smooth(least, 2.0 * least, highs[i]).max(smooth(2.6, WAVES_FULL, 1.0 / w.set[i].turns))
         if high <= 0.0 { continue }
         let one = w.set[i]
         let steep = std.f32.TAU * one.turns
@@ -473,12 +484,14 @@ priv fn Waves.sea_at(w: Waves, place: Vec3) -> WaterSpot {
         let (xx, xz, zz) = (1.0 + part * (s.xx - 1.0), part * s.xz, 1.0 + part * (s.zz - 1.0))
         let one = 1.0 / (xx * zz - xz * xz).max(0.15)
         let (dx, dz) = ((zz * miss_x - xz * miss_z) * one, (xx * miss_z - xz * miss_x) * one)
-        if n < 4 && miss_x * miss_x + miss_z * miss_z > 0.0025 {
+        // Five centimetres used to be a small fraction of the shortest
+        // crest. On a decimetre face, stop within five millimetres.
+        if n < 4 && miss_x * miss_x + miss_z * miss_z > 0.000025 {
             x += dx
             z += dz
             continue
         }
-        // the last few centimetres go along the slope
+        // the last few millimetres go along the slope
         let raised = surf.at(under.shore, x, z)
         let steep = if raised > 0.0 { (surf.at(under.shore + 0.05, x, z) - surf.at(under.shore - 0.05, x, z)) * 10.0 } else { 0.0 }
         let (lean_x, lean_z) = (part * s.lean_x + steep * under.along_x, part * s.lean_z + steep * under.along_z)

@@ -1,0 +1,55 @@
+/// Maps of the waves below the ones that lift a body. Keep the random amplitudes
+/// for a whole wind. Each picture only has to turn them and run two transforms.
+namespace plain
+
+priv const SWELL: u32 = WATER + 240
+priv const SWELL_SEEDS: u32 = SWELL + 1
+priv const SWELL_ROWS: u32 = SWELL + 2
+priv const SWELL_FIELDS: u32 = SWELL + 3
+priv const SWELL_SEED: u32 = SWELL + 4
+priv const SWELL_ACROSS: u32 = SWELL + 5
+priv const SWELL_DOWN: u32 = SWELL + 6
+priv const SWELL_VIEWS: u32 = SWELL + 10
+priv const SWELL_BYTES: u64 = 96
+
+/// Tile width, first wavelength, first full wavelength and last wavelength.
+/// Even at 128 cells the shortest waves span at least five cells.
+priv const SKINS: [(f32, f32, f32, f32); 4] = [
+    (4.13, 0.177, 0.22, kit.WAVES_FULL), (1.91, 0.081, 0.103, 0.22),
+    (0.89, 0.038, 0.048, 0.103), (0.43, 0.020, 0.024, 0.048),
+]
+
+fn Painter.prepare_swell(mut p: Painter, side: u32) {
+    let cells = side.to_u64() * side.to_u64() * 4
+    p.out.buffer(SWELL, SWELL_BYTES, render.UNIFORM)
+    p.out.buffer(SWELL_SEEDS, cells * 16, render.STORAGE)
+    p.out.buffer(SWELL_ROWS, cells * 32, render.STORAGE)
+    // A storage view has just one size. The first four layers get smaller
+    // copies for the light. The sheet only needs the other four at full size.
+    p.out.texture(SWELL_FIELDS, side, side, 8, 1, .Rgba16Float, render.SAMPLED | 0x08)
+    let common = SWELL_WGSL.replace("SIDE", "$side")
+    p.out.shader(SWELL_SEED + 3, "$common$SWELL_SEED_WGSL")
+    p.out.shader(SWELL_ACROSS + 3, "$common$SWELL_FFT_WGSL$SWELL_ROWS_WGSL")
+    p.out.shader(SWELL_DOWN + 3, "$common$SWELL_FFT_WGSL$SWELL_COLUMNS_WGSL")
+    p.extra(32, [SWELL_SEED, SWELL_SEED + 3, SWELL, SWELL_SEEDS])
+    p.extra(32, [SWELL_ACROSS, SWELL_ACROSS + 3, SWELL, SWELL_SEEDS, SWELL_ROWS])
+    p.extra(32, [SWELL_DOWN, SWELL_DOWN + 3, SWELL, SWELL_ROWS, 0x80000000 | SWELL_FIELDS])
+    for i in 0..4u32 { p.out.view(SWELL_VIEWS + i, SWELL_FIELDS, 0, i) }
+    p.out.group(WATER_RIPPLES_GROUP, WATER_LESS_LAYOUT, [(.Texture, SWELL_VIEWS), (.Texture, SWELL_VIEWS + 1), (.Texture, SWELL_VIEWS + 2), (.Texture, SWELL_VIEWS + 3), (.Sampler, SMOOTH)])
+}
+
+fn Painter.paint_swell(mut p: Painter, w: kit.Water, time: f32, side: u32) {
+    let sea = w.sea()
+    let b = std.bytes.Bytes.with_capacity(SWELL_BYTES)
+    for (wide, least, full, last) in SKINS { let _ = put(mut b, [wide, least, full, last]) }
+    let seed = (w.seed ^ (w.seed >> 24) ^ (w.seed >> 48)) & 0xffffff
+    let _ = put(mut b, [sea.peak, sea.strength, std.f32.atan2(w.wind.z, w.wind.x), w.straight.clamp(0.05, 8.0).sqrt(),
+        seed.to_f32(), w.chop.clamp(0.0, 2.0), kit.WAVES_FROM, time])
+    p.out.write_buffer(SWELL, 0, b.view_of())
+    if !p.water.seeded {
+        p.extra(33, [SWELL_SEED, side / 8, side / 8, 4])
+        p.water.seeded = true
+    }
+    p.extra(33, [SWELL_ACROSS, side, 4, 1])
+    p.extra(33, [SWELL_DOWN, side, 4, 1])
+}

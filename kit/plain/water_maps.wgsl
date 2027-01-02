@@ -9,17 +9,20 @@ fn slope_of(layer: u32, uv: vec2f) -> vec4f {
   let map = terms.maps[layer];
   let p = map.xy + (uv - 0.5) * map.z;
   var lean = vec2f(0.0);
-  var pushed = 0.0;
+  var change = vec3f(0.0);
   var height = 0.0;
   for (var i = 0u; i < u32(map.w); i++) {
     let w = terms.waves[i];
     let t = of_turn(dot(w.at.xy, p) + w.at.z) * w.seen[layer];
     lean -= w.lean.xy * t.x;
-    pushed += w.at.w * t.y;
+    change += w.at.w * t.y * vec3f(w.at.x * w.at.x, w.at.y * w.at.y, w.at.x * w.at.y);
     if (layer == 0u) { height += w.breaks.w * t.y; }
   }
-  // where the crests have pushed the water together, its slopes are steeper by as much
-  return vec4f(lean / max(1.0 - pushed, 0.3), height, textureSampleLevel(white_maps, soft_, uv, layer, 0.0).r);
+  // The two principal directions can compress by quite different amounts.
+  let sides = 1.0 - change.xy;
+  let area = sides.x * sides.y - change.z * change.z;
+  let tilt = (sides.yx * lean + change.z * lean.yx) / max(area, 0.18);
+  return vec4f(tilt, height, textureSampleLevel(white_maps, soft_, uv, layer, 0.0).r);
 }
 struct Maps {
   @location(0) a: vec4f,

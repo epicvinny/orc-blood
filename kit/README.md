@@ -1551,7 +1551,7 @@ p.time = (g.clock.to_f32() - 1.0 + p.between) * kit.STEP            // the momen
 - `kit.Water.calm()`, `breeze()`, `fresh()` and `storm()` are ready ones, from 0.15 m to 3.8 m high. `wind` and `fetch`, the metres of open water before it, make the waves; `high`, `chop` and `straight` change them by hand, and `swell` adds old waves from far away. `foam`, `gusts`, `color`, `absorbs`, `glow` and `mirrors` are only for the eye.
 - Let the weather turn slowly: `g.water = g.water.mix(kit.Water.storm(), 0.002)` in each step. No wave jumps: each keeps its length and way and only gets higher or lower.
 - The answer comes only from the settings and the time, to the bit, so a game may ask for any place at any moment. One costs about as much as a ray through a level. `here.flow` is how the water itself moves, up and down too.
-- Waves from 2 m on lift things and the sheet that is drawn. Shorter ones are only seen. Foam lies where the waves break, as much of it as was counted at sea at that wind.
+- Waves from `WAVES_FROM` (0.38 m) lift things and the sheet. At `WAVES_FULL` (0.52 m) the rules carry all the energy. Four shorter bands share the rest. The card transforms them on grids of 256 cells at cinema and 128 below. `Water.sea().strength` is the spectral scale including gravity squared. Foam lies where the waves break.
 - `p.time` has to be the moment that the picture shows, as above, or the water is seen a little before or behind what swims in it.
 - From below it isn't drawn, and it needs the eye above its level.
 

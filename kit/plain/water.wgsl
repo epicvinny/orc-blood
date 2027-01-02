@@ -13,6 +13,23 @@ struct Sheet {
   @location(4) breeze: vec4f,
   // The tilt of a group of waves, still visible beyond the last slope map.
   @location(5) swell: vec2f,
+  @location(6) variance: vec2f,
+}
+
+// The same places on the periodic grids are sampled for lift and tilt.
+// A wave too short for a triangle still affects a pixel's reflection.
+fn small_lift(rest: vec2f, cell: f32) -> vec3f {
+  var by = vec3f(0.0);
+  for (var i = 0u; i < 2u; i++) {
+    let grid = water.skins[i];
+    let seen = 1.0 - smoothstep(0.016, 0.039, cell * grid.x);
+    if (seen <= 0.0 || grid.x == 0.0) { break; }
+    let uv = rest * grid.x + grid.zw + vec2f(0.5 * grid.x / grid.y);
+    by += textureSampleLevel(shifts, repeated, uv, i + 4u, 0.0).xyz * seen;
+  }
+  // The rules have no short waves. Bound even an exceptional superposition.
+  let limit = mix(0.019, 0.049, smoothstep(8.0, 20.0, length(water.wind.xy)));
+  return by * min(1.0, limit / max(0.00001, length(by)));
 }
 
 // Rows round the camera, the farthest first, so that a near crest is laid over what is behind it.
@@ -22,10 +39,12 @@ struct Sheet {
   let rest = vec2f(cos(angle), sin(angle)) * row.x;
   let under = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
   let part = 1.0 - exp(-max(water.foam.z - under.x, 0.0) * water.foam.w);
-  let lift = lifted(rest, u32(row.z), max(row.y, row.x * water.sheet.y));
-  let moved = lift.by * part;
+  let span = max(row.y, row.x * water.sheet.y);
+  let lift = lifted(rest, u32(row.z), span);
+  let moved = (lift.by + small_lift(rest, span)) * part;
   let ring = stirred(rest + moved.xz);
-  let place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z, rest.y + moved.z);
+  let curve = dot(rest, rest) / 12742000.0;
+  let place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z - curve, rest.y + moved.z);
   let world = rest + sun.eye.xz;
   // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
   let gone = water.wind.xy * water.rest.w;
@@ -34,25 +53,28 @@ struct Sheet {
   let across = vec2f(-wind.y, wind.x);
   // A patch of wind outruns the swell. Bend its long streaks by that
   // slower motion so they part and join instead of repeating abreast.
-  let stretch = world - gone * 0.69;
+  let stretch = world - wind * (0.4 * water.rest.w);
   let long = vec2f(dot(stretch, wind), dot(stretch, across));
   let lanes = textureSampleLevel(lace, repeated, (long + (wide - 0.5) * vec2f(28.0, 9.0)) / vec2f(183.0, 29.0), 1.0).ba;
   let group = textureSampleLevel(lace, repeated, (world - gone * 0.31).yx / 164.0 + wide * 0.09, 0.0).ba;
   // At the horizon even a row of the mesh can span many streaks.
-  let span = max(row.y, row.x * water.sheet.y);
-  let streak = mix(lanes.y, lanes.x, smoothstep(0.7, 3.2, span));
-  let band = mix(streak, wide.x, smoothstep(3.2, 15.0, span));
-  let blowing = smoothstep(0.36, 0.64, wide.x * 0.29 + band * 0.51 + group.x * 0.20);
-  let force = water.foam.y * saturate(length(water.wind.xy)) * (1.0 - smoothstep(45.0, 160.0, span));
-  let gust = 1.0 + force * (blowing * 1.37 - 0.72);
+  // Slicks drift more slowly than the patches. Strong wind tears them apart.
+  let strength = length(water.wind.xy);
+  let fetch = smoothstep(3.0, 19.0, under.y);
+  let slick = smoothstep(0.47, 0.72, lanes.x * 0.72 + lanes.y * 0.28)
+              * (1.0 - smoothstep(5.0, 14.0, strength)) * fetch * (1.0 - smoothstep(0.8, 4.0, span));
+  let blowing = smoothstep(0.26, 0.75, wide.x * 0.62 + group.x * 0.38);
+  let force = water.foam.y * saturate(strength) * (1.0 - smoothstep(22.0, 120.0, span));
+  let gust = mix(1.0, mix(0.45, 1.30, blowing) * (1.0 - 0.72 * slick), force);
   let swell = (wind * (group.y - 0.5) + across * (group.x - 0.5) * 0.53)
-            * (force * saturate(water.rest.y * 3.0) * part * (0.045 + 0.12 * blowing) * (1.0 - smoothstep(4.0, 26.0, span)));
+            * (force * saturate(water.rest.y * 3.0) * part * 0.045 * (1.0 - smoothstep(4.0, 26.0, span)));
   let far = max(length(place), 0.0001);
   let pixel = far * length(frame.up.xyz) * 2.0 * frame.size.w;
   let along = pixel / max(-place.y / far, 0.012);
-  let lost = 0.5 * (uneven_below(along * 2.2) + uneven_below(max(pixel * 2.2, along * 0.16))) * gust * gust;
+  let variance = vec2f(uneven_below(max(pixel, along * 0.25) * 2.2), uneven_below(along * 2.2)) * gust * gust;
+  let lost = 0.5 * (variance.x + variance.y);
   let lit = sun_shadow_by(place, vec3f(0.0, 1.0, 0.0), vec2f(0.0), i32(water.wind.z));
-  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w), vec4f(gust, lost, lit, cloud_shade(place)), swell);
+  return Sheet(frame.matrix * vec4f(place, 1.0), rest, place, vec4f(under.yzw, part), then_at(place - lift.goes * part * water.past.w), vec4f(gust, lost, lit, cloud_shade(place)), swell, variance);
 }
 
 // The sheet itself has no edge. Only the ground and boats cut it off.
@@ -71,7 +93,6 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // How steep it is. The long waves stand in the maps: the finest one that reaches this far, and towards its end more and more of the next
   var lean = vec2f(0.0);
   var white = 0.0;
-  var left_out = 0.0;
   var rest_of = 1.0;
   for (var i = 0u; i < 4u && rest_of > 0.0; i++) {
     let map = water.maps[i];
@@ -83,11 +104,10 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
       lean += m.xy * much;
       white += m.w * much;
       rest_of -= much;
-      if (i > 0u) { left_out += much; }
     }
   }
   lean = lean * s.shore.w * mix(1.0, s.breeze.x, 0.68) + s.swell;
-  white *= s.shore.w;
+  white *= s.shore.w * select(0.0, 1.0, water.foam.x > 0.0);
   var tear = vec2f(0.0);
   if (s.shore.x < 9.0) {
     let surf = surf_at(s.shore.x, world);
@@ -107,23 +127,20 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   let gust = s.breeze.x;
   // the short waves, each size only while a pixel can show it
   var skin = vec2f(0.0);
-  var bent = vec2f(0.0);
-  // The footprint on still water is known. Keep the long crests sharp across the view,
-  // but filter the ripples in the distance without following a new slope at each fold.
-  let footprint = max(pixel, along * 0.40);
+  // Filter along the actual pixel axes. A grazing look sees far more
+  // crests across a pixel than along its narrow side.
+  let major = max(max(length(right), length(down)), 0.00001);
+  let minor = abs(right.x * down.y - right.y * down.x) / major;
+  let footprint = max(minor, major * 0.25);
   for (var i = 0u; i < 4u; i++) {
     let k = water.skins[i];
-    // Each picture is finer than the last.
-    if (pixel * k.x >= 0.08) { break; }
-    let seen = select(1.0, left_out, i == 0u) * (1.0 - smoothstep(0.03, 0.08, pixel * k.x));
-    if (seen > 0.0) {
-      let m = textureSampleLevel(skins, repeated, (s.rest + bent) * k.x + k.zw, i, log2(footprint * k.y)).xy;
-      skin += m * seen;
-      // each size is carried to and fro by the one above it. So no crest is a straight line, and the pictures don't repeat side by side
-      bent += m * 0.022 / k.x;
-    }
+    if (k.x == 0.0 || footprint * k.x >= 0.065) { break; }
+    let seen = 1.0 - smoothstep(0.025, 0.065, footprint * k.x);
+    let uv = s.rest * k.x + k.zw + vec2f(0.5 * k.x / k.y);
+    let m = textureSampleGrad(skins, repeated, uv, i, right * k.x, down * k.x);
+    skin += m.xy * seen;
   }
-  lean += skin * gust * mix(0.54, 1.0, s.shore.w);
+  lean += skin * gust * mix(0.43, 1.0, s.shore.w);
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
   lean += ring.xy;
@@ -135,12 +152,13 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   let toward = -normalize(s.place.xz + vec2f(0.0001, 0.0));
   lean -= toward * sqrt(lost) * 0.55 * smoothstep(0.35, 0.02, view.y);
   // farther out than the maps know it there is only its share of all the water
-  let much = saturate(mix(white, sqrt(water.foam.x) * (0.5 + gust * 0.5), rest_of));
+  let much = saturate(mix(white, water.foam.x * (0.5 + gust * 0.5), rest_of));
   // how high its ground is there, and how hard waves of this height break on what stands in it, now more, now less
   let ground = textureSampleLevel(bed, soft_, water.bed.xy + s.rest * water.bed.zw, 0.0).x;
   let wild = saturate(water.rest.y * 1.1) * (0.55 + 0.45 * sin(water.rest.w * 2.1 + world.x * 1.7 + world.y * 2.3));
   let trail = world - water.wind.xy * 0.02 * water.rest.w;
-  let web = vec4f(trail + tear * 0.33 - s.shore.yz * (0.48 * sin(6.2831853 * (water.surf.w + s.shore.x * water.surf.z))), along, -1.0);
+  // The negative fourth channel distinguishes the sea from a river.
+  let web = vec4f(trail + tear * 0.33 - s.shore.yz * (0.48 * sin(6.2831853 * (water.surf.w + s.shore.x * water.surf.z))), along, -1.0 - s.variance.y);
   let sunward = normalize(sun.to_sun.xz + vec2f(0.0001, 0.0));
   let crest = clamp((s.place.y - water.rest.x) / max(water.rest.y, 0.1) + 0.35, 0.0, 1.2) * saturate(0.35 + dot(lean, sunward) * 2.5);
   // Over open water whole triangles see the sun. Look again at each pixel

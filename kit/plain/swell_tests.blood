@@ -1,0 +1,71 @@
+namespace plain
+
+/// Fraction of height variance at a wavelength on one grid. See swell_seed.wgsl.
+priv fn short_power(i: u64, long: f32) -> f32 {
+    let (_, first, full, last) = SKINS[i]
+    let starts = softly(first, full, long)
+    if i == 0 {
+        let shared = softly(kit.WAVES_FROM, last, long)
+        return starts * (1.0 - shared * shared)
+    }
+    starts * (1.0 - softly(SKINS[i - 1].1, last, long))
+}
+
+test "each wavelength crosses the four grids and the shared sum exactly once" {
+    let spare = [0.0f32, 0.0]
+    let waters = [kit.Water.breeze(), kit.Water.storm()]
+    let step = 0.002f32
+    for n in 0..2200u32 {
+        let long = 0.024 * (n.to_f32() * step).exp()
+        let short = 0.0f32
+        for i in 0..4u64 { short += short_power(i, long) }
+        let shared = softly(kit.WAVES_FROM, kit.WAVES_FULL, long)
+        assert (short + shared * shared - 1.0).abs() < 0.00001
+        for i in 0..2u64 { spare[i] += short * waters[i].sea().unrest(1.0 / long) * step }
+    }
+    // Four standard deviations of height, before the sheet limits outliers.
+    assert 4.0 * spare[0].sqrt() < 0.02
+    assert 4.0 * spare[1].sqrt() < 0.05
+}
+
+priv fn sea_commands(mut p: Painter, q: kit.Picture) -> Vec<Command> {
+    p.out.clear()
+    p.clusters.clear()
+    p.paint(q, 800, 450)
+    let bytes: Vec<u8> = []
+    let n = p.clusters.send(mut bytes, p.out.bytes())
+    bytes = Vec.filled(n.to_u64(), 0u8)
+    assert p.clusters.send(mut bytes, p.out.bytes()) == n
+    of_sea(read(bytes))
+}
+priv fn of_sea(commands: [Command]) -> Vec<Command> {
+    [c.clone() for c in commands if !c.words.is_empty() && c.words[0] >= SWELL && c.words[0] < SWELL + 14]
+}
+
+test "a new sea seeds four grids once and runs two passes only in view" {
+    for level in 0..4u32 {
+        let p = Painter.new(std.num.min(level, 2))
+        p.start_image(level)
+        p.prepare([])
+        let side = if level == 3 { 256u32 } else { 128u32 }
+        let q = sea_picture(kit.Water.breeze())
+        q.time = 32.5
+        let first = sea_commands(mut p, q)
+        assert of(first, 32).len() == 3
+        let run = of(first, 33)
+        assert run.len() == 3 && run[0][0] == SWELL_SEED
+        assert run[0][1] == side / 8 && run[0][3] == 4
+        assert run[1][0] == SWELL_ACROSS && run[2][0] == SWELL_DOWN
+        assert run[2][1] == side && run[2][2] == 4
+        q.time = 35.75
+        assert of(sea_commands(mut p, q), 33).len() == 2
+        q.time = 32.5
+        let again = sea_commands(mut p, q)
+        assert of(again, 3) == of(first, 3)
+        let calm = sea_picture(kit.Water { wind: kit.Vec3 {} })
+        assert of(sea_commands(mut p, calm), 33).is_empty()
+        assert of(sea_commands(mut p, q), 33).len() == 3
+        q.camera = kit.camera(kit.vec3(0.0, 3.0, 0.0), kit.vec3(0.0, 30.0, -20.0), 40.0)
+        assert of(sea_commands(mut p, q), 33).is_empty()
+    }
+}
