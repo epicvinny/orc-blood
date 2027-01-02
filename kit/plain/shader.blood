@@ -1641,6 +1641,10 @@ fn carried(tex: texture_2d<f32>, r: Rafts, scale: f32, swap: bool, sharp: f32) -
     return mix(a, b, r.weight);
 }
 
+// A current draws its foam out into strands. The caller shrinks p.y by this
+// much. Bubbles stay round.
+var<private> drawn_out: f32 = 1.0;
+
 fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
     let supply = max(fresh, 0.0) + 0.68 * max(old, 0.0);
     if (supply < 0.047) { return Foam(0.0, vec3f(0.0), vec2f(0.0), 0.0, 0.0); }
@@ -1656,6 +1660,8 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     let r = Rafts(across_tile(p - step_ * age.x), across_tile(p - step_ * age.y),
         fract(floor(cycle.x) * seed), fract(floor(cycle.y) * seed + 0.37),
         across_tile(dx), across_tile(dy), w);
+    let round_ = Rafts(across_tile((p - step_ * age.x) / vec2f(1.0, drawn_out)), across_tile((p - step_ * age.y) / vec2f(1.0, drawn_out)),
+        r.ja, r.jb, across_tile(dx / vec2f(1.0, drawn_out)), across_tile(dy / vec2f(1.0, drawn_out)), w);
     let blur = smoothstep(0.012, 0.15, max(length(dx), length(dy)));
     let large = carried(lace, r, 2.9, false, 1.0);
     let fine = carried(lace, r, 1.05, true, 1.0);
@@ -1666,7 +1672,7 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     var flecks = (mix(large.b, fine.b, 0.55) - 0.5) * gain * 1.75 + 0.5;
     let close = saturate(1.35 - far / 9.0) * (1.0 - smoothstep(7.0, 9.0, far));
     if (close > 0.01) {
-        let bubbles = carried(lace, r, 0.41, false, 0.7);
+        let bubbles = carried(lace, round_, 0.41, false, 0.7);
         let rim = close * (bubbles.r * 0.6 + bubbles.g * 0.7 - 0.64) * 0.42;
         web += rim;
         flecks += rim;
@@ -1677,8 +1683,9 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     let cover = saturate(white);
     let edge = 1.02 * (1.0 - cover);
     let pattern = mix(flecks, web, smoothstep(0.20, 0.62, cover));
-    let width = mix(0.20, 1.0, blur);
-    var dense = smoothstep(edge - width * 0.2, edge + width * 0.8, pattern) * smoothstep(0.0, 0.06, cover);
+    // The thinner the film, the softer: a few bright peaks would look like grit.
+    let width = mix(mix(0.62, select(0.26, 0.44, drawn_out < 0.9), smoothstep(0.10, 0.55, cover)), 1.0, blur);
+    var dense = smoothstep(edge - width * 0.2, edge + width * 0.8, pattern) * smoothstep(0.0, 0.24, cover);
     let thin = smoothstep(edge - 0.42, edge + 0.16, pattern) * smoothstep(0.0, 0.30, cover);
     let body = saturate(0.22 + 1.5 * (pattern - edge) + 0.9 * (grain - 0.5) + 0.5 * (lump - 0.5));
     var opacity = saturate(dense * mix(0.40, 0.84, body) + thin * 0.18 * (1.0 - dense));
@@ -1709,8 +1716,8 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
   if (resolved > 0.0 && opacity > 0.04) {
     // Advect the holes with the very same two rafts. They cluster
     // where thin films join, away from the solid centres of the heaps.
-    let a = hollow(r.a * 68.0 + r.ja * 57.0, pixel);
-    let b = hollow(r.b * 68.0 + r.jb * 57.0, pixel);
+    let a = hollow(round_.a * 68.0 + r.ja * 57.0, pixel);
+    let b = hollow(round_.b * 68.0 + r.jb * 57.0, pixel);
     let cups = mix(a, b, r.weight) * resolved * smoothstep(0.18, 0.62, grain);
     colour *= 1.0 - cups.x * 0.28 + cups.y * 0.19;
     opacity *= 1.0 - cups.x * (0.48 - 0.22 * core);
@@ -3898,7 +3905,7 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
     lines = textureSampleLevel(drift_lines, soft_, uv, 0.0);
   }
   let live = live_at(world.xz);
-  flow = mix(flow, vec2f(dot(live.flow, way), dot(live.flow, across)), live.share);
+  flow += vec2f(dot(live.flow, way), dot(live.flow, across)) * live.share;
   let speed = length(flow);
   let direction = mix(vec2f(1.0, 0.0), flow / max(speed, 0.05), saturate(speed * 3.0));
   let go = direction / max(length(direction), 0.0001);
@@ -3930,10 +3937,10 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   }
   ripples *= (mix(0.12, 1.35, smoothstep(0.2, 2.4, speed)) + rest * 4.0) * saturate(deep * 9.0) * water.banks.w;
 
-  // Count the drop as well as horizontal travel over a steep lip.
   // Stretch the rafts along the run. Count the vertical drop as well as
   // the distance downstream so a steep face does not smear into a curtain.
-  let p = vec2f(r.down.w, r.down.z * 0.56 - world.y * 0.56);
+  drawn_out = 0.19;
+  let p = vec2f(r.down.w, (r.down.z - world.y) * drawn_out);
   let dx = dpdx(p);
   let dy = dpdy(p);
   let ring = stirred(r.place.xz);
@@ -3941,11 +3948,13 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   // as it drops, then the air remains in the returning water at its foot.
   let grade = min(abs(dot(r.lies.xy, way)), 1.7);
   let falling = smoothstep(0.22, 0.94, grade);
+  // Behind a stone a fall has fewer threads, never none.
+  white = max(white, 0.46 * falling);
   let torn = smoothstep(0.28, 0.73, white) * falling;
   let boiled = smoothstep(0.66, 1.20, air) * smoothstep(0.68, 1.08, white);
   let rafts = white * mix(0.58, 0.96, smoothstep(0.10, 0.62, white));
-  let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, max(wake_foam(ring.w), live.foam * live.share));
-  let foam = foam_at(p, flow.yx * vec2f(1.0, 0.56 * (1.0 + grade)), fresh, live.old * live.share, far, dx, dy);
+  let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, wake_foam(ring.w)) + live.foam * live.share;
+  let foam = foam_at(p, flow.yx * vec2f(1.0, drawn_out * (1.0 + grade)), fresh, live.old * live.share, far, dx, dy);
   let distance = saturate(far / 260.0);
   var slope = still + ripples * (1.0 - 0.7 * foam.rough) + stream_axes(foam.lean, go);
   slope *= mix(1.0, 0.55, distance);
@@ -3995,9 +4004,11 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let mirror = mirrored(uv, here, ray, rough * rough) * 0.85;
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.00001));
   let nh = saturate(dot(n, half_way));
-  let a2 = max(rough * rough * rough * rough, 0.00004);
+  let veil = smoothstep(0.35, 0.92, frame.tone.z);
+  let a2 = max(rough * rough * rough * rough, 0.00004) + 0.015 * veil;
   let spread = nh * nh * (a2 - 1.0) + 1.0;
-  let glint = day * 0.6 * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), 32.0);
+  let halo = mix(day, dot(day, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.90, 0.99, 1.10), veil);
+  let glint = halo * mix(0.6, 0.11, veil) * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), mix(32.0, 3.0, veil));
   let clear = mix(inside, mirror, fresnel * (1.0 - rough * 0.60) * saturate(3.0 * water.paint.w)) + glint;
   // Inside deep foam light also arrives through the adjacent crests.
   // Only scatter incident light, including under an overhang or after dark.

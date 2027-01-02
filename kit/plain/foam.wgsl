@@ -44,6 +44,10 @@ fn carried(tex: texture_2d<f32>, r: Rafts, scale: f32, swap: bool, sharp: f32) -
     return mix(a, b, r.weight);
 }
 
+// A current draws its foam out into strands. The caller shrinks p.y by this
+// much. Bubbles stay round.
+var<private> drawn_out: f32 = 1.0;
+
 fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
     let supply = max(fresh, 0.0) + 0.68 * max(old, 0.0);
     if (supply < 0.047) { return Foam(0.0, vec3f(0.0), vec2f(0.0), 0.0, 0.0); }
@@ -59,6 +63,8 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     let r = Rafts(across_tile(p - step_ * age.x), across_tile(p - step_ * age.y),
         fract(floor(cycle.x) * seed), fract(floor(cycle.y) * seed + 0.37),
         across_tile(dx), across_tile(dy), w);
+    let round_ = Rafts(across_tile((p - step_ * age.x) / vec2f(1.0, drawn_out)), across_tile((p - step_ * age.y) / vec2f(1.0, drawn_out)),
+        r.ja, r.jb, across_tile(dx / vec2f(1.0, drawn_out)), across_tile(dy / vec2f(1.0, drawn_out)), w);
     let blur = smoothstep(0.012, 0.15, max(length(dx), length(dy)));
     let large = carried(lace, r, 2.9, false, 1.0);
     let fine = carried(lace, r, 1.05, true, 1.0);
@@ -69,7 +75,7 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     var flecks = (mix(large.b, fine.b, 0.55) - 0.5) * gain * 1.75 + 0.5;
     let close = saturate(1.35 - far / 9.0) * (1.0 - smoothstep(7.0, 9.0, far));
     if (close > 0.01) {
-        let bubbles = carried(lace, r, 0.41, false, 0.7);
+        let bubbles = carried(lace, round_, 0.41, false, 0.7);
         let rim = close * (bubbles.r * 0.6 + bubbles.g * 0.7 - 0.64) * 0.42;
         web += rim;
         flecks += rim;
@@ -80,8 +86,9 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
     let cover = saturate(white);
     let edge = 1.02 * (1.0 - cover);
     let pattern = mix(flecks, web, smoothstep(0.20, 0.62, cover));
-    let width = mix(0.20, 1.0, blur);
-    var dense = smoothstep(edge - width * 0.2, edge + width * 0.8, pattern) * smoothstep(0.0, 0.06, cover);
+    // The thinner the film, the softer: a few bright peaks would look like grit.
+    let width = mix(mix(0.62, select(0.26, 0.44, drawn_out < 0.9), smoothstep(0.10, 0.55, cover)), 1.0, blur);
+    var dense = smoothstep(edge - width * 0.2, edge + width * 0.8, pattern) * smoothstep(0.0, 0.24, cover);
     let thin = smoothstep(edge - 0.42, edge + 0.16, pattern) * smoothstep(0.0, 0.30, cover);
     let body = saturate(0.22 + 1.5 * (pattern - edge) + 0.9 * (grain - 0.5) + 0.5 * (lump - 0.5));
     var opacity = saturate(dense * mix(0.40, 0.84, body) + thin * 0.18 * (1.0 - dense));
@@ -112,8 +119,8 @@ fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy:
   if (resolved > 0.0 && opacity > 0.04) {
     // Advect the holes with the very same two rafts. They cluster
     // where thin films join, away from the solid centres of the heaps.
-    let a = hollow(r.a * 68.0 + r.ja * 57.0, pixel);
-    let b = hollow(r.b * 68.0 + r.jb * 57.0, pixel);
+    let a = hollow(round_.a * 68.0 + r.ja * 57.0, pixel);
+    let b = hollow(round_.b * 68.0 + r.jb * 57.0, pixel);
     let cups = mix(a, b, r.weight) * resolved * smoothstep(0.18, 0.62, grain);
     colour *= 1.0 - cups.x * 0.28 + cups.y * 0.19;
     opacity *= 1.0 - cups.x * (0.48 - 0.22 * core);

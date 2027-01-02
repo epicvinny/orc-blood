@@ -83,7 +83,7 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
     lines = textureSampleLevel(drift_lines, soft_, uv, 0.0);
   }
   let live = live_at(world.xz);
-  flow = mix(flow, vec2f(dot(live.flow, way), dot(live.flow, across)), live.share);
+  flow += vec2f(dot(live.flow, way), dot(live.flow, across)) * live.share;
   let speed = length(flow);
   let direction = mix(vec2f(1.0, 0.0), flow / max(speed, 0.05), saturate(speed * 3.0));
   let go = direction / max(length(direction), 0.0001);
@@ -115,10 +115,10 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   }
   ripples *= (mix(0.12, 1.35, smoothstep(0.2, 2.4, speed)) + rest * 4.0) * saturate(deep * 9.0) * water.banks.w;
 
-  // Count the drop as well as horizontal travel over a steep lip.
   // Stretch the rafts along the run. Count the vertical drop as well as
   // the distance downstream so a steep face does not smear into a curtain.
-  let p = vec2f(r.down.w, r.down.z * 0.56 - world.y * 0.56);
+  drawn_out = 0.19;
+  let p = vec2f(r.down.w, (r.down.z - world.y) * drawn_out);
   let dx = dpdx(p);
   let dy = dpdy(p);
   let ring = stirred(r.place.xz);
@@ -126,11 +126,13 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   // as it drops, then the air remains in the returning water at its foot.
   let grade = min(abs(dot(r.lies.xy, way)), 1.7);
   let falling = smoothstep(0.22, 0.94, grade);
+  // Behind a stone a fall has fewer threads, never none.
+  white = max(white, 0.46 * falling);
   let torn = smoothstep(0.28, 0.73, white) * falling;
   let boiled = smoothstep(0.66, 1.20, air) * smoothstep(0.68, 1.08, white);
   let rafts = white * mix(0.58, 0.96, smoothstep(0.10, 0.62, white));
-  let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, max(wake_foam(ring.w), live.foam * live.share));
-  let foam = foam_at(p, flow.yx * vec2f(1.0, 0.56 * (1.0 + grade)), fresh, live.old * live.share, far, dx, dy);
+  let fresh = max((rafts + torn * 0.32 + boiled * 0.14) * water.banks.z, wake_foam(ring.w)) + live.foam * live.share;
+  let foam = foam_at(p, flow.yx * vec2f(1.0, drawn_out * (1.0 + grade)), fresh, live.old * live.share, far, dx, dy);
   let distance = saturate(far / 260.0);
   var slope = still + ripples * (1.0 - 0.7 * foam.rough) + stream_axes(foam.lean, go);
   slope *= mix(1.0, 0.55, distance);
@@ -180,9 +182,11 @@ fn river_light(r: Ribbon, view: vec3f, n: vec3f, ray: vec3f, rough: f32, air: f3
   let mirror = mirrored(uv, here, ray, rough * rough) * 0.85;
   let half_way = normalize(view + sun.to_sun.xyz + vec3f(0.00001));
   let nh = saturate(dot(n, half_way));
-  let a2 = max(rough * rough * rough * rough, 0.00004);
+  let veil = smoothstep(0.35, 0.92, frame.tone.z);
+  let a2 = max(rough * rough * rough * rough, 0.00004) + 0.015 * veil;
   let spread = nh * nh * (a2 - 1.0) + 1.0;
-  let glint = day * 0.6 * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), 32.0);
+  let halo = mix(day, dot(day, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.90, 0.99, 1.10), veil);
+  let glint = halo * mix(0.6, 0.11, veil) * min(a2 * fresnel * nl / (PI * spread * spread * max(4.0 * facing * nl, 0.04)), mix(32.0, 3.0, veil));
   let clear = mix(inside, mirror, fresnel * (1.0 - rough * 0.60) * saturate(3.0 * water.paint.w)) + glint;
   // Inside deep foam light also arrives through the adjacent crests.
   // Only scatter incident light, including under an overhang or after dark.
