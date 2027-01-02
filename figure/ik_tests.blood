@@ -236,3 +236,59 @@ test "a small change in roll near a half turn cannot send the elbow the other wa
         assert a.minus(model.Quat {}.slerp(quarter, k).turned(bone)).length() < 0.0001
     }
 }
+
+// An arm that hangs at his right side, and a grip behind that shoulder. He looks to +z.
+fn hanging(sway: f32, ahead: f32) -> (model.Vec3, model.Vec3, model.Vec3) {
+    let root = v3(-0.20, 1.45, 0.0)
+    let way = v3(sway, -1.0, ahead).normalized()
+    (root, root.plus(way.times(0.27)).plus(v3(-0.03, 0.0, -0.05)), root.plus(way.times(0.52)))
+}
+fn part_of_reach(sway: f32, ahead: f32, much: f32) -> Option<LimbTurn> {
+    let (root, mid, tip) = hanging(sway, ahead)
+    let to = root.plus(v3(0.02, 0.33, -0.04))
+    let .Some(whole) = bend(root, mid, tip, to, .Some(v3(-1.0, 0.0, 0.4)), elbow_way(to.minus(root), -1.0)) else { return .None }
+    reach_part(root, mid, tip, whole, model.Quat {}, -1.0, much)
+}
+
+test "a hand half way to a grip over the shoulder does not change sides when the arm below it sways" {
+    for much in [0.3f32, 0.5, 0.7] {
+        let was: Option<LimbTurn> = .None
+        let (most, least) = (0.0f32, 1.0f32)
+        for k in 0..=40u32 {
+            let sway = (k.to_f32() - 20.0) * 0.01
+            let .Some(x) = part_of_reach(sway, 0.12 - sway, much) else { assert false ; return }
+            if was is .Some(w) {
+                most = std.f32.max(most, x.tip.minus(w.tip).length())
+                most = std.f32.max(most, x.mid.minus(w.mid).length())
+                least = std.f32.min(least, x.upper.dot(w.upper).abs())
+            }
+            was = .Some(x)
+        }
+        assert most < 0.03
+        assert least > 0.995
+    }
+}
+
+test "on that way the hand stays outside the body and never goes through the shoulder" {
+    for k in 1..20u32 {
+        let .Some(x) = part_of_reach(0.0, 0.1, k.to_f32() / 20.0) else { assert false ; return }
+        let (root, _, _) = hanging(0.0, 0.1)
+        let d = x.tip.minus(root)
+        assert d.length() > 0.30
+        assert d.x < 0.06
+        assert d.z > -0.10
+    }
+}
+
+test "a part of a reach begins at the pose of the clip and ends at the whole reach" {
+    let (root, mid, tip) = hanging(0.05, 0.1)
+    let to = root.plus(v3(0.02, 0.33, -0.04))
+    let .Some(whole) = bend(root, mid, tip, to, .None, elbow_way(to.minus(root), -1.0)) else { assert false ; return }
+    let .Some(first) = reach_part(root, mid, tip, whole, model.Quat {}, -1.0, 0.0005) else { assert false ; return }
+    let .Some(last) = reach_part(root, mid, tip, whole, model.Quat {}, -1.0, 0.9995) else { assert false ; return }
+    assert first.tip.minus(tip).length() < 0.003
+    assert first.mid.minus(mid).length() < 0.003
+    assert last.tip.minus(whole.tip).length() < 0.003
+    assert last.mid.minus(whole.mid).length() < 0.003
+    assert last.upper.dot(whole.upper).abs() > 0.9999
+}
