@@ -21,12 +21,13 @@ Every command answers in short text, or in JSON with `--json`. The exit code is 
 | `lib/builds.mjs`, `lib/known.mjs` | What one folder built or checked is known in all others: finished modules, and the steps of a check that passed, each under one sum of all that it depends on |
 | `lib/marks.mjs`, `web/diary.js`, `web/marks.js` | `orc marks`: what somebody kept with F8 while they played, and the page's side of it |
 | `lib/pose.mjs`, `lib/takes.mjs`, `studio/` | `orc pose`: takes what figures do out of a play or a clip as numbers, and a small page of its own draws them from all sides |
+| `lib/pose-film.mjs`, `studio/film.js` | `orc pose --film`: a figure beside a film of somebody else, each moment beside the same moment |
 | `lib/pose-page.mjs` | `orc pose --open`: the page that stays, with all plays and movements to choose from, and everything taken anew when it changes |
 | `lib/against.mjs`, `lib/company.mjs`, `lib/hitches.mjs` | `orc speed --against` and `--passes`, and why pictures of a walk came late: two versions in turns by the card's own clock, who else used the computer meanwhile, and the causes |
 | `lib/fall.mjs`, `lib/sources.mjs`, `lib/wasm-code.mjs` | Where a play fell: the line, the functions on the way there, and what each was called with |
 | `lib/agree.mjs` | Whether the engine in a game and this page say the same about pictures |
 | `lib/compare-games.mjs`, `lib/versions.mjs`, `lib/looks.mjs`, `lib/movements.mjs` | `orc compare`: two versions out of folders or git, what their pictures are like in numbers, and how their figures move |
-| `lib/trace.mjs`, `studio/making.js`, `lib/mended.mjs` | `orc trace`: what each part of a pose's making did, what the game says about its choices, and with `--line` what each message of a server changed |
+| `lib/trace.mjs`, `studio/making.js`, `lib/leading.mjs`, `lib/mended.mjs` | `orc trace`: what each part of a pose's making did, which recordings lead a body and why a foot was let go, what the game says about its choices, and with `--line` what each message of a server changed |
 | `lib/bones.mjs`, `lib/bones-picture.mjs` | `orc bones`: gives a figure and what it carries to the judge in `figure/judge.blood`, and draws the strip of what that saw |
 | `viewer/` | The two games that show a model or a figure for `orc model`, and answer for `orc bones` |
 | `CONTRACT.md` | What a game exports so that this command, the browser runner, or any other host can run it |
