@@ -92,6 +92,26 @@ fn Painter.send_sheets(mut p: Painter, height: u32, lens: f32, layout: u32) {
 }
 
 fn Painter.commands(p: Painter, mut out: [u8], planted: bool) -> u32 {
+    if p.opening.is_empty() { return p.last_batch(mut out, planted) }
+    let start = 0u64
+    for part in p.opening { start += part.len() }
+    let size = start + p.last_batch(mut out[..0], planted).to_u64()
+    if size <= out.len() {
+        let at = 0u64
+        for part in p.opening {
+            let _ = std.slice.copy_bytes(mut out[at..at + part.len()], part.view_of())
+            at += part.len()
+        }
+        let _ = p.last_batch(mut out[start..size], planted)
+    }
+    size.to_u32()
+}
+fn Painter.batch(p: Painter, index: u64, mut out: [u8], planted: bool) -> u32 {
+    if index < p.opening.len() { return give(mut out, p.opening[index].view_of()) }
+    if index == p.opening.len() { return p.last_batch(mut out, planted) }
+    0
+}
+priv fn Painter.last_batch(p: Painter, mut out: [u8], planted: bool) -> u32 {
     let old = p.out.bytes()
     if !planted && p.requests.is_empty() { return give(mut out, old) }
     let end = old.len() + (if planted { p.clusters.added.len() } else { 0u64 })
