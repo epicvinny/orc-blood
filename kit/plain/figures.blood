@@ -549,7 +549,10 @@ priv fn Cast.put(mut c: Cast, a: kit.Actor, index: u64, between: f32, mut p: Pai
     let g = c.roles[r].guest[0]
     if !c.crew.put(g.kind, g.body, g.figure, number) { p.says("There are more figures in the picture than a graphics card can hold.") ; return .None }
     let (tint, glow) = (a.color.light(), a.glow.clamp(-1.0, 1000.0))
-    for x in [tint.x, tint.y, tint.z, glow] { c.looks.push(x) }
+    // Glow cannot be below -1. A -2 points to an extra row for this actor alone.
+    let wet = a.wetness > 0.0 && a.wet_height > 0.0
+    for x in [tint.x, tint.y, tint.z, if wet { -2.0 } else { glow }] { c.looks.push(x) }
+    if wet { for x in [g.figure.at.y + a.wet_height, a.wetness.min(1.0), glow, 0.0] { c.looks.push(x) } }
     let size = g.figure.size
     if a.casts { c.standing.push((kit.vec3(g.figure.at.x, g.figure.at.y + (g.low + g.tall * 0.5) * size, g.figure.at.z), g.tall * size)) }
     // with `lights: false` it glows all the same, by its looks

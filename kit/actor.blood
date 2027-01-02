@@ -48,6 +48,10 @@ pub struct Actor {
     /// A tint, as for a model.
     pub color: Color = Color { r: 255, g: 255, b: 255 }
     pub glow: f32 = 0.0
+    /// Metres above the actor's origin. Wet fabric is darker and smoother below this level.
+    pub wet_height: f32 = 0.0
+    /// The amount of water left in the surface, from dry (0) to soaked (1).
+    pub wetness: f32 = 0.0
     pub casts: bool = true
     /// Whether what glows on it lights what is near it. false: it still glows, and takes none of the picture's lamps.
     pub lights: bool = true
@@ -636,6 +640,7 @@ pub fn Actor.odd(a: Actor) -> str {
         return "needs finite left and right foot shifts in cut_to"
     }
     if !(a.at.is_finite() && a.was_at.is_finite()) { return "stands at a place that is infinite or no number" }
+    if !a.wet_height.is_finite() || !a.wetness.is_finite() { return "has a wet height or wetness that is infinite or no number" }
     if !a.glow.is_finite() { return "has a `glow` that is infinite or no number" }
     if !a.front.is_finite() || a.front.level().length() < 0.001 { return "has a `front` that points nowhere on the ground" }
     if a.strider is .Some(s) { let why = s.legs.odd() ; if !why.is_empty() { return why } }
