@@ -7,7 +7,7 @@ import { isMainThread, Worker, workerData } from 'node:worker_threads';
 import { FOLDER } from './builds.mjs';
 import { launch, onCard } from './browser.mjs';
 import { inLine } from './line.mjs';
-import { changed, inWords, looked, melted, weightOf } from './looks.mjs';
+import { changed, drifted, driftInWords, inWords, looked, melted, weightOf } from './looks.mjs';
 import { move, removeFile } from './move.mjs';
 import { gathered, movementsOf, movesApart, movesInWords } from './movements.mjs';
 import { badLines, loadPlay } from './play.mjs';
@@ -208,6 +208,8 @@ export async function compare(argv, { json = false } = {}) {
     if (moves.length) lines.push('What changed most in the movements, hips in points of 100 for standing upright:', ...(other.length ? other.slice(0, 10).map((m, i) => `  ${String(i + 1).padStart(2)}  ${`${m.play}, ${m.who}`.padEnd(26)} ${movesInWords(m)}`) : ['  nothing: all figures move as before']), ...(other.length > 10 ? [`  and ${other.length - 10} more, each less`] : []));
     files.push(...drawn);
     const lost = pairs.filter((x) => x.melted), hints = lost.length ? [{ where: `${lost[0].place}, ${lost[0].view}`, what: `detail got lost ${lost[0].words.replace(/^DETAIL LOST /, '')}${lost.length > 1 ? `. And less in ${lost.length - 1} more of ${pairs.length} views: ${[...new Set(lost.slice(1).map((x) => x.place))].slice(0, 6).join(', ')}` : ''}`, fix: `Look at the first rows of ${files[0]}. If it isn't meant so, look at what changed in assets/ and in the shaders.` }] : [];
+    const drift = drifted(pairs);
+    if (drift.length) hints.push({ what: driftInWords(drift, pairs.length), fix: 'Several changes that are right by themselves add up here. Look at places-1.png, and lay a scene beside a picture of what it is meant to be: orc see SCENE --at 1s --match FILE.' });
     hints.push(...gathered(moves));
     Object.assign(took, { all: Math.round(performance.now() - began), a: a.spent, b: b.spent });
     lines.push(`in ${(took.all / 1000).toFixed(0)} s: builds ${(took.builds / 1000).toFixed(1)}, pictures ${(took.pictures / 1000).toFixed(1)} (${a.drawn + b.drawn} drawn, ${pairs.length * 2 - a.drawn - b.drawn} from before)${went ? `, movements ${(took.movements / 1000).toFixed(1)} beside them (${plays.length} plays in both, ${(a.played ?? 0) + (b.played ?? 0)} played anew)` : ''}`);

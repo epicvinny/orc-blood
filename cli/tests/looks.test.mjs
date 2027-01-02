@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { changed, inWords, looked, melted, weightOf } from '../lib/looks.mjs';
+import { changed, drifted, driftInWords, inWords, looked, melted, weightOf } from '../lib/looks.mjs';
 import { colourPng, pointsOf } from '../lib/png.mjs';
 import { game } from './kit.mjs';
 
@@ -42,13 +42,25 @@ test('leaves that melted into lumps are found, with how much and where', () => {
 
 test('a darker evening, another hue and a tree that moved have not lost their detail, and the same is the same', () => {
   const sharp = look('sharp', {});
-  for (const [name, how, says] of [['dark', { by: (c) => c.map((x) => x * 0.55) }, /darker by/], ['warm', { by: ([r, g, b]) => [r * 1.25, g, b * 0.8] }, /redder by .*yellower by/], ['moved', { shift: 7 }, /./]]) {
+  for (const [name, how, says] of [['dark', { by: (c) => c.map((x) => x * 0.55) }, /darker by/], ['warm', { by: ([r, g, b]) => [r * 1.25, g, b * 0.8] }, /less green by .*yellower by|redder by .*yellower by/], ['moved', { shift: 7 }, /./]]) {
     const c = changed(sharp, look(name, how));
     assert.ok(!melted(c), `${name}: ${inWords(c)} ${JSON.stringify({ lost: c.lost, won: c.won, fine: c.fine })}`);
     assert.match(inWords(c), says);
   }
   const none = changed(sharp, looked(wood()));
   assert.deepEqual([inWords(none), weightOf(none)], ['the same', 0]);
+});
+
+test('what goes one way in most views is told once, and a green that fades is called so', () => {
+  // ten places from three sides. In most of them the meadow lost its green, in some it is darker as well
+  const views = ['near', 'far', 'as played'], was = { light: 40, red: -9, yellow: 14 }, places = Array.from({ length: 10 }, (_, i) => `place ${i}`), pairs = places.flatMap((place, i) => views.map((view) => ({ place, view, was, light: i < 4 ? -4.5 : i === 9 ? 1.8 : -0.4, red: i < 6 ? 2.4 : 0.3, yellow: i < 7 ? -2.9 : -0.5 })));
+  const all = drifted(pairs);
+  assert.deepEqual(all.map((d) => [d.way, d.views]), [['less yellow', 21], ['less green', 18], ['darker', 12]]);
+  assert.match(driftInWords(all, pairs.length), /^the game as a whole became less yellow \(21 of 30 views, by 2\.9 on average\), less green \(18, by 2\.4\) and darker \(12, by 4\.5\), most in place 0, place 1, place 2$/);
+  // one evening that is darker, or places that go both ways, are no drift
+  assert.deepEqual(drifted(pairs.map((p) => ({ ...p, red: 0, yellow: 0, light: p.place === 'place 3' ? -9 : 0 }))), []);
+  assert.deepEqual(drifted(pairs.map((p, i) => ({ ...p, red: 0, yellow: 0, light: i % 2 ? 3 : -3 }))), []);
+  assert.deepEqual(drifted([]), []);
 });
 
 test('outlines of things: a hut that is gone is told with its place, and neither a darker evening nor finer leaves are', () => {
