@@ -35,6 +35,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc speed --start` opens the live page twice. It times the first picture and first smooth second. Use `--json` for individual files, memory, worker and pipeline times.
 - The live page prepares its first render pipelines in parallel while files arrive. It still takes every file in order before play.
 - Large scenes release meshes as they load. With the optional `orc_batch` export the page can take these commands in smaller parts. See the kit guide.
+- At low internal resolutions the temporal filter holds still, thin highlights between samples while nearby pixels still support them.
 
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
 

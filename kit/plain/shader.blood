@@ -5596,7 +5596,8 @@ fn keep(z: f32, life: u32) -> f32 {
   // opposite sides. A step in brightness alone must not get a lock.
   let contrast = cross - centre_y;
   let sides = max(min(contrast.xz, contrast.yw), -max(contrast.xz, contrast.yw));
-  let thin = max(sides.x, sides.y) > max(0.003 + 0.05 * mean.x, sigma.x * 0.78);
+  let rise = max(0.003 + 0.05 * mean.x, sigma.x * 0.78);
+  let thin = max(sides.x, sides.y) > rise;
   let prior = select(0u, pack2x16float(vec2f(old_z, 0.0)) & 3u, old_z >= 0.00006104);
   // A per-pixel reactive mask. Water supplies wave confidence in w.
   // Fire, spray, smoke and moving cutouts can change light over a
@@ -5617,6 +5618,16 @@ fn keep(z: f32, life: u32) -> f32 {
   weight *= 1.0 - max(0.9 * reactive, 0.7 * smoothstep(0.025, 0.18, abs(fresh.x - clipped.x)) * moving);
   // A sample near the centre of its pixel is a better witness than one between four corners.
   weight *= 1.0 - mix(0.22, 0.065, held) * saturate(1.0 - 4.0 * dot(cell, cell));
+  // A thin highlight can fall between samples at a low resolution.
+  // Keep its last clipped value only while the neighbourhood still
+  // supports it. Give it up quickly when the surface moves.
+  let scale = frame.size.x * settings.screen.x;
+  if (scale < 0.79) {
+    let coarse = saturate((0.79 - scale) * 8.5);
+    let lit = smoothstep(0.40, 1.25, (clipped.x - mean.x) / rise);
+    let ridge = coarse * held * lit * (1.0 - smoothstep(0.10, 0.85, speed)) * (1.0 - reactive);
+    weight = mix(weight, max(0.965, weight), ridge);
+  }
   let result = clamp(mix(fresh, clipped, weight), low, high);
   return vec4f(expanded(result), keep(z, life));
 }
