@@ -1,0 +1,214 @@
+/// Which moment of which recording leads next: the search for `Actor.led`.
+///
+/// Recordings come in groups, such as all starts, or all turns on the run. Each group says itself at which moments before and after now a search compares it with the way
+/// that the walker will go, for a start is told by something else than a turn or an even run. A price is the mean of all that differs, each against how much it differs
+/// among the recordings anyway, so prices of two groups can be held against each other. What plays already has a price, too, and a change has to be worth it.
+namespace kit
+
+/// What a search compares at one moment, `at` seconds from now: where he is then, how fast he goes, which way he goes however fast, and which way he looks. Each has its
+/// weight, and 0 leaves it out.
+@derive(Copy, Eq)
+pub struct MotionGlimpse { pub at: f32, pub place: f32 = 0.0, pub speed: f32 = 0.0, pub way: f32 = 0.0, pub front: f32 = 0.0 }
+/// A group of recordings.
+@derive(Eq)
+pub struct MotionGroup {
+    pub number: u32
+    pub glimpses: Vec<MotionGlimpse>
+    /// How much counts where his feet are, and how fast they go.
+    pub feet: f32 = 0.0
+    pub steps: f32 = 0.0
+    /// So much cheaper it is to go on with what plays, one of these playing, and so much dearer all of them are.
+    pub stays: f32 = 0.0
+    pub dearer: f32 = 0.0
+    /// The last seconds of a recording that isn't looped are played, and not begun with.
+    pub tail: f32 = 0.3
+}
+
+/// A group as a search goes through it: the moments, all their numbers one after another, and what each number counts.
+struct Shelf { group: MotionGroup, moments: Vec<(u32, u32)>, numbers: Vec<f32>, counts: Vec<f32> }
+/// How far apart the recordings are in one thing at one moment. What it is: 0 a place, 1 a speed, 2 a way, 3 a front, 4 a foot, 5 how fast a foot goes.
+@derive(Copy)
+struct Apart { what: u32, at: f32, many: f32 = 0.0, sum: Vec3 = Vec3 {}, squares: f32 = 0.0 }
+/// Where somebody is at a moment, how fast he goes and how he is turned.
+@derive(Copy, Eq)
+struct Going { at: Vec3 = Vec3 {}, speed: Vec3 = Vec3 {}, yaw: f32 = 0.0 }
+/// What a search is asked: 13 steps back to now, and as many on as any group looks, and his feet and how fast they go, seen from his body now.
+struct Question { past: Vec<Going>, coming: Vec<Going>, root: Vec3, yaw: f32, pose: MotionPose }
+
+/// One that goes round and round is so much cheaper: of two alike it is the one that needs no change at its end.
+priv const GOES_ROUND: f32 = 0.005
+/// Less than this nothing is apart, metres, metres a second, and for a direction.
+priv const LEAST_APART: f32 = 0.05
+
+/// Takes up a group of recordings that `leads` was given. False, and nothing changes, if one of them isn't there or a number is none.
+pub fn MotionSet.group(mut s: MotionSet, move g: MotionGroup, clips: [u64]) -> bool {
+    if g.glimpses.is_empty() || !(g.feet >= 0.0 && g.steps >= 0.0 && g.stays.is_finite() && g.dearer.is_finite()) { return false }
+    for x in g.glimpses { if !(x.at.is_finite() && x.place >= 0.0 && x.speed >= 0.0 && x.way >= 0.0 && x.front >= 0.0) { return false } }
+    let (moments, numbers): (Vec<(u32, u32)>, Vec<f32>) = ([], [])
+    for clip in clips {
+        let .Some(k) = s.course(clip) else { return false }
+        let many = s.courses[k].frames.len()
+        let last = if s.courses[k].looped { many - 1 } else { many.saturating_sub((g.tail.max(0.0) * 30.0).ceil().to_u64()) }
+        for i in 0..std.num.max(last, 1) {
+            moments.push((k.to_u32(), i.to_u32()))
+            s.courses[k].tells(g, i.to_f64() / 30.0, mut numbers)
+        }
+    }
+    if moments.is_empty() { return false }
+    let wide = g.wide()
+    for (j, what, at) in g.things() {
+        let k = s.spreads.view_of().find_index { x => x.what == what && x.at == at } ?? s.spreads.len()
+        if k == s.spreads.len() { s.spreads.push(Apart { what, at }) }
+        for i in 0..moments.len() {
+            let n = i * wide + j.to_u64()
+            let p = vec3(numbers[n], numbers[n + 1], if what >= 4 { numbers[n + 2] } else { 0.0 })
+            s.spreads[k].many += 1.0
+            s.spreads[k].sum = s.spreads[k].sum.plus(p)
+            s.spreads[k].squares += p.dot(p)
+        }
+    }
+    s.shelves.push(Shelf { group: move g, moments: move moments, numbers: move numbers, counts: [] })
+    // a new group changes how far apart things are for those before it
+    for i in 0..s.shelves.len() { s.shelves[i].counts = s.counts_of(s.shelves[i].group) }
+    true
+}
+/// What is compared, in order: its first number, what it is and when.
+priv fn MotionGroup.things(g: MotionGroup) -> Vec<(u32, u32, f32)> {
+    let (out, n): (Vec<(u32, u32, f32)>, u32) = ([], 0)
+    for x in g.glimpses { for (what, much) in [(0u32, x.place), (1u32, x.speed), (2u32, x.way), (3u32, x.front)] { if much > 0.0 { out.push((n, what, x.at)) ; n += 2 } } }
+    if g.feet > 0.0 { for _ in 0..2u64 { out.push((n, 4, 0.0)) ; n += 3 } }
+    if g.steps > 0.0 { for _ in 0..2u64 { out.push((n, 5, 0.0)) ; n += 3 } }
+    out
+}
+priv fn MotionGroup.wide(g: MotionGroup) -> u64 {
+    let n = 0u64
+    for (_, what, _) in g.things() { n += if what >= 4 { 3 } else { 2 } }
+    n
+}
+/// For each number what the square of a difference counts: all weights together are 1.
+priv fn MotionSet.counts_of(s: MotionSet, g: MotionGroup) -> Vec<f32> {
+    let (out, all): (Vec<f32>, f32) = ([], 0.0)
+    let weights: Vec<f32> = []
+    for x in g.glimpses { for much in [x.place, x.speed, x.way, x.front] { if much > 0.0 { weights.push(much) } } }
+    for much in [g.feet, g.feet, g.steps, g.steps] { if much > 0.0 { weights.push(much) } }
+    let things = g.things()
+    for i in 0..things.len() {
+        let (_, what, at) = things[i]
+        let apart = LEAST_APART
+        for x in s.spreads { if x.what == what && x.at == at { let mean = x.sum.times(1.0 / x.many.max(1.0)) ; apart = apart.max((x.squares / x.many.max(1.0) - mean.dot(mean)).max(0.0).sqrt()) } }
+        for _ in 0..(if what >= 4 { 3u64 } else { 2u64 }) { out.push(weights[i] / (apart * apart)) ; all += weights[i] }
+    }
+    for x in mut out { x /= all.max(0.000001) }
+    out
+}
+
+/// Where its root is at any second, also before it begins and after it ends, where it goes on as it did last.
+priv fn Course.going(c: Course, seconds: f64) -> Going {
+    let long = c.long()
+    if !c.looped && (seconds < 0.0 || seconds > long) {
+        let end = if seconds < 0.0 { 0.0 } else { long }
+        let g = c.going(end)
+        let over = (seconds - end).to_f32()
+        return Going { at: g.at.plus(g.speed.times(over)), speed: g.speed, yaw: g.yaw }
+    }
+    let i = (seconds * 30.0).floor()
+    let k = (seconds * 30.0 - i).to_f32()
+    let (a, b) = (c.frame(i.to_i64()), c.frame(i.to_i64() + 1))
+    // at its end there is no next one
+    if !c.looped && seconds >= long { a = c.frame(c.frames.len().to_i64() - 2) ; b = c.frame(c.frames.len().to_i64() - 1) ; k = 1.0 }
+    Going { at: a.root.mix(b.root, k).level(), speed: b.root.minus(a.root).level().times(30.0), yaw: mid(a.yaw, b.yaw, k) }
+}
+/// The numbers of one of its moments, seen from its root then.
+priv fn Course.tells(c: Course, g: MotionGroup, seconds: f64, mut out: Vec<f32>) {
+    let now = c.going(seconds)
+    for x in g.glimpses { x.tells(c.going(seconds + x.at.to_f64()), now.at, now.yaw, mut out) }
+    if g.feet > 0.0 || g.steps > 0.0 {
+        let (a, m, b) = (c.at((seconds - 1.0 / 30.0).max(if c.looped { seconds - 1.0 / 30.0 } else { 0.0 })), c.at(seconds), c.at(seconds + 1.0 / 30.0))
+        if g.feet > 0.0 { for p in [m.left, m.right] { out.push(p.x) ; out.push(p.y) ; out.push(p.z) } }
+        // as it goes over the ground: the root goes along under it
+        if g.steps > 0.0 { for (p, q) in [(a.left, b.left), (a.right, b.right)] { let v = q.minus(p).times(15.0).plus(now.speed.turned(-now.yaw)) ; out.push(v.x) ; out.push(v.y) ; out.push(v.z) } }
+    }
+}
+priv fn MotionGlimpse.tells(x: MotionGlimpse, then: Going, root: Vec3, yaw: f32, mut out: Vec<f32>) {
+    if x.place > 0.0 { let p = then.at.minus(root).turned(-yaw) ; out.push(p.x) ; out.push(p.z) }
+    let v = then.speed.turned(-yaw)
+    if x.speed > 0.0 { out.push(v.x) ; out.push(v.z) }
+    // who hardly goes has no way
+    if x.way > 0.0 { let w = v.times(1.0 / v.length().max(0.10)) ; out.push(w.x) ; out.push(w.z) }
+    if x.front > 0.0 { let f = way_of(then.yaw - yaw, 0.0) ; out.push(f.x) ; out.push(f.z) }
+}
+/// Where the walker was or will be.
+priv fn Question.going(q: Question, seconds: f32) -> Going {
+    let all = if seconds < 0.0 { q.past.view_of() } else { q.coming.view_of() }
+    let x = seconds.abs() * 60.0
+    let i = std.num.min(x.floor().to_u64(), all.len() - 1)
+    let j = std.num.min(i + 1, all.len() - 1)
+    let k = (x - i.to_f32()).clamp(0.0, 1.0)
+    let (a, b) = (all[i], all[j])
+    Going { at: a.at.mix(b.at, k), speed: a.speed.mix(b.speed, k), yaw: a.yaw + turn_between(a.yaw, b.yaw) * k }
+}
+priv fn Question.tells(q: Question, g: MotionGroup) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for x in g.glimpses { x.tells(q.going(x.at), q.root, q.yaw, mut out) }
+    if g.feet > 0.0 { for p in [q.pose.left, q.pose.right] { out.push(p.x) ; out.push(p.y) ; out.push(p.z) } }
+    if g.steps > 0.0 { for p in [q.pose.left_speed, q.pose.right_speed] { out.push(p.x) ; out.push(p.y) ; out.push(p.z) } }
+    out
+}
+fn among(groups: [u32], one: u32) -> bool { groups.any { g => g == one } }
+/// How far ahead any of these groups looks, in steps.
+fn MotionSet.looks_on(s: MotionSet, groups: [u32]) -> u64 {
+    let far = 0.2f32
+    for f in s.shelves { if among(groups, f.group.number) { for x in f.group.glimpses { far = far.max(x.at) } } }
+    (far * 60.0).ceil().to_u64() + 1
+}
+
+/// How long the way is that he will go in the next half second, and that a recording goes from a second of it.
+fn Question.length_of_way(q: Question) -> f32 { let sum = 0.0f32 ; for i in 1..6u64 { sum += q.going(i.to_f32() * 0.1).speed.length() * 0.1 } ; sum }
+fn Course.length_of_way(c: Course, at: f64) -> f32 { let sum = 0.0f32 ; for i in 1..6u64 { sum += c.going(at + i.to_f64() * 0.1).speed.length() * 0.1 } ; sum }
+
+/// A moment of a recording that a search may take, out of which group, and what it costs.
+@derive(Copy, Eq)
+struct Choice { clip: u64, at: f64, group: u32, price: f32 }
+/// Moments of a recording that aren't to be taken: he has just come from there.
+@derive(Copy, Eq)
+struct Behind { clip: u64, from: f64, until: f64, ago: f32 = 0.0 }
+
+/// The price of going on with a recording from a second of it, as one of this group.
+fn MotionSet.price_of(s: MotionSet, q: Question, clip: u64, at: f64, group: u32) -> Option<f32> {
+    let .Some(k) = s.course(clip) else { return .None }
+    for f in s.shelves {
+        if f.group.number != group { continue }
+        let (asked, has): (Vec<f32>, Vec<f32>) = (q.tells(f.group), [])
+        s.courses[k].tells(f.group, at, mut has)
+        let sum = f.group.dearer - f.group.stays
+        for j in 0..asked.len() { let d = asked[j] - has[j] ; sum += d * d * f.counts[j] }
+        return .Some(sum)
+    }
+    .None
+}
+/// The cheapest moment of all in these groups that is cheaper than `best`.
+fn MotionSet.cheapest(s: MotionSet, q: Question, groups: [u32], best: f32, behind: [Behind]) -> Option<Choice> {
+    let (found, least): (Option<Choice>, f32) = (.None, best)
+    for f in s.shelves {
+        if !among(groups, f.group.number) { continue }
+        let asked = q.tells(f.group)
+        let wide = asked.len()
+        for i in 0..f.moments.len() {
+            let (k, frame) = f.moments[i]
+            let (sum, first) = (f.group.dearer - (if s.courses[k.to_u64()].looped { GOES_ROUND } else { 0.0 }), i * wide)
+            let j = 0u64
+            while j < wide {
+                let d = asked[j] - f.numbers[first + j]
+                sum += d * d * f.counts[j]
+                if j % 8 == 7 && sum >= least { break }
+                j += 1
+            }
+            if sum >= least { continue }
+            let (clip, at) = (s.courses[k.to_u64()].clip, frame.to_f64() / 30.0)
+            if (behind.any { b => b.clip == clip && at >= b.from && at <= b.until }) { continue }
+            least = sum
+            found = .Some(Choice { clip, at, group: f.group.number, price: sum })
+        }
+    }
+    found
+}
