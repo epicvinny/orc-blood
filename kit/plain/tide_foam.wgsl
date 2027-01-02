@@ -3,10 +3,12 @@
 @group(0) @binding(1) var<storage,read> state: array<vec4f>;
 @group(0) @binding(2) var<storage,read_write> clock_: TideClock;
 @group(0) @binding(3) var<storage,read_write> trail: array<u32>;
+@group(0) @binding(4) var<storage,read> balance: array<vec4f>;
+@group(0) @binding(5) var<storage,read> pour: array<vec2f>;
 
 fn velocity(p: vec2i, fallback: vec2f) -> vec2f {
   let q = state[within(p)];
-  return select(fallback,q.yz/max(q.x,0.01),q.x > 0.01);
+  return speed_of(q,fallback);
 }
 
 fn previous(p: vec2i, layer: u32, first: bool) -> vec3f {
@@ -33,7 +35,18 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let layer = span*clock_.layer;
   let q = state[j];
   if (q.x < 0.006) {
-    for (var k = 0u; k < 4u; k++) { trail[layer+4u*j+k] = 0u; }
+    // A stranded front cannot be advected onto dry land. The last
+    // bubbles settle where the tongue stopped, then break apart.
+    for (var k = 0u; k < 4u; k++) {
+      var word = 0u;
+      if (pour[j].y > 0.0 && !(clock_.tick == 1u && new_ground(p))) {
+        let was = froth(trail[span-layer+4u*j+k]);
+        let lace = min(1.5,was.y*0.984 + 0.026*was.x);
+        let amount = vec2u(vec2f(was.x*0.97,lace)*(2047.0/1.5));
+        word = amount.x | (amount.y<<11u);
+      }
+      trail[layer+4u*j+k] = word;
+    }
     return;
   }
   let u = q.yz/q.x;
@@ -41,13 +54,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let z = vec2i(0,1);
   let dx = (velocity(p+x,u)-velocity(p-x,u))*(0.5/grid.cell);
   let dz = (velocity(p+z,u)-velocity(p-z,u))*(0.5/grid.cell);
-  let speed = length(u);
-  let froude = speed*inverseSqrt(9.81*q.x);
-  let press = max(0.0,-dx.x-dz.y-1.1);
-  let jump = press*min(2.0,0.9*speed)*saturate((froude-0.45)*2.0);
-  let fall = saturate((froude-1.7)*0.9)*saturate((speed-1.6)*0.7);
-  let shear = max(abs(dz.x+dx.y)-4.0,0.0)*min(2.0,speed);
-  let source = min(5.0,0.85*jump + 0.9*fall + 0.05*shear);
+  let source = max(0.0,foam_source(q,dx,dz) - balance[j].w) + pour[j].x;
   let first = clock_.tick == 1u;
   let curl = clamp(dx.y-dz.x,-4.0,4.0);
   for (var k = 0u; k < 4u; k++) {
@@ -59,7 +66,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     // Fresh foam opens up into lace. Entrained air clears sooner.
     let born = source*(1.5-was.x);
     let fresh = was.x + (born-was.x*1.1)/60.0;
-    let old = was.y + (was.x*0.79-was.y*0.42)/60.0;
+    let old = was.y + (was.x*0.79-was.y*0.65)/60.0;
     let air = was.z + (source*0.9*(1.5-was.z)-was.z/1.5)/60.0;
     let scale = vec3f(2047.0,2047.0,1023.0);
     let amount = vec3u(saturate(vec3f(fresh,old,air)/1.5)*scale);

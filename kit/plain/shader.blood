@@ -6190,6 +6190,7 @@ pub const TIDE_DRAW_WGSL: str = r#"@group(0) @binding(1) var<storage,read> state
 @group(0) @binding(5) var<storage,read_write> drawn: LiveMap;
 @group(0) @binding(6) var<storage,read> trail: array<u32>;
 @group(0) @binding(7) var<storage,read_write> clock_: TideClock;
+@group(0) @binding(8) var<storage,read> pour: array<vec2f>;
 
 // The field is a correction to what the rules say. Give the thin
 // sheet washing up the beach room to run. Keep deeper water within
@@ -6197,9 +6198,13 @@ pub const TIDE_DRAW_WGSL: str = r#"@group(0) @binding(1) var<storage,read> state
 fn rise(j: u32) -> f32 {
   let q = state[j];
   let h = mix(last[j].w,q.x,grid.blend);
-  let limit = mix(0.24,0.05,smoothstep(0.04,0.15,max(h,rim[j].x)));
-  let d = mix(last[j].x,(q.x-rim[j].x)*smoothstep(0.0,0.004,max(q.x,rim[j].x)),grid.blend);
-  return d*inverseSqrt(1.0+(d/limit)*(d/limit));
+  let wet = smoothstep(0.0,0.004,max(q.x,rim[j].x));
+  let d = mix(last[j].x,(q.x-rim[j].x)*wet,grid.blend);
+  // Only a shallow film can overtake the contour in the chart. Never
+  // compress a few millimetres of run-up back into the ground.
+  let deep = smoothstep(0.045,0.15,h);
+  let bounded = d*inverseSqrt(1.0+400.0*d*d);
+  return mix(clamp(d,-0.4,0.4),bounded,deep);
 }
 
 @compute @workgroup_size(8,8)
@@ -6214,7 +6219,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let x = vec2i(1,0);
   let y = vec2i(0,1);
   let slope = vec2f(rise(within(p+x))-rise(within(p-x)),rise(within(p+y))-rise(within(p-y)))/(2.0*grid.cell);
-  let flow = mix(last[j].yz,state[j].yz/max(0.004,state[j].x),grid.blend);
+  let flow = mix(last[j].yz,extra_flow(state[j],floor_[j]),grid.blend);
   // A camera can move between two steps. Do not show the column
   // that used this address at the opposite edge in the meantime.
   let known = floor_[j].known * (1.0-floor_[j].fresh);
@@ -6228,7 +6233,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     let now = froth(trail[4u*j + k + layer]);
     let then = froth(trail[4u*j + k + span-layer]);
     let amount = select(mix(then,now,grid.blend),now,clock_.tick == 1u && new_ground(p));
-    white[k] = pack4x8unorm(vec4f(amount/1.5,0.0));
+    white[k] = pack4x8unorm(vec4f(amount/1.5,pour[j].y));
   }
   drawn.field[(grid.side+p.y)*grid.side+p.x] = white;
 }
@@ -6253,8 +6258,12 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let xy = uv*vec2f(textureDimensions(ground))-0.5;
   let q = vec2i(floor(xy));
   let a = fract(xy);
-  let g = mix(mix(under(q),under(q+vec2i(1,0)),a.x),
-              mix(under(q+vec2i(0,1)),under(q+vec2i(1)),a.x),a.y);
+  // Follow the two triangles of the ground. A bilinear patch cuts
+  // diagonally across a bar and can bury the last centimetre of wash.
+  let nw = under(q);
+  let se = under(q+vec2i(1));
+  let side = select(under(q+vec2i(1,0)),under(q+vec2i(0,1)),a.y > a.x);
+  let g = nw*(1.0-max(a.x,a.y)) + side*abs(a.x-a.y) + se*min(a.x,a.y);
   let river = textureLoad(channel,p,0);
   let sea = textureLoad(mouth,p,0).x;
   let height = textureLoad(solid,p,0).x;
@@ -6272,10 +6281,12 @@ pub const TIDE_FOAM_WGSL: str = r#"// Each solved column carries four samples of
 @group(0) @binding(1) var<storage,read> state: array<vec4f>;
 @group(0) @binding(2) var<storage,read_write> clock_: TideClock;
 @group(0) @binding(3) var<storage,read_write> trail: array<u32>;
+@group(0) @binding(4) var<storage,read> balance: array<vec4f>;
+@group(0) @binding(5) var<storage,read> pour: array<vec2f>;
 
 fn velocity(p: vec2i, fallback: vec2f) -> vec2f {
   let q = state[within(p)];
-  return select(fallback,q.yz/max(q.x,0.01),q.x > 0.01);
+  return speed_of(q,fallback);
 }
 
 fn previous(p: vec2i, layer: u32, first: bool) -> vec3f {
@@ -6302,7 +6313,18 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let layer = span*clock_.layer;
   let q = state[j];
   if (q.x < 0.006) {
-    for (var k = 0u; k < 4u; k++) { trail[layer+4u*j+k] = 0u; }
+    // A stranded front cannot be advected onto dry land. The last
+    // bubbles settle where the tongue stopped, then break apart.
+    for (var k = 0u; k < 4u; k++) {
+      var word = 0u;
+      if (pour[j].y > 0.0 && !(clock_.tick == 1u && new_ground(p))) {
+        let was = froth(trail[span-layer+4u*j+k]);
+        let lace = min(1.5,was.y*0.984 + 0.026*was.x);
+        let amount = vec2u(vec2f(was.x*0.97,lace)*(2047.0/1.5));
+        word = amount.x | (amount.y<<11u);
+      }
+      trail[layer+4u*j+k] = word;
+    }
     return;
   }
   let u = q.yz/q.x;
@@ -6310,13 +6332,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let z = vec2i(0,1);
   let dx = (velocity(p+x,u)-velocity(p-x,u))*(0.5/grid.cell);
   let dz = (velocity(p+z,u)-velocity(p-z,u))*(0.5/grid.cell);
-  let speed = length(u);
-  let froude = speed*inverseSqrt(9.81*q.x);
-  let press = max(0.0,-dx.x-dz.y-1.1);
-  let jump = press*min(2.0,0.9*speed)*saturate((froude-0.45)*2.0);
-  let fall = saturate((froude-1.7)*0.9)*saturate((speed-1.6)*0.7);
-  let shear = max(abs(dz.x+dx.y)-4.0,0.0)*min(2.0,speed);
-  let source = min(5.0,0.85*jump + 0.9*fall + 0.05*shear);
+  let source = max(0.0,foam_source(q,dx,dz) - balance[j].w) + pour[j].x;
   let first = clock_.tick == 1u;
   let curl = clamp(dx.y-dz.x,-4.0,4.0);
   for (var k = 0u; k < 4u; k++) {
@@ -6328,7 +6344,7 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
     // Fresh foam opens up into lace. Entrained air clears sooner.
     let born = source*(1.5-was.x);
     let fresh = was.x + (born-was.x*1.1)/60.0;
-    let old = was.y + (was.x*0.79-was.y*0.42)/60.0;
+    let old = was.y + (was.x*0.79-was.y*0.65)/60.0;
     let air = was.z + (source*0.9*(1.5-was.z)-was.z/1.5)/60.0;
     let scale = vec3f(2047.0,2047.0,1023.0);
     let amount = vec3u(saturate(vec3f(fresh,old,air)/1.5)*scale);
@@ -6346,6 +6362,7 @@ pub const TIDE_FORCE_WGSL: str = r#"// The waves in the drawing are at the reque
 @group(0) @binding(6) var<storage,read_write> last: array<vec4f>;
 struct Push { at: vec4f, by: vec4f, hull: vec4f }
 @group(0) @binding(7) var<storage,read> pushes: array<Push>;
+@group(0) @binding(8) var<storage,read_write> pour: array<vec2f>;
 const DRY = 0.004;
 
 fn offshore(world: vec2f, bed_: Floor, ago: f32) -> vec3f {
@@ -6379,17 +6396,52 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
   let wanted = vec3f(h,h*aim.yz);
   let edge = min(p,vec2i(grid.side-1)-p);
   let metres = f32(min(edge.x,edge.y))*grid.cell;
-  let rate = 60.0*(1.0-smoothstep(0.0,5.0,metres));
+  // Open reaches lose a wake to the unresolved turbulent drag around
+  // rocks. Otherwise a small disturbance can feed on a standing jump.
+  let rate = 60.0*(1.0-smoothstep(0.0,5.0,metres)) + 0.65*(1.0-b.sea);
   var q = state[j];
   if (b.fresh != 0.0) {
-    q = vec4f(wanted,b.bottom);
+    q = select(vec4f(wanted,b.bottom),charted(b),b.sea == 0.0);
     floor_[j].fresh = 0.0;
-    last[j] = vec4f(0.0,aim.yz,h);
+    last[j] = vec4f(0.0,extra_flow(q,b),h);
   } else {
     let before = rim[j];
-    last[j] = vec4f((q.x-before.x)*smoothstep(0.0,DRY,max(q.x,before.x)),q.yz/max(q.x,DRY),q.x);
+    last[j] = vec4f((q.x-before.x)*smoothstep(0.0,DRY,max(q.x,before.x)),extra_flow(q,b),q.x);
   }
   rim[j] = vec4f(aim.x-b.bottom,wanted.yz,rate);
+  // The surface chart resolves the incoming breaker but the two
+  // horizontal momenta do not include the plunging part of the crest.
+  // Release its lost head into a shoreward jet. Only momentum enters:
+  // the rising tongue takes its water from the shallows behind it.
+  var breaker = 0.0;
+  if (b.sea > 0.0 && water.surf.x > 0.0 && q.x > DRY && q.x < 0.85 && b.shore < 3.5) {
+    let x = vec2i(1,0);
+    let z = vec2i(0,1);
+    let into = vec2f(floor_[within(p-x)].shore - floor_[within(p+x)].shore,
+                     floor_[within(p-z)].shore - floor_[within(p+z)].shore);
+    let shoreward = into/max(0.01,length(into));
+    let phase = fract(surf_turn(b.shore,world) + 0.12) - 0.12;
+    let falls = exp(-phase*phase*69.0)*(1.0-smoothstep(1.3,3.5,b.shore));
+    let head = min(0.46,water.surf.x+water.surf.y);
+    let jet = sqrt(19.62*head);
+    let present = dot(q.yz,shoreward)/q.x;
+    let plunge = falls*b.sea*(1.0-smoothstep(0.45,0.85,q.x));
+    let impulse = max(0.0,jet-present)*plunge;
+    q = vec4f(q.x,q.yz + shoreward*(q.x*(6.0/60.0)*impulse),q.w);
+    // The thin leading edge rolls air under as it climbs a bank.
+    // In still water neither this nor the lost head can make foam.
+    let front = (1.0-smoothstep(0.02,0.14,q.x))*smoothstep(0.3,1.2,present);
+    // A crest spilling into water deeper than its breaking depth
+    // still carries momentum, but entrains very little air.
+    let breaking = smoothstep(0.58,1.12,water.surf.x/max(0.04,q.x));
+    breaker = impulse*breaking*min(0.85,head*3.6) + 1.9*b.sea*front;
+  }
+  // A newly uncovered column retains a damp stain, even when the
+  // water is already below the threshold for a moving sheet.
+  let damp = select(pour[j].y,0.0,b.fresh != 0.0);
+  let wet = smoothstep(0.003,0.019,q.x)*b.sea;
+  let stain = max(wet,max(0.0,damp-1.0/210.0));
+  var spray = 0.0;
   if (q.x > DRY) {
     for (var i = 0u; i < grid.bodies; i++) {
       let body = pushes[i];
@@ -6418,12 +6470,15 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
         // A radial impulse moves the displaced volume into adjacent
         // columns. Drag entrains the water without adding mass.
         let k = exp(-r2 - age*16.0)*min(1.0,abs(body.by.z)/0.04);
+        // A foot tears air into the sheet even below critical speed.
+        spray += k*max(0.0,body.by.w)*8.0;
         let drag = (body.by.xy*q.x - q.yz)*0.12;
         let push = d*min(0.6,abs(body.by.z)*6.0)*min(q.x,radius);
         q = vec4f(q.x,q.yz + (drag+push)*k,q.w);
       }
     }
   }
+  pour[j] = vec2f(min(5.0,spray+breaker),stain);
   state[j] = q;
   let speed = max(abs(q.y),abs(q.z))/max(q.x,DRY) + sqrt(9.81*q.x);
   atomicMax(&quickest,bitcast<u32>(speed));
@@ -6451,6 +6506,19 @@ struct TideGrid {
   eye: vec2f,
   first: f32,
   bodies: u32,
+}
+
+// The chart stores velocities. Recover the same momenta in every pass,
+// even at a stone where a positive velocity meets zero depth.
+fn charted(b: Floor) -> vec4f {
+  let h = max(0.0,b.level-b.bottom);
+  return vec4f(h,select(vec2f(0.0),b.runs*h,h >= 0.004),b.bottom);
+}
+
+fn extra_flow(q: vec4f,b: Floor) -> vec2f {
+  let chart = charted(b);
+  let u = chart.yz/max(0.004,chart.x);
+  return q.yz/max(0.004,q.x) - u*(1.0-b.sea);
 }
 @group(0) @binding(0) var<uniform> grid: TideGrid;
 
@@ -6517,6 +6585,25 @@ struct Bed { @builtin(frag_depth) depth: f32, @location(0) height: f32 }
 }
 "#
 
+pub const TIDE_SOURCE_WGSL: str = r#"// Velocities near a dry face follow their wet neighbour. Use exactly
+// the same compression, shear and fall for the chart and the wake.
+fn speed_of(q: vec4f, fallback: vec2f) -> vec2f {
+  return select(fallback,q.yz/max(q.x,0.01),q.x > 0.01);
+}
+
+fn foam_source(q: vec4f, dx: vec2f, dz: vec2f) -> f32 {
+  if (q.x < 0.006) { return 0.0; }
+  let u = q.yz/q.x;
+  let speed = length(u);
+  let froude = speed*inverseSqrt(9.81*q.x);
+  let press = max(0.0,-dx.x-dz.y-1.1);
+  let jump = press*min(2.0,0.9*speed)*saturate((froude-0.45)*2.0);
+  let fall = saturate((froude-1.7)*0.9)*saturate((speed-1.6)*0.7);
+  let shear = max(abs(dz.x+dx.y)-4.0,0.0)*min(2.0,speed);
+  return min(5.0,0.85*jump + 0.9*fall + 0.05*shear);
+}
+"#
+
 pub const TIDE_STEP_WGSL: str = r#"// Depth and momenta per metre, then bed height. Each invocation owns
 // the east and south faces. Its neighbours use the very same flux.
 @group(0) @binding(1) var<storage, read_write> state: array<vec4f>;
@@ -6525,13 +6612,16 @@ pub const TIDE_STEP_WGSL: str = r#"// Depth and momenta per metre, then bed heig
 @group(0) @binding(4) var<storage, read_write> clock_: TideClock;
 struct Stage { part: u32, finish: u32, roughness: f32, speed: f32 }
 @group(0) @binding(5) var<uniform> stage: Stage;
+@group(0) @binding(6) var<storage, read> floor_: array<Floor>;
+@group(0) @binding(7) var<storage, read_write> balance: array<vec4f>;
 const G = 9.81;
 const DRY = 0.004;
 
 fn column(p: vec2i) -> vec4f {
   let at = within(p);
   var q: vec4f;
-  if (stage.finish == 0u) { q = state[at]; } else { q = trial[at]; }
+  if (stage.finish == 2u) { q = charted(floor_[at]); }
+  else if (stage.finish == 0u) { q = state[at]; } else { q = trial[at]; }
   // Near the wet front a drop with a little momentum must not run
   // arbitrarily fast. Taper below the dry depth only. Tapering
   // earlier traps several millimetres of water on a draining slope.
@@ -6586,7 +6676,14 @@ var<workgroup> parts: u32;
 @compute @workgroup_size(16,16)
 fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u,
       @builtin(local_invocation_index) i: u32) {
-  if (i == 0u) { parts = clock_.parts; }
+  if (stage.finish == 2u) {
+    let lo = vec2i(group.xy*15u);
+    let hi = lo + 14;
+    // Old and new clamped edges each affect two columns.
+    if (all(min(lo,lo+grid.shift) >= vec2i(2)) &&
+        all(max(hi,hi+grid.shift) < vec2i(grid.side-2))) { return; }
+  }
+  if (i == 0u) { parts = select(clock_.parts,1u,stage.finish == 2u); }
   let count = workgroupUniformLoad(&parts);
   if (stage.part >= count) { return; }
   let p = vec2i(group.xy*15u + local.xy) - 1;
@@ -6600,8 +6697,24 @@ fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: 
   workgroupBarrier();
   if (any(local.xy == vec2u(0)) || any(p >= vec2i(grid.side))) { return; }
   let j = home(p);
+  let b0 = floor_[j];
+  let across = (fx.before-east[i-1u]) + (fy.before.xzy-south[i-16u]);
+  if (stage.finish == 2u) {
+    // Net face fluxes and white already accounted for by the chart.
+    // Rebuild the two-cell stencil only where the window changed.
+    var source = 0.0;
+    let q = charted(b0);
+    if (b0.sea < 1.0 && q.x >= 0.006) {
+      let u = q.yz/q.x;
+      let dx = (speed_of(charted(floor_[within(p+x)]),u)-speed_of(charted(floor_[within(p-x)]),u))*(0.5/grid.cell);
+      let dz = (speed_of(charted(floor_[within(p+y)]),u)-speed_of(charted(floor_[within(p-y)]),u))*(0.5/grid.cell);
+      source = foam_source(q,dx,dz);
+    }
+    balance[j] = vec4f(across,source)*(1.0-b0.sea);
+    return;
+  }
   let dt = 1.0 / (60.0*f32(count));
-  let delta = (dt/grid.cell)*((fx.before-east[i-1u]) + (fy.before.xzy-south[i-16u]));
+  let delta = (dt/grid.cell)*(across-balance[j].xyz);
   let old = state[j];
   var q = old.xyz - delta;
   if (stage.finish != 0u) {
@@ -6611,7 +6724,7 @@ fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: 
     let relax = select(0.0, max(0.0,abs(error)-0.05)*sign(error), q.x > 0.15);
     if (wanted.w >= 0.0) {
       q.x += dt * 2.5 * relax;
-      q = mix(q, vec3f(max(0.0,wanted.x),wanted.yz), min(1.0,dt*wanted.w));
+      q += (vec3f(max(0.0,wanted.x),wanted.yz) - q)*min(1.0,dt*wanted.w);
     }
   }
   q.x = max(0.0, q.x);
@@ -6621,7 +6734,10 @@ fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: 
     // Semi-implicit Manning drag, half of it in the predictor.
     let rough = G * stage.roughness * stage.roughness;
     let drag = 1.0 + dt*select(0.5, 0.75, stage.finish != 0u)*rough*speed / pow(q.x, 1.3333333);
-    momentum = q.yz / max(drag,speed/stage.speed);
+    // Bed drag dissipates the perturbation. The head driving the
+    // chart already pays for the drag on its undisturbed current.
+    let current = charted(b0).yz*(1.0-b0.sea);
+    momentum = current + (q.yz-current) / max(drag,speed/stage.speed);
   }
   let next = vec4f(q.x,momentum,old.w);
   if (stage.finish == 0u) { trial[j] = next; } else { state[j] = next; }
@@ -6801,7 +6917,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   let local = live_at(s.place.xz + sun.eye.xz);
   lean += local.lean * local.share;
   let froth = foam_at(world,local.flow,local.foam,local.old,far,dpdx(world),dpdy(world));
-  white = max(white,local.share * water.banks.y * froth.cover);
+
   white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough
@@ -6825,6 +6941,14 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
     sunny = sun_on(s.place, s.at.xy);
   }
   var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild), s.at.xy, crossing(s, view), sunny);
+  // Resolve the local tracer once. Running its coverage through
+  // the distant whitecap threshold again erases a thin leading edge.
+  if (local.share*froth.cover > 0.001) {
+    let gaps = smoothstep(0.28,0.79,threads(world - local.flow*0.12 + tear*0.14,along));
+    let cover = local.share*gaps*saturate(water.banks.y*2.28*froth.cover);
+    let colour = water.paint.rgb*(sunny/PI + ambient_from(vec3f(0.0,1.0,0.0)))*froth.colour;
+    light = vec4f(mix(light.rgb,colour,cover),max(light.a,cover));
+  }
   // none in a boat
   light.a *= step(-1.0, ring.w);
   return light;
@@ -7327,7 +7451,7 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
 }
 "#
 
-pub const WATER_LIVE_WGSL: str = r#"// Metres over the chart, slope, metres per second, fresh foam, lace
+pub const WATER_LIVE_WGSL: str = r#"// Metres over the chart, slope, extra metres per second, fresh foam, lace
 // and entrained air. A zero share leaves the ordinary water untouched.
 struct Live { rise: f32, lean: vec2f, flow: vec2f, foam: f32, old: f32, air: f32, share: f32 }
 
@@ -7337,7 +7461,7 @@ struct LiveMap {
   cell: f32,
   field: array<vec4u>,
 }
-@group(2) @binding(13) var<storage,read> live: LiveMap;
+@group(2) @binding(14) var<storage,read> live: LiveMap;
 
 fn live_row(i: i32, f: f32) -> Live {
   let a = live.field[i];
@@ -7348,18 +7472,32 @@ fn live_row(i: i32, f: f32) -> Live {
   return Live(h.x,slope,flow,0.0,0.0,0.0,h.y);
 }
 
-fn live_white(p: vec2i) -> vec3f {
+fn live_white(p: vec2i) -> vec4f {
   let q = clamp(p,vec2i(0),vec2i(live.n*2-1));
   let i = (live.n+q.y/2)*live.n + q.x/2;
-  return unpack4x8unorm(live.field[i][(q.x&1) + 2*(q.y&1)]).xyz*1.5;
+  return unpack4x8unorm(live.field[i][(q.x&1) + 2*(q.y&1)])*vec4f(1.5,1.5,1.5,1.0);
 }
 
-fn live_trail(p: vec2f) -> vec3f {
+fn live_trail(p: vec2f) -> vec4f {
   let q = 2.0*p + 0.5;
   let c = vec2i(floor(q));
   let f = fract(q);
   return mix(mix(live_white(c),live_white(c+vec2i(1,0)),f.x),
              mix(live_white(c+vec2i(0,1)),live_white(c+vec2i(1)),f.x),f.y);
+}
+
+// A receding tongue leaves a wet stain and foam on the ground. This
+// sample is for the exposed bed only, never a second layer on the sea.
+fn live_damp(world: vec2f) -> vec4f {
+  let p = (world-live.start)/live.cell;
+  let edge = min(p,vec2f(f32(live.n-1))-p);
+  let left = min(edge.x,edge.y)*live.cell;
+  if (left <= 0.0) { return vec4f(0.0); }
+  let i = i32(p.y)*live.n+i32(p.x);
+  let f = fract(p);
+  let known = mix(live_row(i,f.x).share,live_row(i+live.n,f.x).share,f.y);
+  let film = live_trail(p);
+  return vec4f(film.w,film.xy,known*smoothstep(0.0,4.0,left));
 }
 
 fn live_at(world: vec2f) -> Live {
@@ -7609,6 +7747,8 @@ struct Film {
   let ground = f.place * (there / here);
   let n = normalize(cross(dpdy(ground), dpdx(ground)));
   let above = ground.y - water.rest.x;
+  let dx = dpdx(ground.xz);
+  let dy = dpdy(ground.xz);
   if (above < -0.35 || above > water.surf.y + water.stones.w) { discard; }
   // At a grazing angle the point on the ground can be many metres
   // behind the one on the raised sheet. Look up the shore there.
@@ -7636,8 +7776,20 @@ struct Film {
   // Wet grains scatter less light. A grazing look gives back a little of their own light.
   // Mirroring the open sky here would paint a bright line even along a bank in shadow.
   let across = 1.0 - abs(dot(normalize(ground), n));
-  let cover = wet * (0.68 - 0.15 * across * across);
-  return vec4f(0.0, 0.0, 0.0, cover);
+  let mark = live_damp(world);
+  let near = mark.w*smoothstep(0.45,0.82,abs(n.y));
+  // Break the edge up at the grain scale. Fade before the top of
+  // the wet pass, including where a sloping bar cuts its triangles.
+  let top = max(water.surf.y + water.stones.w,0.001);
+  let rim = 1.0-smoothstep(0.34,1.0,above/top+0.36*grain.y);
+  let stain = smoothstep(0.05,0.97,mark.x-0.17*grain.x) * rim;
+  let cover = mix(wet,stain,near) * (0.68 - 0.15 * across * across);
+  let torn = smoothstep(0.2,0.59,grain.x*0.55+grain.y*0.45);
+  let foam = foam_at(world,vec2f(0.0),mark.y,mark.z,there,dx,dy);
+  let left = near*stain*saturate(foam.cover*1.7)*torn;
+  let light = ambient_from(vec3f(0.0,1.0,0.0)) * water.paint.rgb;
+  let alpha = cover + left*(1.0-cover);
+  return vec4f(light*foam.colour*(left/max(0.001,alpha)),alpha);
 }
 "#
 

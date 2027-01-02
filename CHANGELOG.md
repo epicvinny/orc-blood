@@ -12,6 +12,7 @@ For those who change the engine: whoever changes something that a game notices w
   around solid shapes and past a moving body. It takes its edges from
   the same wind and rivers as play. Low keeps the ordinary water.
   Breaking water carries fresh foam, older lace and air with the current.
+  A river keeps its chart at rest, and the wash leaves damp sand.
 
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
 - `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.

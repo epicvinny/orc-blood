@@ -132,7 +132,7 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   let local = live_at(s.place.xz + sun.eye.xz);
   lean += local.lean * local.share;
   let froth = foam_at(world,local.flow,local.foam,local.old,far,dpdx(world),dpdy(world));
-  white = max(white,local.share * water.banks.y * froth.cover);
+
   white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough
@@ -156,6 +156,14 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
     sunny = sun_on(s.place, s.at.xy);
   }
   var light = water_light(Point(s.place, normalize(vec3f(-lean.x, 1.0, -lean.y)), lost, much, web, crest, water.foam.z - ground, wild), s.at.xy, crossing(s, view), sunny);
+  // Resolve the local tracer once. Running its coverage through
+  // the distant whitecap threshold again erases a thin leading edge.
+  if (local.share*froth.cover > 0.001) {
+    let gaps = smoothstep(0.28,0.79,threads(world - local.flow*0.12 + tear*0.14,along));
+    let cover = local.share*gaps*saturate(water.banks.y*2.28*froth.cover);
+    let colour = water.paint.rgb*(sunny/PI + ambient_from(vec3f(0.0,1.0,0.0)))*froth.colour;
+    light = vec4f(mix(light.rgb,colour,cover),max(light.a,cover));
+  }
   // none in a boat
   light.a *= step(-1.0, ring.w);
   return light;

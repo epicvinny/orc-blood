@@ -9,8 +9,15 @@ import { launch } from '../cli/lib/browser.mjs';
 
 const here = path.join(import.meta.dirname, '../kit/plain');
 const source = name => fs.readFileSync(path.join(here, name + '.wgsl'), 'utf8');
-const code = source('tide_grid') + source('tide_step');
-const foam = source('tide_grid') + source('tide_froth') + source('tide_foam');
+const gridCode = source('tide_grid');
+const code = gridCode + source('tide_source') + source('tide_step');
+const foam = gridCode + source('tide_froth') + source('tide_source') + source('tide_foam');
+const more = {
+  draw:gridCode + source('tide_froth') + source('water_live').split('@group(2)')[0] + source('tide_draw'),
+  plan:gridCode + source('tide_clock'),
+  force:gridCode + 'const PI = 3.14159265; var<private> wave_age: f32;\n' +
+    source('waves').replace('@group(2) @binding(0)','@group(0) @binding(1)') + source('tide_force'),
+};
 const gauges = fs.readFileSync(path.join(here, 'tide_tests.blood'), 'utf8');
 const expected = new Map(Array.from(gauges.matchAll(/const TANK_([A-Z]+): .*? = \[(.*?)\]/g),
   ([,name,depths]) => [name.toLowerCase(),depths.split(',').map(Number)]));
@@ -35,7 +42,7 @@ try {
   browser = await launch({card:true});
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const results = await page.evaluate(async ({code,foam,n,tanks}) => {
+  const results = await page.evaluate(async ({code,foam,n,tanks,more}) => {
     const adapter = await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
     if (!adapter || adapter.info?.isFallbackAdapter) throw Error('A hardware WebGPU adapter is required.');
     const device = await adapter.requestDevice();
@@ -63,6 +70,12 @@ try {
       const rim = make(bytes,U.STORAGE|U.COPY_DST);
       device.queue.writeBuffer(rim,0,new Float32Array(n*n*4).fill(-1));
       const clock = make(16,U.STORAGE|U.COPY_DST);
+      const floor = make(2*bytes,U.STORAGE|U.COPY_DST);
+      const balance = make(bytes,U.STORAGE);
+      const pour = make(bytes/2,U.STORAGE);
+      const sea = new Float32Array(n*n*8);
+      for (let i=0;i<n*n;i++) sea[i*8+2] = 1;
+      device.queue.writeBuffer(floor,0,sea);
       device.queue.writeBuffer(clock,0,new Uint32Array([0,0,4,0]));
       const read = make(n*16,U.MAP_READ|U.COPY_DST);
       const answers = {};
@@ -76,7 +89,7 @@ try {
           new Float32Array(data.buffer).set([rough,7],2);
           device.queue.writeBuffer(part,0,data);
           return device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
-            entries:[grid,state,trial,rim,clock,part].map((buffer,binding) => ({binding,resource:{buffer}}))});
+            entries:[grid,state,trial,rim,clock,part,floor,balance].map((buffer,binding) => ({binding,resource:{buffer}}))});
         });
         for (let first=0;first<steps;first+=24) {
           const encoder = device.createCommandEncoder();
@@ -107,7 +120,7 @@ try {
       const foaming = await device.createComputePipelineAsync({layout:'auto',compute:{module:frothModule,entryPoint:'cs'}});
       const trail = make(2*bytes,U.STORAGE|U.COPY_SRC);
       const binding = device.createBindGroup({layout:foaming.getBindGroupLayout(0),
-        entries:[grid,state,clock,trail].map((buffer,binding) => ({binding,resource:{buffer}}))});
+        entries:[grid,state,clock,trail,balance,pour].map((buffer,binding) => ({binding,resource:{buffer}}))});
       async function foamRow(layer, velocity) {
         const stream = new Float32Array(n*n*4);
         for (let i=0;i<n*n;i++) {
@@ -137,6 +150,97 @@ try {
       if (front(born) < 0 || at !== front(born)+1 || !((next[at]>>11)&2047) || !(next[at]>>>22)) {
         throw Error('the jump must leave fresh foam, lace and air one fine cell downstream');
       }
+      // A chart with a fall, a bend and two exposed stones. Exercise
+      // the real fresh-cell, body, integration, foam and output passes.
+      async function kernel(source) {
+        const module = device.createShaderModule({code:source});
+        return device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'cs'}});
+      }
+      function run(pipe, buffers, size=n/8) {
+        const group = device.createBindGroup({layout:pipe.getBindGroupLayout(0),
+          entries:buffers.map((buffer,binding) => ({binding,resource:{buffer}}))});
+        return encoder => {
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0,group);
+          pass.dispatchWorkgroups(size,size);
+          pass.end();
+        };
+      }
+      const water = make(65536,U.UNIFORM);
+      const past = make(bytes,U.STORAGE);
+      const bodies = make(48,U.STORAGE|U.COPY_DST);
+      const live = make(2*bytes+16,U.STORAGE|U.COPY_SRC);
+      const picture = make(2*bytes,U.MAP_READ|U.COPY_DST);
+      const push = run(await kernel(more.force),[grid,water,floor,state,rim,clock,past,bodies,pour]);
+      const plan = run(await kernel(more.plan),[grid,clock],1);
+      const trace = run(foaming,[grid,state,clock,trail,balance,pour]);
+      const draw = run(await kernel(more.draw),[grid,state,rim,past,floor,live,trail,clock,pour]);
+      function stage(part,finish) {
+        const rule = make(16,U.UNIFORM|U.COPY_DST);
+        const data = new Uint32Array([part,finish,0,0]);
+        new Float32Array(data.buffer).set([0.034,7],2);
+        device.queue.writeBuffer(rule,0,data);
+        return run(pipeline,[grid,state,trial,rim,clock,rule,floor,balance],Math.ceil(n/15));
+      }
+      const rest = stage(0,2);
+      const steps = Array.from({length:8},(_,i) => stage(i>>1,i%2));
+      const bed = new Float32Array(n*n*8);
+      for (let y=0;y<n;y++) for (let x=0;x<n;x++) {
+        const level = 4 - 0.001*x;
+        const stone = (x-76)**2+(y-69)**2 < 35 || (x-114)**2+(y-107)**2 < 12;
+        const h = stone ? -0.17 : 0.24 + 0.026*Math.sin(x*0.16+y*0.1);
+        bed.set([level-h,level,0,0,x<90 ? 2.4 : 0.85,0.24*Math.sin(x/12),1,1],8*(x+y*n));
+      }
+      shape[2] = shape[3] = n;
+      const values = new Float32Array(shape.buffer);
+      values[5] = 0.125;
+      values[7] = 1;
+      device.queue.writeBuffer(grid,0,shape);
+      device.queue.writeBuffer(clock,0,new Uint32Array(4));
+      device.queue.writeBuffer(floor,0,bed);
+      async function reach(start,length) {
+        for (let i=0;i<length;i+=12) {
+          const encoder = device.createCommandEncoder();
+          if (start+i===0) rest(encoder);
+          for (let j=i;j<Math.min(length,i+12);j++) {
+            push(encoder);
+            plan(encoder);
+            for (const step of steps) step(encoder);
+            trace(encoder);
+          }
+          if (i+12>=length) {
+            draw(encoder);
+            encoder.copyBufferToBuffer(live,16,picture,0,2*bytes);
+          }
+          device.queue.submit([encoder.finish()]);
+        }
+        await picture.mapAsync(GPUMapMode.READ);
+        const p = new Uint32Array(picture.getMappedRange());
+        let moved = 0, white = 0, air = 0;
+        for (let j=0;j<n*n;j++) {
+          if ((p[j*4]&0x7fffffff) || ((p[j*4+1]|p[j*4+2])&0x7fff7fff)) moved++;
+          for (let k=0;k<4;k++) {
+            const word = p[bytes/4+j*4+k];
+            if (word&65535) white++;
+            if (word&0xff0000) air++;
+          }
+        }
+        picture.unmap();
+        return {moved,white,air};
+      }
+      const still = await reach(0,600);
+      if (still.moved || still.white || still.air) throw Error('A chart at rest changed '+JSON.stringify(still));
+      shape[2] = shape[3] = 0;
+      shape[11] = 1;
+      device.queue.writeBuffer(grid,0,shape);
+      device.queue.writeBuffer(bodies,0,new Float32Array([14.8,12.1,10,0.46,0,2.2,0.1,0.8]));
+      const wake = await reach(600,12);
+      if (!wake.moved || !wake.white || !wake.air) throw Error('A foot left no wake '+JSON.stringify(wake));
+      shape[11] = 0;
+      device.queue.writeBuffer(grid,0,shape);
+      const faded = await reach(612,600);
+      if (faded.white || faded.air) throw Error('Foam remained after ten seconds '+JSON.stringify(faded));
       const error = await device.popErrorScope();
       if (error) throw Error(error.message);
       return answers;
@@ -144,7 +248,8 @@ try {
       for (const b of buffers) b.destroy();
       device.destroy();
     }
-  }, {code,foam,n,tanks});
+  }, {code,foam,n,tanks,more});
+  console.log('chart unchanged for 600 steps, wake raised, foam and air gone in ten seconds');
   const h = name => results[name].filter((_,i) => i%4 === 0);
   for (const [name,row] of Object.entries(results)) {
     assert(row.every(Number.isFinite) && h(name).every(x => x >= 0),name);

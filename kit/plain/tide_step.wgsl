@@ -6,13 +6,16 @@
 @group(0) @binding(4) var<storage, read_write> clock_: TideClock;
 struct Stage { part: u32, finish: u32, roughness: f32, speed: f32 }
 @group(0) @binding(5) var<uniform> stage: Stage;
+@group(0) @binding(6) var<storage, read> floor_: array<Floor>;
+@group(0) @binding(7) var<storage, read_write> balance: array<vec4f>;
 const G = 9.81;
 const DRY = 0.004;
 
 fn column(p: vec2i) -> vec4f {
   let at = within(p);
   var q: vec4f;
-  if (stage.finish == 0u) { q = state[at]; } else { q = trial[at]; }
+  if (stage.finish == 2u) { q = charted(floor_[at]); }
+  else if (stage.finish == 0u) { q = state[at]; } else { q = trial[at]; }
   // Near the wet front a drop with a little momentum must not run
   // arbitrarily fast. Taper below the dry depth only. Tapering
   // earlier traps several millimetres of water on a draining slope.
@@ -67,7 +70,14 @@ var<workgroup> parts: u32;
 @compute @workgroup_size(16,16)
 fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u,
       @builtin(local_invocation_index) i: u32) {
-  if (i == 0u) { parts = clock_.parts; }
+  if (stage.finish == 2u) {
+    let lo = vec2i(group.xy*15u);
+    let hi = lo + 14;
+    // Old and new clamped edges each affect two columns.
+    if (all(min(lo,lo+grid.shift) >= vec2i(2)) &&
+        all(max(hi,hi+grid.shift) < vec2i(grid.side-2))) { return; }
+  }
+  if (i == 0u) { parts = select(clock_.parts,1u,stage.finish == 2u); }
   let count = workgroupUniformLoad(&parts);
   if (stage.part >= count) { return; }
   let p = vec2i(group.xy*15u + local.xy) - 1;
@@ -81,8 +91,24 @@ fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: 
   workgroupBarrier();
   if (any(local.xy == vec2u(0)) || any(p >= vec2i(grid.side))) { return; }
   let j = home(p);
+  let b0 = floor_[j];
+  let across = (fx.before-east[i-1u]) + (fy.before.xzy-south[i-16u]);
+  if (stage.finish == 2u) {
+    // Net face fluxes and white already accounted for by the chart.
+    // Rebuild the two-cell stencil only where the window changed.
+    var source = 0.0;
+    let q = charted(b0);
+    if (b0.sea < 1.0 && q.x >= 0.006) {
+      let u = q.yz/q.x;
+      let dx = (speed_of(charted(floor_[within(p+x)]),u)-speed_of(charted(floor_[within(p-x)]),u))*(0.5/grid.cell);
+      let dz = (speed_of(charted(floor_[within(p+y)]),u)-speed_of(charted(floor_[within(p-y)]),u))*(0.5/grid.cell);
+      source = foam_source(q,dx,dz);
+    }
+    balance[j] = vec4f(across,source)*(1.0-b0.sea);
+    return;
+  }
   let dt = 1.0 / (60.0*f32(count));
-  let delta = (dt/grid.cell)*((fx.before-east[i-1u]) + (fy.before.xzy-south[i-16u]));
+  let delta = (dt/grid.cell)*(across-balance[j].xyz);
   let old = state[j];
   var q = old.xyz - delta;
   if (stage.finish != 0u) {
@@ -92,7 +118,7 @@ fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: 
     let relax = select(0.0, max(0.0,abs(error)-0.05)*sign(error), q.x > 0.15);
     if (wanted.w >= 0.0) {
       q.x += dt * 2.5 * relax;
-      q = mix(q, vec3f(max(0.0,wanted.x),wanted.yz), min(1.0,dt*wanted.w));
+      q += (vec3f(max(0.0,wanted.x),wanted.yz) - q)*min(1.0,dt*wanted.w);
     }
   }
   q.x = max(0.0, q.x);
@@ -102,7 +128,10 @@ fn cs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: 
     // Semi-implicit Manning drag, half of it in the predictor.
     let rough = G * stage.roughness * stage.roughness;
     let drag = 1.0 + dt*select(0.5, 0.75, stage.finish != 0u)*rough*speed / pow(q.x, 1.3333333);
-    momentum = q.yz / max(drag,speed/stage.speed);
+    // Bed drag dissipates the perturbation. The head driving the
+    // chart already pays for the drag on its undisturbed current.
+    let current = charted(b0).yz*(1.0-b0.sea);
+    momentum = current + (q.yz-current) / max(drag,speed/stage.speed);
   }
   let next = vec4f(q.x,momentum,old.w);
   if (stage.finish == 0u) { trial[j] = next; } else { state[j] = next; }

@@ -70,7 +70,7 @@ priv fn TideMove.touches(a: TideMove, middle: kit.Vec3, half: kit.Vec3) -> bool 
     (old_x - 24.0).abs() + half.x >= 24.0 || (old_z - 24.0).abs() + half.z >= 24.0
 }
 
-fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, basin: [f32; 5]) {
+fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, basin: [f32; 5]) -> bool {
     let b = std.bytes.Bytes.new()
     let _ = put(mut b, basin)
     p.out.write_buffer(TIDE_BASIN, 0, b.view_of())
@@ -79,11 +79,14 @@ fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, ba
     p.out.use_group(0, CHART_GROUP)
     p.out.use_pipeline(CHART_PASS)
     let (low, high) = (level, level)
+    let inland = false
+    let mouth = false
     for i in 0..p.water.rivers.len() {
         let id = RIVER_BUFFERS + 2 * i.to_u32()
         let bound = false
         for reach in p.water.rivers[i].stretches {
             if !at.touches(reach.middle, reach.half) { continue }
+            if reach.middle.y - reach.half.y > level + 0.4 { inland = true } else { mouth = true }
             low = low.min(reach.middle.y - reach.half.y)
             high = high.max(reach.middle.y + reach.half.y)
             if !bound {
@@ -132,4 +135,5 @@ fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, ba
         }
     }
     p.out.end_pass()
+    inland && !mouth
 }

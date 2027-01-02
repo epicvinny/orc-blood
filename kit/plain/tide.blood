@@ -19,6 +19,10 @@ priv const TIDE_DRAW: u32 = TIDE + 12
 priv const TIDE_STEP: u32 = TIDE + 13
 priv const TIDE_TRAIL: u32 = TIDE + 14
 priv const TIDE_FOAM: u32 = TIDE + 15
+priv const TIDE_BALANCE: u32 = TIDE + 16
+priv const TIDE_STILL: u32 = TIDE + 17
+priv const TIDE_REST: u32 = TIDE + 18
+priv const TIDE_POUR: u32 = TIDE + 19
 priv const TIDE_PART: u32 = TIDE + 24
 priv const TIDE_STAGE: u32 = TIDE + 32
 priv const TIDE_BODIES: u64 = kit.MOST_STIRS + 16
@@ -43,7 +47,7 @@ fn tide_side(level: u32) -> u32 {
 fn Tide.shader(t: Tide) -> str {
     if t.side > 0 { return WATER_LIVE_WGSL.clone() }
     let header = WATER_LIVE_WGSL.split("struct LiveMap")[0]
-    "${header}fn live_at(world: vec2f) -> Live { return Live(); }\n"
+    "${header}fn live_damp(world: vec2f) -> vec4f { return vec4f(0.0); }\nfn live_at(world: vec2f) -> Live { return Live(); }\n"
 }
 
 fn Painter.prepare_tide(mut p: Painter) {
@@ -60,10 +64,17 @@ fn Painter.prepare_tide(mut p: Painter) {
     let sea = WAVES_WGSL.replace("@group(2) @binding(0)", "@group(0) @binding(1)")
     sea = sea.replace("water.surf.w + shore", "water.surf.w + wave_age*water.surf.z + shore")
     p.out.shader(TIDE_FORCE + 100, "${TIDE_GRID_WGSL}const PI = 3.14159265; var<private> wave_age: f32;\n$sea$TIDE_FORCE_WGSL")
-    p.extra(32, [TIDE_FORCE, TIDE_FORCE + 100, TIDE_GRID, WATER_NUMBERS, TIDE_FLOOR, TIDE_STATE, TIDE_RIM, TIDE_CLOCK, TIDE_LAST, TIDE_PUSH])
+    p.out.buffer(TIDE_POUR, bytes / 2, render.STORAGE)
+    p.extra(32, [TIDE_FORCE, TIDE_FORCE + 100, TIDE_GRID, WATER_NUMBERS, TIDE_FLOOR, TIDE_STATE, TIDE_RIM, TIDE_CLOCK, TIDE_LAST, TIDE_PUSH, TIDE_POUR])
     p.out.shader(TIDE_PLAN + 100, "$TIDE_GRID_WGSL$TIDE_CLOCK_WGSL")
     p.extra(32, [TIDE_PLAN, TIDE_PLAN + 100, TIDE_GRID, TIDE_CLOCK])
-    p.out.shader(TIDE_STEP + 100, "$TIDE_GRID_WGSL$TIDE_STEP_WGSL")
+    p.out.shader(TIDE_STEP + 100, "$TIDE_GRID_WGSL$TIDE_SOURCE_WGSL$TIDE_STEP_WGSL")
+    p.out.buffer(TIDE_BALANCE, bytes, render.STORAGE)
+    p.out.buffer(TIDE_STILL, 16, render.UNIFORM)
+    let still = std.bytes.Bytes.new()
+    for i in [0u32, 2, 0, 0] { still.push_u32_le(i) }
+    p.out.write_buffer(TIDE_STILL, 0, still.view_of())
+    p.extra(32, [TIDE_REST, TIDE_STEP + 100, TIDE_GRID, TIDE_STATE, TIDE_TRIAL, TIDE_RIM, TIDE_CLOCK, TIDE_STILL, TIDE_FLOOR, TIDE_BALANCE])
     for i in 0..8u32 {
         let b = std.bytes.Bytes.new()
         b.push_u32_le(i / 2)
@@ -71,13 +82,13 @@ fn Painter.prepare_tide(mut p: Painter) {
         let _ = put(mut b, [0.034, 7.0])
         p.out.buffer(TIDE_PART + i, 16, render.UNIFORM)
         p.out.write_buffer(TIDE_PART + i, 0, b.view_of())
-        p.extra(32, [TIDE_STAGE + i, TIDE_STEP + 100, TIDE_GRID, TIDE_STATE, TIDE_TRIAL, TIDE_RIM, TIDE_CLOCK, TIDE_PART + i])
+        p.extra(32, [TIDE_STAGE + i, TIDE_STEP + 100, TIDE_GRID, TIDE_STATE, TIDE_TRIAL, TIDE_RIM, TIDE_CLOCK, TIDE_PART + i, TIDE_FLOOR, TIDE_BALANCE])
     }
     let map = WATER_LIVE_WGSL.split("@group(2)")[0]
-    p.out.shader(TIDE_FOAM + 100, "$TIDE_GRID_WGSL$TIDE_FROTH_WGSL$TIDE_FOAM_WGSL")
-    p.extra(32, [TIDE_FOAM, TIDE_FOAM + 100, TIDE_GRID, TIDE_STATE, TIDE_CLOCK, TIDE_TRAIL])
+    p.out.shader(TIDE_FOAM + 100, "$TIDE_GRID_WGSL$TIDE_FROTH_WGSL$TIDE_SOURCE_WGSL$TIDE_FOAM_WGSL")
+    p.extra(32, [TIDE_FOAM, TIDE_FOAM + 100, TIDE_GRID, TIDE_STATE, TIDE_CLOCK, TIDE_TRAIL, TIDE_BALANCE, TIDE_POUR])
     p.out.shader(TIDE_DRAW + 100, "$TIDE_GRID_WGSL$TIDE_FROTH_WGSL$map$TIDE_DRAW_WGSL")
-    p.extra(32, [TIDE_DRAW, TIDE_DRAW + 100, TIDE_GRID, TIDE_STATE, TIDE_RIM, TIDE_LAST, TIDE_FLOOR, TIDE_VIEW, TIDE_TRAIL, TIDE_CLOCK])
+    p.extra(32, [TIDE_DRAW, TIDE_DRAW + 100, TIDE_GRID, TIDE_STATE, TIDE_RIM, TIDE_LAST, TIDE_FLOOR, TIDE_VIEW, TIDE_TRAIL, TIDE_CLOCK, TIDE_POUR])
 }
 
 @derive(Copy)
@@ -131,16 +142,20 @@ fn Painter.paint_tide(mut p: Painter, q: kit.Picture, level: f32, basin: [f32; 5
     b.push_u32_le((push.len() / 48).to_u32())
     p.out.write_buffer(TIDE_GRID, 0, b.view_of())
     let groups = n / 8
-    if at.dx != 0 || at.dz != 0 {
-        p.tide_bed(q, at, level, basin)
-        p.extra(33, [TIDE_FILL, groups, groups, 1])
-    }
     let work = (n + 14) / 15
-    if at.count > 0 {
+    let count = at.count
+    if at.dx != 0 || at.dz != 0 {
+        let inland = p.tide_bed(q, at, level, basin)
+        p.extra(33, [TIDE_FILL, groups, groups, 1])
+        p.extra(33, [TIDE_REST, work, work, 1])
+        // Quiet inland water is already fully formed in its chart.
+        if count == 100 && inland && push.len() == 0 { count = 1 }
+    }
+    if count > 0 {
         let clock = std.bytes.Bytes.new()
-        for i in [0u32, 0, 0, (at.tick - at.count.to_i32()).to_u32() % 2] { clock.push_u32_le(i) }
+        for i in [0u32, 0, 0, (at.tick - count.to_i32()).to_u32() % 2] { clock.push_u32_le(i) }
         p.out.write_buffer(TIDE_CLOCK, 0, clock.view_of())
-        for _ in 0..at.count {
+        for _ in 0..count {
             p.extra(33, [TIDE_FORCE, groups, groups, 1])
             p.extra(33, [TIDE_PLAN, 1, 1, 1])
             for i in 0..8u32 { p.extra(33, [TIDE_STAGE + i, work, work, 1]) }

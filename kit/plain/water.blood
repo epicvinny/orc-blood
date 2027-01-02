@@ -177,12 +177,12 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     p.out.write_texture(WATER_BED, 0, 0, wide, high, wide * 8, bed.view_of())
     p.water.waves.basin = basin
     let slots: Vec<render.Binding> = [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler, .Texture, .Texture, .TextureArray, .Uniform]
-    if p.water.tide.side > 0 { p.prepare_tide() ; slots.push(.Storage) }
+    if p.water.tide.side > 0 { p.prepare_tide() ; slots.push(.Uniform) ; slots.push(.Storage) }
     p.out.layout(WATER_LAYOUT, slots)
     p.shader(WATER_SHADERS + 5, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
     p.out.pipeline(WATER_SHEET, render.Pipeline { shader: WATER_SHADERS + 5, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     if p.shared.want.motion { p.water_travels(SHEET_TRAVEL, WATER_WGSL, "Sheet", []) }
-    p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_WET_WGSL")
+    p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_WET_WGSL")
     p.out.pipeline(WATER_PIPELINES + 6, render.Pipeline { shader: WATER_SHADERS + 6, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     let corners = sea_blocks()
     p.out.buffer(WATER_ROWS, corners.len(), render.INDEX)
@@ -214,7 +214,7 @@ priv fn Painter.fit_water(mut p: Painter) {
     p.water.wide = p.inner.0
     p.water.high = p.inner.1
     let items: Vec<(render.Binding, u32)> = [(.Uniform, WATER_NUMBERS), (.DepthTexture, DEPTH), (.Texture, GLOW), (.TextureArray, WATER_MAPS), (.TextureArray, WATER_SKINS), (.Texture, WATER_LACE), (.Texture, AROUND), (.Sampler, SMOOTH), (.Sampler, WATER_SHARP), (.Texture, WATER_BED), (.Texture, WATER_STREAM), (.TextureArray, WATER_STIRS), (.Uniform, if p.shared.want.motion { OLD_FRAME } else { FRAME })]
-    if p.water.tide.side > 0 { items.push((.Storage, TIDE_VIEW)) }
+    if p.water.tide.side > 0 { items.push((.Uniform, TIDE_GRID)) ; items.push((.Storage, TIDE_VIEW)) }
     p.out.group(WATER_GROUP, WATER_LAYOUT, items)
 }
 

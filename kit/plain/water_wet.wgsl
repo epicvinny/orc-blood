@@ -31,6 +31,8 @@ struct Film {
   let ground = f.place * (there / here);
   let n = normalize(cross(dpdy(ground), dpdx(ground)));
   let above = ground.y - water.rest.x;
+  let dx = dpdx(ground.xz);
+  let dy = dpdy(ground.xz);
   if (above < -0.35 || above > water.surf.y + water.stones.w) { discard; }
   // At a grazing angle the point on the ground can be many metres
   // behind the one on the raised sheet. Look up the shore there.
@@ -58,6 +60,18 @@ struct Film {
   // Wet grains scatter less light. A grazing look gives back a little of their own light.
   // Mirroring the open sky here would paint a bright line even along a bank in shadow.
   let across = 1.0 - abs(dot(normalize(ground), n));
-  let cover = wet * (0.68 - 0.15 * across * across);
-  return vec4f(0.0, 0.0, 0.0, cover);
+  let mark = live_damp(world);
+  let near = mark.w*smoothstep(0.45,0.82,abs(n.y));
+  // Break the edge up at the grain scale. Fade before the top of
+  // the wet pass, including where a sloping bar cuts its triangles.
+  let top = max(water.surf.y + water.stones.w,0.001);
+  let rim = 1.0-smoothstep(0.34,1.0,above/top+0.36*grain.y);
+  let stain = smoothstep(0.05,0.97,mark.x-0.17*grain.x) * rim;
+  let cover = mix(wet,stain,near) * (0.68 - 0.15 * across * across);
+  let torn = smoothstep(0.2,0.59,grain.x*0.55+grain.y*0.45);
+  let foam = foam_at(world,vec2f(0.0),mark.y,mark.z,there,dx,dy);
+  let left = near*stain*saturate(foam.cover*1.7)*torn;
+  let light = ambient_from(vec3f(0.0,1.0,0.0)) * water.paint.rgb;
+  let alpha = cover + left*(1.0-cover);
+  return vec4f(light*foam.colour*(left/max(0.001,alpha)),alpha);
 }
