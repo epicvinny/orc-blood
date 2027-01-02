@@ -275,3 +275,11 @@ test "a point that holds many leaves has no mirror, a leaf close by keeps its ow
     assert light.contains("point_ = sqrt(length(face));") && light.contains("select(0.77, $LEAF_DULL, told)")
     assert !map_light(false).contains("point_")
 }
+
+test "the sun lines no crown with white, and comes through to its dark side" {
+    // the place where the sun's own text turns white at a glancing angle has to be there, or nothing would be held back
+    assert sun.WGSL.contains(LEAF_GLANCE.0) && !sun.WGSL.contains("wax")
+    let held = sun.WGSL.replace(LEAF_GLANCE.0, LEAF_GLANCE.1)
+    assert held.contains("max(vec3f(wax.y), f0)") && !held.contains(LEAF_GLANCE.0)
+    assert map_light(true).contains("(0.30 * cloud / PI)) * (p.sky.y * s.occlusion)") && !map_light(false).contains("0.30 * cloud")
+}
