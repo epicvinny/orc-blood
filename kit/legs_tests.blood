@@ -40,6 +40,20 @@ fn pair_on(move land: Vec<Solid>) -> Pair {
     p
 }
 fn pair() -> Pair { pair_on(plate()) }
+test "the time on a foot and the gap to the next follow the gait at this speed" {
+    let p = pair()
+    assert p.a.step_timing(p.a.seen(1.0)).gait == 0
+    p.goes(AHEAD, AHEAD, 120)
+    let t = p.a.step_timing(p.a.seen(1.0))
+    assert t.gait == 2 && t.left == t.right
+    assert (t.left - 0.28 / 1.47).abs() < 0.003
+    assert (t.flight - 0.22 / 1.47).abs() < 0.003
+    assert !(t.on_left && t.on_right)
+    p.step(AHEAD, AHEAD, true)
+    p.goes(AHEAD, AHEAD, 12)
+    assert p.a.step_timing(p.a.seen(1.0)).gait == 0
+}
+
 test "the support of an actor follows the full list, including a turn and a tilt" {
     let w = walker(Vec3 {})
     w.stands_on = .Some(1)

@@ -23,7 +23,7 @@ namespace kit
 pub struct MotionMark { pub left: f32, pub right: f32, pub even: f32 }
 /// The way of a recording: 30 moments a second, how fast its root goes at each, and what is known of it then. `rounds`: how many his feet have gone, a whole number as the left
 /// one comes down and a half more as the right one does; none if he makes no step.
-struct Course { clip: u64, name: str, looped: bool, frames: Vec<MotionFrame>, fast: Vec<f32>, marks: Vec<MotionMark>, rounds: Vec<f32>, leg: f32 }
+struct Course { clip: u64, name: str, looped: bool, frames: Vec<MotionFrame>, fast: Vec<f32>, marks: Vec<MotionMark>, rounds: Vec<f32>, leg: f32, times: MarkTimes = MarkTimes {} }
 /// One moment of it, seen from its root and the way that this faces.
 @derive(Copy)
 struct Instant { left: Vec3, right: Vec3, hips: Vec3, fast: f32, mark: MotionMark }
@@ -61,6 +61,7 @@ pub fn MotionSet.leads(mut s: MotionSet, clip: u64, name: str, frames: [MotionFr
         }
     }
     c.counts()
+    c.times = mark_times(c.marks, c.looped)
     s.courses.push(move c)
     true
 }
@@ -123,7 +124,7 @@ fn Course.frame(c: Course, i: i64) -> MotionFrame {
 }
 fn Course.long(c: Course) -> f64 { (c.frames.len() - 1).to_f64() / 30.0 }
 /// The sample before a second of it, and how far on to the next.
-priv fn Course.between(c: Course, seconds: f64) -> (u64, f32) {
+fn Course.between(c: Course, seconds: f64) -> (u64, f32) {
     let last = (c.frames.len() - 1).to_f64()
     let x = seconds * 30.0
     let t = if c.looped { x - (x / last).floor() * last } else { x.clamp(0.0, last) }
@@ -218,6 +219,8 @@ struct LedFoot {
 /// What an actor keeps who is led.
 @derive(Eq)
 struct Led {
+    timing: StepTiming = StepTiming {}
+    grounded: bool = false
     leads: Vec<Leads> = []
     feet: [LedFoot; 2] = [LedFoot {}, LedFoot {}]
     behind: Vec<Behind> = []
@@ -438,8 +441,11 @@ priv fn Actor.led_near<G: Ground>(mut a: Actor, set: MotionSet, w: Walker, want:
     l.takes(mut a, set, w, wish, to, groups, how)
     l.tip += (how.tip - l.tip) * (1.0 - (-TIPS * STEP).exp())
     l.rests = if how.moves || l.speed.length() > 0.12 { 0 } else { std.num.min(l.rests + 1, 999) }
+    l.grounded = w.on_ground()
     l.stands(a, set, size, begins || put, had, solids, land)
     l.counts(set, begins || put)
+    l.timing.on_left = l.feet[0].stands
+    l.timing.on_right = l.feet[1].stands
     l.walker = w.at
     if a.yaw.abs() > std.f32.TAU {
         let whole = std.f32.TAU * (a.yaw / std.f32.TAU).trunc()
@@ -633,12 +639,18 @@ priv fn Led.hurries(mut l: Led, set: MotionSet, q: Question, how: Leading) {
 priv fn Led.stands<G: Ground>(mut l: Led, a: Actor, set: MotionSet, size: f32, anew: bool, had: Option<[Vec3; 2]>, solids: [Solid], land: G) {
     let places: [Vec3; 3] = [Vec3 {}, Vec3 {}, Vec3 {}]
     let down: [f32; 2] = [0.0, 0.0]
+    l.timing = StepTiming {}
+    let strongest = 0.0f32
     let (leg, low, most) = (0.0f32, 0.0f32, 0u64)
     for n in 0..l.leads.len() {
         let r = l.leads[n].clone()
         if r.steps > l.leads[most].steps { most = n }
         let .Some(k) = set.course(r.clip) else { continue }
         let m = set.courses[k].at(r.at)
+        if l.grounded && r.steps > strongest {
+            strongest = r.steps
+            l.timing = set.courses[k].timing(k, r)
+        }
         leg = leg.max(set.courses[k].leg)
         places[0] = places[0].plus(m.left.times(r.steps))
         places[1] = places[1].plus(m.right.times(r.steps))
@@ -789,11 +801,11 @@ fn Actor.leaves_lead(mut a: Actor, mut s: Strider) {
 pub struct SeenHold { pub at: Vec3, pub holds: f32, pub off: Vec3, pub turn: f32, pub rise: f32, pub up: Vec3, pub beat: f32 }
 /// `tip`: so far the whole of him is tipped ahead about his soles, radians. `low`: so many metres his hips are lower for a foot that stands. `steps`: how much each of his clips counts for
 /// where his feet are.
-pub struct SeenLead { pub left: SeenHold, pub right: SeenHold, pub tip: f32, pub low: f32, pub steps: Vec<f32> }
+pub struct SeenLead { pub grounded: bool = true, pub left: SeenHold, pub right: SeenHold, pub tip: f32, pub low: f32, pub steps: Vec<f32> }
 priv fn LedFoot.seen(f: LedFoot, k: f32, floor: f32) -> SeenHold {
     SeenHold { at: f.was_at.mix(f.at, k), holds: mid(f.was_holds, f.holds, k), off: f.was_off.mix(f.off, k), turn: mid(f.was_turn, f.turn, k), rise: mid(f.was_ground + f.was_lift, f.ground + f.lift, k) - floor, up: f.was_up.mix(f.up, k).unit_or(UP), beat: if f.stands { (f.stood / f.lasts).min(0.99) } else { 1.5 } }
 }
-fn Led.seen(l: Led, k: f32, floor: f32) -> SeenLead { SeenLead { left: l.feet[0].seen(k, floor), right: l.feet[1].seen(k, floor), tip: mid(l.was_tip, l.tip, k), low: mid(l.was_low, l.low, k), steps: [mid(r.was_steps, r.steps, k) for r in l.leads if r.shows(k)] } }
+fn Led.seen(l: Led, k: f32, floor: f32) -> SeenLead { SeenLead { grounded: l.grounded, left: l.feet[0].seen(k, floor), right: l.feet[1].seen(k, floor), tip: mid(l.was_tip, l.tip, k), low: mid(l.was_low, l.low, k), steps: [mid(r.was_steps, r.steps, k) for r in l.leads if r.shows(k)] } }
 priv fn Leads.shows(r: Leads, k: f32) -> bool { mid(r.was_share, r.share, k) > 0.0 || mid(r.was_steps, r.steps, k) > 0.0 }
 fn Led.clips(l: Led, k: f32) -> Vec<SeenClip> {
     let out: Vec<SeenClip> = []

@@ -84,6 +84,39 @@ test "screen time adds the excess of each step, while the worst example keeps it
     assert (r.faults[0].score - 0.5).abs() < 0.0001
 }
 
+test "short landings and long flights are measured separately at the pace of the recording" {
+    let (r, b) = (Review {}, Bearing {})
+    let t = StepTiming { gait: 2, left: 13.0 / 60.0, right: 14.0 / 60.0, flight: 10.0 / 60.0 }
+    for i in 1..=22u64 {
+        b.follows(i, StepTiming { on_left: i >= 2 && i < 5, on_right: i == 1 || i == 22, ..t }, 0.0, "left", "right", mut r)
+    }
+    assert r.faults.len() == 2
+    let hit = r.faults[0]
+    assert hit.rule == "short landing" && hit.joint == "left" && hit.planted == 2 && hit.step == 5 && hit.much == 3.0 && hit.least == 6.5
+    let gap = r.faults[1]
+    assert gap.rule == "long flight" && gap.step == 21 && gap.much == 17.0 && gap.most == 14.0 && gap.count == 3
+}
+
+test "a partial stride, a change of gait, exactly half the support, and a jump are allowed" {
+    let (r, b) = (Review {}, Bearing {})
+    let t = StepTiming { gait: 2, left: 0.2, right: 0.2, flight: 5.0 / 60.0 }
+    for i in 1..=57u64 {
+        let changed = i >= 16
+        b.follows(i, StepTiming { gait: if changed { 3 } else { 2 }, on_left: i == 1 || i == 15, on_right: i >= 2 && i < 8, ..t },
+            if i > 16 { 1.0 } else { 0.0 }, "left", "right", mut r)
+    }
+    assert r.faults.is_empty()
+}
+
+test "a slide reports the mark of its worst example and counts the whole track" {
+    let r = Review {}
+    for (step, distance, planted) in [(3u64, 0.12f32, 1u64), (8, 0.23, 6), (11, 0.08, 10)] {
+        r.limit(step, "foot", "slide", distance, 0.0, 0.045, "m", "slips", planted)
+    }
+    assert r.faults.len() == 1
+    assert r.faults[0].count == 3 && r.faults[0].step == 8 && r.faults[0].planted == 6
+}
+
 test "a change of recording or a raised foot releases the mark even under a held support target" {
     let b = of(doll(OURS, []))?
     let rest: Vec<model.Affine> = []
@@ -126,7 +159,7 @@ test "a planted foot may ride and turn around a different centre, but may not sl
     assert !(rides.faults.any { f => f.rule == "slide" })
     all[2].world.m[3] += 0.16
     let slips = b.review(all, [])?
-    assert slips.faults.any { f => f.rule == "slide" && f.step == 3 && (f.much - 0.16).abs() < 0.001 }
+    assert slips.faults.any { f => f.rule == "slide" && f.step == 3 && f.planted == 1 && (f.much - 0.16).abs() < 0.001 }
     all[2].support = 2
     let changed = b.review(all, [])?
     assert !(changed.faults.any { f => f.rule == "slide" })
@@ -188,10 +221,48 @@ test "mirrored fingers close together, an extension on either hand and a curled 
     s.final_pose[17] = rest[17].times(model.Trs { turn: tip(80.0) }.to_affine())
     s.final_pose[18] = rest[18].times(model.Trs { turn: tip(-80.0) }.to_affine())
     s.final_pose[19] = rest[19].times(model.Trs { turn: bow(80.0) }.to_affine())
-    let bent = b.review([s], [])?
+    // The left hand has a layer, the right one carries something. Keep anatomical checks on both.
+    let points: Vec<model.Vec3> = [p3(-1.0, -1.0, 0.0), p3(1.0, -1.0, 0.0), p3(0.0, 1.0, 0.0)]
+    let order: Vec<u32> = [0, 1, 2]
+    let blocks = grip_blocks(points, order)
+    let shape = CarriedShape { file: "grip", dots: [], points, order, blocks }
+    assert closed.faults.any { f => f.rule == "off clip" && f.joint == "LeftIndex1" }
+    s.over = [5]
+    s.loads = [CarryPose { which: 0, on: 8, at: model.Affine.identity() }]
+    s.length = 1.0
+    let bent = b.review([s.clone()], [shape.clone()])?
+    assert !(bent.faults.any { f => f.rule == "off clip" && (f.joint == "LeftIndex1" || f.joint == "RightIndex1") })
+    assert bent.faults.any { f => f.rule == "off clip" && f.joint == "LeftToe" }
+    // A pad with a point 4 mm off the face is close enough. A point sunk 4 mm is not.
+    let pad = Fingers { tips: [Fingertip { node: 18, hand: 8, pad: [model.Vec3 {}] }] }
+    let contact = Review {}
+    for z in [0.004f32, -0.003, 0.005, -0.004] {
+        let here = s.clone()
+        here.final_pose[18] = model.Trs { move_by: p3(0.0, 0.0, z) }.to_affine()
+        pad.inspect(b, here, [shape.clone()], mut contact)
+    }
+    assert contact.faults.len() == 2
+    assert contact.faults[0].much == 5.0 && contact.faults[1].much == -4.0
+    assert contact.faults[0].count == 1 && contact.faults[1].count == 1
+    s.loads[0].passing = true
+    let free = b.review([s], [shape])?
+    assert free.faults.any { f => f.rule == "off clip" && f.joint == "RightIndex1" }
     for name in ["LeftIndex1", "RightIndex1", "LeftToe"] {
         assert bent.faults.any { f => f.rule == "local bend" && f.joint == name }
     }
+}
+
+test "a fingertip has a gap outside a face and depth inside it, measured in metres even on a scaled grip" {
+    let points: Vec<model.Vec3> = [p3(-1.0, -1.0, 0.0), p3(1.0, -1.0, 0.0), p3(0.0, 1.0, 0.0)]
+    let order: Vec<u32> = [0, 1, 2]
+    let blocks = grip_blocks(points, order)
+    let shape = CarriedShape { file: "handle", dots: [], points, order, blocks }
+    let at = model.Trs { scale: p3(1.0, 1.0, 2.0) }.to_affine()
+    let gap = shape.gap(at, p3(0.0, 0.0, 0.003), 1.0, false)
+    let deep = shape.gap(at, p3(0.0, 0.0, -0.002), 1.0, false)
+    assert (gap - 0.006).abs() < 0.00001 && (deep + 0.004).abs() < 0.00001
+    let edge = shape.gap(at, p3(0.0, -1.002, 0.0), 1.0, false)
+    assert (edge - 0.002).abs() < 0.00001
 }
 
 test "a stride goes from one landing to the next of the same foot" {

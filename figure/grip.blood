@@ -1,0 +1,135 @@
+/// The pad of a finger against what it holds. All distances at the point of contact are in metres.
+namespace figure
+
+struct Fingertip { node: u64, hand: u64, pad: Vec<model.Vec3> }
+struct Fingers { hands: Vec<u64> = [], tips: Vec<Fingertip> = [] }
+
+/// Take the distal half of the skin carried by the last link. That joint itself is inside the glove.
+fn Body.fingers(b: Body, who: Person, corners: [model.Vec3], hold: [u64], extra: [SmallJoint]) -> Fingers {
+    let fingers = Fingers { hands: Vec.filled(b.model.nodes.len(), NOWHERE) }
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    for x in extra {
+        if x.kind != .Finger && x.kind != .Thumb { continue }
+        for p in who.pieces {
+            if p.limb == .Hand && b.hangs_on(x.node, p.node) { fingers.hands[x.node] = p.node ; break }
+        }
+        let hand = fingers.hands[x.node]
+        if hand == NOWHERE || extra.any({ y => y.on == x.node }) { continue }
+        let at = spot_of(rest[x.node])
+        let axis = at.minus(spot_of(rest[x.on])).normalized()
+        let points: Vec<model.Vec3> = []
+        let far = 0.0f32
+        for i in 0..hold.len() {
+            if hold[i] != x.node { continue }
+            let p = corners[i].minus(at)
+            far = far.max(p.dot(axis))
+            points.push(p)
+        }
+        let pad = thinned([p for p in points if p.dot(axis) >= 0.5 * far], 16)
+        fingers.tips.push(Fingertip { node: x.node, hand, pad })
+    }
+    fingers
+}
+
+fn Fingers.covered(f: Fingers, b: Body, s: Sample, n: u64) -> bool {
+    for root in s.over { if b.hangs_on(n, root) { return true } }
+    if f.hands.is_empty() || f.hands[n] == NOWHERE { return false }
+    for h in s.loads { if !h.passing && h.on == f.hands[n] { return true } }
+    false
+}
+
+/// Closest point to the origin on a segment, including a segment of zero length.
+priv fn closest_edge(a: model.Vec3, b: model.Vec3) -> model.Vec3 {
+    let d = b.minus(a)
+    a.plus(d.times((-a.dot(d) / d.dot(d).max(1.0e-20)).clamp(0.0, 1.0)))
+}
+/// Closest point on a triangle in the frame of a sample of skin. Test the projection first, then its three edges.
+fn on_face(a: model.Vec3, b: model.Vec3, c: model.Vec3, n: model.Vec3) -> model.Vec3 {
+    if a.cross(b).dot(n) >= 0.0 && b.cross(c).dot(n) >= 0.0 && c.cross(a).dot(n) >= 0.0 {
+        return n.times(a.dot(n) / n.dot(n))
+    }
+    let near = closest_edge(a, b)
+    let u = closest_edge(b, c)
+    if u.dot(u) < near.dot(near) { near = u }
+    let v = closest_edge(c, a)
+    if v.dot(v) < near.dot(near) { near = v }
+    near
+}
+
+/// Keep consecutive groups of faces together. Most of a carried mesh is well away from the hand.
+struct GripBlock { first: u64, last: u64, box: model.Box3 }
+fn grip_blocks(points: [model.Vec3], order: [u32]) -> Vec<GripBlock> {
+    let blocks: Vec<GripBlock> = []
+    let i = 0u64
+    while i + 2 < order.len() {
+        let first = i
+        let box = model.Box3 {}
+        while i + 2 < order.len() && i < first + 36 {
+            for j in i..(i + 3) { box.add(points[order[j].to_u64()]) }
+            i += 3
+        }
+        blocks.push(GripBlock { first, last: i, box })
+    }
+    blocks
+}
+priv fn outside_by(p: model.Vec3, box: model.Box3) -> f32 {
+    let x = p.x - p.x.clamp(box.lo.x, box.hi.x)
+    let y = p.y - p.y.clamp(box.lo.y, box.hi.y)
+    let z = p.z - p.z.clamp(box.lo.z, box.hi.z)
+    x * x + y * y + z * z
+}
+
+/// Face normals point out of a closed mesh. Work relative to the sample, so a distant origin costs no more precision.
+fn CarriedShape.gap(shape: CarriedShape, at: model.Affine, p: model.Vec3, least: f32, mirrored: bool) -> f32 {
+    let best = 1.0e20f32
+    let inside = false
+    for block in shape.blocks {
+        if outside_by(p, block.box) * least > best { continue }
+        let k = block.first
+        while k < block.last {
+            let a = along(at, shape.points[shape.order[k].to_u64()].minus(p))
+            let b = along(at, shape.points[shape.order[k + 1].to_u64()].minus(p))
+            let c = along(at, shape.points[shape.order[k + 2].to_u64()].minus(p))
+            k += 3
+            let n = b.minus(a).cross(c.minus(a))
+            if n.dot(n) <= 1.0e-24 { continue }
+            let q = on_face(a, b, c, n)
+            if q.dot(q) < best { best = q.dot(q) ; inside = (a.dot(n) > 0.0) != mirrored }
+        }
+    }
+    if inside { -best.sqrt() } else { best.sqrt() }
+}
+
+fn Fingers.inspect(f: Fingers, b: Body, s: Sample, shapes: [CarriedShape], mut r: Review) {
+    for h in s.loads {
+        if h.passing || !(f.tips.any { tip => tip.hand == h.on }) { continue }
+        let shape = shapes[h.which]
+        let .Some(back) = turned_back(h.at) else {
+            let lack = "grip on ${shape.file} with zero scale"
+            if !r.missing.contains(lack) { r.missing.push(lack) }
+            continue
+        }
+        let x = along(h.at, model.Vec3 { x: 1.0 })
+        let y = along(h.at, model.Vec3 { y: 1.0 })
+        let z = along(h.at, model.Vec3 { z: 1.0 })
+        let least = x.dot(x).min(y.dot(y)).min(z.dot(z))
+        let mirrored = x.cross(y).dot(z) < 0.0
+        for tip in f.tips {
+            if tip.hand != h.on { continue }
+            let name = b.model.nodes[tip.node].name
+            let by = b.turned_at(s.final_pose, tip.node)
+            let gap = 1.0e9f32
+            for dot in tip.pad {
+                let local = along(back, s.world.point(by.point(dot)).minus(spot_of(h.at)))
+                gap = gap.min(shape.gap(h.at, local, least, mirrored))
+            }
+            if gap >= 1.0e8 {
+                let lack = "$name skin against ${shape.file}"
+                if !r.missing.contains(lack) { r.missing.push(lack) }
+                continue
+            }
+            r.limit(s.step, name, "grip on ${shape.file}", gap * 1000.0, -3.0, 5.0, "mm", if gap < 0.0 { "goes inside ${shape.file}" } else { "does not reach ${shape.file}" }, 0, true)
+        }
+    }
+}

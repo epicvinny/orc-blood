@@ -35,7 +35,8 @@ export function exceptions(game) {
 const number = (n) => Number(n.toFixed(4));
 const range = (f) => f.most >= 1e8 ? `at least ${number(f.least)}` : f.least <= -1e8 ? `at most ${number(f.most)}` : `${number(f.least)} to ${number(f.most)}`;
 export const byScreen = (a, b) => b.score - a.score || b.over - a.over || a.step - b.step;
-export const line = (f) => `score ${number(f.score)}, step ${f.step} (${f.second.toFixed(3)} s), actor ${f.actor} ${plainly(f.file)}${f.clip ? ' in ' + plainly(f.clip) : ''}, ${plainly(f.joint)} ${plainly(f.what)}. ${number(f.much)} ${f.unit}, allowed ${range(f)} ${f.unit} (${f.count} times)`;
+const contact = (f) => f.planted ? ` at step ${f.planted} (${((f.step - f.planted) / 60).toFixed(3)} s earlier)` : '';
+export const line = (f) => `score ${number(f.score)}, step ${f.step} (${f.second.toFixed(3)} s), actor ${f.actor} ${plainly(f.file)}${f.clip ? ' in ' + plainly(f.clip) : ''}, ${plainly(f.joint)} ${plainly(f.what)}${contact(f)}. ${number(f.much)} ${f.unit}, allowed ${range(f)} ${f.unit} (${f.count} across the track)`;
 
 export function findings(name, result, table) {
   const play = name.replace(/^plays\//, '').replace(/\.play$/, '');
@@ -49,6 +50,8 @@ export function findings(name, result, table) {
     checked += t.steps;
     if (t.noCamera) unchecked.push(`${who} uses equal camera weights. Run orc upgrade for screen size.`);
     if (t.noSupport) unchecked.push(`${who} measures sliding in world space. Run orc upgrade for moving supports.`);
+    if (t.noTiming) unchecked.push(`${who} has no expected contact times. Run orc upgrade to check individual landings and flights.`);
+    if (t.noLayers) unchecked.push(`${who} lacks limb layers and handover times. Run orc upgrade to distinguish them.`);
     if (t.missing.length) unchecked.push(`${who} has no complete set of joints for ${t.missing.join(', ')}`);
     if (t.unshaped) unchecked.push(`${who} carries ${t.unshaped} objects without a mesh across the steps`);
     if (t.compared < t.steps) unchecked.push(`${who} has no recording at ${t.steps - t.compared} steps`);

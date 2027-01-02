@@ -264,15 +264,17 @@ For inspection pictures only, mode 4 plus the actor index asks for a bare studio
 
 Mode 3 of `orc_inspect` poses every actor of the current step at 1, without drawing. If it returns zero while `orc_waits` is positive, supply the missing files and ask again at the same step. Older hosts can leave it out. The page and tools read it in `web/poses.js`.
 
-Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Matrices have three rows of four numbers, translation last in each row. The header holds three counts, version 3, crowd lists and actors. Readers also take versions 1 and 2. Individual actors from the near ring of a crowd follow the explicit actors. Baked meshes and flat cards have no live skeleton. In picture order each actor has
+Little endian, counts are u32, numbers f32, strings a byte count then UTF-8. Matrices have three rows of four numbers, translation last in each row. The header holds three counts, version 5, crowd lists and actors. Readers also take versions 1 to 4. Individual actors from the near ring of a crowd follow the explicit actors. Baked meshes and flat cards have no live skeleton. In picture order each actor has
 
 - File string and node count. Zero nodes means the pose failed and ends this actor.
 - World x y z at the feet, yaw, scale, file bottom and height, then from version 2 the standing height as a fraction of screen height (0 outside the picture, at most 1).
 - From version 3 the supporting solid's index plus one as a count, centre xyz, turn xyzw including yaw, and movement xyz of the support under the walker in this step. A zero count means use only the movement. It too is zero on fixed ground.
+- From version 4 a gait number as a count (zero without a reference), the usual support on the left, on the right and the longest flight in seconds at this pace, then two numbers (1 bearing weight, 0 lifted), left and right.
+- From version 5 the count of active limb layers, followed by the root node index of each (u32, starting at zero).
 - A matrix from file to world.
 - A count, 0 or 1. With legs, 1 and three numbers (share on own feet, weight of planting, share aloft), then left and right foot with a target xyz, up xyz, beat, flat and sink.
 - Strongest body clip string, second, length, share and still flag as four numbers. For each node in file order its name, parent index plus one (zero for a root), final matrix and clip matrix, both in model space. Without a clip the second matrix is rest.
-- A count of 1 before each thing it holds, ending with 0. Joint and model strings (empty for a shape), world xyz, quaternion xyzw, size xyz. This includes the journey between two joints.
+- A count of 1 before each thing it holds, ending with 0. From version 5 a count of 1 during a handover, 0 otherwise. Joint and model strings (empty for a shape), world xyz, quaternion xyzw, size xyz. This includes the journey between two joints.
 
 Mode 2^30 + N gives how the pose of actor N came about, for `orc trace` (`studio/making.js`). Nothing is written down for it unless it is asked, and asking changes no number. In the same encoding:
 

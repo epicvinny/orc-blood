@@ -33,7 +33,7 @@ priv fn pose_numbers(mut out: std.bytes.Bytes, numbers: [f32]) {
 
 fn Stage.poses<G: kit.Game>(mut s: Stage<G>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
-    out.push_u32_le(3)
+    out.push_u32_le(5)
     if G.figures().is_empty() { out.push_u32_le(0) ; out.push_u32_le(0) ; return out }
     let p = s.run.picture(1.0, s.measured())
     s.order.shows(places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps))
@@ -156,8 +156,25 @@ fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.B
         let f = a.support_frame()
         out.push_u32_le(f.index)
         pose_numbers(mut out, [f.at.x, f.at.y, f.at.z, f.turn.x, f.turn.y, f.turn.z, f.turn.w, f.rides.x, f.rides.y, f.rides.z])
+        let t = a.step_timing(s)
+        out.push_u32_le(t.gait)
+        pose_numbers(mut out, [t.left, t.right, t.flight, if t.on_left { 1.0 } else { 0.0 }, if t.on_right { 1.0 } else { 0.0 }])
+        let layers: Vec<u32> = []
+        for l in s.limbs {
+            if l.shows <= 0.0 || l.clips.is_empty() { continue }
+            if g.body.model.find_node(l.joint) is .Some(k) { layers.push(k.to_u32()) }
+        }
+        out.push_u32_le(layers.len().to_u32())
+        for root in layers { out.push_u32_le(root) }
         pose_numbers(mut out, g.figure.stands().m)
-        if s.legs is .Some(l) {
+        if s.lead is .Some(l) {
+            out.push_u32_le(1)
+            let air = if l.grounded { 0.0f32 } else { 1.0f32 }
+            pose_numbers(mut out, [1.0, 1.0, air])
+            for (f, down) in [(l.left, t.on_left), (l.right, t.on_right)] {
+                pose_numbers(mut out, [f.at.x, s.at.y + f.rise, f.at.z, f.up.x, f.up.y, f.up.z, if down { 0.0 } else { 1.0 }, f.holds, 0.0])
+            }
+        } else if s.legs is .Some(l) {
             out.push_u32_le(1)
             pose_numbers(mut out, [l.shows, l.much, l.aloft])
             for f in [l.left, l.right] {
@@ -197,6 +214,7 @@ fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.B
             if h.by.place() != a.place() || h.by != a { continue }
             let .Some(t) = c.carried(r, h, 1.0) else { continue }
             out.push_u32_le(1)
+            out.push_u32_le(if h.from is .Some(handover) && handover.part < 1.0 { 1 } else { 0 })
             pose_word(mut out, h.joint)
             pose_word(mut out, if t.shape is .Model(i) && i.to_u64() < files.len() { files[i.to_u64()].clone() } else { "" })
             pose_numbers(mut out, [t.at.x, t.at.y, t.at.z, t.turn.x, t.turn.y, t.turn.z, t.turn.w, t.size.x, t.size.y, t.size.z])

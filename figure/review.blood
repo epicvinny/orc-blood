@@ -6,6 +6,8 @@ pub struct Finding {
     pub step: u64, pub joint: str, pub rule: str, pub much: f32, pub least: f32, pub most: f32
     pub unit: str, pub what: str, pub over: f32, pub count: u64 = 1
     pub score: f32 = 0.0
+    /// For a slide or a short landing, the footprint at the worst step. The count is for the whole track.
+    pub planted: u64 = 0
 }
 @derive(std.Json)
 pub struct Difference { pub joint: str, pub step: u64, pub degrees: f32 }
@@ -22,8 +24,8 @@ pub struct Review {
 }
 
 /// Keep the worst example in each direction, with the number of steps on that side of the limit.
-fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo: f32, hi: f32, unit: str, what: str) {
-    if value >= lo && value <= hi { return }
+fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo: f32, hi: f32, unit: str, what: str, planted: u64 = 0, open_top: bool = false) {
+    if value >= lo && (value < hi || !open_top && value == hi) { return }
     let bound = if value < lo { lo } else { hi }
     let least: f32 = if unit == "m" { 0.02 } else if unit == "degrees" { 10.0 } else { 0.1 }
     let over = 1.0 + (value - bound).abs() / bound.abs().max(least)
@@ -36,6 +38,7 @@ fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo:
         if over > old.over {
             old.over = over
             old.step = step
+            old.planted = planted
             old.much = value
             old.least = lo
             old.most = hi
@@ -43,12 +46,14 @@ fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo:
         }
         return
     }
-    r.faults.push(Finding { step, joint: joint.clone(), rule: rule.clone(), much: value, least: lo, most: hi, unit: unit.clone(), what: what.clone(), over, score })
+    r.faults.push(Finding { step, joint: joint.clone(), rule: rule.clone(), much: value, least: lo, most: hi, unit: unit.clone(), what: what.clone(), over, score, planted })
 }
 
 /// One picture. The matrices are in model space, so motion of the whole actor can be counted separately.
 pub struct Sample {
     pub screen: f32 = 1.0
+    pub timing: StepTiming = StepTiming {}
+    pub over: Vec<u64> = []
     /// Solid index plus one and its pose. Without a solid use only the movement of the ground in this step.
     pub support: u64 = 0, pub platform: Option<model.Affine> = .None, pub carried: model.Vec3 = model.Vec3 {}
     pub step: u64, pub root: model.Vec3, pub world: model.Affine, pub size: f32, pub yaw: f32
@@ -58,14 +63,15 @@ pub struct Sample {
 }
 @derive(Copy)
 pub struct Support { pub at: model.Vec3, pub up: model.Vec3, pub beat: f32 }
-pub struct CarryPose { pub which: u64, pub on: u64, pub at: model.Affine }
-pub struct CarriedShape { pub file: str, dots: Vec<model.Vec3> }
+pub struct CarryPose { pub which: u64, pub on: u64, pub at: model.Affine, pub passing: bool = false }
+pub struct CarriedShape { pub file: str, dots: Vec<model.Vec3>, points: Vec<model.Vec3>, order: Vec<u32>, blocks: Vec<GripBlock> }
 pub fn carried_shape(name: str, m: model.Model) -> CarriedShape {
     let (corners, order) = thing_of(m)
     let points: Vec<Dot> = []
     let ids: Vec<u64> = Vec.filled(corners.len(), 0)
     strew(corners, ids, 0, order, 0.025, mut points)
-    CarriedShape { file: name.clone(), dots: thinned([p.p for p in points], 320) }
+    let blocks = grip_blocks(corners, order)
+    CarriedShape { file: name.clone(), dots: thinned([p.p for p in points], 320), points: move corners, order, blocks }
 }
 
 fn Sample.height(s: Sample, at: model.Vec3, side: f32) -> f32 {
@@ -150,7 +156,7 @@ priv fn Judge.turns(j: Judge, b: Body, s: Sample, mut history: Vec<TurnHistory>,
         let node = b.model.nodes[n]
         let a = relative(b, s.final_pose, n)
         let name = node.name
-        if s.length > 0.0 {
+        if s.length > 0.0 && !j.fingers.covered(b, s, n) {
             let difference = apart(a, relative(b, s.recording, n))
             if difference > r.changes[n].degrees { r.changes[n].degrees = difference ; r.changes[n].step = s.step }
             if difference > 50.0 { r.limit(s.step, name, "off clip", difference, 0.0, 50.0, "degrees", "turns away from the recording") }
@@ -180,13 +186,15 @@ priv fn Judge.turns(j: Judge, b: Body, s: Sample, mut history: Vec<TurnHistory>,
     moving
 }
 
-priv fn Judge.compare(j: Judge, s: Sample, before: Sample, mut r: Review) {
+priv fn Judge.compare(j: Judge, b: Body, s: Sample, before: Sample, mut r: Review) {
     if s.length <= 0.0 { return }
     r.compared += 1
     let n = j.who.pieces[0].node
     let gap = (s.final_pose[n].m[7] - s.recording[n].m[7]) * s.size
-    if gap.abs() > r.hip_gap.abs() { r.hip_gap = gap ; r.hip_step = s.step }
-    r.limit(s.step, "hips", "off clip height", gap, -0.10, 0.10, "m", "height differs from the recording")
+    if !j.fingers.covered(b, s, n) {
+        if gap.abs() > r.hip_gap.abs() { r.hip_gap = gap ; r.hip_step = s.step }
+        r.limit(s.step, "hips", "off clip height", gap, -0.10, 0.10, "m", "height differs from the recording")
+    }
     if r.steps == 0 || before.cue != s.cue || s.still { return }
     let dt = s.second - before.second
     if dt < -0.5 * s.length { dt += s.length }
@@ -203,7 +211,7 @@ priv fn Judge.compare(j: Judge, s: Sample, before: Sample, mut r: Review) {
 pub fn Body.review(b: Body, samples: [Sample], shapes: [CarriedShape]) -> Review fails { Trouble } {
     let r = Review {}
     if samples.is_empty() { return r }
-    let .Some(j) = b.judge([], 0.0) else { return r }
+    let .Some(j) = b.judge([], 0.0, !shapes.is_empty()) else { return r }
     r.person = true
     r.standing = (j.who.pieces[0].at.y - j.low) * samples[0].size
     if r.standing <= 0.0 { fail Trouble { what: "The hips are below the feet at rest.", fix: "Stand the figure upright in the file." } }
@@ -222,7 +230,8 @@ pub fn Body.review(b: Body, samples: [Sample], shapes: [CarriedShape]) -> Review
         let now = j.who.stands_in(b, s.final_pose)
         j.check_pose(b, s.final_pose, now, s.step, s.size, mut r)
         j.loads_in(b, now, s, shapes, mut r)
-        j.compare(s, before, mut r)
+        j.fingers.inspect(b, s, shapes, mut r)
+        j.compare(b, s, before, mut r)
         let moving = j.turns(b, s, mut history, mut r)
         j.check_extra(b, s, extra, mut r)
         j.gait(b, s, before, now, moving, mut gait, mut r)

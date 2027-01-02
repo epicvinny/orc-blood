@@ -18,7 +18,8 @@ export function around(actor, near, aspect = 1) {
   const joint = near && (actor.joints.find((j) => j.name === near) ?? actor.joints.find((j) => j.name.endsWith('.' + near) || j.name.endsWith('.' + alias)));
   if (near && !joint) throw stopped(`there is no joint ${near} on ${actor.file}`, `Use one of: ${actor.joints.map((j) => j.name).filter(Boolean).join(', ')}.`);
   const aim = joint ? spot(actor, joint) : [actor.place[0], actor.place[1] + height * 0.49, actor.place[2]];
-  const far = height * (near ? 0.34 : 2.1) / Math.min(1, aspect / 0.8);
+  // Leave a square for the whole stride, including a boot beyond the toe. A fixed distance keeps the film steady.
+  const far = height * (near ? 0.34 / Math.min(1, aspect / 0.8) : 2.1 / Math.min(1, aspect));
   const views = ['front', 'front left', 'left', 'back left', 'back', 'back right', 'right', 'front right', 'above', 'ground'];
   return views.map((name, i) => {
     const angle = actor.yaw + (i < 8 ? i : i === 8 ? 4 : 4.5) * Math.PI / 4;

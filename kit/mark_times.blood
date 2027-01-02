@@ -1,0 +1,60 @@
+/// The stance and flight of a recording, before a foot can be pulled off its mark.
+namespace kit
+
+@derive(Eq)
+struct MarkTime { left: f32 = 0.0, right: f32 = 0.0 }
+@derive(Eq)
+struct MarkTimes { down: Vec<MarkTime> = [], flight: f32 = 0.0 }
+
+/// For each instant, how long the whole stretch containing it lasts, in seconds. Join across the seam just once.
+fn stretches(on: [bool], looped: bool) -> Vec<f32> {
+    let n = on.len()
+    let lengths: Vec<f32> = Vec.filled(n, 0.0)
+    let start = 0u64
+    if looped {
+        while start < n && on[start] { start += 1 }
+    }
+    let i = 0u64
+    while i < n {
+        if !on[(start + i) % n] { i += 1 ; continue }
+        let first = i
+        while i < n && on[(start + i) % n] { i += 1 }
+        let seconds = (i - first).to_f32() * STEP
+        for j in first..i { lengths[(start + j) % n] = seconds }
+    }
+    lengths
+}
+
+/// The same thresholds as Led.stands. Sample the half frames too. The final mark of a loop repeats its first.
+fn mark_times(marks: [MotionMark], looped: bool) -> MarkTimes {
+    let (left, right, air): (Vec<bool>, Vec<bool>, Vec<bool>) = ([], [], [])
+    let (l, r) = (false, false)
+    let n = 2 * (marks.len() - 1)
+    for round_number in 0..2u64 {
+        if round_number == 0 && !looped { continue }
+        for j in 0..n {
+            let a = marks[j / 2]
+            let b = marks[j / 2 + 1]
+            let k = if j % 2 == 0 { 0.0f32 } else { 0.5f32 }
+            let (x, y) = (mid(a.left, b.left, k), mid(a.right, b.right, k))
+            l = if l { x >= 0.35 } else { x > 0.6 }
+            r = if r { y >= 0.35 } else { y > 0.6 }
+            if round_number == 1 { left.push(l) ; right.push(r) ; air.push(!l && !r) }
+        }
+    }
+    let spans = MarkTimes {}
+    let (a, b) = (stretches(left, looped), stretches(right, looped))
+    for time in stretches(air, looped) { spans.flight = spans.flight.max(time) }
+    for i in 0..n { spans.down.push(MarkTime { left: a[i], right: b[i] }) }
+    spans
+}
+
+fn Course.timing(c: Course, index: u64, r: Leads) -> StepTiming {
+    let rate = ((r.at - r.was_at) * 60.0).to_f32()
+    if rate < 0.05 || c.times.down.is_empty() { return StepTiming {} }
+    let (i, k) = c.between(r.at)
+    let at = 2 * i + (2.0 * k).round().to_u64()
+    let n = c.times.down.len()
+    let here = c.times.down[if at < n { at } else if c.looped { 0u64 } else { n - 1 }]
+    StepTiming { gait: 1000000 + index.to_u32(), left: here.left / rate, right: here.right / rate, flight: c.times.flight / rate }
+}

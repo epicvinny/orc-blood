@@ -18,6 +18,18 @@ test('ten different eyes follow one joint through a turn', () => {
   assert.equal(skeleton(actor, { ...front, ahead }, 400, 400).segments.length, 2);
 });
 
+test('a long stride has as much room across a portrait as a square, even as the feet trade places', () => {
+  const distance = (v) => Math.hypot(...v.aim.map((p, i) => p - v.eye[i]));
+  const aspect = 376 / 424;
+  const portrait = around(actor, null, aspect), square = around(actor);
+  const stretched = around({ ...actor, joints: [...actor.joints, { name: 'toe', parent: 0, pose: at(1.15, 0.03, 0) }] }, null, aspect);
+  for (let i = 0; i < 10; i++) {
+    assert.ok(Math.abs(distance(portrait[i]) * aspect - distance(square[i])) < 1e-6);
+    assert.deepEqual(stretched[i].eye, portrait[i].eye);
+  }
+  assert.deepEqual(around(actor, 'hand.L', aspect), around(actor, 'hand.L'));
+});
+
 test('a close look allows the skin at the joint but reports a nearer object or an unavailable depth', () => {
   const camera = { eye: [2, 1, 0], ahead: [-1, 0, 0], near: 0.05 };
   const look = (depth) => obstruction({ depth, camera }, [1.4, 1, 0], 2, 'hand.L');
