@@ -50,6 +50,7 @@ struct Clusters {
     plantings: Vec<Planting> = []
     bins: Vec<Bin> = []
     waiting: Vec<kit.Cluster> = []
+    parts: Option<kit.PlantParts> = .None
     missing: Vec<u64> = []
     sources: Vec<u64> = []
     absent: Vec<u64> = []
@@ -82,6 +83,11 @@ fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64) {
         }
     }
     if p.clusters.sources.is_empty() { p.plant(all) ; return }
+    p.need_plants(models, all.any { c => c.crown > 0.0 })
+    p.clusters.waiting = std.mem.replace(mut all, [])
+}
+
+priv fn Painter.need_plants(mut p: Painter, models: u64, crowns: bool) {
     p.clusters.files = p.clusters.sources.clone()
     for m in p.maps {
         if m is .Some(map) {
@@ -89,8 +95,21 @@ fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64) {
             if n < models && !p.clusters.files.contains(n) { p.clusters.files.push(n) }
         }
     }
-    if (all.any { c => c.crown > 0.0 }) { p.clusters.card = CLUSTER_CARD_WGSL.clone() }
-    p.clusters.waiting = std.mem.replace(mut all, [])
+    if crowns { p.clusters.card = CLUSTER_CARD_WGSL.clone() }
+}
+
+fn Painter.wait_for_parts(mut p: Painter, parts: kit.PlantParts, models: u64) {
+    if parts.parts == 0 || parts.parts > 800000 || parts.room == 0 || parts.room > 800000 {
+        p.says("Give plant_parts from 1 to 800000 parts and room for 1 to 800000 copies.")
+        return
+    }
+    for model in parts.models {
+        let i = model.to_u64()
+        if i >= models { p.says("The planted model $i is missing from about.") ; return }
+        if !p.clusters.sources.contains(i) { p.clusters.sources.push(i) }
+    }
+    p.need_plants(models, parts.crowns)
+    p.clusters.parts = .Some(parts.clone())
 }
 
 fn Painter.has_root(p: Painter, n: u64) -> bool { n < p.models.len() && !p.models[n].is_empty() }
@@ -380,8 +399,12 @@ fn plant_bytes(id: u32, size: u64, alone: bool) -> std.bytes.Bytes {
     b
 }
 
-fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
-    if all.is_empty() && !p.clusters.fixed { return }
+struct PlantWork {
+    base: u32, alone: bool, seats: Vec<u32>, wants: Vec<Wants>
+    built: Vec<Apart>, rows: std.bytes.Bytes, b: std.bytes.Bytes, count: u64 = 0
+}
+
+priv fn Painter.start_plant(mut p: Painter, all: [kit.Cluster], room: u64, near: bool) -> Option<PlantWork> {
     // A lamp can claim its shadow groups long after planting. Take fresh
     // numbers here, just as for a model that arrives during play.
     if p.clusters.base == 0 {
@@ -389,30 +412,95 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
         p.next += CULL_TRAVEL + 1
         p.out.buffer(p.clusters.base + CULL_VIEW, 128, render.UNIFORM)
     }
-    if all.is_empty() { return }
+    if all.is_empty() && room == 0 { return .None }
     let first_set = p.clusters.plantings.is_empty()
     let base = if first_set { p.clusters.base } else { p.next }
     if !first_set { p.next += CULL_RUN + 1 }
     let slots = (p.counts.len() - BUILT_IN.to_u64()) * 2
-    let split = p.shadows != .Usual && (all.any { c => c.assembly.is_some() || (c.thing.casts && c.thing.shadow_range == .Near) })
+    let split = p.shadows != .Usual && (near || all.any { c => c.assembly.is_some() || (c.thing.casts && c.thing.shadow_range == .Near) })
     let seats = Vec.filled(if split { slots * 2 } else { slots }, 0u32)
     let wants = Vec.filled(seats.len(), Wants { always: false })
     let rows = std.bytes.Bytes.new()
     let built: Vec<Apart> = []
     if (all.any { c => c.assembly.is_some() }) {
-        if seats.len() + p.clusters.built.len() * 2 > 65535 { p.says("Give fewer meshes or assemblies.") ; return }
+        if seats.len() + p.clusters.built.len() * 2 > 65535 { p.says("Give fewer meshes or assemblies.") ; return .None }
         built = p.take_apart(all, seats.len().to_u32(), if split { slots } else { 0 }, mut rows, mut seats, mut wants)
-        if built.is_empty() { return }
+        if built.is_empty() { return .None }
     }
-    let bytes = 144 * all.len()
+    let bytes = 144 * room
     let alone = bytes >= 1048576 && p.clusters.extra.is_empty()
     let b = plant_bytes(base + CULL_INPUT, bytes, alone)
-    for i in 0..all.len() {
-        if !p.plant_one(all[i], built, mut b, mut seats, mut wants) {
-            p.says("Check planted copy $i. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Use grow only before fade and without crown. Only mapped foliage can open. Use All or Near for shadows. A copy with an assembly can't fade or grow, and its assembly has to be there.")
-            return
+    .Some(PlantWork { base, alone, seats, wants, built, rows, b })
+}
+
+priv fn Painter.plant_rows(mut p: Painter, mut work: PlantWork, all: [kit.Cluster]) -> bool {
+    if work.count + all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return false }
+    for c in all {
+        if !p.plant_one(c, work.built, mut work.b, mut work.seats, mut work.wants) {
+            p.says("Check planted copy ${work.count}. Use nonempty own shapes or one solid model part, plain finish, finite growing errors and distances. Use grow only before fade and without crown. Only mapped foliage can open. Use All or Near for shadows. A copy with an assembly can't fade or grow, and its assembly has to be there.")
+            return false
         }
+        work.count += 1
     }
+    true
+}
+
+fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
+    if all.is_empty() && !p.clusters.fixed { return }
+    let .Some(work) = p.start_plant(all, all.len(), false) else { return }
+    if p.plant_rows(mut work, all) { p.finish_plant(move work) }
+}
+
+priv fn Painter.part_fits(mut p: Painter, plan: kit.PlantParts, all: [kit.Cluster], first: bool) -> bool {
+    if all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return false }
+    for c in all {
+        if !first && c.assembly.is_some() { p.says("Give every assembly in planted_part zero.") ; return false }
+        if !plan.near && c.thing.casts && c.thing.shadow_range == .Near { p.says("Set near in plant_parts for copies that cast near shadows.") ; return false }
+        if !plan.crowns && c.crown > 0.0 { p.says("Set crowns in plant_parts for copies with a crown.") ; return false }
+        if !plan.occlusion && c.occlusion { p.says("Set occlusion in plant_parts for copies that use it.") ; return false }
+        if c.thing.shape is .Model(n) && !p.clusters.sources.contains(n.to_u64()) { p.says("Name model $n in plant_parts.") ; return false }
+    }
+    true
+}
+
+// Model slots are known now. Keep the rows in a single dispatch in
+// the same order, whatever the size of each part.
+fn Painter.grow_parts<G: kit.Game>(mut p: Painter, g: G) {
+    let .Some(plan) = std.mem.replace(mut p.clusters.parts, .None) else { return }
+    if (p.clusters.sources.any { n => !p.has_root(n) }) {
+        // A file has not arrived. Use the usual retry path.
+        let waiting: Vec<kit.Cluster> = Vec.with_capacity(plan.room)
+        for i in 0..plan.parts {
+            let group = g.planted_part(i)
+            if !p.part_fits(plan, group, i == 0) { return }
+            if waiting.len() + group.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return }
+            for c in group { waiting.push(c) }
+        }
+        p.clusters.total = waiting.len()
+        p.clusters.waiting = waiting
+        return
+    }
+    let first = g.planted_part(0)
+    if !p.part_fits(plan, first, true) { return }
+    let .Some(work) = p.start_plant(first, std.num.max(first.len(), plan.room), plan.near) else { return }
+    if !p.plant_rows(mut work, first) { return }
+    first = []
+    for i in 1..plan.parts {
+        let group = g.planted_part(i)
+        if !p.part_fits(plan, group, false) { return }
+        if !p.plant_rows(mut work, group) { return }
+    }
+    p.clusters.total = work.count
+    if work.count > 0 { p.finish_plant(move work) }
+}
+
+priv fn Painter.finish_plant(mut p: Painter, move work: PlantWork) {
+    let (base, alone, count) = (work.base, work.alone, work.count)
+    let b = std.mem.replace(mut work.b, std.bytes.Bytes.new())
+    let seats = std.mem.replace(mut work.seats, [])
+    let first_set = p.clusters.plantings.is_empty()
+    let slots = (p.counts.len() - BUILT_IN.to_u64()) * 2
+    let bytes = 144 * count
     let (size, casters) = (0u64, 0u64)
     for i in 0..seats.len() {
         let bytes = seats[i].to_u64() * THING_BYTES.to_u64()
@@ -444,27 +532,32 @@ fn Painter.plant(mut p: Painter, all: [kit.Cluster]) {
         if seats[i] == 0 { continue }
         let m = BUILT_IN + (i % slots / 2).to_u32()
         if i % 2 == 0 { p.plant_filter(m.to_u64()) }
-        p.clusters.bins.push(Bin { base, mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots, stride, wants: wants[i] })
+        p.clusters.bins.push(Bin { base, mesh: m, first, args: reset.len().to_u32(), shadow: i % 2 == 1, near: i >= slots, stride, wants: work.wants[i] })
         for _ in 0..copies {
             reset.push_u32_le(p.counts[m.to_u64()])
             for _ in 0..4 { reset.push_u32_le(0) }
             first += seats[i]
         }
     }
-    offsets.push_bytes(rows.view_of())
+    offsets.push_bytes(work.rows.view_of())
     if first_set { p.out.shader(base + CULL_SHADER, cull_text(!p.clusters.built.is_empty())) }
     p.out.buffer(base + CULL_INPUT, bytes, render.STORAGE)
     if alone {
         p.opening.push(p.out.bytes().to_vec())
         p.out.clear()
-        p.opening.push(b.into_vec())
+        let data = b.into_vec()
+        // Only the reservation was known at the beginning of the walk.
+        let header = std.bytes.Bytes.new()
+        for word in [3u32, 3 + (bytes / 4).to_u32(), base + CULL_INPUT, 0, bytes.to_u32()] { header.push_u32_le(word) }
+        let _ = std.slice.copy_bytes(mut data[..20], header.view_of())
+        p.opening.push(data)
     } else { p.out.write_buffer(base + CULL_INPUT, 0, b.view_of()) }
     p.out.buffer(base + CULL_OFFSETS, offsets.len(), render.STORAGE)
     p.out.write_buffer(base + CULL_OFFSETS, 0, offsets.view_of())
     p.out.buffer(base + CULL_OUTPUT, size, render.STORAGE | render.VERTEX)
     p.out.buffer(base + CULL_ARGS, reset.len(), render.STORAGE | 0x100)
-    p.clusters.count += all.len().to_u32()
-    p.clusters.plantings.push(Planting { base, count: all.len().to_u32(), reset: reset.into_vec() })
+    p.clusters.count += count.to_u32()
+    p.clusters.plantings.push(Planting { base, count: count.to_u32(), reset: reset.into_vec() })
     if first_set && p.clusters.motion {
         // One vec4 marks rooted rows. An ordinary list has at least four.
         p.out.buffer(base + CULL_MARK, 16, render.STORAGE)

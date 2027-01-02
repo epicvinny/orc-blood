@@ -243,6 +243,53 @@ test "late files add only their own copies and reuse the view after a resize" {
     assert p.wrong.is_empty()
 }
 
+priv struct Strips { late: bool }
+impl kit.Game for Strips {
+    fn about() -> kit.About { kit.about("Strips").model("late.glb").later(["late.glb"]) }
+    fn meshes(_level: u32) -> Vec<kit.Mesh> { [kit.box_mesh()] }
+    fn clusters() -> bool { true }
+    fn plant_parts(g: Self) -> Option<kit.PlantParts> {
+        .Some(kit.PlantParts { parts: 3, room: 3, models: if g.late { [0u32] } else { [] } })
+    }
+    fn planted_part(g: Self, i: u32) -> Vec<kit.Cluster> {
+        if i == 1 { return [] }
+        let t = kit.Thing { at: if i == 0 { kit.AHEAD } else { kit.UP },
+            shape: if i == 2 && g.late { .Model(0) } else { .Own(0) } }
+        [kit.Cluster { thing: t }]
+    }
+    fn start(seed: u64, _level: u32) -> Self { Strips { late: seed == 2 } }
+    fn step(mut _g: Self, _i: kit.Input, mut _s: kit.Sound) {}
+    fn draw(_g: Self, mut _p: kit.Picture) {}
+    fn state(_g: Self) -> kit.State { .Playing }
+    fn numbers(_g: Self, mut _n: kit.Numbers) {}
+    fn auto(_g: Self) -> Option<kit.Moves> { .None }
+}
+
+test "planting in strips gives the same rows and bins once, even across an empty strip" {
+    let (p, q) = (ready([kit.box_mesh()]), ready([kit.box_mesh()]))
+    let g = Strips { late: false }
+    p.out.clear()
+    q.out.clear()
+    let .Some(parts) = g.plant_parts() else { assert false ; return }
+    p.wait_for_parts(parts, 1)
+    p.grow_parts(g)
+    p.grow_parts(g)
+    q.plant([g.planted_part(0)[0], g.planted_part(2)[0]])
+    assert p.wrong.is_empty() && p.clusters.count == 2 && p.clusters.total == 2
+    assert p.clusters.plantings.len() == 1 && p.clusters.waiting.is_empty()
+    assert p.out.bytes().to_vec() == q.out.bytes().to_vec()
+}
+
+test "a missing model in another strip leaves the first strip visible" {
+    let s = open<Strips>(2, 1)
+    assert s.order.asked == [0u64]
+    s.draw(320, 180, 1.0)
+    assert s.has_drawn && s.painter.clusters.count == 1
+    assert s.painter.clusters.waiting.len() == 1 && s.painter.clusters.total == 2
+    s.draw(320, 180, 1.0)
+    assert s.painter.wrong.is_empty() && s.painter.clusters.count == 1
+}
+
 priv struct PatchGame { steps: u32 }
 impl kit.Game for PatchGame {
     fn about() -> kit.About { kit.about("Patch").model("late.glb").later(["late.glb"]) }
