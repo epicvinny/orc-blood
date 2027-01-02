@@ -269,3 +269,9 @@ test "a leaf tells how much sky it sees and how thin it is in the same stride, a
     m.leaves[1] = (1.2, 0.0)
     assert p.pack_mapped(m, 4).len() == 0 && p.wrong.contains("two shares")
 }
+
+test "a point that holds many leaves has no mirror, a leaf close by keeps its own" {
+    let light = map_light(true)
+    assert light.contains("point_ = sqrt(length(face));") && light.contains("select(0.77, $LEAF_DULL, told)")
+    assert !map_light(false).contains("point_")
+}
