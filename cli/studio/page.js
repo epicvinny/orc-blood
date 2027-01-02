@@ -49,6 +49,8 @@ async function sheet(studio, { frames, sides, tile: [w, h], across, title, note 
   g.font = `13px ${FONT}`;
   g.fillStyle = '#ffd166';
   if (note) g.fillText(note, end, 8, width - end - 8);
+  const led = one && sets.length === 1 && studio.led(frames[0]), from_ = end + (note ? g.measureText(note).width + 18 : 0);
+  if (led && width - from_ > 200) { g.fillStyle = '#8fd3ff'; g.fillText(led, from_, 8, width - from_ - 8); }
   g.fillStyle = '#c9d1de';
   if (sets.length > 1 || over) g.fillText(`${studio.words(frames[0]).split('   ')[0]}   ${studio.leads.map((_, set) => `${studio.lead(set).label}: ${studio.words(frames[0], set).split('   ').slice(1, 3).join('  ')}`).join('   |   ')}`, 8, 26, width - 16);
   else g.fillText(one ? studio.words(frames[0]) : `steps ${frames[0] + studio.take.first} to ${frames.at(-1) + studio.take.first}   ${studio.words(frames[0])}`, 8, 26, width - 16);
@@ -112,6 +114,7 @@ function live(studio, { again }) {
     lane = studio.lanes(l, [0, 0, lanes.width / k, lanes.height / k], { from: 0, to: take.frames - 1, now: state.i, keys: ['hips', 'knees', 'elbows', 'lean', 'speed', 'down'], most });
     $('#words').textContent = `${studio.words(state.i)}   ${studio.leads.length > 1 ? `${studio.lead(1).label}: ${studio.words(state.i, 1).split('   ').slice(1).join('   ')}   ` : ''}${state.rate === 1 ? '' : `at ${state.rate < 1 ? `1/${1 / state.rate}` : state.rate} of its speed`}`;
     $('#why').textContent = take.making?.steps[state.i]?.says ?? '';
+    $('#led').textContent = studio.led(state.i);
   };
   const frame = (now) => {
     if (state.plays) { part += (now - last) / 1000 * 60 * state.rate; const n = Math.floor(part); if (n) { part -= n; state.i += n; if (state.i >= take.frames) state.i = 0; dirty = true; } }

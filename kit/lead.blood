@@ -204,6 +204,8 @@ struct Led {
     looked: u32 = 99, groups: Vec<u32> = [], wanted: Vec3 = Vec3 {}
     /// The price of what was taken last, where the search had it, and how often something was taken.
     price: f32 = 0.0, taken_at: f64 = 0.0, taken: u32 = 0
+    /// Whether what played could go on at the last search: not at its end, nor when he does something else now.
+    could_stay: bool = false
 }
 
 /// A standing foot lets go beyond so many metres or radians, and holds again when the recordings have it nearer than this part of that. And it lets go rather than have
@@ -548,6 +550,7 @@ priv fn Led.takes(mut l: Led, mut a: Actor, set: MotionSet, w: Walker, wish: Vec
         behind.push(Behind { clip: now.clip, from: now.at - NOT_AGAIN.to_f64(), until: now.at + 0.1 })
     }
     l.price = stay ?? std.f32.MAX
+    l.could_stay = stay.is_some()
     let .Some(best) = set.cheapest(q, groups, l.price, behind) else { l.hurries(set, q, how) ; return }
     let .Some(k) = set.course(best.clip) else { return }
     l.price = best.price
@@ -732,8 +735,8 @@ fn Led.halts(mut l: Led) {
     l.was_low = l.low
     l.fell.clear()
 }
-/// Why he goes by the recording that leads him now, for `orc trace`: what it costs by part, then what it would have cost to go on with the one before it, and the best moment of each of three
-/// others. To be called in `Game.reasons`; `w`: the walker that `led` was given in this step.
+/// Why he goes by the recording that leads him now, for `orc trace`: what it costs by part, then what it would have cost to go on with the one before it, if that could go on, and the best
+/// moment of each of three others. To be called in `Game.reasons`; `w`: the walker that `led` was given in this step.
 pub fn Reasons.led(mut r: Reasons, who: Actor, set: MotionSet, w: Walker) {
     let .Some(l) = who.lead else { return }
     let n = l.leads.len()
@@ -745,7 +748,7 @@ pub fn Reasons.led(mut r: Reasons, who: Actor, set: MotionSet, w: Walker) {
     let (fresh, ways): (bool, Vec<(str, Vec<(str, f32)>)>) = (now.since == 0.0, [])
     let at = if fresh { l.taken_at } else { now.at }
     ways.push(("${set.moment(now.clip, at)}${if fresh { "" } else { ", to go on" }}", set.costs(q, now.clip, at, now.group, !fresh)))
-    if fresh && n > 1 { let last = l.leads[n - 2].clone() ; ways.push(("${set.moment(last.clip, last.at)}, to go on", set.costs(q, last.clip, last.at, last.group, true))) }
+    if fresh && n > 1 && l.could_stay { let last = l.leads[n - 2].clone() ; ways.push(("${set.moment(last.clip, last.at)}, to go on", set.costs(q, last.clip, last.at, last.group, true))) }
     for c in set.others(q, l.groups, now.clip, 3) { ways.push((set.moment(c.clip, c.at), set.costs(q, c.clip, c.at, c.group, false))) }
     r.chose(who, "recording", move ways, l.looked)
 }

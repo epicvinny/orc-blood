@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readMaking, reckoned } from '../studio/making.js';
-import { rowsOf, saidIn, verdictOf } from '../lib/trace.mjs';
+import { chosenIn, keysIn, rowsOf, rowsOfKeys, saidIn, verdictOf } from '../lib/trace.mjs';
 import { game } from './kit.mjs';
 
 const at = (y, x = 0) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0];
@@ -65,4 +65,22 @@ test('what the game says becomes sentences and rows: words first, then flags, th
   assert.deepEqual(rowsOf(words, 1).map((r) => r.name), ['does']);
   assert.deepEqual(saidIn(words, 300), [{ step: 340, changes: ['armed false -> true'] }, { step: 350, changes: ['does - -> strikes'] }, { step: 390, changes: ['does strikes -> guards'] }, { step: 420, changes: ['blows 0 -> 1'] }]);
   assert.deepEqual([rowsOf([]), rowsOf([undefined, { does: 'a' }, { does: 'b' }])], [[], [{ name: 'does', spans: [[1, 'a'], [2, 'b']] }]]);
+});
+
+test('which keys were down when, in a line and as a row', () => {
+  const keys = [{ step: 62, held: 'ahead+fast' }, { step: 236, held: 'back+fast' }, { step: 308, held: '' }];
+  assert.equal(keysIn(keys), 'Keys: step 62 ahead+fast, step 236 back+fast, step 308 none.');
+  assert.equal(keysIn(keys, 240, 320), 'Keys: before back+fast, step 308 none.');
+  assert.equal(keysIn(keys, 0, 1000, 1), 'Keys: step 62 ahead+fast, and 2 changes more.');
+  assert.deepEqual([keysIn([]), keysIn(keys, 400, 500)], [null, null]);
+  const all = [{ steps: Array(40) }];
+  assert.deepEqual(rowsOfKeys({ keys, first: 230, all }), [{ name: 'keys', spans: [[0, 'ahead+fast'], [6, 'back+fast']] }]);
+  assert.deepEqual(rowsOfKeys({ keys, first: 400, all }), []);
+  assert.deepEqual(rowsOfKeys({ all }), []);
+});
+
+test('only what was taken anew is told as a choice', () => {
+  const way = (name, parts) => ({ name, parts, sum: Object.values(parts).reduce((a, b) => a + b, 0) }), reason = (ago, ...ways) => ({ ago, what: 'recording', ways });
+  const all = chosenIn([{ step: 5, reasons: [reason(0, way('Run at 0.10 s', { feet: 0.02 }), way('Walk at 0.50 s, to go on', { feet: 0.4 }))] }, { step: 6, reasons: [reason(0, way('Run at 0.12 s, to go on', { feet: 0.03 }))] }, { step: 7, reasons: [reason(1, way('Run at 0.14 s', {}))] }]);
+  assert.deepEqual(all.map((c) => [c.step, c.took.name, c.beat.map((w) => w.name)]), [[5, 'Run at 0.10 s', ['Walk at 0.50 s, to go on']]]);
 });

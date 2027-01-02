@@ -77,9 +77,9 @@ test('what can\'t be: no film, one that nobody can read, a part or a second outs
 
 test('the camera goes softly along, and not with every step', () => {
   // he stands, then goes three metres in a fifth of a second, and stands again
-  const at = (i) => [Math.max(0, Math.min(3, (i - 30) * 0.25)), 0, 0], way = following({ frames: 90, there: (i) => i >= 0 && i < 90, walker: () => null, feet: at }, 0, 90), by = way.slice(1).map((p, i) => p[0] - way[i][0]);
+  const at = (i) => [Math.max(0, Math.min(3, (i - 30) * 0.25)), 0, 0], way = following({ frames: 90, there: (i) => i >= 0 && i < 90, feet: at }, 0, 90), by = way.slice(1).map((p, i) => p[0] - way[i][0]);
   assert.ok(Math.max(...by) < 0.2 && Math.min(...by) >= -1e-9, `${Math.max(...by)}`);
   assert.ok(way[0][0] === 0 && Math.abs(way[89][0] - 3) < 1e-9 && Math.abs(way[36][0] - 1.5) < 0.3);
-  // between his body and where the game has him
-  assert.ok(Math.abs(following({ frames: 9, there: () => true, walker: () => [2, 0, 0], feet: () => [0, 1, 0] }, 0, 1)[0][0] - 1) < 1e-9);
+  // where he is missing it stays with the nearest place
+  assert.deepEqual(following({ frames: 9, there: (i) => i === 4, feet: () => [0, 1, 0] }, 0, 2), [[0, 1, 0], [0, 1, 0]]);
 });

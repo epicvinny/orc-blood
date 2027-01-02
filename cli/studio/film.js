@@ -1,13 +1,13 @@
 // A figure beside a film of somebody else, each moment of the one beside the same moment of the other: first as fast as it was, then once more slowly. Draws both, codes them, and makes a
 // sheet of some moments for whoever can't watch a film.
 import { camera, LENS, PLAIN } from './scene.js';
-import { mix, seenAt, view } from './space.js';
+import { seenAt, view } from './space.js';
 
 const FONT = 'system-ui, "Segoe UI", sans-serif', GAP = 8, even = (x) => Math.round(x / 2) * 2, SOFT = 15;
 
-/** Where a camera goes that follows somebody softly: the middle of a quarter of a second before and after, and between his body and where the game has him. So it neither shakes nor loses him. */
+/** Where a camera goes that follows somebody softly: the middle of where he is in a quarter of a second before and after. So it neither shakes nor loses him. */
 export function following(f, from, many) {
-  const at = (i) => { for (let d = 0; d < f.frames; d++) for (const k of [i - d, i + d]) if (f.there(k)) { const w = f.walker(k); return w ? mix(f.feet(k), [w[0], f.feet(k)[1], w[2]], 0.5) : f.feet(k); } return [0, 0, 0]; };
+  const at = (i) => { for (let d = 0; d < f.frames; d++) for (const k of [i - d, i + d]) if (f.there(k)) return f.feet(k); return [0, 0, 0]; };
   return Array.from({ length: many }, (_, k) => {
     const sum = [0, 0, 0];
     let all = 0;

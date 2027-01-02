@@ -25,10 +25,10 @@ function aboutOf({ file, label, nodes, rest, low, size, tall }) {
 }
 
 /** Plays it up to `to` and keeps what the figures do from `from` on: { all: [{ about, steps }], first, steps, parts, words }. `who`: a part of a file's name or a number; else whoever
- *  the player is. `others`: also those who come so near to that one, in metres. `makes`: also how each step of that one's pose was made (studio/making.js).
+ *  the player is. `keys`: [{ step, held }], whenever others are down. `others`: also those who come so near to that one, in metres. `makes`: also how each step of that one's pose was made (studio/making.js).
  *  `begin`: where games begin that share their world (run.mjs). `every`: only each so many steps are looked at, and the rest are empty. */
 export async function ofPlay(game, module, play, { from = 0, to = Infinity, who = null, others = 0, makes = false, begin = null, every = 1, hears = () => {} } = {}) {
-  const files = reader(game), g = begin ? (await begin(play, (f) => files.read(f))).twin() : newGame(module, play), same = play.mark ? new Same(play.mark) : null, tracks = [], words = [];
+  const files = reader(game), g = begin ? (await begin(play, (f) => files.read(f))).twin() : newGame(module, play), same = play.mark ? new Same(play.mark) : null, tracks = [], words = [], keys = [], actions = g.about?.actions?.map((a) => a.name) ?? [];
   g.drops = true;
   // what workers would unpack is for pictures, and nobody draws here
   g.job = () => null;
@@ -74,6 +74,8 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
     if (g.steps >= to) break;
     const input = p.input();
     if (!input) break;
+    const held = actions.filter((_, k) => input.held & (1 << k)).join('+');
+    if (held !== (keys.at(-1)?.held ?? '')) keys.push({ step: g.steps + 1, held });
     try { g.step(input); } catch (e) { if (e.name !== 'GameError') throw e; hears(`the game falls in step ${g.steps + 1}: ${e.message}`); break; }
     parts ??= same?.look(g) ?? null;
     if (g.steps - last >= 3600) { last = g.steps; hears(`${g.steps} steps`); }
@@ -88,7 +90,7 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
     const a = t.steps.find(Boolean), glb = files.read(t.file), rest = glb ? skeleton(openedGlb(glb).json).rest : null, { low, tall, joints } = t.first;
     return { about: { ...aboutOf({ file: t.file, label: nameOf(t.file), nodes: joints, rest, low, size: a.size, tall }), ...(t !== lead && { plain: true }), ...(t.steps.some((s) => s?.lead?.leads.length) && { led: t.steps.map((s) => (s?.lead?.leads.length ? ledShort(s) : '')) }) }, steps: t.steps, ...(t.makes && { makes: t.makes }) };
   });
-  return { all, first: from, steps: g.steps, parts, words, ground: (step) => lead.steps[step - from]?.feet[1] ?? 0, there: tracks.map((t, i) => ({ number: i + 1, file: t.file, steps: t.steps.filter(Boolean).length, lead: t === lead })) };
+  return { all, first: from, steps: g.steps, parts, words, keys, ground: (step) => lead.steps[step - from]?.feet[1] ?? 0, there: tracks.map((t, i) => ({ number: i + 1, file: t.file, steps: t.steps.filter(Boolean).length, lead: t === lead })) };
 }
 
 /** A clip, sixty times a second, on the figure of its own file or of `on`: { all, first: 0 }. `tall`: metres, or the file's own size. */

@@ -268,7 +268,9 @@ export class Studio {
   /** One sentence about a step. */
   words(i, set = 0) {
     const f = this.lead(set), m = this.curves[this.leads[set] ?? 0], c = f.clip(i), step = i + this.take.first, n = (v, d = 0) => (v === null || v === undefined ? '–' : v.toFixed(d));
-    return `step ${step} (${(step / 60).toFixed(2)} s)  ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? ` (${Math.round(c.share * 100)}%)` : ''}` : 'no clip'}   hips ${n(m.hips[i])}% of standing (${n(m.hips[i] === null ? null : m.hips[i] / 100 * f.stands, 2)} m), in the clip ${n(m.clipHips[i])}%   knees ${n(m.kneeL[i])}° ${n(m.kneeR[i])}°   lowest knee ${n(m.low[i], 2)} m   trunk ${n(m.lean[i])}°, in the clip ${n(m.clipLean[i])}°   ${n(m.speed[i], 1)} m/s${f.led?.[i] ? `   ${f.led[i]}` : ''}`;
+    return `step ${step} (${(step / 60).toFixed(2)} s)  ${c ? `${c.name} at ${c.second.toFixed(2)} s${c.share < 0.995 ? ` (${Math.round(c.share * 100)}%)` : ''}` : 'no clip'}   hips ${n(m.hips[i])}% of standing (${n(m.hips[i] === null ? null : m.hips[i] / 100 * f.stands, 2)} m), in the clip ${n(m.clipHips[i])}%   knees ${n(m.kneeL[i])}° ${n(m.kneeR[i])}°   lowest knee ${n(m.low[i], 2)} m   trunk ${n(m.lean[i])}°, in the clip ${n(m.clipLean[i])}°   ${n(m.speed[i], 1)} m/s`;
   }
+  /** What leads him at a step, or nothing. */
+  led(i, set = 0) { return this.lead(set).led?.[i] ?? ''; }
 }
 export { WALL };

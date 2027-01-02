@@ -42,7 +42,15 @@ export function verdictOf(t, stands, before = []) {
   return `hips ${cm(t.hips)} cm up, ${Math.round(t.hips / stands * 100)}% of standing${recording === null ? '' : `; the recording itself ${signed(recording)}`}${named.length ? `; ${named.join('; ')}` : ''}`;
 }
 
-const costsOf = (w, most = 4) => Object.entries(w.parts).filter(([, v]) => Math.abs(v) >= 0.05).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, most).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', ');
+/** Prices are large in one search and small in another: as many digits as it takes to tell them apart. */
+const price = (x) => x.toFixed(Math.abs(x) >= 3 ? 1 : Math.abs(x) >= 0.3 ? 2 : 3);
+/** The parts that count in a price, the largest first. */
+const costsOf = (w, most = 4) => { const all = Object.entries(w.parts).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])), least = Math.min(0.05, Math.abs(all[0]?.[1] ?? 0) * 0.05); return all.filter(([, v]) => v && Math.abs(v) >= least).slice(0, most).map(([k, v]) => `${k} ${price(v)}`).join(', '); };
+/** The row of the keys below the curves of orc pose: what is held, each until the next change. */
+export function rowsOfKeys({ keys = [], first = 0, all }) {
+  const frames = Math.max(0, ...(all ?? []).map((f) => f.steps.length)), before = keys.findLast((k) => k.step <= first), spans = [[0, before?.held ?? ''], ...keys.filter((k) => k.step > first && k.step < first + frames).map((k) => [k.step - first, k.held])];
+  return spans.some(([, held]) => held) ? [{ name: 'keys', spans }] : [];
+}
 /** In which order the parts are told: as they are made, and one that nobody knows here last. */
 const ranks = (name) => { const k = Object.keys(COLUMNS).indexOf(name); return k < 0 ? 99 : k; };
 /** The choices that were made in these steps, each once and only where something changed: [{ step, what, took, beat }]. */
@@ -54,7 +62,13 @@ export function chosenIn(steps) {
   }
   return all;
 }
-const choiceLine = (c) => `step ${c.step}, ${c.what}: ${c.took.name} for ${c.took.sum.toFixed(1)} (${costsOf(c.took)})${c.beat.length ? `; it beat ${c.beat.slice(0, 2).map((w) => `${w.name.replace(', to go on', '')}${/, to go on$/.test(w.name) ? ' (to go on)' : ''} for ${w.sum.toFixed(1)} (${costsOf(w, 3)})`).join(' and ')}` : ''}`;
+const costing = (w, most) => `for ${price(w.sum)}${costsOf(w, most) ? ` (${costsOf(w, most)})` : ''}`;
+const choiceLine = (c) => `step ${c.step}, ${c.what}: ${c.took.name} ${costing(c.took)}${c.beat.length ? `; it beat ${c.beat.slice(0, 2).map((w) => `${w.name.replace(', to go on', '')}${/, to go on$/.test(w.name) ? ' (to go on)' : ''} ${costing(w, 3)}`).join(' and ')}` : ''}`;
+/** Which keys went down and up, and when, in one line: those of a stretch. */
+export function keysIn(keys, from = 0, to = Infinity, most = 12) {
+  const all = keys.filter((k, i) => k.step <= to && (k.step >= from || (keys[i + 1]?.step ?? Infinity) > from)), shown = all.slice(0, most);
+  return shown.some((k) => k.held) ? `Keys: ${shown.map((k) => `${k.step < from ? 'before' : `step ${k.step}`} ${k.held || 'none'}`).join(', ')}${all.length > most ? `, and ${all.length - most} changes more` : ''}.` : null;
+}
 /** What the game itself says and how that changed: words, flags and whole numbers, by name as [[i, value], ..], the first as it was in the beginning. What changes nearly always is a clock and
  *  says nothing, and so does a number that is now and then whole. */
 function telling(words) {
@@ -105,6 +119,8 @@ export async function trace(argv) {
   const stands = about.stands, worst = steps.reduce((a, b) => (b.hips < a.hips ? b : a)), lines = [];
   lines.push(`${about.label} in ${play.name.replace(/^plays\/|\.play$/g, '')}, steps ${steps[0].step} to ${steps.at(-1).step}: his hips are ${cm(stands)} cm up when he stands.`);
   lines.push(`${steps.length > 1 ? 'Lowest at step' : 'Step'} ${worst.step} (${(worst.step / STEPS).toFixed(2)} s), ${worst.clip ? `${worst.clip.clip} at ${worst.clip.second.toFixed(2)} s: ` : ''}${verdictOf(worst, stands, steps)}.`);
+  const keys = at === null ? keysIn(r.keys, from, steps.at(-1).step) : null;
+  if (keys) lines.push(keys);
   // who is led by his recordings: that comes first, for everything else follows from it
   const led = ledIn(r.all[0].steps, from), of = (step) => r.all[0].steps[step - from];
   if (led) lines.push(...(at === null ? ledInWords(led, { most: named.all ? Infinity : 8 }) : of(at)?.lead ? ledAt(of(at)) : []));
@@ -125,5 +141,5 @@ export async function trace(argv) {
   if (said.length) lines.push('The game says:', ...said.slice(0, named.all ? Infinity : 12).map((s) => `  step ${s.step}: ${s.changes.join(', ')}`), ...(said.length > 12 && !named.all ? [`  and ${said.length - 12} steps more with changes (--all)`] : []));
   else if (at !== null && r.words[0]) lines.push(`The game says: ${Object.entries(r.words[0]).filter(([k]) => !k.startsWith('sound.')).map(([k, v]) => `${k} ${typeof v === 'number' ? Math.round(v * 1000) / 1000 : v === '' ? '-' : v}`).join(', ')}`);
   lines.push(`in ${((performance.now() - began) / 1000).toFixed(1)} s`);
-  return { verdict: 'pass', figure: about.label, standing: stands, lowest: worst.step, ...(led && { led }), chosen, said, steps: led ? steps.map((t) => ({ ...t, ...(of(t.step)?.lead && { lead: { ...of(t.step).lead, apart: apartAt(of(t.step)) } }) })) : steps, lines };
+  return { verdict: 'pass', figure: about.label, standing: stands, lowest: worst.step, keys: r.keys, ...(led && { led }), chosen, said, steps: led ? steps.map((t) => ({ ...t, ...(of(t.step)?.lead && { lead: { ...of(t.step).lead, apart: apartAt(of(t.step)) } }) })) : steps, lines };
 }

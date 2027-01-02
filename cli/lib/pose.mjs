@@ -19,7 +19,7 @@ import { assetsOf, build, findGame, short } from './project.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
 import { listen, LONG, serving, where, workshop, wornBy } from './pose-page.mjs';
 import { clipsOf, ofClip, ofPlay } from './takes.mjs';
-import { rowsOf, verdictOf } from './trace.mjs';
+import { keysIn, rowsOf, rowsOfKeys, verdictOf } from './trace.mjs';
 
 const NAMES = Object.keys(SIDES);
 export const help = `orc pose PLAY|MARK [--at TIME | --from TIME --to TIME [--every N]] [--who NAME] [--sides all] [--out FILE.png] [--json]
@@ -94,7 +94,7 @@ export async function pose(argv, { json = false, folder = '.', shared = null } =
     // a skeleton without a skin is drawn by its bones
     for (const { about, steps } of taken.all) for (const x of steps) if (x) x.held = x.held.filter((h) => models.has(h.file));
     const making = makingOf(taken);
-    const pack = packed({ title, first: taken.first, said: [...rowsOfLed(taken.all[0].steps), ...rowsOf(taken.words ?? [])], ...(making && { making }) }, taken.all), figure = new Figure({ ...pack.about.figures[0], frames: pack.about.frames }, pack.floats), m = measured(figure), odd = figure.person ? strange(figure, m) : [];
+    const pack = packed({ title, first: taken.first, said: [...rowsOfKeys(taken), ...rowsOfLed(taken.all[0].steps), ...rowsOf(taken.words ?? [])], ...(making && { making }) }, taken.all), figure = new Figure({ ...pack.about.figures[0], frames: pack.about.frames }, pack.floats), m = measured(figure), odd = figure.person ? strange(figure, m) : [];
     const bare = named['no-skin'] || !figure.file, server = await shown(pack, models, asked?.file);
     const show = { bones: !!named.bones || bare, axes: !!named.axes, path: !!named.path, clip: !!named['clip-too'], ghosts, skin: !bare, held: true, lines: figure.person, feet: true };
     for (const f of pack.about.figures) if (named.plain) f.plain = true;
@@ -107,7 +107,7 @@ export async function pose(argv, { json = false, folder = '.', shared = null } =
         took.all = Math.round(performance.now() - began);
         return { verdict: 'pass', figure: figure.label, ...f, film: say(f.film), sheet: say(f.sheet), ...(led && { led }), took, lines: [
           `${say(f.film)} (${f.width} x ${f.height}): ${(f.pictures / STEPS).toFixed(2)} s, ${f.of.file} from ${f.of.from.toFixed(2)} s on beside ${title} from step ${f.steps[0]} on${asked.slow > 1 ? `, and then once more ${asked.slow} times as slow` : ''}`,
-          `${say(f.sheet)}: moments of it, the film above`, ...(f.of.long - f.of.from < asked.long && named.for !== undefined ? [`The film ends ${(f.of.long - f.of.from).toFixed(2)} s after that.`] : []), ...(led ? ledInWords(led, { most: 4 }) : []), ...notes, `in ${(took.all / 1000).toFixed(1)} s: ${Object.entries(took).filter(([k]) => k !== 'all').map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}`).join(', ')}`] };
+          `${say(f.sheet)}: moments of it, the film above`, ...[keysIn(taken.keys ?? [], f.steps[0], f.steps[1])].filter(Boolean), ...(f.of.long - f.of.from < asked.long && named.for !== undefined ? [`The film ends ${(f.of.long - f.of.from).toFixed(2)} s after that.`] : []), ...(led ? ledInWords(led, { most: 4 }) : []), ...notes, `in ${(took.all / 1000).toFixed(1)} s: ${Object.entries(took).filter(([k]) => k !== 'all').map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}`).join(', ')}`] };
       }
       const p = plan({ ...named, at: t.at, spans, every }, pack.about, odd.find((o) => o.key === 'hips')?.frame ?? Math.floor((pack.about.frames - 1) / 2));
       const files = await draw(await browser, server, { game, named, p, show, pack, figure, title, lap });
