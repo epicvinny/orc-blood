@@ -120,8 +120,8 @@ test "the sheet leaps clear of the rock over a long drop, but not before a singl
     for i in 0..24u64 {
         let far = (i / 2).to_f32() * 0.5
         let cell = kit.RiverCell { deep: if i == 13 { 0.0 } else { 0.4 } }
-        fall.push(kit.RiverPoint { at: kit.vec3(far, -0.9 * far, 0.0), cell, down: kit.RIGHT, far })
-        pillow.push(kit.RiverPoint { at: kit.vec3(far, if i / 2 == 6 { 0.5 } else { 0.0 }, 0.0), cell, down: kit.RIGHT, far })
+        fall.push(kit.RiverPoint { at: kit.vec3(far, -0.9 * far, 0.0), cell, down: kit.RIGHT, far, side: 0.0, lean_x: 0.0, lean_z: 0.0 })
+        pillow.push(kit.RiverPoint { at: kit.vec3(far, if i / 2 == 6 { 0.5 } else { 0.0 }, 0.0), cell, down: kit.RIGHT, far, side: 0.0, lean_x: 0.0, lean_z: 0.0 })
     }
     assert leap(fall, 2, 12) == LEAP
     assert leap(fall, 2, 13) == 0.0
