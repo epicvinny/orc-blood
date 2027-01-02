@@ -237,6 +237,7 @@ For those who change the engine: whoever changes something that a game notices w
 ### Mended
 
 - A limb laid over a recording and fingers holding a model keep their anatomical checks. For a grip the play judge measures the gap or depth against the held surface in millimetres.
+- For a body led by a recording the pose reader times support from the marks of that recording at the rate it actually plays. It reads the two anchors even during a fade.
 - The pose reader reports how long the gait bears weight at the current pace and which feet support the actor at each step.
 - The play judge times each landing and each flight against the gait at that pace. It catches a foot let go early even when the whole stride looks right.
 - A slide in the play report now says at which step the foot came down. The count alongside it includes all examples across that track.

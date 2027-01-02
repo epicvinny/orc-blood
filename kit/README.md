@@ -955,6 +955,8 @@ The comparison with the recording leaves out joints under a limb layer and the f
 
 Each landing is timed separately. A foot that bears weight for less than half its usual time in the same gait gets a short landing. A gap longer than 1.4 times that gait's flight at this pace gets a long flight. The expected times come from the gait at the current pace in `Actor.step_timing`, including the change of rate when braking. A jump, a fall or a different gait breaks the comparison. Old games without times need `orc upgrade`.
 
+For `Actor.led` the time on each foot and the longest flight come from the marks of the recording with the greatest share in the feet. They follow its actual playback speed. The comparison uses the anchors that still bear weight, even if a foot that has let go is still fading out. The frame of support uses the complete list of solids.
+
 The score adds up the relative excess at each bad step times the standing height as a fraction of the screen, divided by 60 for seconds. A figure outside the view adds nothing. This estimates visibility without testing what hides it. The worst measurement keeps its own step. Earlier games give every figure full weight until `orc upgrade`.
 
 A full `orc check` shows the ten worst movement faults and writes the rest with them in `.orc/check/bones.json`. Each play starts with a limit of zero. After reviewing the pictures, `orc check --accept-bones` keeps this run's counts in `plays/bones-kept.json` if all the plays ran and the other checks passed. Keep that file with the plays. Ordinary checks leave it alone. A play fails the movement check if its count goes up. A different fault can take the place of an old one, so keep looking at the list. `orc bones --play NAME` still reports every fault.

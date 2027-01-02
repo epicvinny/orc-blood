@@ -807,6 +807,7 @@ pub struct StepTiming {
 /// Called only for inspection. The two feet are half a round apart. At walking
 /// speed the times they stand overlap. At a run there is a gap instead.
 pub fn Actor.step_timing(a: Actor, seen: Seen) -> StepTiming {
+    if a.lead is .Some(l) { return l.timing }
     let .Some(s) = a.strider else { return StepTiming {} }
     let .Some(l) = seen.legs else { return StepTiming {} }
     if s.aloft || !s.goes || l.much < 0.5 || s.pace < 0.3 || s.legs.gaits.is_empty() { return StepTiming {} }

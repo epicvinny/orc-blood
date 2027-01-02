@@ -167,7 +167,14 @@ fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.B
         out.push_u32_le(layers.len().to_u32())
         for root in layers { out.push_u32_le(root) }
         pose_numbers(mut out, g.figure.stands().m)
-        if s.legs is .Some(l) {
+        if s.lead is .Some(l) {
+            out.push_u32_le(1)
+            let air = if l.grounded { 0.0f32 } else { 1.0f32 }
+            pose_numbers(mut out, [1.0, 1.0, air])
+            for (f, down) in [(l.left, t.on_left), (l.right, t.on_right)] {
+                pose_numbers(mut out, [f.at.x, s.at.y + f.rise, f.at.z, f.up.x, f.up.y, f.up.z, if down { 0.0 } else { 1.0 }, f.holds, 0.0])
+            }
+        } else if s.legs is .Some(l) {
             out.push_u32_le(1)
             pose_numbers(mut out, [l.shows, l.much, l.aloft])
             for f in [l.left, l.right] {

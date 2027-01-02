@@ -60,6 +60,33 @@ test "a recording that is none is not taken, and no group with a clip that nobod
     assert !s.group(MotionGroup { number: 1, glimpses: [] }, [0])
     assert s.group(MotionGroup { number: 1, glimpses: [MotionGlimpse { at: 0.4, place: 1.0 }] }, [0])
 }
+test "a mark running over a seam lasts until release, and a flight counts only with both feet up" {
+    let t = stretches([true, true, false, false, true], true)
+    assert (t[0] - 3.0 * STEP).abs() < 0.00001 && t[0] == t[4] && t[2] == 0.0
+    let straight = stretches([true, true, false, false, true], false)
+    assert straight[4] == STEP && straight[0] == 2.0 * STEP
+    let left = MotionMark { left: 1.0, right: 0.0, even: 1.0 }
+    let right = MotionMark { left: 0.0, right: 1.0, even: 1.0 }
+    let up = MotionMark { left: 0.0, right: 0.0, even: 1.0 }
+    let m = mark_times([left, left, up, right, right, up, left], true)
+    assert m.down.len() == 12 && m.down[0].left == 4.0 * STEP && m.down[6].right == 4.0 * STEP
+    assert m.flight == 2.0 * STEP
+}
+
+test "the pose reader sees the actual anchors of the leading recording at its running rate" {
+    let g = led_man()
+    for _ in 0..100u32 { g.goes(AHEAD, [ON_THE_RUN]) }
+    let saw_left = false
+    for _ in 0..60u32 {
+        g.goes(AHEAD, [ON_THE_RUN])
+        let .Some(l) = g.man.lead else { assert false ; return }
+        let t = g.man.step_timing(g.man.seen(1.0))
+        assert t.gait > 0 && t.on_left == l.feet[0].stands && t.on_right == l.feet[1].stands
+        if t.on_left && t.left > 0.0 { saw_left = true }
+    }
+    assert saw_left && g.man.support_frame().index == 1
+}
+
 test "a foot stands where it is slow and low" {
     let s = recordings()
     let marks = s.courses[0].marks.clone()
