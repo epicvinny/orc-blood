@@ -12,6 +12,8 @@ For those who change the engine: whoever changes something that a game notices w
 - Nearby water follows the measured current of a river with a map. Smooth whirls bend the strands of foam, and the filter counts how much a shearing current squeezes them.
 - Running water draws its foam into strands along the current. A long fall leaps clear of the rock in straight threads, and waves narrower than a pixel blur what they mirror.
 - `River.charted` takes measured flow, relief and drift from linear maps. The rules follow the triangles of the near ribbon.
+- The reflected sun softens under high cloud.
+- Floating hulls average short waves over their length when taking the pressure and speed of the water. A point in the water still feels every wave.
 - **Breaks**. Wind seas have a new directional spectrum. Waves from 0.38 m lift bodies, with four shorter bands drawn by compute. Recheck boats and swimming in saved plays. No change to game code is needed.
 - With `fn tides() -> bool { true }`, nearby water runs over the bed,
   around solid shapes and past a moving body. It takes its edges from

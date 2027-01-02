@@ -3978,7 +3978,7 @@ fn eddies(uv: vec2f) -> vec2f {
   // At the lip the water is still clear. A broken sheet picks up air
   // as it drops, then the air remains in the returning water at its foot.
   // Behind a stone a fall has fewer threads, never none.
-  white = max(white * mix(1.0, 0.74, falling), 0.36 * falling);
+  white = max(white * mix(1.0, 0.56, falling), 0.30 * falling);
   let torn = smoothstep(0.28, 0.73, white) * falling;
   let boiled = smoothstep(0.66, 1.20, air) * smoothstep(0.68, 1.08, white);
   let rafts = white * mix(0.82, 0.96, smoothstep(0.10, 0.62, white));

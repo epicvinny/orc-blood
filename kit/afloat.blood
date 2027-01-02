@@ -119,11 +119,12 @@ pub fn Afloat.step(mut a: Afloat, waves: Waves, wind: Vec3) {
     // along its slope, for an answer costs more than all the rest here.
     let under: Vec<WaterSpot> = []
     let (all, near) = (0.0f32, (a.half.z.max(a.half.x) * 0.32).min(0.8))
-    let (asked, here) = (a.at, waves.at(a.at))
+    let radius = a.half.z.max(a.half.x)
+    let (asked, here) = (a.at, waves.under_hull(a.at, radius))
     for c in a.hull.columns {
         all += c.area
         let foot = a.at.plus(a.turn.apply(c.at))
-        if foot.minus(asked).level().length() > near { asked = foot ; here = waves.at(foot) }
+        if foot.minus(asked).level().length() > near { asked = foot ; here = waves.under_hull(foot, radius) }
         let (off, n) = (foot.minus(asked), here.normal)
         under.push(WaterSpot { level: here.level - (n.x * off.x + n.z * off.z) / n.y.max(0.2), ..here })
     }
