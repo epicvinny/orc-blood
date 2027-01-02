@@ -14,7 +14,55 @@ struct Print {
     planted: u64 = 0, since: u64 = 0, knee: f32 = 0.0, middle: u64 = 0
 }
 
+/// Nominal seconds of support and of flight at this pace, and the actual load on each foot.
+/// Zero gait means no comparison, including jumping, falling or a missing contact track.
+@derive(Copy)
+pub struct StepTiming {
+    pub gait: u64 = 0
+    pub left: f32 = 0.0, pub right: f32 = 0.0, pub flight: f32 = 0.0
+    pub on_left: bool = false, pub on_right: bool = false
+}
+
+struct Bearing {
+    gait: u64 = 0
+    down: [bool; 2] = [false, false]
+    since: [u64; 2] = [0, 0]
+    expected: [f32; 2] = [0.0, 0.0]
+    aloft: u64 = 0, longest: f32 = 0.0
+}
+
+/// Test individual intervals. A whole stride can look right even with a landing lost on a slope.
+fn Bearing.follows(mut b: Bearing, step: u64, t: StepTiming, air: f32, left: str, right: str, mut r: Review) {
+    let down: [bool; 2] = [t.on_left, t.on_right]
+    let gait = if air < 0.2 { t.gait } else { 0u64 }
+    if gait == 0 || b.gait != gait {
+        // A track or gait can begin in the middle of a stance. Wait for a new landing.
+        b = Bearing { gait, down }
+        return
+    }
+    for i in 0..2u64 {
+        if down[i] && !b.down[i] {
+            b.since[i] = step
+            let normal = if i == 0 { t.left } else { t.right }
+            b.expected[i] = (60.0 * normal).round()
+        }
+        if !down[i] && b.down[i] && b.since[i] > 0 {
+            let stood = (step - b.since[i]).to_f32()
+            let joint = if i == 0 { left } else { right }
+            r.limit(step, joint, "short landing", stood, b.expected[i] * 0.5, 1.0e9, "steps", "lets go too soon after landing", b.since[i])
+            b.since[i] = 0
+        }
+    }
+    b.down = down
+    if down[0] || down[1] { b.aloft = 0 ; b.longest = 0.0 ; return }
+    b.aloft += 1
+    // With a changing pace allow the longest gap of the same gait across this flight.
+    b.longest = b.longest.max((60.0 * t.flight).round())
+    r.limit(step, "feet", "long flight", b.aloft.to_f32(), 0.0, 1.4 * b.longest, "steps", "stay off the ground too long between landings")
+}
+
 struct GaitHistory {
+    bearing: Bearing = Bearing {}
     speed: f32 = 0.0, still: u64 = 0, changing: u64 = 0, transition: str = "start"
     left: Print = Print {}, right: Print = Print {}
     length: f32 = 0.0, flying: u64 = 0, sum: f32 = 0.0, high: f32 = 0.0, low: f32 = 2.0
@@ -170,6 +218,7 @@ fn Judge.gait(j: Judge, b: Body, s: Sample, before: Sample, now: [Now], moving: 
     g.speed = speed
     let (left, l, a) = j.contact(b, s, now, 1.0, g.left, even, run, mut r)
     let (right, h, c) = j.contact(b, s, now, -1.0, g.right, even, run, mut r)
+    g.bearing.follows(s.step, s.timing, s.air, b.model.nodes[a].name, b.model.nodes[c].name, mut r)
     if !even {
         g.last = 0
     } else {

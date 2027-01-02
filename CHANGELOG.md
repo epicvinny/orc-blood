@@ -227,6 +227,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### Mended
 
+- The play judge times each landing and each flight against the gait at that pace. It catches a foot let go early even when the whole stride looks right.
 - A slide in the play report now says at which step the foot came down. The count alongside it includes all examples across that track.
 - The play judge measures a foot against the solid beneath it, including a turn of that solid. With no matching solid it uses the distance the walker was carried. Use `Actor.supported_by` after a manual step. Actors following a walker already keep the support.
 - The play judge releases a foot when the recorded sole lifts, the heel rises, a new step starts or the clip changes. A long action can no longer drag an old footprint through the next one.

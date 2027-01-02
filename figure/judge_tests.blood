@@ -84,6 +84,30 @@ test "screen time adds the excess of each step, while the worst example keeps it
     assert (r.faults[0].score - 0.5).abs() < 0.0001
 }
 
+test "short landings and long flights are measured separately at the pace of the recording" {
+    let (r, b) = (Review {}, Bearing {})
+    let t = StepTiming { gait: 2, left: 13.0 / 60.0, right: 14.0 / 60.0, flight: 10.0 / 60.0 }
+    for i in 1..=22u64 {
+        b.follows(i, StepTiming { on_left: i >= 2 && i < 5, on_right: i == 1 || i == 22, ..t }, 0.0, "left", "right", mut r)
+    }
+    assert r.faults.len() == 2
+    let hit = r.faults[0]
+    assert hit.rule == "short landing" && hit.joint == "left" && hit.planted == 2 && hit.step == 5 && hit.much == 3.0 && hit.least == 6.5
+    let gap = r.faults[1]
+    assert gap.rule == "long flight" && gap.step == 21 && gap.much == 17.0 && gap.most == 14.0 && gap.count == 3
+}
+
+test "a partial stride, a change of gait, exactly half the support, and a jump are allowed" {
+    let (r, b) = (Review {}, Bearing {})
+    let t = StepTiming { gait: 2, left: 0.2, right: 0.2, flight: 5.0 / 60.0 }
+    for i in 1..=57u64 {
+        let changed = i >= 16
+        b.follows(i, StepTiming { gait: if changed { 3 } else { 2 }, on_left: i == 1 || i == 15, on_right: i >= 2 && i < 8, ..t },
+            if i > 16 { 1.0 } else { 0.0 }, "left", "right", mut r)
+    }
+    assert r.faults.is_empty()
+}
+
 test "a slide reports the mark of its worst example and counts the whole track" {
     let r = Review {}
     for (step, distance, planted) in [(3u64, 0.12f32, 1u64), (8, 0.23, 6), (11, 0.08, 10)] {

@@ -6,7 +6,7 @@ pub struct Finding {
     pub step: u64, pub joint: str, pub rule: str, pub much: f32, pub least: f32, pub most: f32
     pub unit: str, pub what: str, pub over: f32, pub count: u64 = 1
     pub score: f32 = 0.0
-    /// Only for a slide. The count is for the whole track, this footprint is the one at the worst step.
+    /// For a slide or a short landing, the footprint at the worst step. The count is for the whole track.
     pub planted: u64 = 0
 }
 @derive(std.Json)
@@ -52,6 +52,7 @@ fn Review.limit(mut r: Review, step: u64, joint: str, rule: str, value: f32, lo:
 /// One picture. The matrices are in model space, so motion of the whole actor can be counted separately.
 pub struct Sample {
     pub screen: f32 = 1.0
+    pub timing: StepTiming = StepTiming {}
     /// Solid index plus one and its pose. Without a solid use only the movement of the ground in this step.
     pub support: u64 = 0, pub platform: Option<model.Affine> = .None, pub carried: model.Vec3 = model.Vec3 {}
     pub step: u64, pub root: model.Vec3, pub world: model.Affine, pub size: f32, pub yaw: f32
