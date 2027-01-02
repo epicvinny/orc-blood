@@ -16,6 +16,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `Game.plant_parts` and `planted_part` let a large planting give its copies a part at a time. The renderer can keep one list of packed rows without keeping every copy beside it.
 - `Game.assemblies()` builds a planted shape near the eye from pieces of its own, a tree from its limbs for instance. Each piece has up to three shapes, its own place, turn and share of the sky, and sways with the whole. Its pieces throw sharp shadows close by, and further off the one shape stands and shades as before.
 
+- Leaves shade each other and the ground below them nearly in full again. With most of that shade gone a meadow looked flat, and its darkest tenth was twice as light as in the valley it was held against.
 - Grass and sprays that say nothing of their leaves give back their own green instead of a pale veil, and the gaps between blades stay deep. A game that had darkened its paint for the veil may lighten it again.
 - Leaves with `Mesh.leaf` lose their mirror where a point of the screen holds many of them. Whole sprays no longer flash white against a low sun.
 - Planted copies that end with `fade` take room on the card only for those that can be near one eye at once. In a valley with 444,529 such tufts their lists went from 97 to 6 MB. What is free again gives every square of sunlight its own list, which saves it the casters of the others.

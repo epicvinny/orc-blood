@@ -263,6 +263,8 @@ test "the reflection map sees only the boxes of this picture" {
 test "cutouts pass light to the ground and contact shades only the sky left by a roof" {
     assert BOUNCE_WGSL.contains("covered += weight * opaque;") && BOUNCE_WGSL.contains("raised * opaque")
     assert BOUNCE_WGSL.contains("contact + roof * (1.0 - contact)")
+    // the gaps in a tuft stay dark: a blade hides nearly as much of the sky as a board
+    assert BOUNCE_WGSL.contains("1.0 - 0.12 * other.y") && BOUNCE_WGSL.contains("mix(1.66, 1.36, surface.y)")
 }
 
 test "contact shade alone needs no boxes, reflection field or second draw of the ground" {
