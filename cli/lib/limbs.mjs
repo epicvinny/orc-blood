@@ -80,9 +80,10 @@ function yaw(q) {
 const turn = (angle) => around(up, angle);
 const split = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function fit(source, target, { map, onto, turns = {}, start = 0, end = source.end, rate = 1, fps = 30 } = {}) {
+export function fit(source, target, { map, onto, turns = {}, start = 0, end = source.end, rate = 1, fps = 30, arms = 'hands' } = {}) {
   if (![start, end, rate].every(Number.isFinite) || start < 0 || end > source.end + 0.001 || !(end > start && rate > 0) ||
       ![30, 60].includes(fps)) throw Error('check start, end, rate and fps (30 or 60)');
+  if (!['hands', 'bends'].includes(arms)) throw Error('arms is "hands", which keeps his hands where they are from his hips, or "bends", which keeps the bends of his elbows');
   const seconds = (end-start)/rate, count = Math.ceil(seconds*60 - 1e-5);
   if (count < 1 || count > 36000) throw Error('choose a cut between one step and ten minutes');
   const a = anatomy(source, map), b = anatomy(target, onto), size = b.leg/a.leg;
@@ -148,8 +149,13 @@ export function fit(source, target, { map, onto, turns = {}, start = 0, end = so
           goal = sub(pivot, offset);
         }
       }
-      const origin = world[u].p;
-      const [joint, end] = solve(origin, goal, sub(d(middle), d(base)), distance(world[u].p, world[v].p), distance(world[v].p, world[w].p));
+      const origin = world[u].p, [upper, lower] = [distance(world[u].p, world[v].p), distance(world[v].p, world[w].p)];
+      if (!leg && arms === 'bends') {
+        // Somebody with shorter arms would have to stretch them to get his hands there. So the hand lies the same way from the shoulder, and the elbow bends as far.
+        const [p, q, r] = [base, middle, tip].map(point), bend = dot(unit(sub(q, p)), unit(sub(r, q)));
+        goal = add(origin, scale(unit(sub(r, p)), Math.sqrt(upper*upper + lower*lower + 2*upper*lower*bend)));
+      }
+      const [joint, end] = solve(origin, goal, sub(d(middle), d(base)), upper, lower);
       for (const [j, k, dir] of [[u, v, sub(joint, origin)], [v, w, sub(end, joint)]]) {
         const rest = sub(target.bind[k].p, target.bind[j].p);
         const move = times(wanted.get(j), back(target.bind[j].q));

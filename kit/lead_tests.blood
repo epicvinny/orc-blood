@@ -141,6 +141,26 @@ test "a foot that stands stays where it is while the body goes over it" {
     }
     assert most < 0.0001
 }
+fn Led2.wades(mut g: Led2, high: f32) {
+    g.goer.steer.speed = 4.0
+    g.goer.step(AHEAD, false, false, [floor_under()])
+    g.man.led(g.set, g.goer, AHEAD, AHEAD, [ON_THE_RUN], Leading { moves: true, high }, [floor_under()], EmptyGround {})
+}
+test "through water his feet go higher, and stand where they stood" {
+    let men: Vec<Led2> = [led_man(), led_man()]
+    let most = 0.0f32
+    for i in 0..120u32 {
+        men[0].wades(0.0)
+        men[1].wades(0.2)
+        if i < 30 { continue }
+        let (.Some(a), .Some(b)) = (men[0].man.seen(1.0).lead, men[1].man.seen(1.0).lead) else { assert false ; return }
+        let more = b.left.rise - a.left.rise
+        assert more > -0.001 && more < 0.201
+        if b.left.holds > 0.999 { assert more < 0.005 }
+        most = most.max(more)
+    }
+    assert most > 0.18
+}
 test "who turns round runs on, and comes back" {
     let g = led_man()
     for _ in 0..120u32 { g.goes(AHEAD, [ON_THE_RUN]) }
