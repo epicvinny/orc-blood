@@ -9,7 +9,7 @@ function pack(track, actor, step) {
   if (!clips.includes(actor.clip)) clips.push(actor.clip);
   const held = actor.held.filter((h) => h.file);
   track.unshaped += actor.held.length - held.length;
-  const row = new Float32Array(44 + (legs ? 14 : 0) + 24 * joints.length + held.length * 12);
+  const row = new Float32Array(45 + (actor.over?.length ?? 0) + (legs ? 14 : 0) + 24 * joints.length + held.length * 13);
   row.set([step, ...place, ...world, size, yaw, clips.indexOf(actor.clip), second, length, +still, legs?.much ?? 0, legs?.aloft ?? 0, legs ? 2 : 0]);
   // Earlier games do not send a camera weight. Keep the time and the excess in their ranking.
   if (actor.screen === undefined) track.noCamera = true;
@@ -18,7 +18,11 @@ function pack(track, actor, step) {
   else track.noSupport = true;
   if (actor.timing) row.set(actor.timing, 37);
   else track.noTiming = true;
-  let k = 43;
+  if (!actor.over) track.noLayers = true;
+  const over = actor.over ?? [];
+  row[43] = over.length;
+  row.set(over, 44);
+  let k = 44 + over.length;
   if (legs) for (const foot of [legs.left, legs.right]) { row.set(foot.slice(0, 7), k); k += 7; }
   for (const j of joints) { row.set(j.pose, k); row.set(j.raw, k + 12); k += 24; }
   row[k++] = held.length;
@@ -26,8 +30,8 @@ function pack(track, actor, step) {
     if (!files.includes(h.file)) files.push(h.file);
     const joint = nodes.indexOf(h.joint);
     if (joint < 0) throw new GameError(`the joint ${h.joint} that holds ${h.file} is missing`, 'Use the name of a joint of the figure.');
-    row.set([files.indexOf(h.file), joint, ...h.at, ...h.turn, ...h.size], k);
-    k += 12;
+    row.set([files.indexOf(h.file), joint, ...h.at, ...h.turn, ...h.size, h.passing ? 1 : 0], k);
+    k += 13;
   }
   track.rows.push(Buffer.from(row.buffer));
   track.cues.push(actor.clip);
@@ -54,7 +58,7 @@ export function review(module, track, read) {
   if (r.what) throw new GameError(r.what, r.fix);
   if (r.person && r.steps !== rows.length) throw new GameError('the viewer lost a pose', 'Check the track length.');
   for (const f of r.faults) f.clip = cues[f.step - first];
-  return { actor, file, first, last, unshaped, ...(track.noCamera && { noCamera: true }), ...(track.noSupport && { noSupport: true }), ...(track.noTiming && { noTiming: true }), ...r };
+  return { actor, file, first, last, unshaped, ...(track.noCamera && { noCamera: true }), ...(track.noSupport && { noSupport: true }), ...(track.noTiming && { noTiming: true }), ...(track.noLayers && { noLayers: true }), ...r };
 }
 
 export class Tracks {

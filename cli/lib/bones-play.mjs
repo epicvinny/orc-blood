@@ -51,6 +51,7 @@ export function findings(name, result, table) {
     if (t.noCamera) unchecked.push(`${who} uses equal camera weights. Run orc upgrade for screen size.`);
     if (t.noSupport) unchecked.push(`${who} measures sliding in world space. Run orc upgrade for moving supports.`);
     if (t.noTiming) unchecked.push(`${who} has no expected contact times. Run orc upgrade to check individual landings and flights.`);
+    if (t.noLayers) unchecked.push(`${who} lacks limb layers and handover times. Run orc upgrade to distinguish them.`);
     if (t.missing.length) unchecked.push(`${who} has no complete set of joints for ${t.missing.join(', ')}`);
     if (t.unshaped) unchecked.push(`${who} carries ${t.unshaped} objects without a mesh across the steps`);
     if (t.compared < t.steps) unchecked.push(`${who} has no recording at ${t.steps - t.compared} steps`);

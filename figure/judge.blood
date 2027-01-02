@@ -52,6 +52,7 @@ struct Judge {
     /// How far a hinge leans aside at rest, and how deep each limb lies in each piece then.
     leans: Vec<f32>, touch: Vec<f32>
     borne: Vec<Borne>
+    fingers: Fingers = Fingers {}
 }
 /// What is over its limit at one moment. `of`: the piece, `other`: the piece or the load that it has to do with.
 @derive(Copy, Eq)
@@ -74,7 +75,7 @@ fn thing_of(m: model.Model) -> (Vec<model.Vec3>, Vec<u32>) {
 }
 
 /// `metres`: how tall the figure is in the game, for what it carries is in metres; 0: as tall as its file has it.
-fn Body.judge(b: Body, loads: [Load], metres: f32) -> Option<Judge> {
+fn Body.judge(b: Body, loads: [Load], metres: f32, grips: bool = false) -> Option<Judge> {
     let corners = b.corners_at_rest()
     let box = box_of(corners)
     let tall = box.hi.y - box.lo.y
@@ -131,6 +132,10 @@ fn Body.judge(b: Body, loads: [Load], metres: f32) -> Option<Judge> {
     let rest: Vec<Now> = [Now { at: p.at, axes: p.axes } for p in j.who.pieces]
     for i in 0..j.who.pieces.len() { for k in 0..j.who.pieces.len() { j.touch.push(if j.may_meet(i, k) { std.f32.max(j.deepest(rest, i, k).0, 0.0) } else { 0.0 }) } }
     for l in 0..loads.len() { if b.borne(j.who, loads[l], l, if metres > 0.0 { tall / metres } else { 1.0 }, corners, hold, fine) is .Some(w) { j.borne.push(w) } }
+    if grips {
+        let notes = Review {}
+        j.fingers = b.fingers(j.who, corners, hold, j.extra_joints(b, mut notes))
+    }
     .Some(j)
 }
 /// A load where the figure at rest has it. `hold`: for each corner of the figure the node that holds it most, `size`: units of the file for a metre.

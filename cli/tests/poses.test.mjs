@@ -50,6 +50,15 @@ test('poses include held items and local joints before and after planting', () =
   const [walk] = readPoses(timed).actors;
   assert.deepEqual(walk.timing, [3, 0.25, 0.375, 0.125, 1, 0]);
   assert.equal(walk.held[0].file, 'prop');
+  const passing = Buffer.concat([timed.subarray(0, 124), Buffer.alloc(8), timed.subarray(124, timed.length - 60), Buffer.alloc(4), timed.subarray(timed.length - 60)]);
+  passing[0] = 5;
+  passing.writeUInt32LE(1, 124);
+  passing.writeUInt32LE(1, passing.length - 64);
+  const [covered] = readPoses(passing).actors;
+  assert.deepEqual(covered.over, [0]);
+  assert.equal(covered.held[0].passing, true);
+  passing.writeUInt32LE(1, 128);
+  assert.throws(() => readPoses(passing), /wrong form/);
   timed.writeFloatLE(0.5, 120);
   assert.throws(() => readPoses(timed), /wrong form/);
   carried.writeFloatLE(NaN, 60);

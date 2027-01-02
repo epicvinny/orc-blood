@@ -221,10 +221,48 @@ test "mirrored fingers close together, an extension on either hand and a curled 
     s.final_pose[17] = rest[17].times(model.Trs { turn: tip(80.0) }.to_affine())
     s.final_pose[18] = rest[18].times(model.Trs { turn: tip(-80.0) }.to_affine())
     s.final_pose[19] = rest[19].times(model.Trs { turn: bow(80.0) }.to_affine())
-    let bent = b.review([s], [])?
+    // The left hand has a layer, the right one carries something. Keep anatomical checks on both.
+    let points: Vec<model.Vec3> = [p3(-1.0, -1.0, 0.0), p3(1.0, -1.0, 0.0), p3(0.0, 1.0, 0.0)]
+    let order: Vec<u32> = [0, 1, 2]
+    let blocks = grip_blocks(points, order)
+    let shape = CarriedShape { file: "grip", dots: [], points, order, blocks }
+    assert closed.faults.any { f => f.rule == "off clip" && f.joint == "LeftIndex1" }
+    s.over = [5]
+    s.loads = [CarryPose { which: 0, on: 8, at: model.Affine.identity() }]
+    s.length = 1.0
+    let bent = b.review([s.clone()], [shape.clone()])?
+    assert !(bent.faults.any { f => f.rule == "off clip" && (f.joint == "LeftIndex1" || f.joint == "RightIndex1") })
+    assert bent.faults.any { f => f.rule == "off clip" && f.joint == "LeftToe" }
+    // A pad with a point 4 mm off the face is close enough. A point sunk 4 mm is not.
+    let pad = Fingers { tips: [Fingertip { node: 18, hand: 8, pad: [model.Vec3 {}] }] }
+    let contact = Review {}
+    for z in [0.004f32, -0.003, 0.005, -0.004] {
+        let here = s.clone()
+        here.final_pose[18] = model.Trs { move_by: p3(0.0, 0.0, z) }.to_affine()
+        pad.inspect(b, here, [shape.clone()], mut contact)
+    }
+    assert contact.faults.len() == 2
+    assert contact.faults[0].much == 5.0 && contact.faults[1].much == -4.0
+    assert contact.faults[0].count == 1 && contact.faults[1].count == 1
+    s.loads[0].passing = true
+    let free = b.review([s], [shape])?
+    assert free.faults.any { f => f.rule == "off clip" && f.joint == "RightIndex1" }
     for name in ["LeftIndex1", "RightIndex1", "LeftToe"] {
         assert bent.faults.any { f => f.rule == "local bend" && f.joint == name }
     }
+}
+
+test "a fingertip has a gap outside a face and depth inside it, measured in metres even on a scaled grip" {
+    let points: Vec<model.Vec3> = [p3(-1.0, -1.0, 0.0), p3(1.0, -1.0, 0.0), p3(0.0, 1.0, 0.0)]
+    let order: Vec<u32> = [0, 1, 2]
+    let blocks = grip_blocks(points, order)
+    let shape = CarriedShape { file: "handle", dots: [], points, order, blocks }
+    let at = model.Trs { scale: p3(1.0, 1.0, 2.0) }.to_affine()
+    let gap = shape.gap(at, p3(0.0, 0.0, 0.003), 1.0, false)
+    let deep = shape.gap(at, p3(0.0, 0.0, -0.002), 1.0, false)
+    assert (gap - 0.006).abs() < 0.00001 && (deep + 0.004).abs() < 0.00001
+    let edge = shape.gap(at, p3(0.0, -1.002, 0.0), 1.0, false)
+    assert (edge - 0.002).abs() < 0.00001
 }
 
 test "a stride goes from one landing to the next of the same foot" {
