@@ -18,6 +18,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
 - `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.
+- Water under a high veil of cloud mirrors a broad dim halo in place of the sharp sun. On an overcast day no white threads run over the sea and the river any more.
 - A hand that goes only a part of the way to its goal now passes outside the body. Before, an arm that hung opposite its goal could fall round to the other side in one step.
 - Figures that share a moves file keep one set of sample arrays. A game opening in parts may also give `orc_open_bake` to read those files on the workers.
 
