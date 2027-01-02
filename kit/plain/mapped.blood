@@ -12,23 +12,23 @@ fn mapped_file(shape: kit.Shape, maps: [Option<kit.MeshMap>], models: u64, mut p
         if file < models { places.push(file) }
     }
 }
-fn Painter.map_shapes(mut p: Painter, own: [kit.Mesh], files: u64) {
+fn Painter.map_shapes(mut p: Painter, own: [kit.Mesh], files: u64, first: u32 = 0) {
     for i in 0..own.len() {
         if own[i].triplanar {
-            if !(own[i].mapping is .Some(.Layers(_, _))) { p.says("Shape $i needs Layers for triplanar projection.") }
+            if !(own[i].mapping is .Some(.Layers(_, _))) { p.says("Shape ${first.to_u64() + i} needs Layers for triplanar projection.") }
             else { p.triplanar = true }
         }
         if own[i].edges.is_empty() { continue }
         if !(own[i].mapping is .Some(.Foliage(_))) {
-            p.says("Shape $i has blade edges. Give it a Foliage mapping or leave its corners unmarked.")
+            p.says("Shape ${first.to_u64() + i} has blade edges. Give it a Foliage mapping or leave its corners unmarked.")
         } else { p.blades = true }
     }
     if !(own.any { m => m.mapping.is_some() }) { return }
-    p.maps = Vec.filled(BUILT_IN.to_u64(), Option<kit.MeshMap>.None)
+    p.maps = Vec.filled(BUILT_IN.to_u64() + first.to_u64(), Option<kit.MeshMap>.None)
     for i in 0..own.len() {
         p.maps.push(own[i].mapping)
         let .Some(map) = own[i].mapping else { continue }
-        if file_of_map(map) >= files { p.says("Shape $i takes pictures from model ${file_of_map(map)}, but about names only $files. Add the file with .model.") }
+        if file_of_map(map) >= files { p.says("Shape ${first.to_u64() + i} takes pictures from model ${file_of_map(map)}, but about names only $files. Add the file with .model.") }
     }
 }
 fn Painter.lend_pictures(mut p: Painter, file: u64, mesh: u64, m: model.Model) {

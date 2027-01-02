@@ -116,7 +116,7 @@ struct WaterRoom {
 fn no_water() -> WaterRoom { WaterRoom { waves: kit.Waves {} } }
 
 /// Everything that stays. Only for a game that has water in a picture.
-fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
+fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32, dive: bool = false) {
     if p.water.made { return }
     p.water.made = true
     p.water.level = if p.image.on { p.image.level } else { p.level }
@@ -185,6 +185,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     p.out.buffer(WATER_ROWS, corners.len(), render.INDEX)
     p.out.write_buffer(WATER_ROWS, 0, corners.view_of())
     p.prepare_rivers(level)
+    if dive { p.prepare_dive() }
 }
 /// Four rows at a time. A block fits in the vertex cache so four cells
 /// can share a lifted corner. Keep far triangles before near ones and
@@ -346,11 +347,22 @@ priv fn counted(reach: [f32], least: f32) -> f32 {
     n.to_f32()
 }
 
+// Where the camera can go underwater, make both views with the rest
+// of the water. The first picture need not be close to the surface.
+priv fn Painter.prepare_dive(mut p: Painter) {
+    p.water.dive = true
+    p.shader(WATER + 54, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$WATER_DIVE_WGSL")
+    p.out.pipeline(WATER_DIVE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
+        targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
+    p.out.pipeline(WATER_UNDERSIDE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
+        targets: [.Rgba16Float], depth: .Some(.Less), depth_write: false, cull: 0, blend: 1 })
+}
+
 /// The picture's water. After all that is solid is drawn, and the marks on it.
 fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, aspect: f32) {
     let c = picture.camera
     let high = c.at.y - w.level
-    if !p.water.made { p.prepare_water(G.basin(), w.level) }
+    if !p.water.made { p.prepare_water(G.basin(), w.level, w.dive) }
     let time = picture.time
     p.water.waves.go(w, time)
     let maps_at = water_work(p.water.level)
@@ -368,14 +380,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
     }
     let diving = (surface ?? 0.0f32) > 0.0
     if view.is_none() && rivers.is_empty() && surface.is_none() { return }
-    if surface.is_some() && !p.water.dive {
-        p.water.dive = true
-        p.shader(WATER + 54, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$WATER_DIVE_WGSL")
-        p.out.pipeline(WATER_DIVE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
-            targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
-        p.out.pipeline(WATER_UNDERSIDE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
-            targets: [.Rgba16Float], depth: .Some(.Less), depth_write: false, cull: 0, blend: 1 })
-    }
+    if surface.is_some() && !p.water.dive { p.prepare_dive() }
     let (first, round, near) = view ?? (0.0f32, 1.0f32, 100.0f32)
     p.fit_water()
     let work = water_work(p.image.choice.water)

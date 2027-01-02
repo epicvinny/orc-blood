@@ -16,10 +16,31 @@ test "two figures share a set of moves, one arriving before the file and one aft
     c.borrows([("a.glb", "walk.glb"), ("b.glb", "walk.glb")], mut p)
     c.taken(0, a_guest(), 0, mut p)
     assert c.roles[0].guest.is_empty()
-    c.taken(1, practice(), 1, mut p)
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(1)
+    model.pack(practice(), mut b)
+    c.comes(1, true, b.view_of(), 1, mut p, true)
+    assert c.takes[1].model.is_some()
     c.taken(2, a_guest(), 2, mut p)
     assert p.wrong == ""
-    for k in [0u64, 2] {
+    for k in [0u64, 2, 2, 0] {
+        c.keys_for(k)
+        let m = c.roles[k].guest[0].body.model
+        assert m.is_whole()
+        assert m.clips[1].times == practice().clips[0].times
+        assert m.clips[1].values == practice().clips[0].values
+        assert m.clips[1].tracks.len() == practice().clips[0].tracks.len()
+        let expected = a_guest()
+        let a = expected.rest_pose()
+        let b = m.rest_pose()
+        expected.pose_clip(0, 0.5, mut a)
+        m.pose_clip(1, 0.5, mut b)
+        let (pa, pb): (Vec<model.Affine>, Vec<model.Affine>) = ([], [])
+        expected.places(a, mut pa)
+        m.places(b, mut pb)
+        for i in 0..pa.len() { assert pa[i].m == pb[i].m }
+        assert c.roles[2 - k].guest[0].body.model.is_whole()
+        assert c.roles[2 - k].guest[0].body.model.clips[1].values.is_empty()
         assert c.roles[k].guest.len() == 1
         assert c.roles[k].guest[0].body.has_clip("Lower")
         assert c.roles[k].guest[0].body.has_clip("Raise")
@@ -27,12 +48,26 @@ test "two figures share a set of moves, one arriving before the file and one aft
     assert c.roles[1].guest.is_empty()
 }
 
+test "a worker reports a broken moves file under the same name" {
+    let p = Painter.new(0)
+    p.prepare([])
+    let c = cast_of(["a.glb", "walk.glb"], mut p)
+    c.borrows([("a.glb", "walk.glb")], mut p)
+    let h = move_part([1, 2, 3])
+    let out = Vec.filled(1024u64, 0u8)
+    let n = read_part(h, 0, mut out)
+    assert read_part(h, 1, mut out) == 0
+    c.comes(1, true, out[0..n.to_u64()], 1, mut p, true)
+    assert p.wrong.contains("assets/walk.glb")
+}
+
 test "a clip cannot replace another or bend an arm of a different length" {
     let m = a_guest()
-    assert borrow_clips(mut m, a_guest()).is_some()
+    let other = a_guest()
+    assert borrow_clips(mut m, mut other).is_some()
     let t = practice()
     t.nodes[1].rest.move_by.y += 2.0
-    assert borrow_clips(mut m, t).is_some()
+    assert borrow_clips(mut m, mut t).is_some()
     assert m.clips.len() == 1
 }
 

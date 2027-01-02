@@ -58,6 +58,34 @@ test('loading starts independent pipelines together and keeps the order of file 
   assert.deepEqual(s.draw(61, 62, 63), ['beside', 'beside', 'beside']);
 });
 
+test('an opening in parts uploads later resources before the first pipeline is ready', async () => {
+  const s = stage(false), loading = s.host.loading(() => true, assert.fail, true);
+  loading.send(words(shader(51, 'one'), pipeline(61, 51)));
+  loading.send(words(shader(52, 'two'), pipeline(62, 52), pipeline(63, 51)));
+  assert.equal(s.host.objects.has(52), true);
+  assert.equal(s.waits.length, 2);
+  let ready = false;
+  const all = loading.end().then(() => { ready = true; });
+  s.waits[1].ok();
+  await soon();
+  assert.equal(ready, false);
+  s.waits[0].ok();
+  await all;
+  assert.deepEqual(s.draw(61, 62, 63), ['beside', 'beside', 'beside']);
+});
+
+test('an upload may draw a texture before other pipelines are ready', async () => {
+  const s = stage(false), loading = s.host.loading(() => true, assert.fail, true);
+  loading.send(words(shader(51, 'one'), shader(52, 'two'), pipeline(61, 51), pipeline(62, 52), ...picture(61)));
+  assert.deepEqual(s.used, ['once']);
+  assert.equal(s.waits.length, 1);
+  loading.send(words(...picture(62)));
+  assert.deepEqual(s.used, ['once', 'once']);
+  s.waits[0].ok();
+  await loading.end();
+  assert.deepEqual(s.draw(61, 62), ['once', 'beside']);
+});
+
 test('a stopped page does not upload files after compilation', async () => {
   const s = stage(false);
   let here = true;

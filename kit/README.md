@@ -107,6 +107,33 @@ pub fn orc_batch(h: u64, index: u32, mut out: [u8]) -> u32 {
 }
 ```
 
+Large fixed meshes can be made on workers while files arrive. Give consecutive ranges of the same `meshes` list. Keep `meshes` for the tools and other hosts. The page sends the uploads straight to the card and keeps only the description of each shape in the game. Each worker starts from the level alone. The kit passes level 2 to `meshes` for both high and cinema.
+
+For two ranges, write `shape_range(level, part)` to give the first shape number and the list for that part. Add these exports in a file beside `web.blood`. Give zero parts to `opening_plan` at levels that should start as usual.
+
+```blood
+@export("orc_open_plan")
+pub fn orc_open_plan(level: u32, mut out: [u8]) -> u32 {
+    plain.opening_plan<Play>(2, mut out)
+}
+@export("orc_open_part")
+pub fn orc_open_part(level: u32, part: u32) -> u64 {
+    let (first, shapes) = shape_range(std.num.min(level, 2), part)
+    plain.mesh_part<Play>(level, first, move shapes)
+}
+// Optional. A worker can read the libraries in moves() while building shapes.
+@export("orc_open_bake")
+pub fn orc_open_bake(bytes: [u8]) -> u64 { plain.move_part(bytes) }
+@export("orc_open_read")
+pub fn orc_open_read(h: u64, commands: u32, mut out: [u8]) -> u32 {
+    plain.read_part(h, commands, mut out)
+}
+@export("orc_open_new")
+pub fn orc_open_new(seed: u64, level: u32) -> u64 { plain.new_in_parts<Play>(seed, level) }
+@export("orc_open_join")
+pub fn orc_open_join(h: u64, heads: [u8]) { plain.join_parts<Play>(h, heads) }
+```
+
 For a large first picture, even one write can be many megabytes. Let the page take its bytes a few megabytes at a time. Keep `orc_commands` for small pictures and older hosts.
 
 ```blood

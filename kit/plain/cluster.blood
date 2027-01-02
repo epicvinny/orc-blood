@@ -72,7 +72,7 @@ fn Painter.cluster_files(p: Painter, models: u64, mut places: Vec<u64>) {
 }
 
 /// Model slots are assigned in order of arrival. File numbers are stable.
-fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64) {
+fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64, defer: bool = false) {
     p.clusters.total = all.len()
     if all.len() > 800000 { p.says("Give planted at most 800000 copies.") ; return }
     for c in all {
@@ -82,12 +82,17 @@ fn Painter.roots(mut p: Painter, mut all: Vec<kit.Cluster>, models: u64) {
             if !p.clusters.sources.contains(i) { p.clusters.sources.push(i) }
         }
     }
-    if p.clusters.sources.is_empty() { p.plant(all) ; return }
+    if p.clusters.sources.is_empty() && !defer { p.plant(all) ; return }
     p.need_plants(models, all.any { c => c.crown > 0.0 })
     p.clusters.waiting = std.mem.replace(mut all, [])
 }
 
 priv fn Painter.need_plants(mut p: Painter, models: u64, crowns: bool) {
+    p.plant_files(models)
+    if crowns { p.clusters.card = CLUSTER_CARD_WGSL.clone() }
+}
+
+fn Painter.plant_files(mut p: Painter, models: u64) {
     p.clusters.files = p.clusters.sources.clone()
     for m in p.maps {
         if m is .Some(map) {
@@ -95,7 +100,6 @@ priv fn Painter.need_plants(mut p: Painter, models: u64, crowns: bool) {
             if n < models && !p.clusters.files.contains(n) { p.clusters.files.push(n) }
         }
     }
-    if crowns { p.clusters.card = CLUSTER_CARD_WGSL.clone() }
 }
 
 fn Painter.wait_for_parts(mut p: Painter, parts: kit.PlantParts, models: u64) {

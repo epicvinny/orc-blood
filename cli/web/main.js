@@ -1,6 +1,6 @@
 // The start page of every game: ?seed=7, ?level=low|medium|high|cinema. With ?tool it does nothing by itself, and `orc see`
 // steps and draws the game through `window.orc`.
-import { Game, Instance, STEPS, makeSound, pointed, soundWhere } from './game.js';
+import { Game, Instance, STEPS, makeSound, pointed, prepareOpening, soundWhere } from './game.js';
 import { controls } from './controls.js';
 import { Thumbs } from './thumbs.js';
 import { Host, streamInfo } from './host.js';
@@ -117,6 +117,8 @@ async function invited(id, keeper, anew) {
   return text;
 }
 
+const mostWorkers = () => Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+
 async function open(level = LEVELS[params.get('level')] ?? 1) {
   const no = (text) => Object.assign(new Error(text), { kind: 'card' });
   beside = false;
@@ -141,8 +143,10 @@ async function open(level = LEVELS[params.get('level')] ?? 1) {
   const token = dev && !tool ? document.querySelector('meta[name="orc-voice"]')?.content : null;
   // The key F8 of ?stats: whatever goes into the game is written down from its first step on. ?truth has that key for itself.
   const marking = params.has('stats') && !tool && !params.has('truth') && !globalThis.orcInside ? await import('./marks.js').catch(() => null) : null;
-  const anew = () => new Game(module, { seed, level, scene, diary: marking?.diary(), voice: token ? asking(token, undefined, () => told('No AI answers for now. The ready questions still work.')) : dev ? 'pretend' : 'none' });
-  let game = anew();
+  const begin = (opening) => new Game(module, { opening, seed, level, scene, diary: marking?.diary(), voice: token ? asking(token, undefined, () => told('No AI answers for now. The ready questions still work.')) : dev ? 'pretend' : 'none' });
+  const anew = () => begin(null);
+  const parts = tool ? null : prepareOpening(module, level, worker, file, mostWorkers());
+  let game = begin(parts);
   // Whoever names a seed or a scene wants that game from its beginning, and the tools want it every time.
   const { saves, link } = game.about;
   let keeper = saves && !tool && !params.has('seed') && !game.scene ? new Keeper(saves, { say: (text) => note({ kind: 'save', text }), held, away: () => stop('The game goes on in another tab', 'It was played further there. This page has stopped, so that nothing of that gets lost.', { label: 'Go on here', href: location.href.split('#')[0] }) }) : null;
@@ -220,11 +224,16 @@ const coming = {
 async function pieces(name, answer) {
   try {
     const parts = [], from = answer.body?.getReader();
-    if (!from) parts.push(await answer.arrayBuffer());
+    if (!from) parts.push(new Uint8Array(await answer.arrayBuffer()));
     else for (let r; !(r = await from.read()).done;) { parts.push(r.value); coming.heard(name, r.value.length); }
-    const whole = new Blob(parts), [a, b] = new Uint8Array(await whole.slice(0, 2).arrayBuffer());
+    const whole = parts.length === 1 ? parts[0] : new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+    if (parts.length > 1) {
+      let at = 0;
+      for (const p of parts) { whole.set(p, at); at += p.length; }
+    }
     // orc publish packs the game and its models, and neither ever begins with these two bytes by itself
-    return new Uint8Array(await (a === 0x1f && b === 0x8b && /\.(wasm|glb)$/.test(name) ? new Response(whole.stream().pipeThrough(new DecompressionStream('gzip'))) : whole).arrayBuffer());
+    if (whole[0] !== 0x1f || whole[1] !== 0x8b || !/\.(wasm|glb)$/.test(name)) return whole;
+    return new Uint8Array(await new Response(new Blob([whole]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   } catch { return null; }
 }
 const AGAIN = [1000, 3000];      // milliseconds before the second and the third try
@@ -647,7 +656,7 @@ function live(o, cover, again = false) {
   listen(document, 'visibilitychange', () => { if (document.hidden) keepNow(); });
   // Workers begin when there is something to unpack and end when there was nothing for a while: the memory of one never gets
   // smaller, and after large pictures each of them would keep 60 MB for as long as somebody plays.
-  const most = Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+  const most = mostWorkers();
   let rest = null;
   const begin = () => {
     const w = worker('worker');
@@ -658,7 +667,7 @@ function live(o, cover, again = false) {
       if (!data.init) w.busy -= 1;
       coming.news = performance.now();
       if (data.error) wrong(Object.assign(Error(data.error), { kind: 'trap', memory: !!data.memory, ...(data.wasmBytes !== undefined && { wasmBytes: data.wasmBytes }), ...(data.memory && { fix: memoryFix('trap') }) }));
-      else if (here()) try { game.jobDone(data.result); } catch (e) { wrong(e); }
+      else if (here()) try { game.jobDone(data.result); if (o.early) jobs(); } catch (e) { wrong(e); }
       if (!here()) return;
       clearTimeout(rest);
       if (workers.every((x) => !x.busy)) rest = setTimeout(() => { if (workers.some((x) => x.busy)) return; for (const x of workers) x.terminate(); workers = []; }, REST);
@@ -678,14 +687,27 @@ function live(o, cover, again = false) {
   /** Sees to files and jobs. True when there was something new. */
   const background = () => {
     const before = asked;
-    let jobs = 0;
     // One that doesn't come is an answer, too.
-    for (const { i, path } of game.wants()) { asked += 1; coming.wanted?.push(`assets/${path}`); file(path).then((b) => { if (here()) game.give(i, b); }).catch(wrong).then(() => { answered += 1; }); }
+    for (const { i, path } of game.wants()) {
+      asked += 1;
+      coming.wanted?.push(`assets/${path}`);
+      const bytes = o.early?.get(path) ?? file(path);
+      o.early?.delete(path);
+      bytes.then((b) => {
+        if (!here()) return;
+        game.give(i, b?.baked ?? b, !!b?.baked);
+        if (o.early) jobs();
+      }).catch(wrong).then(() => { answered += 1; });
+    }
+    return jobs() || asked > before;
+  };
+  const jobs = () => {
+    let sent = false;
     for (;;) {
       const job = (workers.length < most || workers.some((w) => w.busy < 2)) && game.job();
-      if (!job) return jobs > 0 || asked > before;
+      if (!job) return sent;
       const least = workers.toSorted((a, b) => a.busy - b.busy)[0], free = least && (!least.busy || workers.length === most) ? least : begin();
-      jobs += 1;
+      sent = true;
       free.busy += 1;
       free.postMessage({ job }, [job.buffer]);
     }
@@ -887,11 +909,20 @@ function live(o, cover, again = false) {
     return false;
   };
   (async () => {
-    const send = game.flush, opening = host.loading(here, wrong);
+    const send = game.flush, opening = host.loading(here, wrong, !!game.opening);
     game.flush = opening.send;
+    // Let the driver work while the workers make the shapes.
+    game.handOver(!!game.opening);
+    if (game.opening) {
+      const { heads, uploads, early } = await game.opening;
+      if (!here()) return;
+      game.opening = null;
+      o.early = early;
+      game.i.send('orc_open_join', heads, game.h);
+      game.uploads = uploads;
+      game.handOver();
+    }
     const loading = settled();
-    // A large initial scene can already hand over its shaders, before the first file arrives.
-    game.handOver();
     sound?.prepare();
     let all = await loading;
     await opening.end();
@@ -933,6 +964,7 @@ function live(o, cover, again = false) {
     }
     // A visitor can be several steps into the game when the tools see the canvas. Record the boundary here.
     performance.mark('orc-first-picture', { detail: coming.wanted });
+    o.early = null;
     coming.wanted = null;
     cover.end();
     settings.show();
