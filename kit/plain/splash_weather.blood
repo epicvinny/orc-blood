@@ -10,7 +10,7 @@ fn Painter.surface_spray(mut p: Painter, w: kit.Water) {
         let b = p.next
         p.next += 2
         p.cards.weather = b
-        p.shader(b, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$SPLASH_WEATHER_WGSL")
+        p.shader(b, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$SPLASH_RAIN_WGSL$SPLASH_WEATHER_WGSL")
         p.out.pipeline(b + 1, render.Pipeline { shader: b, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
             targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     }

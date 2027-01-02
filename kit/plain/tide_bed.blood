@@ -66,18 +66,18 @@ fn Painter.tide_plants(mut p: Painter, all: [kit.Cluster]) {
 }
 
 fn TideMove.near(a: TideMove, at: kit.Vec3, margin: f32) -> bool {
-    let x = a.x.to_f32()*a.cell + 24.0
-    let z = a.z.to_f32()*a.cell + 24.0
-    (at.x-x).abs() <= 24.0+margin && (at.z-z).abs() <= 24.0+margin
+    let x = a.x.to_f32()*a.cell + TIDE_RADIUS
+    let z = a.z.to_f32()*a.cell + TIDE_RADIUS
+    (at.x-x).abs() <= TIDE_RADIUS+margin && (at.z-z).abs() <= TIDE_RADIUS+margin
 }
 
 priv fn TideMove.touches(a: TideMove, middle: kit.Vec3, half: kit.Vec3) -> bool {
-    let x = middle.x - a.x.to_f32() * a.cell
-    let z = middle.z - a.z.to_f32() * a.cell
-    if (x - 24.0).abs() > 24.0 + half.x || (z - 24.0).abs() > 24.0 + half.z { return false }
+    let x = middle.x - a.x.to_f32() * a.cell - TIDE_RADIUS
+    let z = middle.z - a.z.to_f32() * a.cell - TIDE_RADIUS
+    if x.abs() > TIDE_RADIUS + half.x || z.abs() > TIDE_RADIUS + half.z { return false }
     let old_x = x + a.dx.to_f32() * a.cell
     let old_z = z + a.dz.to_f32() * a.cell
-    (old_x - 24.0).abs() + half.x >= 24.0 || (old_z - 24.0).abs() + half.z >= 24.0
+    old_x.abs() + half.x >= TIDE_RADIUS || old_z.abs() + half.z >= TIDE_RADIUS
 }
 
 // Rows are in world space. Only a different list of obstacles needs

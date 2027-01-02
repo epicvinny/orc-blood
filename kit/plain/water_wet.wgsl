@@ -88,23 +88,42 @@ struct Film {
   let top = max(water.surf.y + water.stones.w,max(WASH_TOP,0.001));
   let rim = 1.0-smoothstep(0.62,1.0,above/top+0.18*(grain.y-0.5));
   let stain = smoothstep(0.05,0.92,mark.x-0.17*grain.x) * rim;
-  let cover = mix(wet,stain,near) * (0.68 - 0.15 * across * across);
+  let cover = mix(wet,stain,near) * (0.68 - 0.22 * across * across);
   // Stranded foam stays with the stones. Use fixed patches of lace
   // with neutral light and leave the wet rock clear between them.
   let torn = grain.x*0.58 + grain.y*0.42;
   let pieces = smoothstep(0.53,0.65,torn+0.18*min(1.0,mark.y+mark.z));
   // Small ripples move the ends of the lace without breaking.
   // Leave only the bits caught on the last few wet stones.
-  let waterline = 1.0-smoothstep(0.035,0.14,abs(above));
+  let waterline = 1.0-smoothstep(0.045,0.17,abs(above));
   let fresh = smoothstep(0.05,0.19,mark.x)*smoothstep(0.001,0.016,water.surf.x);
   var left = 0.0;
   if (near > 0.0 && mark.x > 0.0) {
     let detail = textureSampleLevel(lace,repeated,world/0.73+grain*0.08,0.0).ba;
-    let bits = smoothstep(0.48,0.62,detail.x*0.65+detail.y*0.35);
-    let caught = waterline*fresh*smoothstep(0.42,0.56,torn);
+    let bits = smoothstep(0.43,0.57,detail.x*0.65+detail.y*0.35);
+    let caught = waterline*fresh*smoothstep(0.37,0.50,torn);
     left = bits*near*max(caught,stain*smoothstep(0.055,0.23,mark.y+mark.z*0.75)*pieces);
   }
   let light = dot(ambient_from(vec3f(0.0,1.0,0.0)),vec3f(0.21,0.72,0.07));
-  let alpha = cover + left*(1.0-cover);
-  return vec4f(vec3f(light*0.93)*(left/max(0.001,alpha)),alpha);
+  // Loose grains ride back down a wet slope. Use the same return
+  // interval as the bore and settle them before the next crest.
+  var gravel = vec2f(0.0);
+  if (water.surf.x > 0.15 && near > 0.0 && above > 0.0 && mark.x > 0.0 && there < 14.0) {
+    let phase = fract(surf_turn(0.0,world));
+    let back = smoothstep(0.36,0.96,phase);
+    let slope = bed_at.zw/max(0.01,length(bed_at.zw));
+    let at = world - slope*(0.72*back);
+    let cell = floor(at*6.0);
+    let drift = textureSampleLevel(lace,repeated,cell*0.063,0.0).ba;
+    let offset = fract(at*6.0) - 0.5 - 0.56*(drift-0.5);
+    let dust = 4.0*back*(1.0-back)*stain*near*smoothstep(0.15,0.3,water.surf.x);
+    let pebble = 1.0-smoothstep(0.07,0.15,length(offset*vec2f(0.83,1.24)));
+    gravel = vec2f(dust*pebble*smoothstep(0.42,0.62,drift.x),0.13+0.12*drift.y-0.48*offset.y);
+  }
+  let alpha = mix(cover,1.0,max(left,gravel.x));
+  // A film reflects a little sky at a grazing angle. Let the last
+  // few flecks stay bright as the stone dries underneath.
+  let sheen = near*stain*across*across*0.16;
+  let bright = left + (sheen+gravel.x*gravel.y)*(1.0-left);
+  return vec4f(vec3f(light)*bright/max(0.001,alpha),alpha);
 }

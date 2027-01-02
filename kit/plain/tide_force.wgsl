@@ -87,10 +87,50 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
     let breaking = smoothstep(0.58,1.12,water.surf.x/max(0.04,q.x));
     breaker = 0.5*impulse*breaking*min(0.85,head*3.6) + 1.9*b.sea*front*breaks;
   }
+  // The last low crest catches in the gaps between shallow stones.
+  // Air enters at the front only. Carry it through the drawdown.
+  if (b.sea > 0.0 && incident > 0.0 && incident < 0.55 && q.x > DRY && q.x < 0.20 && b.shore < 1.6) {
+    let pulse = smoothstep(0.025,0.27,(aim.x-b.level)/incident);
+    let lip = 1.0-smoothstep(0.055,0.20,q.x);
+    breaker += 0.95*b.sea*pulse*lip*smoothstep(0.01,0.06,incident)*(1.0-smoothstep(0.28,0.55,incident));
+  }
+  // A bore runs up a slope much faster than the return flow. The
+  // chart gives the landward distance in seconds at 1.6 m/s.
+  // Limit the run by both the incident head and the time to turn.
+  let rise = b.bottom-b.level;
+  if (incident > 0.55 && b.sea > 0.0 && b.known > 0.0 && rise > 0.0 && rise < min(0.9,1.2*incident) && b.shore > -3.75) {
+    let phase = fract(breaker_turn(0.0,world,water.surf.w + ago*water.surf.z));
+    let distance = max(0.0,-1.6*b.shore);
+    let run = min(6.0,4.8*incident);
+    let outward = min(1.0,phase/0.36);
+    let inward = smoothstep(0.36,0.96,phase);
+    let edge = run*(outward*(2.0-outward)-inward);
+    let sheet = smoothstep(0.0,0.32,edge-distance)*smoothstep(0.55,0.9,incident)*b.sea;
+    if (sheet > 0.0) {
+      let x = vec2i(1,0);
+      let z = vec2i(0,1);
+      let into = vec2f(floor_[within(p-x)].shore-floor_[within(p+x)].shore,
+                       floor_[within(p-z)].shore-floor_[within(p+z)].shore);
+      let way = into/max(0.01,length(into));
+      let speed = run*water.surf.z*(2.0*(1.0-outward)/0.36 - 2.4*sqrt(inward*(1.0-inward)));
+      let depth = max(q.x,0.029*sheet*(1.0-0.55*inward));
+      q = vec4f(depth,mix(q.yz,way*speed*depth,0.42*sheet),q.w);
+      breaker += 4.5*sheet*(1.0-smoothstep(0.15,0.85,edge-distance))*(1.0-inward);
+    }
+  }
   // Only a thin sheet runs beyond still water. Lose the excess
   // momentum with the water so that the front cannot accelerate.
+  // On a gentle slope a ripple can run across more than one dry
+  // cell without ever breaking. Follow its advancing contour there,
+  // keeping only a film. The retreat must drain on its own.
+  let above = b.bottom-b.level;
+  if (b.sea > 0.0 && b.known > 0.0 && above > 0.0 && b.shore > -1.6 && incident > 0.0) {
+    let climb = min(1.2*incident,2.2*max(0.0,aim.x-b.level));
+    let front = smoothstep(0.0,0.025,climb-above);
+    let film = min(0.012,incident*0.16)*front*b.sea*(1.0-breaks);
+    q.x = max(q.x,film);
+  }
   if (b.sea > 0.0 && b.bottom > b.level && q.x > 0.0) {
-    let above = b.bottom-b.level;
     let reach = min(0.9,1.2*incident);
     let film = min(mix(0.01,0.03,breaks),max(0.0,reach-above));
     let left = min(q.x,mix(q.x,film,b.sea*smoothstep(0.0,0.035,above)));
@@ -105,8 +145,11 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
   // A newly uncovered column retains a damp stain, even when the
   // water is already below the threshold for a moving sheet.
   let damp = select(pour[j].y,0.0,b.fresh != 0.0);
-  let wet = smoothstep(0.003,0.019,q.x)*b.sea;
-  let stain = max(wet,max(0.0,damp-1.0/144.0));
+  // The upper edge sheds its film first. Lower pores stay dark
+  // through most of the next wave period.
+  let wet = smoothstep(0.002,0.010,q.x)*b.sea;
+  let drying = mix(4.0,1.6,smoothstep(0.0,max(0.03,incident),above));
+  let stain = max(wet,max(0.0,damp-1.0/(60.0*drying)));
   var spray = 0.0;
   if (q.x > DRY) {
     if (grid.walking > 0u && elapsed+1u >= grid.walking) {

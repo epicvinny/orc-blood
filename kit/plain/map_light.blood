@@ -111,6 +111,7 @@ fn map_light(leaves: bool, triplanar: bool = false) -> str {
         .replace(NORMAL_READ, "let bump = vec3f(0.0, 0.0, 1.0);")
         .replace("s.albedo = p.color * paint.rgb;", "s.albedo = mix(p.color, paint.rgb * p.tint.rgb, paint.a);")
         .replace("s.normal = n;", "s.normal = normalize(n + coat.lean);")
+        .replace("// water in hollows", "soak(&s, p, coat, rainfall);")
     if triplanar {
         let ground = LAYERS_WGSL.replace("// wrap mesh", "if (p.layer.y < 0.0) { return wrapped(p, right, down); }")
         return "$body$ground$SURFACE_WRAP_WGSL"

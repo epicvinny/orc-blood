@@ -7,7 +7,7 @@ fn wrapped(p: Point, right: vec3f, down: vec3f) -> Coating {
   let footprint = max(length(dx), length(dy));
   let visible = 1.0 - smoothstep(0.11, 0.38, footprint);
   if (visible <= 0.0 || textureDimensions(color_picture).x < 2u || textureDimensions(surface_picture).x < 2u) {
-    return Coating(vec4f(0.0), vec4f(0.5, 0.5, 1.0, 1.0), vec3f(0.0));
+    return Coating(vec4f(0.0), vec4f(0.5, 0.5, 1.0, 1.0), vec3f(0.0), 1.0);
   }
   let n = normalize(p.normal);
   let sides = abs(vec3f(dot(n, p.side_x), dot(n, p.side_y), dot(n, p.side_z)));
@@ -42,5 +42,5 @@ fn wrapped(p: Point, right: vec3f, down: vec3f) -> Coating {
   let tangent = (lean - n * dot(lean, n)) * fine;
   let open = mix(1.0, smoothstep(-0.36, 0.53, finish.x), visible);
   let rough = mix(1.0, finish.y * (1.0 - p.uv.x), visible);
-  return Coating(vec4f(color * gain, visible), vec4f(0.5, 0.5, open, rough), tangent);
+  return Coating(vec4f(color * gain, visible), vec4f(0.5, 0.5, open, rough), tangent, finish.x);
 }

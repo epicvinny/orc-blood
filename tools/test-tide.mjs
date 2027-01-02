@@ -66,7 +66,7 @@ try {
   browser = await launch({card:true});
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const {answers:results,trailMetres} = await page.evaluate(async ({code,foam,n,tanks,more}) => {
+  const {answers:results,trailMetres,runUp} = await page.evaluate(async ({code,foam,n,tanks,more}) => {
     const adapter = await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
     if (!adapter || adapter.info?.isFallbackAdapter) throw Error('A hardware WebGPU adapter is required.');
     const device = await adapter.requestDevice();
@@ -97,7 +97,7 @@ try {
       const clock = make(16,U.STORAGE|U.COPY_DST);
       const floor = make(2*bytes,U.STORAGE|U.COPY_DST|U.COPY_SRC);
       const balance = make(bytes,U.STORAGE);
-      const pour = make(bytes/2,U.STORAGE);
+      const pour = make(bytes/2,U.STORAGE|U.COPY_SRC|U.COPY_DST);
       const sea = new Float32Array(n*n*8);
       for (let i=0;i<n*n;i++) sea[i*8+2] = 1;
       device.queue.writeBuffer(floor,0,sea);
@@ -486,9 +486,64 @@ try {
       if (!(late[0]<early[0] && early[0]<0.008 && late.some((x,i) => i>=n*2 && Math.abs(x-early[i])>0.04))) {
         throw Error('A stationary breaker or a stranded sheet');
       }
+      // The upper part of a damp bank drains faster than the foot,
+      // even after the crest is gone and both surfaces are bare.
+      for (let i=0;i<n*n;i++) {
+        beach[8*i] = i%2 ? 0.16 : 0.02;
+        wash[4*i] = 0.0;
+        wash[4*i+3] = beach[8*i];
+      }
+      device.queue.writeBuffer(floor,0,beach);
+      device.queue.writeBuffer(state,0,wash);
+      device.queue.writeBuffer(water,14*16,new Float32Array([0.0,0.0,0.25,0.0]));
+      device.queue.writeBuffer(pour,0,new Float32Array(n*n*2).fill(1));
+      const drain = device.createCommandEncoder();
+      push(drain);
+      drain.copyBufferToBuffer(pour,0,read,0,16);
+      device.queue.submit([drain.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const damp = new Float32Array(read.getMappedRange()).slice(0,4);
+      read.unmap();
+      if (!(damp[3]<damp[1] && damp[1]<1 && damp[3]>0.98)) throw Error('Drying order '+damp);
+      // One metre incident height on a 12 percent beach. Read the
+      // column depth and the sign of the flux, before and after turn.
+      for (let i=0;i<n*n;i++) {
+        const inland = (i%n+0.5)*values[5];
+        beach.set([0.12*inland,0,1,-inland/1.6,0,0,1,0],8*i);
+        wash.set([0,0,0,0.12*inland],4*i);
+      }
+      values[10] = 1;
+      device.queue.writeBuffer(grid,0,shape);
+      device.queue.writeBuffer(floor,0,beach);
+      device.queue.writeBuffer(state,0,wash);
+      device.queue.writeBuffer(water,14*16,new Float32Array([0.30,0.42,0.25,0.07]));
+      const surge = await film(0);
+      // Keep the gauge covered through the turn. Read the flux
+      // while the front still lies beyond the two-metre mark.
+      await film(68);
+      const ebb = await film(69);
+      let runUp = 0;
+      for (let i=0;i<n/2;i++) if (surge[4*i]>0.004) runUp = (i+0.5)*values[5];
+      if (!(runUp>=3 && runUp<=6 && surge[65]>0 && ebb[65]<0)) {
+        throw Error('Run in metres and flux before and after turn '+[runUp,surge[65],ebb[65]]);
+      }
+      // A low crest at the same gauge seeds sparse bubbles, well
+      // below the rate of entrainment at a breaking front.
+      const gauge = n*n/2+16;
+      device.queue.writeBuffer(floor,32*gauge,new Float32Array([-0.04,0,1,0,0,0,1,0]));
+      device.queue.writeBuffer(state,16*gauge,new Float32Array([0.04,0,0,-0.04]));
+      device.queue.writeBuffer(water,14*16,new Float32Array([0.03,0.05,0.25,0.07]));
+      await film(0);
+      const skim = device.createCommandEncoder();
+      skim.copyBufferToBuffer(pour,8*gauge,read,0,8);
+      device.queue.submit([skim.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const rate = new Float32Array(read.getMappedRange())[0];
+      read.unmap();
+      if (!(rate>0 && rate<=1)) throw Error('Shallow foam rate '+rate);
       const error = await device.popErrorScope();
       if (error) throw Error(error.message);
-      return {answers, trailMetres:[firstWake.furthest-8,steady.furthest-8]};
+      return {answers, trailMetres:[firstWake.furthest-8,steady.furthest-8],runUp};
     } finally {
       for (const t of textures) t.destroy();
       for (const b of buffers) b.destroy();
@@ -497,6 +552,7 @@ try {
   }, {code,foam,n,tanks,more});
   console.log('bend, eddy, mouth and damaged cells checked, chart unchanged for 600 steps, wake raised, foam and air gone in ten seconds');
   console.log('fresh foam after a cut and in steady flow, metres', ...trailMetres);
+  console.log('run-up on a 12 percent beach, metres',runUp);
   const h = name => results[name].filter((_,i) => i%4 === 0);
   for (const [name,row] of Object.entries(results)) {
     assert(row.every(Number.isFinite) && h(name).every(x => x >= 0),name);

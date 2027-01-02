@@ -27,6 +27,9 @@ priv const TIDE_PART: u32 = TIDE + 24
 priv const TIDE_STAGE: u32 = TIDE + 32
 priv const TIDE_BODIES: u64 = kit.MOST_STIRS + 16 + 2 * kit.RIPPLE_HISTORY
 
+// Leave the full four-metre fade beyond bodies fifteen metres away.
+const TIDE_RADIUS: f32 = 20.0
+
 struct Tide {
     side: u32 = 0
     x: i32 = 0
@@ -47,7 +50,7 @@ struct Tide {
 }
 
 fn tide_side(level: u32) -> u32 {
-    match level { 0 => 0, 1 => 192, 2 => 256, _ => 384 }
+    match level { 0 => 0, 1 => 160, 2 => 224, _ => 288 }
 }
 
 fn Tide.shader(t: Tide) -> str {
@@ -104,7 +107,7 @@ struct TideMove {
 
 fn Tide.follow(t: Tide, eye: kit.Vec3, seconds: f32, level: f32) -> TideMove {
     let n = t.side.to_i32()
-    let cell = 48.0 / n.to_f32()
+    let cell = 2.0*TIDE_RADIUS / n.to_f32()
     let x = (eye.x / cell).floor().to_i32() - n / 2
     let z = (eye.z / cell).floor().to_i32() - n / 2
     let when = seconds * 60.0
@@ -116,6 +119,15 @@ fn Tide.follow(t: Tide, eye: kit.Vec3, seconds: f32, level: f32) -> TideMove {
     let steps = tick - t.tick
     let (dx, dz) = (x - t.x, z - t.z)
     let cold = !t.ready || level != t.level || steps < 0 || steps > 36 || dx.abs() >= n / 2 || dz.abs() >= n / 2
+    // A little slack in the outer fade keeps the whole bed, chart
+    // and obstacle list in place through small camera movements.
+    // Refresh complete strips before a body can reach that fade.
+    if !cold && dx.abs().to_f32()*cell < 1.0 && dz.abs().to_f32()*cell < 1.0 {
+        x = t.x
+        z = t.z
+        dx = 0
+        dz = 0
+    }
     TideMove { x, z, dx: if cold { n } else { dx }, dz: if cold { n } else { dz }, tick, count: if cold { 100 } else { steps.to_u32() }, blend: 1.0 - (tick.to_f32() - when), cell }
 }
 
@@ -192,7 +204,9 @@ fn Painter.paint_tide(mut p: Painter, q: kit.Picture, level: f32, basin: [f32; 5
         let _ = put(mut push, [hull.at.x, hull.at.z, q.time, hull.wide, drift.x, drift.z, 0.0, 0.0, dir.x, dir.z, hull.long, 1.0])
     }
     if at.count > 0 {
-        p.water.tide.hulls = [h.at for h in q.hollows]
+        if !q.hollows.is_empty() || !p.water.tide.hulls.is_empty() {
+            p.water.tide.hulls = [h.at for h in q.hollows]
+        }
         p.water.tide.carried = q.time
     }
     p.water.tide.seen = q.time

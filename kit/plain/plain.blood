@@ -840,7 +840,11 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
     let slots = p.lamp_slots(lit_by, picture.camera.at)
     let _ = put(mut frame, p.lamp_floats(lit_by, slots))
     let _ = put(mut frame, wet_floats(picture, if mirrors { 1.0 } else { 0.0 }))
-    let _ = put(mut frame, p.laid_floats(picture.pictured))
+    let surfaces = p.laid_floats(picture.pictured)
+    if G.waters() && picture.water is .Some(w) && w.rain.is_finite() {
+        surfaces[3] = w.rain.clamp(0.0, 1.0)
+    }
+    let _ = put(mut frame, surfaces)
     let beams = has_beams(picture)
     p.fit_beams(beams)
     let air = beam_floats(picture, if p.level == 1 && p.ease.detail == 0.0 { 0 } else { p.level })

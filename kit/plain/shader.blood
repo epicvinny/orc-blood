@@ -2088,7 +2088,7 @@ struct Frame {
   // a wet floor: its height above the camera, how wet, 0 without a mirror, 1 with one, 2 while the mirror is painted; the mirror's sizes
   wet: vec4f,
   // one for each stuff: the layer of its picture and one more, 0 for none; how many pictures go on a metre; what brings the
-  // picture to a mean brightness of 1 (laid.wgsl)
+  // picture to a mean brightness of 1 (laid.wgsl). The first spare w holds rainfall.
   laid: array<vec4f, 16>,
   // Dust: scattering, reach, looks. The last lane gives light pixels per screen pixel for temporal sampling (0 off).
   beams: vec4f,
@@ -3179,6 +3179,48 @@ struct Coating {
   color: vec4f,
   detail: vec4f,
   lean: vec3f,
+  height: f32,
+}
+
+// The inner edge reflects sky. The damp rim extends a little higher.
+fn pooled(height: f32, up: f32, rain: f32) -> vec2f {
+  let level = 0.13 + 0.38 * rain;
+  let low = 1.0 - smoothstep(vec2f(level - 0.036, level + 0.02), vec2f(level + 0.036, level + 0.13), vec2f(height));
+  return low * (smoothstep(0.93, 0.994, up) * smoothstep(0.0, 0.15, rain));
+}
+
+// Each ring dies before reaching the edge of its square. Stagger the
+// beginnings and change the impact point only between rings.
+fn rain_ring(at: vec2f, time: f32, rain: f32) -> vec2f {
+  let q = at * 2.0;
+  let key = fract(dot(floor(q), vec2f(0.57321, 0.23964)));
+  let beat = time * (0.74 + 0.83 * key) + 13.0 * key;
+  let h = fract((floor(beat) * 0.327 + key) * vec3f(13.7, 31.1, 47.3));
+  let d = fract(q) - (0.33 + 0.34 * h.xy);
+  let r = length(d);
+  let age = fract(beat);
+  let side = clamp((r - age * 0.30) * 36.0, -1.0, 1.0);
+  let wave = side * (1.0 - side * side) * (1.0 - age) * smoothstep(0.0, 0.08, age);
+  return d * (select(0.0, 0.27, h.z < rain) * wave / max(0.01, r));
+}
+
+fn soak(s: ptr<function, Surface>, p: Point, coat: Coating, rain: f32) {
+  let wet = coat.color.a * pooled(coat.height, normalize(p.normal).y, rain);
+  (*s).albedo *= 1.0 - 0.25 * wet.y;
+  if (wet.x <= 0.0) { return; }
+  var slope = vec2f(0.0);
+  let distance_ = length(p.place);
+  if (distance_ < 12.0) {
+    slope = rain_ring(p.place.xz + sun.eye.xz, frame.more.w, rain) * (1.0 - smoothstep(5.0, 12.0, distance_));
+  }
+  let flat_ = vec3f(slope.x, 1.0, slope.y);
+  (*s).normal = normalize(mix((*s).normal, flat_, 0.98 * wet.x));
+  (*s).roughness = mix((*s).roughness, 0.058, wet.x);
+  // In a shallow pool the reflected ray sees the sky above the bank.
+  // The usual Fresnel term still controls the strength at grazing angles.
+  let ray = reflect(normalize(p.place), (*s).normal);
+  let sky = mix(frame.horizon.rgb, frame.sky.rgb, smoothstep(0.01, 0.72, ray.y));
+  mirrored = vec4f(sky, wet.x * smoothstep(-0.04, 0.12, ray.y));
 }
 
 fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
@@ -3193,7 +3235,7 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
   // By the time a filter could touch the next tile, the corner colours have taken over.
   let distance_ = length(p.place) / width;
   let near = (1.0 - smoothstep(0.026, 0.057, footprint)) * (1.0 - smoothstep(15.0, 36.0, distance_));
-  let flat_ = Coating(vec4f(0.0), vec4f(0.5, 0.5, 1.0, 1.0), vec3f(0.0));
+  let flat_ = Coating(vec4f(0.0), vec4f(0.5, 0.5, 1.0, 1.0), vec3f(0.0), 1.0);
   if (near <= 0.0 || textureDimensions(color_picture).x < 2u || textureDimensions(surface_picture).x < 2u) { return flat_; }
 
   let first = vec3f(p.uv, p.layer.x);
@@ -3236,7 +3278,7 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
   // Keep broad mottling on banks, even after individual grains disappear.
   let shade = 0.68 + 0.42 * bend.x + 0.22 * bend.y;
   let lean = 0.75 * (p.side_x * (2.0 * slope.x - 1.0) - p.side_z * (2.0 * slope.y - 1.0));
-  return Coating(vec4f(color * shade, near), vec4f(slope, open, mix(1.0, relief.a, fine)), lean);
+  return Coating(vec4f(color * shade, near), vec4f(slope, open, mix(1.0, relief.a, fine)), lean, relief.b);
 }
 "#
 
@@ -3652,24 +3694,29 @@ fn contact(p: vec3f) -> f32 {
   let right = normalize(frame.right.xyz);
   let up = normalize(frame.up.xyz);
   var hit = false;
+  var since = age;
+  var lean = 0.0;
   if ((flags & 1u) != 0u) {
     // A short swept segment. Stop at the first visible crossing, not
     // behind the surface. A raindrop spreads out at the contact.
-    let back = velocity * min(t, 0.034);
+    let span_back = min(t, select(0.034, 0.090, k == RAIN));
+    let back = velocity * span_back;
     let now = contact(p);
     if (now <= 0.0) {
       let was = contact(p - back);
       if (was <= 0.0 || was > 1e5) { return out; }
       let along = -now / max(was - now, 0.00001);
       p -= back * along + frame.ahead.xyz * 0.015;
-      fade *= 1.0 - along;
       if (k == RAIN) {
         hit = true;
-        width = (0.028 + 0.035 * along) * (0.8 + 0.4 * b.x);
-        long = 0.031 * (1.0 - along * along);
-        p.y += 0.42 * long;
-        fade *= 1.0 - smoothstep(4.0, 9.0, reach);
-      }
+        since = along * span_back;
+        let tip = rain_tip(since, b, 4.0 * reach * length(frame.up.xyz) * frame.size.w);
+        width = 2.0 * tip.x;
+        long = tip.y;
+        lean = tip.z;
+        p.y += 0.5 * long;
+        fade *= tip.w * (1.0 - smoothstep(4.0, 9.0, reach));
+      } else { fade *= 1.0 - along; }
       end = vec3f(0.0);
     }
   }
@@ -3695,11 +3742,11 @@ fn contact(p: vec3f) -> f32 {
     p -= end * 0.5;
   }
   let dr = (side * q.x * width + vec2f(-side.y, side.x) * q.y * long) * 0.5;
-  out.clip = frame.matrix * vec4f(p + right * dr.x + up * dr.y, 1.0);
+  out.clip = frame.matrix * vec4f(p + right * (dr.x + 0.5 * (q.y + 1.0) * lean) + up * dr.y, 1.0);
   out.corner = q;
   out.centre = p;
   out.light = vec4f(e.look.rgb, fade);
-  out.look = vec4f(select(e.origin.w, f32(RAIN_HIT), hit), age, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
+  out.look = vec4f(select(e.origin.w, f32(RAIN_HIT), hit), since, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
   return out;
 }
 
@@ -3801,8 +3848,7 @@ struct Veil { @location(0) color: vec4f, @location(1) weight: f32 }
     let sky = sun.ambient_up.rgb + 0.07 * sun.sun_light.rgb * cloud_shade(m.centre);
     light = max(behind, light * sky);
     if (k == RAIN_HIT) {
-      let edge = 0.82 * q.x * q.x - 0.14 + 0.24 * sin(q.x * 16.0 + m.look.z);
-      cover *= (1.0 - smoothstep(edge - 0.22, edge + 0.1, q.y)) * smoothstep(0.0, 0.42, 1.0 - r2);
+      cover *= rain_glint(q, m.look.y);
     } else {
       let skyward = textureLoad(solid, vec2i(uv * frame.size.xy), 0) == 0.0;
       cover *= select(1.0, 0.09, skyward) * (1.0 - smoothstep(0.0, 1.0, r2));
@@ -5276,24 +5322,37 @@ fn mist_light(sky: vec3f, above: vec3f) -> vec3f {
 
 // Neighbouring strips share each edge. Their tops curl outwards, so the
 // hole in the middle stays open even when seen from above.
-fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radius: f32, high: f32) -> Drop {
+fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radius: f32, high: f32, wave: bool) -> Drop {
   let steady = source.y < 0.0;
   let u = (f32(index - 44u) + 0.5 * (uv.x + 1.0)) * (2.0 * PI / 16.0);
   let v = uv.y * 0.5 + 0.5;
-  let t = saturate(root.w / (0.12 + 0.42 * sqrt(high)));
+  let duration = select(0.12 + 0.42 * sqrt(high), 2.0 * sqrt(2.0 * high / 9.81), wave);
+  let t = saturate(root.w / duration);
   let growth = select(4.0 * t * (1.0 - t), 1.0, steady);
-  let forward = velocity.xz / max(0.001, length(velocity.xz));
+  let forward = select(vec2f(1.0, 0.0), velocity.xz / max(0.001, length(velocity.xz)), length(velocity.xz) > 0.001);
   let ray = vec2f(cos(u), sin(u));
   let front = dot(ray, forward);
   let turn = toss(source.x).x * 6.28 + root.w * 5.0;
-  let lip = 0.77 + 0.31 * front + 0.35 * sin(5.0 * u + turn) + 0.22 * sin(7.0 * u - turn);
+  let curl = 0.35 * sin(5.0 * u + turn) + 0.22 * sin(7.0 * u - turn);
+  let lip = 0.77 + 0.31 * front + curl;
   let spread = select(t * (0.043 + 0.11 * velocity.w), 0.0, steady);
   let width = radius + spread + v * (0.014 + high * 0.49) * growth * (0.56 + 0.47 * lip);
   let side = ray * width + velocity.xz * select(root.w * 0.58, 0.0, steady);
-  let place = root.xyz + vec3f(side.x, -0.014 + v * high * lip * growth, side.y);
-  let fade = source.w * select(smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.62, 1.0, t)), 1.0, steady);
+  var place = root.xyz + vec3f(side.x, -0.014 + v * high * lip * growth, side.y);
+  var fade = source.w * select(smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.62, 1.0, t)), 1.0, steady);
+  if (wave) {
+    // A wave breaks against one face. Spread a sheet across the face
+    // and carry the loose lip downwind while its foot stays at the blow.
+    let across = u / PI - 1.0;
+    let axis = vec2f(-forward.y, forward.x);
+    let reach = radius + v * (0.16 + 0.53 * high) * growth;
+    let tip = (0.85 + 0.26 * curl) * (1.0 - across * across);
+    let offset = axis * (across * reach) + v * (velocity.xz * (root.w * 0.78) + forward * (curl * reach * 0.35));
+    place = root.xyz + vec3f(offset.x, -0.04 + v * high * tip * growth, offset.y);
+    fade *= 1.0 - smoothstep(0.22, 0.68, t);
+  }
   let clip = select(vec4f(0.0, 0.0, -1.0, 1.0), frame.matrix * vec4f(place, 1.0), fade > 0.001);
-  return Drop(clip, place, vec2f(u, v), vec3f(fade, 3.0, turn), vec2f(root.w, 0.0));
+  return Drop(clip, place, vec2f(u, v), vec3f(fade, 3.0, turn), vec2f(root.w, select(0.0, 1.0, wave)));
 }
 
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) root: vec4f, @location(1) velocity: vec4f,
@@ -5301,7 +5360,8 @@ fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radiu
   let index = i / 6u;
   let j = i % 6u;
   let uv = vec2f(select(-1.0, 1.0, j == 1u || j == 2u || j == 4u), select(-1.0, 1.0, j == 2u || j == 4u || j == 5u));
-  if (index >= 44u && shape.x > 0.0) { return rim(index, uv, root, velocity, source, drift.z, shape.x); }
+  let wave = source.y > 0.0 && shape.y > 0.5;
+  if (index >= 44u && shape.x > 0.0) { return rim(index, uv, root, velocity, source, drift.z, shape.x, wave); }
   let seed = f32(index) + source.x;
   let random = toss(seed);
   let mist = drift.w > 0.0 && index % 30u == 0u;
@@ -5330,7 +5390,8 @@ fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radiu
   let out = vec3f(cos(theta), 0.0, sin(theta));
   let speed = velocity.xyz + out * (velocity.w * sqrt(a.y)) + vec3f(0.0, source.z * (0.26 + 0.74 * a.z), 0.0);
   let life = max(0.01, 2.0 * speed.y / 9.81);
-  let ring = !steady && clock > life;
+  // A crest will have left the point of impact when its drops return.
+  let ring = !steady && !wave && clock > life;
   let t = min(clock, life);
   var fade = source.w;
   var centre = root.xyz + out * start + t * (speed - vec3f(0.0, 4.905 * t, 0.0));
@@ -5362,15 +5423,15 @@ fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radiu
     let pixel = max(0.0, dot(centre, frame.ahead.xyz)) * length(frame.up.xyz) * frame.size.w;
     let velocity_now = speed - vec3f(0.0, 9.81 * t, 0.0);
     let depth = max(0.1, dot(centre, frame.ahead.xyz));
-    let ray = select(frame.ahead.xyz, centre / depth, burst);
+    let ray = select(frame.ahead.xyz, centre / depth, burst || wave);
     let flat = velocity_now - ray * dot(velocity_now, frame.ahead.xyz);
     let pace = length(flat);
     y = select(y, flat / max(0.0001, pace), pace > 0.0001);
     x = cross(y, frame.ahead.xyz);
-    if (burst) {
+    if (burst || wave) {
       let drop = drop_trace(0.001 + 0.002 * random.x * random.x, 2.0 * pixel, pace);
       // A stretched sheet pinches down to the same drop as its neighbours.
-      let sheet = select(0.0, 1.0 - smoothstep(0.045, 0.22 + 0.09 * random.z, t), ribbon);
+      let sheet = select(0.0, 1.0 - smoothstep(0.045, 0.22 + 0.09 * random.z, t), ribbon || (wave && random.z > 0.6));
       let span = (0.009 + 0.016 * random.z) * sheet;
       radius = max(drop.x, span);
       let reach = drop.y + sheet * pace * (0.018 + 0.014 * random.y);
@@ -5435,6 +5496,10 @@ fn vapour(p: vec2f) -> f32 {
     let fingers = smoothstep(0.35, 0.64, 0.53 * loose + 0.47 * lace + 0.10 - 0.32 * v);
     let contact = 0.2 * (1.0 - smoothstep(0.0, 0.34, v));
     fade *= (contact + 0.67 * fingers) * (1.0 - smoothstep(0.74, 1.0, v));
+    if (d.phase.y > 0.5) {
+      fade *= smoothstep(0.0, 0.18, v) * (1.0 - smoothstep(0.52, 1.0, abs(d.uv.x / PI - 1.0)));
+      fade *= 0.64 * smoothstep(0.14, 0.67, 0.44 * loose + 0.56 * lace);
+    }
     lit = vec3f(0.93, 0.98, 1.0) * dot(sky * 0.84 + day * (0.055 + 0.13 * lace), vec3f(0.2126, 0.7152, 0.0722));
   } else if (d.look.y == 2.0) {
     fade *= 1.0 - smoothstep(0.0, 0.22, abs(r2 - 0.7));
@@ -5445,6 +5510,35 @@ fn vapour(p: vec2f) -> f32 {
     if (d.phase.y > 0.5) { lit = vec3f(0.96, 0.99, 1.0) * dot(sky + day * 0.16, vec3f(0.2126, 0.7152, 0.0722)); }
   }
   return vec4f(in_haze(lit, d.place), fade);
+}
+"#
+
+pub const SPLASH_RAIN_WGSL: str = r#"// A thin rim runs out for thirty milliseconds. As the hole closes,
+// the water at its centre rises in one jet, with a bead at the tip.
+// Return half width, height, sideways travel at the tip and cover.
+fn rain_tip(age: f32, seed: vec3f, pixel: f32) -> vec4f {
+  let wall = age < 0.030;
+  let t = saturate(select((age - 0.030) / 0.060, age / 0.030, wall));
+  let peak = select(0.010 + 0.012 * seed.x, 0.003 + 0.005 * seed.x, wall);
+  let height = peak * 4.0 * t * (1.0 - t);
+  let width = select(0.0016 + 0.0009 * seed.y, 0.004 + 0.007 * t, wall);
+  let drawn = max(vec2f(width, height), vec2f(0.8, 1.5) * max(pixel, 0.00001));
+  let lean = (seed.y - 0.5) * height * 0.86;
+  let cover = (0.35 + 0.53 * seed.z) * (width / drawn.x) * (height / drawn.y);
+  return vec4f(drawn, lean, cover);
+}
+
+fn rain_glint(uv: vec2f, age: f32) -> f32 {
+  let x = abs(uv.x);
+  if (age < 0.030) {
+    let rim = abs(uv.y - (0.92 * x * x - 0.25));
+    let edge = 1.0 - smoothstep(0.03, 0.41, rim);
+    let wall = smoothstep(0.36, 0.76, x) * (1.0 - smoothstep(0.15, 0.78, uv.y));
+    return max(0.72 * edge, wall) * (1.0 - smoothstep(0.72, 1.0, x));
+  }
+  let stem = (1.0 - smoothstep(0.03, 0.61, x)) * (1.0 - smoothstep(-0.12, 0.30, uv.y));
+  let bead = length(vec2f(uv.x, 3.3 * (uv.y - 0.64)));
+  return max(0.69 * stem, 1.0 - smoothstep(0.10, 0.88, bead));
 }
 "#
 
@@ -5596,20 +5690,49 @@ fn scatter_seed(k: u32) -> vec3f {
   return vec3f(h >> vec3u(8u)) / 16777216.0;
 }
 
+// The two grids overlap. Interpolate the newly broken white on the
+// same side of the step as the painted crest. Old foam stays put.
+fn crest_white(rest: vec2f) -> f32 {
+  let age = water.caps[2];
+  if (age.w == 0.0) { return 0.0; }
+  var left = 1.0;
+  var fresh = 0.0;
+  for (var i = 0u; i < 2u; i++) {
+    let grid = water.caps[i];
+    let q = (rest - grid.xy) * grid.z;
+    let share = left * (1.0 - smoothstep(0.32, 0.48, max(abs(q.x), abs(q.y))));
+    if (share > 0.0) {
+      let cap = textureSampleLevel(breakers, soft_, q + 0.5, i32(grid.w), 0.0);
+      fresh += share * mix(cap.z, cap.x, age.x) * age.y;
+      left -= share;
+    }
+    if (left <= 0.0) { break; }
+  }
+  return fresh;
+}
+
+// Distance downwind, height over the moving crest and opacity.
+fn spindrift(wind: f32, white: f32, age: f32, seed: f32) -> vec3f {
+  let lift = 4.0 * age * (1.0 - age);
+  let cover = smoothstep(11.0, 18.0, wind) * smoothstep(0.015, 0.28, white);
+  return vec3f(wind * age * 0.115, lift * (0.12 + 0.23 * seed), cover * lift);
+}
+
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Fleck {
   let gale = i >= 1024u;
   let crown = v >= 6u;
-  let cell = select(0.41, 0.87, gale);
+  let cell = select(0.41, 1.54, gale);
   let key = vec2i(floor(sun.eye.xz / cell)) + vec2i(vec2u(i % 32u, (i / 32u) % 32u)) - 16;
   let seed = u32(key.x) * 2654435761u + u32(key.y) * 2246822519u;
   let phase = water.rest.w * select(1.84, 1.47, gale) + scatter_seed(seed).x;
   let t = fract(phase);
+  let age = t / 1.84;
   let a = scatter_seed(seed + u32(floor(phase)) * 3266489917u);
   let rest = (vec2f(key) + 0.13 + 0.74 * a.xy) * cell - sun.eye.xz;
   let far = length(rest);
   var fade = 1.0 - smoothstep(cell * 11.0, cell * 15.0, far);
   let hidden = Fleck(vec4f(0.0, 0.0, -1.0, 1.0), vec3f(0.0), vec2f(0.0), vec4f(0.0));
-  if (fade <= 0.0 || (!gale && (a.z > water.more.y || (crown && t > 0.32)))) { return hidden; }
+  if (fade <= 0.0 || (!gale && (a.z > water.more.y || (crown && age >= 0.090)))) { return hidden; }
   let bed_here = textureSampleLevel(bed, soft_, water.bed.xy + rest * water.bed.zw, 0.0);
   let depth = water.foam.z - bed_here.x;
   if (depth <= 0.0) { return hidden; }
@@ -5624,28 +5747,27 @@ fn scatter_seed(k: u32) -> vec3f {
   var extent = vec3f(uv.x, 0.0, uv.y) * (0.019 + 0.155 * t);
   var kind = 0.0;
   if (gale) {
-    // Fresh white is stored twice, on the two sides of this instant.
-    // Wind tears it away on the rising face, never from a trough.
-    let map = water.caps[0];
-    let q = (rest - map.xy) * map.z + 0.5;
-    let cap = textureSampleLevel(breakers, soft_, q, i32(map.w), 0.0);
-    let fresh = mix(cap.z, cap.x, water.caps[2].x) * water.caps[2].y;
     let strength = length(water.wind.xy);
-    fade *= smoothstep(11.0, 18.0, strength) * smoothstep(0.03, 0.35, fresh + tide.foam);
-    fade *= smoothstep(-0.03, 0.12, by.y + 0.055 * waves.goes.y);
+    let fresh = max(crest_white(rest), tide.foam * tide.share);
+    let drift = spindrift(strength, fresh, t, a.z);
+    fade *= drift.z * smoothstep(-0.03, 0.12, by.y + 0.055 * waves.goes.y);
     if (fade < 0.01) { return hidden; }
     let along = vec3f(water.wind.x, 0.0, water.wind.y) / strength;
-    let lift = 4.0 * t * (1.0 - t);
-    centre += along * (0.87 * t) + vec3f(0.0, lift * (0.22 + 0.39 * a.z), 0.0);
-    let slant = along * 0.17 + vec3f(0.0, 0.21 * (1.0 - 2.0 * t), 0.0);
-    extent = uv.x * normalize(frame.right.xyz) * (0.10 + 0.12 * a.y) + uv.y * slant;
-    fade *= lift;
+    // Keep the windward end against the lip. High threads travel
+    // faster, leaving a flat, torn fringe in the lee.
+    let reach = (0.66 + 0.57 * a.x) * (0.42 + t);
+    let height = 0.06 + 0.11 * a.y;
+    centre += along * (0.65 * reach + drift.x * 0.46) + vec3f(0.0, drift.y, 0.0);
+    extent = along * (uv.x * reach + uv.y * 0.16) + vec3f(0.0, height * (uv.y + uv.x * 0.55), 0.0);
+    extent += normalize(frame.right.xyz) * (uv.x * 0.13 * a.z);
     kind = 2.0;
   } else if (crown) {
-    let lift = 1.0 - abs(t * 6.25 - 1.0);
-    let h = lift * (0.017 + 0.032 * a.x);
-    centre.y += h;
-    extent = uv.x * normalize(frame.right.xyz) * (0.033 + 0.065 * t) + vec3f(0.0, uv.y * h, 0.0);
+    let pixel = 2.0 * max(0.0, dot(centre, frame.ahead.xyz)) * length(frame.up.xyz) * frame.size.w;
+    let tip = rain_tip(age, a, pixel);
+    let up = 0.5 + 0.5 * uv.y;
+    centre.y = level + 0.001;
+    extent = (uv.x * tip.x + tip.z * up) * normalize(frame.right.xyz) + vec3f(0.0, up * tip.y, 0.0);
+    fade *= tip.w;
     kind = 1.0;
   }
   let place = centre + extent;
@@ -5655,21 +5777,20 @@ fn scatter_seed(k: u32) -> vec3f {
 @fragment fn fs(f: Fleck) -> @location(0) vec4f {
   let r = length(f.uv);
   let t = f.life.y;
-  let x = f.uv.x;
-  let y = f.uv.y;
   var fade = f.life.z;
   if (f.life.x == 0.0) {
     let rim = 1.0 - smoothstep(0.018, 0.12, abs(r - 0.82));
     let wake = 1.0 - smoothstep(0.02, 0.12, abs(r - 0.61));
     fade *= (rim + 0.37 * wake) * (1.0 - t) * 0.64;
   } else if (f.life.x == 1.0) {
-    let teeth = sin(18.0 * x + f.life.w * 61.0);
-    let lip = 0.86 * x * x - 0.47 + 0.32 * teeth;
-    fade *= (1.0 - smoothstep(lip - 0.23, lip + 0.14, y)) * (1.0 - smoothstep(0.74, 1.0, abs(x)));
+    fade *= rain_glint(f.uv, t / 1.84);
   } else {
-    let p = f.uv * vec2f(21.0, 12.0) + vec2f(f.life.w * 411.0, -t * 7.0);
-    let gap = scatter_seed(u32(i32(floor(p.x))) + u32(i32(floor(p.y))) * 197u);
-    fade *= (1.0 - smoothstep(0.12, 1.0, r)) * (0.23 + 0.74 * smoothstep(0.64, 0.9, gap.x));
+    let p = f.uv * vec2f(2.7, 5.1) + vec2f(f.life.w * 411.0 - t * 3.0, 0.46 * t);
+    let key = bitcast<u32>(i32(floor(p.x)) + i32(floor(p.y)) * 197);
+    let w = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
+    let lo = mix(scatter_seed(key).x, scatter_seed(key + 1u).x, w.x);
+    let hi = mix(scatter_seed(key + 197u).x, scatter_seed(key + 198u).x, w.x);
+    fade *= (1.0 - smoothstep(0.08, 1.0, r)) * (0.04 + 0.28 * smoothstep(0.22, 0.82, mix(lo, hi, w.y)));
   }
   let light = sun.ambient_up.rgb + 0.19 * sun.sun_light.rgb * cloud_shade(f.place);
   let grey = vec3f(0.93, 0.98, 1.0) * dot(light, vec3f(0.2126, 0.7152, 0.0722));
@@ -6438,7 +6559,7 @@ fn wrapped(p: Point, right: vec3f, down: vec3f) -> Coating {
   let footprint = max(length(dx), length(dy));
   let visible = 1.0 - smoothstep(0.11, 0.38, footprint);
   if (visible <= 0.0 || textureDimensions(color_picture).x < 2u || textureDimensions(surface_picture).x < 2u) {
-    return Coating(vec4f(0.0), vec4f(0.5, 0.5, 1.0, 1.0), vec3f(0.0));
+    return Coating(vec4f(0.0), vec4f(0.5, 0.5, 1.0, 1.0), vec3f(0.0), 1.0);
   }
   let n = normalize(p.normal);
   let sides = abs(vec3f(dot(n, p.side_x), dot(n, p.side_y), dot(n, p.side_z)));
@@ -6473,7 +6594,7 @@ fn wrapped(p: Point, right: vec3f, down: vec3f) -> Coating {
   let tangent = (lean - n * dot(lean, n)) * fine;
   let open = mix(1.0, smoothstep(-0.36, 0.53, finish.x), visible);
   let rough = mix(1.0, finish.y * (1.0 - p.uv.x), visible);
-  return Coating(vec4f(color * gain, visible), vec4f(0.5, 0.5, open, rough), tangent);
+  return Coating(vec4f(color * gain, visible), vec4f(0.5, 0.5, open, rough), tangent, finish.x);
 }
 "#
 
@@ -7218,6 +7339,14 @@ fn light_at(p: Point) -> vec4f {
   // the mirror's eye is as far below the floor as the camera is above it
   let view = normalize(eye - p.place);
   // finish surface
+  let rainfall = frame.laid[0].w;
+  if (rainfall > 0.0 && p.surface.y >= 0.0) {
+    // Wet pigment scatters less. Preserve a polish that is already smoother.
+    let exposed = rainfall * smoothstep(-0.25, 0.82, normalize(p.normal).y);
+    s.albedo *= 1.0 - 0.31 * exposed;
+    s.roughness *= 1.0 - 0.38 * exposed;
+    // water in hollows
+  }
   // part: wet floor shading =>
   if (frame.wet.y > 0.0 && !in_mirror && abs(p.place.y - frame.wet.x) < 0.03 && normalize(p.normal).y > 0.95) {
     // water stands where the floor is lowest, and in soft spots a few steps wide
@@ -7654,10 +7783,50 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
     let breaking = smoothstep(0.58,1.12,water.surf.x/max(0.04,q.x));
     breaker = 0.5*impulse*breaking*min(0.85,head*3.6) + 1.9*b.sea*front*breaks;
   }
+  // The last low crest catches in the gaps between shallow stones.
+  // Air enters at the front only. Carry it through the drawdown.
+  if (b.sea > 0.0 && incident > 0.0 && incident < 0.55 && q.x > DRY && q.x < 0.20 && b.shore < 1.6) {
+    let pulse = smoothstep(0.025,0.27,(aim.x-b.level)/incident);
+    let lip = 1.0-smoothstep(0.055,0.20,q.x);
+    breaker += 0.95*b.sea*pulse*lip*smoothstep(0.01,0.06,incident)*(1.0-smoothstep(0.28,0.55,incident));
+  }
+  // A bore runs up a slope much faster than the return flow. The
+  // chart gives the landward distance in seconds at 1.6 m/s.
+  // Limit the run by both the incident head and the time to turn.
+  let rise = b.bottom-b.level;
+  if (incident > 0.55 && b.sea > 0.0 && b.known > 0.0 && rise > 0.0 && rise < min(0.9,1.2*incident) && b.shore > -3.75) {
+    let phase = fract(breaker_turn(0.0,world,water.surf.w + ago*water.surf.z));
+    let distance = max(0.0,-1.6*b.shore);
+    let run = min(6.0,4.8*incident);
+    let outward = min(1.0,phase/0.36);
+    let inward = smoothstep(0.36,0.96,phase);
+    let edge = run*(outward*(2.0-outward)-inward);
+    let sheet = smoothstep(0.0,0.32,edge-distance)*smoothstep(0.55,0.9,incident)*b.sea;
+    if (sheet > 0.0) {
+      let x = vec2i(1,0);
+      let z = vec2i(0,1);
+      let into = vec2f(floor_[within(p-x)].shore-floor_[within(p+x)].shore,
+                       floor_[within(p-z)].shore-floor_[within(p+z)].shore);
+      let way = into/max(0.01,length(into));
+      let speed = run*water.surf.z*(2.0*(1.0-outward)/0.36 - 2.4*sqrt(inward*(1.0-inward)));
+      let depth = max(q.x,0.029*sheet*(1.0-0.55*inward));
+      q = vec4f(depth,mix(q.yz,way*speed*depth,0.42*sheet),q.w);
+      breaker += 4.5*sheet*(1.0-smoothstep(0.15,0.85,edge-distance))*(1.0-inward);
+    }
+  }
   // Only a thin sheet runs beyond still water. Lose the excess
   // momentum with the water so that the front cannot accelerate.
+  // On a gentle slope a ripple can run across more than one dry
+  // cell without ever breaking. Follow its advancing contour there,
+  // keeping only a film. The retreat must drain on its own.
+  let above = b.bottom-b.level;
+  if (b.sea > 0.0 && b.known > 0.0 && above > 0.0 && b.shore > -1.6 && incident > 0.0) {
+    let climb = min(1.2*incident,2.2*max(0.0,aim.x-b.level));
+    let front = smoothstep(0.0,0.025,climb-above);
+    let film = min(0.012,incident*0.16)*front*b.sea*(1.0-breaks);
+    q.x = max(q.x,film);
+  }
   if (b.sea > 0.0 && b.bottom > b.level && q.x > 0.0) {
-    let above = b.bottom-b.level;
     let reach = min(0.9,1.2*incident);
     let film = min(mix(0.01,0.03,breaks),max(0.0,reach-above));
     let left = min(q.x,mix(q.x,film,b.sea*smoothstep(0.0,0.035,above)));
@@ -7672,8 +7841,11 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
   // A newly uncovered column retains a damp stain, even when the
   // water is already below the threshold for a moving sheet.
   let damp = select(pour[j].y,0.0,b.fresh != 0.0);
-  let wet = smoothstep(0.003,0.019,q.x)*b.sea;
-  let stain = max(wet,max(0.0,damp-1.0/144.0));
+  // The upper edge sheds its film first. Lower pores stay dark
+  // through most of the next wave period.
+  let wet = smoothstep(0.002,0.010,q.x)*b.sea;
+  let drying = mix(4.0,1.6,smoothstep(0.0,max(0.03,incident),above));
+  let stain = max(wet,max(0.0,damp-1.0/(60.0*drying)));
   var spray = 0.0;
   if (q.x > DRY) {
     if (grid.walking > 0u && elapsed+1u >= grid.walking) {
@@ -9279,25 +9451,44 @@ struct Film {
   let top = max(water.surf.y + water.stones.w,max(WASH_TOP,0.001));
   let rim = 1.0-smoothstep(0.62,1.0,above/top+0.18*(grain.y-0.5));
   let stain = smoothstep(0.05,0.92,mark.x-0.17*grain.x) * rim;
-  let cover = mix(wet,stain,near) * (0.68 - 0.15 * across * across);
+  let cover = mix(wet,stain,near) * (0.68 - 0.22 * across * across);
   // Stranded foam stays with the stones. Use fixed patches of lace
   // with neutral light and leave the wet rock clear between them.
   let torn = grain.x*0.58 + grain.y*0.42;
   let pieces = smoothstep(0.53,0.65,torn+0.18*min(1.0,mark.y+mark.z));
   // Small ripples move the ends of the lace without breaking.
   // Leave only the bits caught on the last few wet stones.
-  let waterline = 1.0-smoothstep(0.035,0.14,abs(above));
+  let waterline = 1.0-smoothstep(0.045,0.17,abs(above));
   let fresh = smoothstep(0.05,0.19,mark.x)*smoothstep(0.001,0.016,water.surf.x);
   var left = 0.0;
   if (near > 0.0 && mark.x > 0.0) {
     let detail = textureSampleLevel(lace,repeated,world/0.73+grain*0.08,0.0).ba;
-    let bits = smoothstep(0.48,0.62,detail.x*0.65+detail.y*0.35);
-    let caught = waterline*fresh*smoothstep(0.42,0.56,torn);
+    let bits = smoothstep(0.43,0.57,detail.x*0.65+detail.y*0.35);
+    let caught = waterline*fresh*smoothstep(0.37,0.50,torn);
     left = bits*near*max(caught,stain*smoothstep(0.055,0.23,mark.y+mark.z*0.75)*pieces);
   }
   let light = dot(ambient_from(vec3f(0.0,1.0,0.0)),vec3f(0.21,0.72,0.07));
-  let alpha = cover + left*(1.0-cover);
-  return vec4f(vec3f(light*0.93)*(left/max(0.001,alpha)),alpha);
+  // Loose grains ride back down a wet slope. Use the same return
+  // interval as the bore and settle them before the next crest.
+  var gravel = vec2f(0.0);
+  if (water.surf.x > 0.15 && near > 0.0 && above > 0.0 && mark.x > 0.0 && there < 14.0) {
+    let phase = fract(surf_turn(0.0,world));
+    let back = smoothstep(0.36,0.96,phase);
+    let slope = bed_at.zw/max(0.01,length(bed_at.zw));
+    let at = world - slope*(0.72*back);
+    let cell = floor(at*6.0);
+    let drift = textureSampleLevel(lace,repeated,cell*0.063,0.0).ba;
+    let offset = fract(at*6.0) - 0.5 - 0.56*(drift-0.5);
+    let dust = 4.0*back*(1.0-back)*stain*near*smoothstep(0.15,0.3,water.surf.x);
+    let pebble = 1.0-smoothstep(0.07,0.15,length(offset*vec2f(0.83,1.24)));
+    gravel = vec2f(dust*pebble*smoothstep(0.42,0.62,drift.x),0.13+0.12*drift.y-0.48*offset.y);
+  }
+  let alpha = mix(cover,1.0,max(left,gravel.x));
+  // A film reflects a little sky at a grazing angle. Let the last
+  // few flecks stay bright as the stone dries underneath.
+  let sheen = near*stain*across*across*0.16;
+  let bright = left + (sheen+gravel.x*gravel.y)*(1.0-left);
+  return vec4f(vec3f(light)*bright/max(0.001,alpha),alpha);
 }
 "#
 

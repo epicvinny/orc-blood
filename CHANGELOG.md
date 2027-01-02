@@ -27,6 +27,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - River reflections follow the crests of the ribbon up close. The film of foam shades its own edges and leaves strings of bubbles where the current slows.
 
+- A storm wave runs up a beach as one rounded front: the drawn height of the simulated water follows the depth of still water instead of the moving waterline, which had left rows of teeth half a metre high.
 - River foam is seen through an open shutter of a sixtieth of a second and lies in softer, larger strands. The water between them carries its bubbles, and ripples no longer draw hatching where a current fans out.
 - At twilight the sea loses the purple cast where warm and blue sky mix. Moonlit foam and reflections share a brightness limit set by the light on the water.
 
@@ -387,8 +388,19 @@ For those who change the engine: whoever changes something that a game notices w
 - `.High(much)` in a `.GoWith` of `orc make` says how high the feet go: 1 as they do by themselves, 2 for a runner who throws his heels up to his seat, 0.6 for somebody who shuffles. No knee folds further than people's do, however high.
 
 ### Mended
+- Wind stretches spray along breaking crests. A single `Spray` with `bursts` throws a fan in the direction of travel without leaving rings in the air.
+- `Water.rain` darkens and smooths exposed surfaces. Rain gathers in low spots of layered ground and rings disturb the reflected sky.
+- A raindrop raises a low rim for 30 ms and then a single jet. The light it covers falls with its size on screen.
 - Wind draws spray mist out into thin folds. They take their light from the sky and fade into the surface behind them.
 - A burst of spray leaves thin, sky-lit threads. Drops share their light over the distance they fly in a sixtieth of a second and fade at solid surfaces.
+
+- Keep the bubbles over shallow stones sparse as a low crest passes.
+
+- Nearby water reuses its bed through small camera movements and solves a smaller square.
+
+- A breaking wave sends a thin bore up the bank. The return flow takes loose grains down the slope.
+
+- Small waves wet exposed stones without breaking. The thin film drains and the upper edge dries first.
 
 - Shore foam and the wet sheen leave the inside of a hull and high decks dry.
 

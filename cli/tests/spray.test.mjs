@@ -41,6 +41,54 @@ async function samples(code, count) {
   } finally { await browser.close(); }
 }
 
+test('rain fills flat hollows from the bottom with a damp rim', async () => {
+  const v = await samples(`
+    ${part('layers', 'pooled')}
+    ${part('layers', 'rain_ring')}
+    @group(0) @binding(0) var<storage, read_write> out: array<vec4f>;
+    @compute @workgroup_size(1) fn cs(@builtin(global_invocation_id) id: vec3u) {
+      let h = array(0.0, 0.1, 0.34, 0.34, 0.56, 0.70);
+      let rain = select(select(1.0, 0.4, id.x == 2u), 0.0, id.x == 0u);
+      let up = select(1.0, 0.72, id.x == 1u);
+      out[id.x] = vec4f(pooled(h[id.x], up, rain), rain_ring(vec2f(0.0, 0.2), 0.1, rain));
+    }`, 6);
+  assert.equal(v[0] + v[1] + v[4] + v[8] + v[16] + v[20] + v[21], 0);
+  assert.equal(v[12], 1);
+  assert.ok(v[17] > 0 && v[17] < 1);
+  // Neighbouring cells must agree at their shared edge.
+  for (let i = 2; i < v.length; i += 4) assert.ok(v[i] === 0 && v[i + 1] === 0);
+});
+
+test('only a fresh whitecap in a gale lifts a long, low veil', async () => {
+  const v = await samples(`
+    ${part('splash_weather', 'spindrift')}
+    @group(0) @binding(0) var<storage, read_write> out: array<vec4f>;
+    @compute @workgroup_size(1) fn cs(@builtin(global_invocation_id) id: vec3u) {
+      let wind = select(20.0, 11.0, id.x == 0u);
+      let white = select(0.7, 0.0, id.x == 1u);
+      let age = select(0.5, 1.0, id.x == 3u);
+      out[id.x] = vec4f(spindrift(wind, white, age, 0.5), 1.0);
+    }`, 4);
+  assert.ok(v[2] === 0 && v[6] === 0 && v[14] === 0);
+  assert.ok(v[8] > 4 * v[9] && v[9] > 0 && v[10] > 0);
+});
+
+test('a rain rim lasts thirty milliseconds before the narrow jet', async () => {
+  const v = await samples(`
+    ${part('splash_rain', 'rain_tip')}
+    @group(0) @binding(0) var<storage, read_write> out: array<vec4f>;
+    @compute @workgroup_size(1) fn cs(@builtin(global_invocation_id) id: vec3u) {
+      let age = array(0.015, 0.015, 0.030, 0.060, 0.090, 0.015)[id.x];
+      let seed = vec3f(f32(id.x % 2u));
+      out[id.x] = rain_tip(age, seed, select(0.0001, 0.020, id.x == 5u));
+    }`, 6);
+  assert.ok(Math.abs(v[1] - 0.003) < 1e-6 && Math.abs(v[5] - 0.008) < 1e-6);
+  assert.ok(v[2] < 0 && v[6] > 0 && v[3] < v[7]);
+  assert.ok(v[11] < 1e-6 && v[19] < 1e-6);
+  assert.ok(v[12] < v[0] && v[13] > v[5] && v[15] > 0);
+  assert.ok(v[23] > 0 && v[23] < v[7]);
+});
+
 test('mist keeps the cool sky tint and fades with the daylight', async () => {
   const values = await samples(`
     ${part('splash_drops', 'mist_light')}

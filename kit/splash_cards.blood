@@ -49,6 +49,6 @@ pub struct Spray {
     pub steady: bool = false
     /// Height in metres of a torn rim. A steady rim follows its source.
     pub crown: f32 = 0.0
-    /// Throw nearby drops together in pulses from a steady source.
+    /// Pulse a steady source. A single blow throws a fan with no rings.
     pub bursts: bool = false
 }

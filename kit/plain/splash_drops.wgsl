@@ -35,24 +35,37 @@ fn mist_light(sky: vec3f, above: vec3f) -> vec3f {
 
 // Neighbouring strips share each edge. Their tops curl outwards, so the
 // hole in the middle stays open even when seen from above.
-fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radius: f32, high: f32) -> Drop {
+fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radius: f32, high: f32, wave: bool) -> Drop {
   let steady = source.y < 0.0;
   let u = (f32(index - 44u) + 0.5 * (uv.x + 1.0)) * (2.0 * PI / 16.0);
   let v = uv.y * 0.5 + 0.5;
-  let t = saturate(root.w / (0.12 + 0.42 * sqrt(high)));
+  let duration = select(0.12 + 0.42 * sqrt(high), 2.0 * sqrt(2.0 * high / 9.81), wave);
+  let t = saturate(root.w / duration);
   let growth = select(4.0 * t * (1.0 - t), 1.0, steady);
-  let forward = velocity.xz / max(0.001, length(velocity.xz));
+  let forward = select(vec2f(1.0, 0.0), velocity.xz / max(0.001, length(velocity.xz)), length(velocity.xz) > 0.001);
   let ray = vec2f(cos(u), sin(u));
   let front = dot(ray, forward);
   let turn = toss(source.x).x * 6.28 + root.w * 5.0;
-  let lip = 0.77 + 0.31 * front + 0.35 * sin(5.0 * u + turn) + 0.22 * sin(7.0 * u - turn);
+  let curl = 0.35 * sin(5.0 * u + turn) + 0.22 * sin(7.0 * u - turn);
+  let lip = 0.77 + 0.31 * front + curl;
   let spread = select(t * (0.043 + 0.11 * velocity.w), 0.0, steady);
   let width = radius + spread + v * (0.014 + high * 0.49) * growth * (0.56 + 0.47 * lip);
   let side = ray * width + velocity.xz * select(root.w * 0.58, 0.0, steady);
-  let place = root.xyz + vec3f(side.x, -0.014 + v * high * lip * growth, side.y);
-  let fade = source.w * select(smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.62, 1.0, t)), 1.0, steady);
+  var place = root.xyz + vec3f(side.x, -0.014 + v * high * lip * growth, side.y);
+  var fade = source.w * select(smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.62, 1.0, t)), 1.0, steady);
+  if (wave) {
+    // A wave breaks against one face. Spread a sheet across the face
+    // and carry the loose lip downwind while its foot stays at the blow.
+    let across = u / PI - 1.0;
+    let axis = vec2f(-forward.y, forward.x);
+    let reach = radius + v * (0.16 + 0.53 * high) * growth;
+    let tip = (0.85 + 0.26 * curl) * (1.0 - across * across);
+    let offset = axis * (across * reach) + v * (velocity.xz * (root.w * 0.78) + forward * (curl * reach * 0.35));
+    place = root.xyz + vec3f(offset.x, -0.04 + v * high * tip * growth, offset.y);
+    fade *= 1.0 - smoothstep(0.22, 0.68, t);
+  }
   let clip = select(vec4f(0.0, 0.0, -1.0, 1.0), frame.matrix * vec4f(place, 1.0), fade > 0.001);
-  return Drop(clip, place, vec2f(u, v), vec3f(fade, 3.0, turn), vec2f(root.w, 0.0));
+  return Drop(clip, place, vec2f(u, v), vec3f(fade, 3.0, turn), vec2f(root.w, select(0.0, 1.0, wave)));
 }
 
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) root: vec4f, @location(1) velocity: vec4f,
@@ -60,7 +73,8 @@ fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radiu
   let index = i / 6u;
   let j = i % 6u;
   let uv = vec2f(select(-1.0, 1.0, j == 1u || j == 2u || j == 4u), select(-1.0, 1.0, j == 2u || j == 4u || j == 5u));
-  if (index >= 44u && shape.x > 0.0) { return rim(index, uv, root, velocity, source, drift.z, shape.x); }
+  let wave = source.y > 0.0 && shape.y > 0.5;
+  if (index >= 44u && shape.x > 0.0) { return rim(index, uv, root, velocity, source, drift.z, shape.x, wave); }
   let seed = f32(index) + source.x;
   let random = toss(seed);
   let mist = drift.w > 0.0 && index % 30u == 0u;
@@ -89,7 +103,8 @@ fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radiu
   let out = vec3f(cos(theta), 0.0, sin(theta));
   let speed = velocity.xyz + out * (velocity.w * sqrt(a.y)) + vec3f(0.0, source.z * (0.26 + 0.74 * a.z), 0.0);
   let life = max(0.01, 2.0 * speed.y / 9.81);
-  let ring = !steady && clock > life;
+  // A crest will have left the point of impact when its drops return.
+  let ring = !steady && !wave && clock > life;
   let t = min(clock, life);
   var fade = source.w;
   var centre = root.xyz + out * start + t * (speed - vec3f(0.0, 4.905 * t, 0.0));
@@ -121,15 +136,15 @@ fn rim(index: u32, uv: vec2f, root: vec4f, velocity: vec4f, source: vec4f, radiu
     let pixel = max(0.0, dot(centre, frame.ahead.xyz)) * length(frame.up.xyz) * frame.size.w;
     let velocity_now = speed - vec3f(0.0, 9.81 * t, 0.0);
     let depth = max(0.1, dot(centre, frame.ahead.xyz));
-    let ray = select(frame.ahead.xyz, centre / depth, burst);
+    let ray = select(frame.ahead.xyz, centre / depth, burst || wave);
     let flat = velocity_now - ray * dot(velocity_now, frame.ahead.xyz);
     let pace = length(flat);
     y = select(y, flat / max(0.0001, pace), pace > 0.0001);
     x = cross(y, frame.ahead.xyz);
-    if (burst) {
+    if (burst || wave) {
       let drop = drop_trace(0.001 + 0.002 * random.x * random.x, 2.0 * pixel, pace);
       // A stretched sheet pinches down to the same drop as its neighbours.
-      let sheet = select(0.0, 1.0 - smoothstep(0.045, 0.22 + 0.09 * random.z, t), ribbon);
+      let sheet = select(0.0, 1.0 - smoothstep(0.045, 0.22 + 0.09 * random.z, t), ribbon || (wave && random.z > 0.6));
       let span = (0.009 + 0.016 * random.z) * sheet;
       radius = max(drop.x, span);
       let reach = drop.y + sheet * pace * (0.018 + 0.014 * random.y);
@@ -194,6 +209,10 @@ fn vapour(p: vec2f) -> f32 {
     let fingers = smoothstep(0.35, 0.64, 0.53 * loose + 0.47 * lace + 0.10 - 0.32 * v);
     let contact = 0.2 * (1.0 - smoothstep(0.0, 0.34, v));
     fade *= (contact + 0.67 * fingers) * (1.0 - smoothstep(0.74, 1.0, v));
+    if (d.phase.y > 0.5) {
+      fade *= smoothstep(0.0, 0.18, v) * (1.0 - smoothstep(0.52, 1.0, abs(d.uv.x / PI - 1.0)));
+      fade *= 0.64 * smoothstep(0.14, 0.67, 0.44 * loose + 0.56 * lace);
+    }
     lit = vec3f(0.93, 0.98, 1.0) * dot(sky * 0.84 + day * (0.055 + 0.13 * lace), vec3f(0.2126, 0.7152, 0.0722));
   } else if (d.look.y == 2.0) {
     fade *= 1.0 - smoothstep(0.0, 0.22, abs(r2 - 0.7));

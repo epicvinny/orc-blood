@@ -384,6 +384,14 @@ fn light_at(p: Point) -> vec4f {
   // the mirror's eye is as far below the floor as the camera is above it
   let view = normalize(eye - p.place);
   // finish surface
+  let rainfall = frame.laid[0].w;
+  if (rainfall > 0.0 && p.surface.y >= 0.0) {
+    // Wet pigment scatters less. Preserve a polish that is already smoother.
+    let exposed = rainfall * smoothstep(-0.25, 0.82, normalize(p.normal).y);
+    s.albedo *= 1.0 - 0.31 * exposed;
+    s.roughness *= 1.0 - 0.38 * exposed;
+    // water in hollows
+  }
   // part: wet floor shading =>
   if (frame.wet.y > 0.0 && !in_mirror && abs(p.place.y - frame.wet.x) < 0.03 && normalize(p.normal).y > 0.95) {
     // water stands where the floor is lowest, and in soft spots a few steps wide

@@ -129,24 +129,29 @@ fn contact(p: vec3f) -> f32 {
   let right = normalize(frame.right.xyz);
   let up = normalize(frame.up.xyz);
   var hit = false;
+  var since = age;
+  var lean = 0.0;
   if ((flags & 1u) != 0u) {
     // A short swept segment. Stop at the first visible crossing, not
     // behind the surface. A raindrop spreads out at the contact.
-    let back = velocity * min(t, 0.034);
+    let span_back = min(t, select(0.034, 0.090, k == RAIN));
+    let back = velocity * span_back;
     let now = contact(p);
     if (now <= 0.0) {
       let was = contact(p - back);
       if (was <= 0.0 || was > 1e5) { return out; }
       let along = -now / max(was - now, 0.00001);
       p -= back * along + frame.ahead.xyz * 0.015;
-      fade *= 1.0 - along;
       if (k == RAIN) {
         hit = true;
-        width = (0.028 + 0.035 * along) * (0.8 + 0.4 * b.x);
-        long = 0.031 * (1.0 - along * along);
-        p.y += 0.42 * long;
-        fade *= 1.0 - smoothstep(4.0, 9.0, reach);
-      }
+        since = along * span_back;
+        let tip = rain_tip(since, b, 4.0 * reach * length(frame.up.xyz) * frame.size.w);
+        width = 2.0 * tip.x;
+        long = tip.y;
+        lean = tip.z;
+        p.y += 0.5 * long;
+        fade *= tip.w * (1.0 - smoothstep(4.0, 9.0, reach));
+      } else { fade *= 1.0 - along; }
       end = vec3f(0.0);
     }
   }
@@ -172,11 +177,11 @@ fn contact(p: vec3f) -> f32 {
     p -= end * 0.5;
   }
   let dr = (side * q.x * width + vec2f(-side.y, side.x) * q.y * long) * 0.5;
-  out.clip = frame.matrix * vec4f(p + right * dr.x + up * dr.y, 1.0);
+  out.clip = frame.matrix * vec4f(p + right * (dr.x + 0.5 * (q.y + 1.0) * lean) + up * dr.y, 1.0);
   out.corner = q;
   out.centre = p;
   out.light = vec4f(e.look.rgb, fade);
-  out.look = vec4f(select(e.origin.w, f32(RAIN_HIT), hit), age, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
+  out.look = vec4f(select(e.origin.w, f32(RAIN_HIT), hit), since, select(phase, 6.2831853 * start, k == FLAME || k == HEAT), width);
   return out;
 }
 

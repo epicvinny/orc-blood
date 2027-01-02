@@ -403,8 +403,9 @@ includes a steady fall and its foam. Only a change from that current
 adds lift, slope, speed, foam or air. A receding wave leaves a wet
 line that fades as the grains dry.
 
-The square is 48 m across. It has 384 cells across at cinema, 256 at
-high and 192 at medium. Low leaves it out. The last four metres fade
+The square is 40 m across. It has 288 cells across at cinema, 224 at
+high and 160 at medium. Low leaves it out. It follows the eye in
+strips of about a metre to reuse the bed. The last four metres fade
 back to the waves and river. Give `p.time` in seconds, including the
 part of a step drawn. A first view or a cut warms up 100 steps.
 A quiet inland reach can start straight from its chart. The water
@@ -449,9 +450,16 @@ Cells run across, then down. A negative width mirrors the strip. Use `floor` for
 For flying drops push a `kit.Spray` into `p.sprays` with age in seconds and up to 60 drops. A steady source can add mist and wind.
 Set `bursts: true` to throw groups of drops from a steady source. Set `crown` to a height in metres to use
 the last 16 of the 60 places for a torn rim. It opens once on impact or follows a steady source.
+For a wave hitting a wall, use `bursts: true` without `steady`. Give `speed` the direction of the spray,
+`crown` its height and `lift` the takeoff speed of the highest drops. They leave no rings on a moving crest.
+
+`Water.rain` from zero to one also wets upward-facing surfaces. On layered ground the blue height
+channel decides where water collects. Flat hollows darken first, then reflect the sky through expanding rings.
+The wetting uses the same texture reads as dry ground and needs no extra pass.
 Set `p.sea_spray = true` for rain to strike the sea and wind above 11 m/s to tear spray off crests.
 For falling rain, give a `.Rain` emitter the width of the drop in metres (try `size: 0.0015`)
 and the exposure time in seconds (`trail: 0.02`). Set `collide: true` for small crowns on solid surfaces.
+On water and solids the rim rises 3 to 8 mm and lasts 30 ms. A single jet follows it for 60 ms.
 It uses the water's rain and wind on high and cinema when the eye is within 14 m above sea level.
 Allow up to 256 of each kind in one picture. Spray alone needs no files. Cards draw in the order supplied.
 When leaving out distant sources in draw, use `let eye = p.inspection ?? p.camera` after setting the game camera.
@@ -1579,7 +1587,7 @@ Keep meshes small (65536 corners at most). In one WebAssembly run, building a mo
 
 - Pollen, Spark and Flame add light. For a flame use one per tongue, `at` at the foot and `grow` for height divided by width. A lamp is separate, so a dying spark never switches it off.
 - By default `at` is a place in the world. With `from_eye: true` it is an offset from the final camera in world axes, even in a free view. With `wrap` the box follows the eye while the drops keep their paths in the world.
-- Rain, Snow, Leaf, Smoke and Dust use order-independent blending at half size. Heat bends the light behind a source and stays off in calm pictures. For a volume of weather use `wrap` with three positive box lengths. Contacts sample visible depth over the last 34 ms of a path. No unseen floor, off-screen collision or persistent puddle. These are effects only.
+- Rain, Snow, Leaf, Smoke and Dust use order-independent blending at half size. Heat bends the light behind a source and stays off in calm pictures. For a volume of weather use `wrap` with three positive box lengths. Contacts sample visible depth over the last 90 ms of a raindrop's path and 34 ms for other kinds. No unseen floor, off-screen collision or persistent puddle. These are effects only.
 - Use `p.sprites` for a handful of exact paths. The soft target and its resolve cost a pass even with a single puff, and many wide, overlapping puffs can cost more than thousands of sparks.
 
 **Lit fog.** Say `fn fog() -> bool { true }` and in draw set `p.fog = .Some(kit.Fog { reach: 48.0, dust: 0.001, banks: [kit.FogBank { at: kit.UP, radii: kit.vec3(15.0, 1.0, 5.0), density: 0.06 }] })`. Place up to eight soft banks in world metres. To part the mist around a walker, set `fog.clear = .Some(kit.See { at: feet.plus(kit.UP), wide: 3.0 })`. The opening is a sphere in metres, with a soft rim. It affects only the banks, leaving the dust and light shafts alone. Density and dust are extinction per metre. Set dust to zero for the banks alone. Set sun or lamps to zero to leave out that light. The main eye sees shafts where the sun and selected lamps shine between shadows. Use this in place of beams. Mist for the far hills can stay. Three passes only when in use. The grid ends at reach, so use the shortest distance that covers what matters. A small shaft or lamp far away may spread across a cell.

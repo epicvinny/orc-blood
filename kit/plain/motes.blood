@@ -31,7 +31,7 @@ priv fn Painter.mote_group(mut p: Painter, group: u32, image: u32) {
     p.out.group(group, MOTE_LAYOUT, [(.Storage, SOURCES), (.Texture, image), (.Sampler, SMOOTH)])
 }
 priv fn Painter.mote_pipeline(mut p: Painter, id: u32, text: str, move targets: Vec<render.Format>) {
-    p.out.shader(id + 10, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$FOG_SHADOW_WGSL$MOTES_WGSL$text")
+    p.out.shader(id + 10, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$FOG_SHADOW_WGSL$SPLASH_RAIN_WGSL$MOTES_WGSL$text")
     p.out.pipeline(id, render.Pipeline { shader: id + 10, layouts: [FRAME_LAYOUT, p.light.layout(), DEPTH_LAYOUT, MOTE_LAYOUT], targets, cull: 0, blend: 2 })
 }
 priv fn Painter.fit_motes(mut p: Painter, soft: bool, glow: bool) {
