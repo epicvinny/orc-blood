@@ -600,7 +600,8 @@ priv fn Strider.walks<G: Ground>(mut s: Strider, steer: Steer, hero: Vec3, body:
             let (left, other) = ((1.0 - part) / rounds, s.feet[1 - i].beat < 1.0)
             // It lifts before the next step would stretch the leg. One that has just come down bears the turn for a while.
             let strain = s.strain(f.at, f.yaw, body.plus(s.speed.times(STEP)), size)
-            let strained = part > 0.06 && (twist.abs() > 0.8 && f.beat > 0.5 || strain > 1.0)
+            // one that has just come down may be strained a little more: the hips give way for it, and it isn't taken away before it bore him
+            let strained = part > 0.06 && (twist.abs() > 0.8 && f.beat > 0.5 || strain > 1.0 + 0.08 * (1.0 - 2.0 * f.beat).max(0.0))
             // who walks has one of them on the ground, but nobody is held back by one that is far behind him
             // Push off the back foot until the front one can take the weight.
             let holds = s.pivot > 0 && i == s.outside

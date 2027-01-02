@@ -59,19 +59,21 @@ fn Painter.frame_pipelines(mut p: Painter) {
         p.out.buffer(OLD_FRAME, p.frame_room(), render.UNIFORM)
         p.out.layout(MOVE_LAYOUT, [.Uniform, .Storage, .Uniform])
     }
-    if want.pyramid {
-        p.out.layout(RANGE_READ, [.Texture])
-        for i in 0..2u32 {
-            let code = if i == 0 {
-                FRAME_RANGE_WGSL.replace("texture_2d<f32>", "texture_depth_2d").replace("textureLoad(ranges, at, 0).xy", "vec2f(textureLoad(ranges, at, 0))")
-            } else { FRAME_RANGE_WGSL.clone() }
-            p.out.shader(RANGE_SHADER + i, code)
-            p.out.pipeline(RANGE_PASS + i, render.Pipeline { shader: RANGE_SHADER + i, layouts: [if i == 0 { DEPTH_LAYOUT } else { RANGE_READ }], targets: [.Rg16Float], cull: 0 })
-        }
-    }
+    if want.pyramid { p.range_pipelines() }
     if want.history {
         p.out.shader(HISTORY_SHADER, FRAME_HISTORY_WGSL)
         p.out.pipeline(HISTORY_PASS, render.Pipeline { shader: HISTORY_SHADER, layouts: [ONE_LAYOUT, DEPTH_LAYOUT], targets: [.Rgba16Float], cull: 0 })
+    }
+}
+
+fn Painter.range_pipelines(mut p: Painter) {
+    p.out.layout(RANGE_READ, [.Texture])
+    for i in 0..2u32 {
+        let code = if i == 0 {
+            FRAME_RANGE_WGSL.replace("texture_2d<f32>", "texture_depth_2d").replace("textureLoad(ranges, at, 0).xy", "vec2f(textureLoad(ranges, at, 0))")
+        } else { FRAME_RANGE_WGSL.clone() }
+        p.out.shader(RANGE_SHADER + i, code)
+        p.out.pipeline(RANGE_PASS + i, render.Pipeline { shader: RANGE_SHADER + i, layouts: [if i == 0 { DEPTH_LAYOUT } else { RANGE_READ }], targets: [.Rg16Float], cull: 0 })
     }
 }
 
