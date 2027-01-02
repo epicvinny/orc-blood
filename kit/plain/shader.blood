@@ -5061,11 +5061,15 @@ fn vapour(p: vec2f) -> f32 {
   let sky = sun.ambient_up.rgb;
   let day = sun.sun_light.rgb * cloud_shade(d.place);
   var lit = sky + day * (0.42 / PI);
-  var fade = d.look.x * smoothstep(0.0, select(0.012, 0.38, d.look.y == 1.0), gap);
+  var fade = d.look.x * smoothstep(0.0, select(0.012, 0.90, d.look.y == 1.0), gap);
   if (d.look.y == 1.0) {
-    let p = d.uv * 2.6 + vec2f(d.look.z * 67.0, d.phase.x * 0.68);
-    let density = vapour(p) * 0.65 + vapour(p * 2.7 - vec2f(0.0, d.phase.x)) * 0.35;
-    fade *= (1.0 - smoothstep(0.0, 1.0, r2)) * (0.26 + 0.74 * density);
+    // A fold of the same vapour tears the puff into wisps. Between them
+    // one sees the rock, or many puffs would close up to a white wall.
+    let p = d.uv * 1.7 + vec2f(d.look.z * 67.0, d.phase.x * 0.3);
+    let fold = vec2f(vapour(p + 7.3), vapour(p + 31.7)) - 0.5;
+    let density = vapour(p + fold * 1.5) * 0.55 + vapour(p * 2.4 + fold * 2.2) * 0.30 + vapour(p * 5.3 - fold) * 0.15;
+    let body = 1.0 - r2;
+    fade *= body * smoothstep(0.34, 0.80, density + 0.24 * body - 0.08);
     lit = vec3f(0.96, 0.99, 1.0) * dot(sky + day * 0.14, vec3f(0.2126, 0.7152, 0.0722));
   } else if (d.look.y == 2.0) {
     fade *= 1.0 - smoothstep(0.0, 0.22, abs(r2 - 0.7));
