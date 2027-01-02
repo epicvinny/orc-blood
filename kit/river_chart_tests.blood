@@ -1,0 +1,15 @@
+namespace kit
+
+test "a chart follows the diagonal of the drawn bed and surface" {
+    let cuts = [RiverCut { at: vec3(0.0, 4.0, 0.0), wide: 2.0 }, RiverCut { at: vec3(0.0, 4.0, -2.0), wide: 2.0 }]
+    let line = Drift { beat: 0.0, first: 1.0, second: 2.0 }
+    let wet = RiverCell {}
+    let shelf = RiverCell { over: 1.0, deep: 0.8 }
+    let r = river_of(cuts, 2, [wet, wet, wet, shelf]).charted(0, [line, line])
+    assert r.points(0.1).len() == 4
+    let .Some(a) = r.at(0.0, -1.0) else { assert false ; return }
+    assert a.level == 4.0 && a.cell.deep == 0.5
+    let .Some(b) = r.at(0.5, -1.5) else { assert false ; return }
+    assert b.level == 4.5 && (b.cell.deep - 0.65).abs() < 0.0001
+    assert river_of(cuts, 2, [wet, wet, wet, shelf]).charted(0, [line]).across() == 0
+}

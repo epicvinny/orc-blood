@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- `River.charted` takes measured flow, relief and drift from linear maps. The rules follow the triangles of the near ribbon.
+
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
 - `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.
 
@@ -29,6 +31,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 ### Breaks
+
+- Rivers and breaking waves carry patches of foam that thin at the edges and take their light from the scene. Check the old strengths of `river_foam` and `surf_foam`. No change to existing cuts or cells is needed.
 
 - With local light and `mirrors`, nearby light boxes now show in the reflection of the sky and ground. Check the colours on smooth metal. Leave a box's `cover` at zero for a damp floor that should add no silhouette.
 

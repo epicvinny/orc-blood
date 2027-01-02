@@ -96,15 +96,6 @@ fn mirrored(uv: vec2f, start: f32, way: vec3f, rough: f32) -> vec3f {
   return mix(sky_along(way, blur), land, share);
 }
 
-// Threads of foam with holes between them, 0 to 1. Their size goes with the distance, so that a pixel can show them; `fine`: metres that it covers.
-fn threads(world: vec2f, fine: f32) -> f32 {
-  let size = clamp(log2(max(fine, 0.0001) / 0.035) * 0.5, 0.0, 3.0);
-  let wide = 3.1 * exp2(2.0 * floor(size));
-  let small = textureSampleLevel(lace, repeated, world / wide, 0.0);
-  let large = textureSampleLevel(lace, repeated, world.yx / (wide * 4.0) + 0.3, 0.0).r;
-  return mix(small.r * 0.75 + small.g * 0.25, large, fract(size) * 0.8 + 0.2);
-}
-
 // The net of light that the sun throws through the ripples on the ground, 1 on the whole: two pictures of lumps that go over each other, bright where both
 // have their seams. `deep`: metres of water over the ground, `fine`: metres that a pixel covers there.
 fn net_of_light(world: vec2f, deep: f32, fine: f32) -> f32 {
@@ -287,14 +278,19 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let shaded = mix(vec3f(1.0), stones, bank);
   var color = mix(inside * mix(shaded, vec3f(1.0), max(fresh, shelf)), sky * shaded, mirror) + glint;
 
-  // foam: thick it is white all over, and where it gets old only threads of it are left
-  if (much > 0.01) {
-    // Outside the breakers most water never needs either of the two foam samples.
-    var web = p.web.w;
-    if (web < 0.0) { web = threads(p.web.xy, p.web.z); }
-    let cover = smoothstep(1.0 - much, 1.3 - much, web) * saturate(much * 3.0);
-    let bubbles = mix(vec3f(1.0), vec3f(0.75, 0.87, 0.95) * (0.25 + 0.42 * web + 0.42 * p.web.x), fresh);
-    color = mix(color, water.paint.rgb * (sunny / PI * nl + ambient_from(n) * (1.0 + fresh)) * bubbles, cover * mix(0.94, 0.92, fresh));
+  // Fresh crests and last turn's lace have the same substance as a river.
+  let local = live_at(p.place.xz + sun.eye.xz);
+  let fresh_foam = max(much, local.foam * local.share);
+  if (fresh_foam + local.old * local.share > 0.01) {
+    let drift = mix(water.wind.xy * 0.02, local.flow, local.share);
+    let width = max(p.web.z, 0.0001);
+    let froth = foam_at(p.web.xy, drift, fresh_foam, local.old * local.share, far, vec2f(width, 0.0), vec2f(0.0, width));
+    let top = normalize(n - vec3f(froth.lean.x, 0.0, froth.lean.y));
+    let air = max(local.air * local.share, froth.air * froth.cover);
+    let milk = milky(vec3f(0.0), air * air);
+    color = mix(color, day * milk / (milk + 1.0), air * 0.26);
+    let lit = sunny / PI * saturate(dot(top, sun.to_sun.xyz)) + ambient_from(top);
+    color = mix(color, water.paint.rgb * lit * froth.colour, froth.cover);
   }
   // it goes out at the shore without an edge
   return vec4f(min(through_air(color, p.place), vec3f(20000.0)), smoothstep(0.0, water.absorbs.w, deep));
