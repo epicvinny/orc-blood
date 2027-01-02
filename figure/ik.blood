@@ -132,6 +132,34 @@ fn Figure.fold(mut f: Figure, b: Body, root: u64, joint: u64, change: LimbTurn, 
     }
 }
 
+/// Which way a hand has gone when `much` of its way from `from` to `to` is done. Up to 110 degrees it takes the shortest. Two ways almost opposite have
+/// none: the least change would send the arm round the other side of the body in one step. There it goes by `out`.
+fn swung(from: model.Vec3, to: model.Vec3, out: model.Vec3, much: f32) -> model.Vec3 {
+    let short = model.Quat {}.slerp(model.arc(from, to), much).turned(from)
+    let bow = part((-0.34 - from.dot(to)) / 0.60)
+    if !(bow > 0.0) { return short }
+    let most = bow * bow * (3.0 - 2.0 * bow)
+    let chord = from.times(1.0 - much).plus(to.times(much))
+    let beside = across(out, to.minus(from), model.Vec3 { y: 1.0 }).times(3.6 * much * (1.0 - much))
+    let way = short.times(1.0 - most).plus(chord.plus(beside).times(most))
+    if is_way(way) { way.normalized() } else { short }
+}
+/// A part of a reach, and not a part of its turns: the hand itself goes so far, outside the body, and the limb is bent anew for where it is. The elbow goes
+/// over from its own way to that of the whole reach. Where these two are opposite it passes where an elbow points by itself.
+fn reach_part(root: model.Vec3, mid: model.Vec3, tip: model.Vec3, whole: LimbTurn, front: model.Quat, side: f32, much: f32) -> Option<LimbTurn> {
+    let (own, goal) = (tip.minus(root), whole.tip.minus(root))
+    if !is_way(own) || !is_way(goal) { return .None }
+    let (from, to) = (own.normalized(), goal.normalized())
+    let way = swung(from, to, front.turned(model.Vec3 { x: 0.6 * side, z: 0.8 }), much)
+    let natural = front.turned(elbow_way(front.inverse().turned(way), side))
+    let before = model.arc(from, way).turned(across(mid.minus(root), from, natural))
+    let after = model.arc(to, way).turned(across(whole.mid.minus(root), to, natural))
+    let apart = 0.5 * (1.0 - before.dot(after))
+    let elbow = before.times(1.0 - much).plus(after.times(much)).plus(natural.times(4.0 * apart * much * (1.0 - much)))
+    let far = own.length() + (goal.length() - own.length()) * much
+    solve_limb(root, mid, tip, root.plus(way.times(far)), .Some(elbow), natural, false)
+}
+
 fn Figure.reaching(mut f: Figure, b: Body, reaches: [Reach]) {
     if reaches.is_empty() || !(f.sized() > 0.000001) { return }
     let front = facing(f.front)
@@ -154,7 +182,10 @@ fn Figure.reaching(mut f: Figure, b: Body, reaches: [Reach]) {
         let at = spot_of(f.places[root])
         let side: f32 = if front.inverse().turned(at).x < 0.0 { -1.0 } else { 1.0 }
         let natural = front.turned(elbow_way(front.inverse().turned(to.minus(at)), side))
-        let .Some(x) = bend(at, spot_of(f.places[joint]), spot_of(f.places[tip]), to, pole, natural) else { continue }
-        f.fold(b, root, joint, x, part(r.much))
+        let (elbow, hand) = (spot_of(f.places[joint]), spot_of(f.places[tip]))
+        let .Some(x) = bend(at, elbow, hand, to, pole, natural) else { continue }
+        let much = part(r.much)
+        if much < 1.0 && reach_part(at, elbow, hand, x, front, side, much) is .Some(some) { f.fold(b, root, joint, some, 1.0) ; continue }
+        f.fold(b, root, joint, x, much)
     } }
 }
