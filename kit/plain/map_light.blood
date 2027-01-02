@@ -51,14 +51,21 @@ fn leaf_sky(shine: vec4f, piece: f32) -> vec3f {
 }
 "#
 
-// Light that reaches the depth of a plant has gone through other leaves: it is never quite gone, and green.
-// A leaf with two sides. The one away from the sun gets only what goes through. Deep in the plant little sky is left, and least
-// of all to shine back from the wax, or a grey veil would fill every gap.
+// A spray shares an upward normal. Looking into the sun must light its thin edges even
+// there. Use the angle of the eye, independent of the wind and the size of a pixel.
+// Light scattered back up from the ground reaches both sides, even out of direct sun.
 priv const LEAF_BACK: str = r#"let back = saturate(-dot(n, sun.to_sun.xyz));
-    let glare = pow(saturate(-dot(view, sun.to_sun.xyz)), 5.0);
-    let through = select(0.55 * back + 0.75 * glare, p.sky.y * (1.10 * back + 0.40 * glare), told);
-    c += s.albedo * select(vec3f(0.88, 1.0, 0.90), vec3f(0.96, 1.00, 0.70), told) * sun.sun_light.rgb * (shade * select(s.occlusion, mix(1.0, more.r, 0.6), told) * through / PI);
-    if (told) { c += s.albedo * ambient_from(-s.normal) * (0.45 * p.sky.y * s.occlusion); }"#
+    let towards = saturate(-dot(view, sun.to_sun.xyz));
+    let forward = towards * towards;
+    let through = select(0.55, 1.05, told) * back + forward * (0.36 + 0.66 * forward);
+    let light = sun.sun_light.rgb;
+    let filtered = vec3f(min(light.r, light.g) * 0.78, light.g, light.b);
+    // Between blades, light from the rest of the tuft fills the shaded side.
+    // Its colour varies less than the paint along any single blade.
+    let scattered = sun.ambient_down.rgb + sun.ambient_up.rgb * select(1.72 - 1.28 * shade, 0.34, told);
+    let tuft = 0.36 * sqrt(max(s.albedo, vec3f(0.0)));
+    let returned = select(tuft, s.albedo, told) * scattered * s.occlusion;
+    c += p.sky.y * (returned + s.albedo * filtered * (through * shade * mix(0.55, 1.0, more.r) / PI));"#
 
 fn map_light(leaves: bool, triplanar: bool = false) -> str {
     // A whole spray can share one normal. Its broad reflection must follow the
@@ -76,7 +83,7 @@ fn map_light(leaves: bool, triplanar: bool = false) -> str {
             .replace("let light = light_at(p);", "${LEAF_SIDE.replace("PLACE", "p.place").replace("TOLD", "p.sky.z > 0.5")}\n  point_ = sqrt(length(face));\n  let light = light_at(p);")
             .replace(COLOR_READ, "let told = p.sky.z > 0.5; let paint = textureSampleBias(color_picture, pictures, p.uv, $LEAF_SHARP);")
             .replace(NORMAL_READ, "let data = textureSampleBias(surface_picture, pictures, p.uv, $LEAF_SHARP); let slopes = data.rg * 2.0 - 1.0; let bump = select(vec3f(slopes * 0.55, 1.0), vec3f(slopes, -1.0), told);")
-            .replace("s.occlusion = more.r * seen;", "s.occlusion = select(more.r * seen * p.sky.x, mix(0.10, 1.0, pow(more.r * p.sky.x, 0.60)) * mix(1.0, seen, 0.5), p.sky.z > 0.5);")
+            .replace("s.occlusion = more.r * seen;", "s.occlusion = select(mix(0.42, 1.0, more.r) * seen * p.sky.x, mix(0.10, 1.0, pow(more.r * p.sky.x, 0.60)) * mix(1.0, seen, 0.5), told);")
             .replace("let ao = vec3f(s.occlusion);", "let ao = s.occlusion * select(vec3f(1.0), mix(vec3f(0.80, 1.06, 0.72), vec3f(1.0), s.occlusion), wax.y < 1.0);")
             .replace("let f0 = mix(vec3f(0.04), s.albedo, s.metallic);\n  let f = f0 + (max(vec3f(1.0 - s.roughness), f0) - f0)", "let f0 = mix(vec3f(wax.x), s.albedo, s.metallic);\n  let f = f0 + (min(max(vec3f(1.0 - s.roughness), f0), vec3f(wax.y)) - f0)")
             .replace("mirror * f * s.occlusion", "mirror * f * (s.occlusion * veil)")

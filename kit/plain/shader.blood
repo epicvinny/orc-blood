@@ -88,6 +88,7 @@ struct Reflect {
   turn: vec2f,
   sharp: f32,
   edge: f32,
+  nearby: f32,
 }
 @group(2) @binding(0) var<uniform> reflect_: Reflect;
 @group(2) @binding(1) var reflection: texture_2d<f32>;
@@ -124,8 +125,42 @@ fn reflected(way: vec3f) -> vec3f {
   if (frame.more.x <= 0.0) { light = ground; }
   else if (frame.more.x >= 0.25) { light = space; }
   else { light = mix(ground, space, smoothstep(0.0, 0.25, frame.more.x)); }
+  // nearby light
   if (reflect_.mix > 0.0) { light = mix(light, min(reflected(way), vec3f(64.0)), reflect_.mix); }
   return vec4f(light, 1.0);
+}
+"#
+
+pub const AROUND_BOXES_WGSL: str = r#"// Trace once per direction in the small reflection map. The usual smaller sizes
+// then soften the silhouettes on rough metal, including what is behind the eye.
+@group(2) @binding(3) var<uniform> nearby: LocalLight;
+
+fn around_boxes(way: vec3f, sky: vec3f) -> vec3f {
+  if (nearby.amount.z <= 0.0 || nearby.work.w == 0.0) { return sky; }
+  let inverse = select(vec3f(-1.0), vec3f(1.0), way >= vec3f(0.0)) / max(abs(way), vec3f(0.00001));
+  var nearest = 32.0;
+  var tint = vec4f(0.0);
+  var face = vec3f(0.0);
+  for (var i = 0u; i < u32(nearby.work.w); i++) {
+    let box = nearby.boxes[i];
+    let middle = box.centre.xyz * inverse;
+    let extent = box.half_size.xyz * abs(inverse);
+    let start = middle - extent;
+    let end = middle + extent;
+    let enter = max(start.x, max(start.y, start.z));
+    let leave = min(end.x, min(end.y, end.z));
+    // Ignore the box the eye is in. A damp top alone has no sides.
+    if (enter <= 0.0 || enter >= nearest || enter >= leave || box.centre.w == 0.0) { continue; }
+    nearest = enter;
+    let axis = select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), start.y > start.z);
+    face = -sign(way) * select(axis, vec3f(1.0, 0.0, 0.0), start.x == enter);
+    // A grazing ray passes through very little of a crown.
+    let cover = box.centre.w * smoothstep(0.0, 0.04 + 0.75 * (1.0 - box.centre.w), leave - enter);
+    tint = vec4f(box.tint.rgb, cover);
+  }
+  let light = ambient_from(face) + sun.sun_light.rgb * (saturate(dot(face, sun.to_sun.xyz)) / PI);
+  let share = smoothstep(0.0, 0.5, nearest) * (1.0 - smoothstep(18.0, 32.0, nearest));
+  return mix(sky, light * tint.rgb, tint.a * share * saturate(nearby.amount.z));
 }
 "#
 
@@ -379,10 +414,13 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
       if (fresh == 0u) { continue; }
       mask |= bands;
       let weight = f32(fresh) * (1.0 - smoothstep(0.03, 3.24, r2));
-      covered += weight;
       let other = textureLoad(form, p, 0);
+      // A spray returns light from both sides. Only part of its silhouette
+      // hides the sky from the ground, even between two close sprays.
+      let opaque = 1.0 - 0.72 * other.y;
+      covered += weight * opaque;
       let raised = smoothstep(0.009, 0.078, dot(delta, n));
-      contact = max(contact, raised * (1.0 - 0.36 * other.y) * (1.0 - smoothstep(0.03, 0.30, r2)));
+      contact = max(contact, raised * opaque * (1.0 - smoothstep(0.03, 0.30, r2)));
       if (local.amount.x > 0.0) {
         let facing = saturate(-dot(towards, unpack_normal(other.zw)));
         let colour = textureSampleLevel(lit, soft_, (vec2f(p) + 0.5) * frame.size.zw, 0.0).rgb;
@@ -436,7 +474,9 @@ fn gather(pixel: vec2i, place: vec3f, n: vec3f, far: f32, leaf: f32) -> vec4f {
   // extra lamps
   // The roof masks sky, not the fire below it. Leave more of a bright surface in the light.
   let roof = world.a * (0.24 + 0.38 * dark) * (0.65 + 0.35 * saturate(n.y));
-  let blocked = min(0.76, (close.a * mix(1.66, 1.36, surface.y) + roof) * local.amount.y);
+  // The roof and nearby surfaces can hide the same part of the sky.
+  let contact = saturate(close.a * mix(1.66, 0.48, surface.y));
+  let blocked = min(0.76, (contact + roof * (1.0 - contact)) * local.amount.y);
   let fade = 1.0 - smoothstep(32.0, 85.0, far);
   let mirror = mirror_light(place, normal, finish, far, world.rgb);
   let paint = 1.0 - 0.34 * damp;
@@ -518,18 +558,7 @@ struct Probe {
 }
 "#
 
-pub const BOUNCE_HEAD_WGSL: str = r#"// Places in metres relative to this eye, including the boxes.
-struct Block {
-  centre: vec4f, // cover
-  half_size: vec4f, // dampness of the top
-  tint: vec4f,
-}
-struct LocalLight {
-  amount: vec4f, // bounce, corners, mirrors, index of damp box plus one or zero
-  work: vec4f, // directions, steps, probe spacing, boxes
-  boxes: array<Block, 48>,
-}
-@group(2) @binding(0) var<uniform> local: LocalLight;
+pub const BOUNCE_HEAD_WGSL: str = r#"@group(2) @binding(0) var<uniform> local: LocalLight;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
@@ -3156,6 +3185,19 @@ struct LeafPoint {
 
 @fragment fn fs(p: LeafPoint) {
   if (!leaf_shades(p.uv, p.leaf)) { discard; }
+}
+"#
+
+pub const LIGHT_BOXES_WGSL: str = r#"// The field and the reflection map share one list, in metres relative to the eye.
+struct Block {
+  centre: vec4f, // cover
+  half_size: vec4f, // dampness of the top
+  tint: vec4f,
+}
+struct LocalLight {
+  amount: vec4f, // bounce, corners, mirrors, index of damp box plus one or zero
+  work: vec4f, // directions, steps, probe spacing, boxes
+  boxes: array<Block, 48>,
 }
 "#
 

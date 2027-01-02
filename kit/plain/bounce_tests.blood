@@ -244,6 +244,27 @@ test "corner shade can take cover from above without returned light or reflectio
     assert p.wrong.is_empty()
 }
 
+test "the reflection map sees only the boxes of this picture" {
+    let p = Painter.new(2)
+    assert p.around_text() == AROUND_WGSL
+    p.needs_bounce()
+    assert p.around_text().contains("light = around_boxes(way, light)")
+    p.prepare([])
+    let q = kit.Picture.new()
+    q.indirect = .Some(kit.Indirect { blocks: [test_ground()], bounce: 0.0, corners: 0.0 })
+    let with_boxes = painted(mut p, q, 640, 360)
+    assert (with_boxes.any { c => c.code == 3 && c.words[0] == REFLECT && std.f32.from_bits(c.words[9]) == 1.0 })
+    q.indirect = .None
+    let clear = painted(mut p, q, 640, 360)
+    assert (clear.any { c => c.code == 3 && c.words[0] == REFLECT && c.words[9] == 0 })
+    assert p.wrong.is_empty()
+}
+
+test "cutouts pass light to the ground and contact shades only the sky left by a roof" {
+    assert BOUNCE_WGSL.contains("covered += weight * opaque;") && BOUNCE_WGSL.contains("raised * opaque")
+    assert BOUNCE_WGSL.contains("contact + roof * (1.0 - contact)")
+}
+
 test "contact shade alone needs no boxes, reflection field or second draw of the ground" {
     let p = Painter.new(0)
     p.needs_bounce()

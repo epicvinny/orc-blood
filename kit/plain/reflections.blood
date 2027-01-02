@@ -23,12 +23,26 @@ struct Reflections {
 }
 
 /// What never changes, at the opening.
+fn Painter.around_text(p: Painter) -> str {
+    if !p.bounce.enabled { return AROUND_WGSL.clone() }
+    let sky = AROUND_WGSL.replace("// nearby light", "if (reflect_.nearby > 0.0) { light = around_boxes(way, light); }")
+    "$LIGHT_BOXES_WGSL$AROUND_BOXES_WGSL$sky"
+}
+
+priv fn Painter.bind_reflection(mut p: Painter, group: u32, picture: u32) {
+    let items: Vec<(render.Binding, u32)> = [(.Uniform, REFLECT), (.Texture, picture), (.Sampler, REPEAT)]
+    if p.bounce.enabled { items.push((.Uniform, FIELD_DATA)) }
+    p.out.group(group, REFLECT_LAYOUT, items)
+}
+
 fn Painter.prepare_reflections(mut p: Painter) {
-    p.out.layout(REFLECT_LAYOUT, [.Uniform, .Texture, .Sampler])
+    let kinds: Vec<render.Binding> = [.Uniform, .Texture, .Sampler]
+    if p.bounce.enabled { kinds.push(.Uniform) }
+    p.out.layout(REFLECT_LAYOUT, kinds)
     p.out.buffer(REFLECT, 32, render.UNIFORM)
     p.out.texture(NO_REFLECTION, 1, 1, 1, 1, .Rgba8, render.SAMPLED)
     p.out.write_texture(NO_REFLECTION, 0, 0, 1, 1, 4, [0u8, 0, 0, 255])
-    p.out.group(REFLECT_GROUPS, REFLECT_LAYOUT, [(.Uniform, REFLECT), (.Texture, NO_REFLECTION), (.Sampler, REPEAT)])
+    p.bind_reflection(REFLECT_GROUPS, NO_REFLECTION)
 }
 /// The game's files. More than there is room for are told of.
 fn Painter.reflections_are(mut p: Painter, files: [str]) {
@@ -64,14 +78,18 @@ fn Painter.reflection_picture(mut p: Painter, head: texture.Info, result: [u8], 
         let (from, w, h) = (head.levels[i].offset, head.levels[i].width, head.levels[i].height)
         p.out.write_texture(id, i.to_u32(), 0, w, h, w * 4, result[from..from + w.to_u64() * h.to_u64() * 4])
     }
-    p.out.group(REFLECT_GROUPS + 1 + k.to_u32(), REFLECT_LAYOUT, [(.Uniform, REFLECT), (.Texture, id), (.Sampler, REPEAT)])
+    p.bind_reflection(REFLECT_GROUPS + 1 + k.to_u32(), id)
     p.reflections.pictures[k] = .Some((id, head.width, head.height, levels))
     true
 }
 /// Writes the eight reflection numbers into the uniform buffer.
 fn Painter.write_reflection(mut p: Painter, floats: [f32; 8]) {
+    // After a picture with boxes the buffer may still hold them. Only this
+    // picture decides whether they may reach the reflection.
+    let data = floats
+    if p.bounce.active { data[6] = 1.0 }
     let b = std.bytes.Bytes.with_capacity(32)
-    let _ = put(mut b, floats)
+    let _ = put(mut b, data)
     p.out.write_buffer(REFLECT, 0, b.view_of())
 }
 /// The group for the pass of what a mirror sees, with its numbers written. Only the picture decides, never what was before.

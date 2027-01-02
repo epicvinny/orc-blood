@@ -38,7 +38,9 @@ fn outdoor_shader(text: str, extra: str, lamp: str = "", contact: str = "") -> s
         // The relief and contact terms already account for nearby leaves and creases.
         body = body.replace("// mapped sky", "sky_blocked *= 1.0 - 0.74 * saturate(flat_.y);")
         body.push(lamp)
-        if !contact.is_empty() && body.contains("// end: sun shadow sampling") {
+        // A mapped spray already carries the shade along each blade. Its neighbours
+        // would count as a wall against it, changing with every step of the eye.
+        if !contact.is_empty() && body.contains("// end: sun shadow sampling") && !body.contains("fn leaf_sky(") {
             let near = r#"if (unshaded == 0u && p.surface.y >= 0.0) {
     if (shade > 0.0 && dot(flat_, sun.to_sun.xyz) > 0.12) { shade = min(shade, contact_light(p.place, flat_)); }
     s.occlusion *= 1.0 - 0.55 * ground_cover(p.place, flat_, p.at.xy);

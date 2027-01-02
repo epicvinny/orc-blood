@@ -13,6 +13,7 @@ struct Reflect {
   turn: vec2f,
   sharp: f32,
   edge: f32,
+  nearby: f32,
 }
 @group(2) @binding(0) var<uniform> reflect_: Reflect;
 @group(2) @binding(1) var reflection: texture_2d<f32>;
@@ -49,6 +50,7 @@ fn reflected(way: vec3f) -> vec3f {
   if (frame.more.x <= 0.0) { light = ground; }
   else if (frame.more.x >= 0.25) { light = space; }
   else { light = mix(ground, space, smoothstep(0.0, 0.25, frame.more.x)); }
+  // nearby light
   if (reflect_.mix > 0.0) { light = mix(light, min(reflected(way), vec3f(64.0)), reflect_.mix); }
   return vec4f(light, 1.0);
 }
