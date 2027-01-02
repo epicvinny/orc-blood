@@ -372,10 +372,13 @@ struct Sum {
     east: f32 = 0.0
     south: f32 = 0.0
 }
-fn Waves.sum(w: Waves, x: f32, z: f32) -> Sum {
+fn Waves.sum(w: Waves, x: f32, z: f32, radius: f32 = 0.0) -> Sum {
     let out = Sum {}
     for r in w.running {
-        let (s, c) = of_turn(r.x * x + r.z * z + r.turn)
+        let (sine, cosine) = of_turn(r.x * x + r.z * z + r.turn)
+        // Pressure and orbital velocity average over a hull. A point keeps the whole spectrum.
+        let share = 1.0 / (1.0 + radius * radius * (r.x * r.x + r.z * r.z))
+        let (s, c) = (sine * share, cosine * share)
         out.high += r.high * c
         out.x -= r.push_x * s
         out.z -= r.push_z * s
@@ -435,7 +438,10 @@ fn Surf.at(s: Surf, shore: f32, x: f32, z: f32) -> f32 {
 
 /// The water at a place; how high that lies doesn't matter. Where a river runs it is the river's, and at its mouth it goes over into the sea's.
 pub fn Waves.at(w: Waves, place: Vec3) -> WaterSpot {
-    let spot = w.still_at(place)
+    w.under_hull(place, 0.0)
+}
+fn Waves.under_hull(w: Waves, place: Vec3, radius: f32) -> WaterSpot {
+    let spot = w.still_at(place, radius)
     spot.tint = w.water.color
     if !place.is_finite() { return spot }
     if !w.stirred.is_empty() && spot.kind != .Dry {
@@ -459,25 +465,25 @@ pub fn Waves.at(w: Waves, place: Vec3) -> WaterSpot {
 fn Waves.runs(w: Waves, place: Vec3) -> Vec3 { let here = w.still_at(place) ; if here.kind == .River { here.flow.level() } else { Vec3 {} } }
 
 /// The same without what has stirred it.
-priv fn Waves.still_at(w: Waves, place: Vec3) -> WaterSpot {
+priv fn Waves.still_at(w: Waves, place: Vec3, radius: f32 = 0.0) -> WaterSpot {
     for r in w.basin.rivers {
         let .Some(here) = r.at(place.x, place.z) else { continue }
         let spot = here.spot(w.seconds)
         let sea = sea_share(here.level, w.water.level)
         if sea <= 0.0 { return spot }
-        let open = w.sea_at(place)
+        let open = w.sea_at(place, radius)
         let level = spot.level + (open.level - spot.level) * sea
         return WaterSpot {
             level, depth: level - (here.level - here.cell.deep), normal: spot.normal.mix(open.normal, sea).unit()
             flow: spot.flow.times(1.0 - sea * 0.7).plus(open.flow.times(sea)), kind: if sea > 0.5 { .Sea } else { .River }
         }
     }
-    w.sea_at(place)
+    w.sea_at(place, radius)
 }
 /// How much of a river that stands so high is the sea already.
 pub fn sea_share(level: f32, sea: f32) -> f32 { smooth(0.45, 0.05, level - sea) }
 
-priv fn Waves.sea_at(w: Waves, place: Vec3) -> WaterSpot {
+priv fn Waves.sea_at(w: Waves, place: Vec3, radius: f32) -> WaterSpot {
     let rest = w.water.level
     if !(place.x.is_finite() && place.z.is_finite()) { return WaterSpot { level: rest } }
     let (surf, ground) = (w.surf(), w.basin.under(place.x, place.z).ground)
@@ -487,7 +493,7 @@ priv fn Waves.sea_at(w: Waves, place: Vec3) -> WaterSpot {
     for n in 0..5u32 {
         let under = w.basin.under(x, z)
         let part = w.shoaled(rest - under.ground)
-        let s = if part > 0.0 { w.sum(x, z) } else { Sum {} }
+        let s = if part > 0.0 { w.sum(x, z, radius) } else { Sum {} }
         let (miss_x, miss_z) = (place.x - x - part * s.x, place.z - z - part * s.z)
         let (xx, xz, zz) = (1.0 + part * (s.xx - 1.0), part * s.xz, 1.0 + part * (s.zz - 1.0))
         let one = 1.0 / (xx * zz - xz * xz).max(0.15)

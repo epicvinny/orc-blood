@@ -8,6 +8,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Floating hulls average short waves over their length when taking the pressure and speed of the water. A point in the water still feels every wave.
 - **Breaks**. Wind seas have a new directional spectrum. Waves from 0.38 m lift bodies, with four shorter bands drawn by compute. Recheck boats and swimming in saved plays. No change to game code is needed.
 - Offshore whitecaps form at compressing crests in winds above about 6 m/s. They drift, fade over 0.2 to 4 seconds and start with the same history in still pictures as in play. Breakers run up the beach in patches.
 
