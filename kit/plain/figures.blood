@@ -325,21 +325,32 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
     let s = a.seen(between)
     let .Some(r) = c.role(s.file) else { return .None }
     if c.roles[r].guest.is_empty() { return .None }
-    let (low, tall) = (c.roles[r].guest[0].low, c.roles[r].guest[0].tall)
-    let size: f32 = if s.tall > 0.0 && tall > 0.000001 { s.tall / tall } else { 1.0 }
-    let feet: f32 = if s.tall > 0.0 && tall > 0.000001 { low * size } else { 0.0 }
-    let way = kit.way_of(s.yaw, 0.0)
-    c.roles[r].guest[0].figure.size = size
-    c.roles[r].guest[0].figure.at = model.Vec3 { x: s.at.x, y: s.at.y - feet, z: s.at.z }
-    c.roles[r].guest[0].figure.front = m3(a.front)
-    c.roles[r].guest[0].figure.turn = figure.facing(model.Vec3 { x: way.x, y: 0.0, z: way.z }).times(figure.facing(m3(a.front)).inverse())
-    c.roles[r].guest[0].stance = .None
-    if s.legs is .Some(l) { if l.shows > 0.0 || c.roles[r].guest[0].walks.is_none() { c.roles[r].guest[0].learns(l, figure.facing(m3(a.front)).turned(model.Vec3 { z: 1.0 })) } }
+    let size = c.roles[r].guest[0].stands_for(s, a.front)
     let print = a.footprint(between)
     let straight = if print is .Some(f) { f.much <= 0.0 || kit.turn_between(f.yaw, s.yaw).abs() < TURNED } else { true }
     // not every number is one: only a clear yes makes it small
-    if !c.alone && straight && tall * size < s.at.minus(c.eye).dot(c.ahead).abs() * c.high * SMALL && a.chains().is_empty() && c.roles[r].guest[0].shares(s) { return .Some(r) }
-    let axes = file_way(a.front)
+    if !c.alone && straight && c.roles[r].guest[0].tall * size < s.at.minus(c.eye).dot(c.ahead).abs() * c.high * SMALL && a.chains().is_empty() && c.roles[r].guest[0].shares(s) { return .Some(r) }
+    c.roles[r].guest[0].does(s, a.front, print)
+    if !a.chains().is_empty() { c.roles[r].guest[0].hang(a, between, c.wind, s.at.y) }
+    .Some(r)
+}
+/// Puts the figure where somebody is, and how large it is then.
+priv fn Guest.stands_for(mut g: Guest, s: kit.Seen, front: kit.Vec3) -> f32 {
+    let size: f32 = if s.tall > 0.0 && g.tall > 0.000001 { s.tall / g.tall } else { 1.0 }
+    let feet: f32 = if s.tall > 0.0 && g.tall > 0.000001 { g.low * size } else { 0.0 }
+    let way = kit.way_of(s.yaw, 0.0)
+    g.figure.size = size
+    g.figure.at = model.Vec3 { x: s.at.x, y: s.at.y - feet, z: s.at.z }
+    g.figure.front = m3(front)
+    g.figure.turn = figure.facing(model.Vec3 { x: way.x, y: 0.0, z: way.z }).times(figure.facing(m3(front)).inverse())
+    g.stance = .None
+    if s.lead.is_some() { g.learns_feet(figure.facing(m3(front)).turned(model.Vec3 { z: 1.0 })) }
+    if s.legs is .Some(l) { if l.shows > 0.0 || g.walks.is_none() { g.learns(l, figure.facing(m3(front)).turned(model.Vec3 { z: 1.0 })) } }
+    size
+}
+/// Poses it there, and what is left of what he did before.
+priv fn Guest.does(mut g: Guest, s: kit.Seen, front: kit.Vec3, print: Option<kit.Print>) {
+    let axes = file_way(front)
     let act = figure.Act {
         floors: surfaces(s)
         reaches: [figure.Reach {
@@ -353,10 +364,16 @@ fn Cast.stand_up(mut c: Cast, a: kit.Actor, between: f32) -> Option<u64> {
         gazes: [figure.Gaze { joint: l.joint.clone(), tip: l.tip.clone(), most: if l.tip.is_some() { std.f32.PI } else { 1.2 }, to: m3(l.to), much: l.much } for l in s.looks]
         morphs: [figure.Morph { name: m.name.clone(), weight: m.weight } for m in s.morphs]
     }
-    let placed = s.legs is .Some(l) && c.roles[r].guest[0].treads(act, l, m3(a.front))
-    if !placed { c.roles[r].guest[0].pose(act, print) }
-    if !a.chains().is_empty() { c.roles[r].guest[0].hang(a, between, c.wind, s.at.y) }
-    .Some(r)
+    let placed = if s.lead is .Some(l) { g.led(act, l) } else { s.legs is .Some(l) && g.treads(act, l, m3(front)) }
+    if !placed { g.pose(act, print) }
+    if s.former.is_empty() { return }
+    // the same figure stands as the one and then as the other: nothing of the first is kept but this
+    let (now, left) = (g.figure.former(g.body), s.former[0].1)
+    let _ = g.stands_for(s.former[0].0, front)
+    g.does(s.former[0].0, front, .None)
+    let was = g.figure.former(g.body)
+    let _ = g.stands_for(s, front)
+    g.figure.goes_over(g.body, was, now, left)
 }
 
 priv fn Guest.hang(mut g: Guest, a: kit.Actor, between: f32, wind: kit.Wind, floor: f32) {
@@ -378,7 +395,7 @@ priv fn Guest.hang(mut g: Guest, a: kit.Actor, between: f32, wind: kit.Wind, flo
 }
 /// Stands as others do in this moment, if it only plays one clip. The first of them works the pose out.
 priv fn Guest.shares(mut g: Guest, s: kit.Seen) -> bool {
-    if !s.cuts.is_empty() || s.clips.len() != 1 || !s.limbs.is_empty() || !s.looks.is_empty() || !s.reaches.is_empty() || !s.floors.is_empty() || !s.slopes.is_empty() || !s.morphs.is_empty() || s.legs.is_some() || g.body.model.morph_count > 0 { return false }
+    if s.lead.is_some() || !s.former.is_empty() || !s.cuts.is_empty() || s.clips.len() != 1 || !s.limbs.is_empty() || !s.looks.is_empty() || !s.reaches.is_empty() || !s.floors.is_empty() || !s.slopes.is_empty() || !s.morphs.is_empty() || s.legs.is_some() || g.body.model.morph_count > 0 { return false }
     let q = s.clips[0]
     let .Some(clip) = g.body.model.find_clip(q.clip) else { return false }
     let long = g.body.model.clips[clip].length
@@ -394,11 +411,16 @@ priv fn Guest.shares(mut g: Guest, s: kit.Seen) -> bool {
     g.stance = .Some(g.shared.len() - 1)
     true
 }
-/// What the figure's feet are like, and when they are down in its gaits: once.
-priv fn Guest.learns(mut g: Guest, l: kit.SeenLegs, front: model.Vec3) {
+/// What the figure's feet are like, once.
+priv fn Guest.learns_feet(mut g: Guest, front: model.Vec3) {
     if g.feet.is_none() { g.feet = .Some(g.body.feet()) }
     let .Some(feet) = g.feet else { return }
     if !g.walks_sought { g.walks_sought = true ; g.walks = g.body.walks(feet, front) }
+}
+/// And when they are down in its gaits.
+priv fn Guest.learns(mut g: Guest, l: kit.SeenLegs, front: model.Vec3) {
+    g.learns_feet(front)
+    let .Some(feet) = g.feet else { return }
     let .Some(w) = std.mem.replace(mut g.walks, .None) else { return }
     w.learns(g.body, feet, l.gaits)
     g.walks = .Some(move w)
@@ -411,6 +433,14 @@ priv fn Guest.treads(mut g: Guest, act: figure.Act, l: kit.SeenLegs, front: mode
     g.figure.treading(g.body, act, feet, w, figure.Treads { left: tread_of(l.left, own), right: tread_of(l.right, own), gaits: l.gaits.clone(), much: l.much, aloft: l.aloft, lift: l.lift, lean: m3(l.lean), low: l.low, twist: l.twist })
     true
 }
+/// Feet as his recordings have them, and where they stand.
+priv fn Guest.led(mut g: Guest, act: figure.Act, l: kit.SeenLead) -> bool {
+    let .Some(feet) = g.feet else { return false }
+    let .Some(w) = g.walks else { return false }
+    g.figure.led(g.body, act, feet, w, figure.Lead { left: hold_of(l.left), right: hold_of(l.right), tip: l.tip, low: l.low, steps: l.steps.clone() })
+    true
+}
+priv fn hold_of(f: kit.SeenHold) -> figure.Hold { figure.Hold { at: m3(f.at), holds: f.holds, off: m3(f.off), turn: f.turn, rise: f.rise, up: m3(f.up) } }
 priv fn tread_of(f: kit.SeenFoot, own: model.Quat) -> figure.Tread { figure.Tread { at: m3(f.at), up: m3(f.up), beat: f.beat, flat: f.flat, sinks: .Some(f.sinks), turn: figure.facing(m3(kit.way_of(f.yaw, 0.0))).times(own) } }
 priv fn cues_of(clips: [kit.SeenClip]) -> Vec<figure.Cue> { [figure.Cue { clip: q.clip.clone(), at: q.at, share: q.share, once: q.once, still: q.still } for q in clips] }
 priv fn Guest.pose(mut g: Guest, act: figure.Act, print: Option<kit.Print>) {

@@ -3,7 +3,10 @@ import { add, around, back, cross, dot, rotate, scale, still, sub, times, unit, 
 const short = (s) => s.split(':').at(-1).toLowerCase().replace(/[^a-z0-9]/g, '');
 const sides = ['L', 'R'];
 const parts = { hips: ['hips', 'pelvis'], root: ['root'], back: ['back1', 'spine02', 'chest2', 'spine'],
+  back2: ['back2', 'spine04', 'spine03', 'spine3'],
   chest: ['spine05', 'chest4', 'spine2', 'chest'], neck: ['neck1', 'neck01', 'neck'], head: ['head'] };
+// A finger is named finger 1, 2 or 3 on each hand; a twist or collar joint only turns with the bone it sits on.
+const fingers = ['thumb', 'index', 'middle', 'ring', 'little'];
 for (const s of sides) {
   const side = s === 'L' ? 'Left' : 'Right';
   for (const [part, names] of Object.entries({
@@ -14,7 +17,14 @@ for (const s of sides) {
     arm: ['arm'+s+'upper', 'upperarm'+s, side+'Arm', side+'Shoulder'],
     elbow: ['arm'+s+'lower', 'lowerarm'+s, side+'ForeArm', side+'Elbow'],
     hand: ['arm'+s+'hand', 'hand'+s, side+'Hand', side+'Wrist'],
+    collar: ['arm'+s+'collar', 'clavicle'+s, side+'Clavicle'],
+    armtwist: ['arm'+s+'twist', 'lowerarmtwist01'+s, 'upperarmtwist01'+s, side+'LowerArmTwist'],
+    legtwist: ['leg'+s+'twist', 'thightwist01'+s, 'calfTwist01'+s, side+'UpperLegTwist'],
   })) parts[part+s] = names;
+  for (const f of fingers) for (const n of [1, 2, 3]) {
+    const alt = f === 'little' ? ['pinky', 'little'] : [f];
+    parts[f+n+s] = ['hand'+s+f+n, ...alt.map((a) => a+'0'+n+s), ...alt.map((a) => a+n+s)];
+  }
 }
 
 const distance = (a, b) => Math.hypot(...sub(a, b));

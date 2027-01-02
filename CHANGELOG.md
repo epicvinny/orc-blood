@@ -25,6 +25,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ### New
 
+- `actor.led(..)` lets recordings lead a body, in place of `treads`. It goes the way of the recorded person and is softly drawn to the walker, so it falls into a run, and runs on and plants a foot before it turns round. `MotionSet.leads` and `MotionSet.group` take the recordings, several blend at once, and a foot stays where it came down. Actors without it are as before. See "When the recordings lead" in the kit guide.
+
 - `orc bones --play` and `orc check` rank faults by the time, size of the error and height on screen at each bad step. Earlier games give every figure the same weight until `orc upgrade`.
 
 - `orc check` shows ten movement faults and keeps the full list in `.orc/check/bones.json`. After review, `orc check --accept-bones` sets the count each play may have. Without a kept count it may have none.
@@ -56,6 +58,11 @@ For those who change the engine: whoever changes something that a game notices w
 - A live temporal game at `?level=cinema` follows the card's timestamps within the cinema row. Show the automatic percentage with `Picture.measured_scale` or see the actual one in `?stats`. Explicit scales and tools keep their fixed sizes.
 
 - Temporal pictures use a cubic history filter, keep fine lines across short changes in coverage and sample surfaces at the size shown. No game changes needed.
+- `MotionSet.add` takes `exclude` seconds: the last moments of a recording that is not looped are played to their end but are never chosen as a new search target (the default 0 keeps the old behaviour).
+- `Mesh.triplanar` wraps the colour and slopes of a single repeating picture around a tiled shape.
+- Set `Water.dive` for cameras that go under water. It adds moving light on low overhangs and the view from below the local surface. Gusts break up the short waves in lanes, and a nearby post can interrupt a distant reflection.
+- River foam follows the current beyond a rapid. Waves over a ledge break up reflected banks and the bed keeps its own tint in shallow water.
+- `orc retarget` also carries collar bones, the upper arm, thigh and forearm twist joints, a second back joint and the three joints of each finger of both hands when the source and the figure name them alike.
 
 - The blade shader avoids a name reserved by the graphics card.
 
