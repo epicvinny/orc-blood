@@ -31,6 +31,7 @@ For those who change the engine: whoever changes something that a game notices w
 - With local light and `mirrors`, nearby light boxes now show in the reflection of the sky and ground. Check the colours on smooth metal. Leave a box's `cover` at zero for a damp floor that should add no silhouette.
 
 - Mapped foliage lets more sky through to the ground and catches light from below. It keeps the sun's shadow without a second contact shadow on each blade. With local light, roofs and nearby surfaces share the shade. Check painted roots and reduce any extra fill there.
+- Water looks different. Rapids turn round stones, gusts break up distant reflections and receding waves leave foam and a drying strip. With `Water.dive`, reflected sunlight also reaches the sides of posts. No change to game code.
 
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 

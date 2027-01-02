@@ -66,7 +66,7 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // Long folds hold their place over the bed while the smaller ones
   // travel through them. Shear pulls a thread round the nose of a rock.
   let bar = textureSample(lace, repeated, station / vec2f(21.7, 9.3) + vec2f(0.08, 0.21)).ba - 0.5;
-  let spot = station + bar * vec2f(1.6, 0.62) - r.runs.yx * vec2f(0.20, 0.045);
+  let spot = station + bar * vec2f(1.75, 0.96) - r.runs.yx * vec2f(0.23, 0.056);
   let gone = r.runs.xy * round_;
   let first_at = spot - gone * (a - 0.5);
   let second_at = spot - gone * (b - 0.5);
@@ -77,7 +77,7 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // Keep the length of a tile constant along the river. Changing the
   // scale with speed would stretch every metre from the head of the
   // river again across a single eddy. Only the local drift varies.
-  let size = vec2f(1.0 / 2.85, 1.0 / 1.83);
+  let size = vec2f(1.0 / 3.65, 1.0 / 1.83);
   // Filter the actual footprint of each fold. At a turn of the tile
   // the other picture has all the weight.
   let m = mix(textureSample(stream, repeated, first_at * size + first_tile),
@@ -124,27 +124,25 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   // white where it breaks, in threads that the water carries along
   // Clumps of bubbles have a body as well as a fine edge. Bend the edge
   // with the large folds so a long rapid doesn't leave straight streaks.
-  let scale = vec2f(2.72, 1.58);
-  let fold = 0.67 * (m.xy - 0.5) + 0.17 * (fine.xy - 0.5);
+  let scale = vec2f(2.28, 1.74);
+  let fold = 0.58 * (m.xy - 0.5) + 0.17 * (fine.xy - 0.5) + 0.38 * (crests.yx - 0.5);
   let first_web = textureSample(lace, repeated, (first_at + fold) / scale + first_tile);
   let second_web = textureSample(lace, repeated, (second_at + fold) / scale + second_tile);
   let bubbles = mix(first_web, second_web, second);
   // White tongues under a drop and a thin line at a shallow sill.
   // A line of bubbles travels with the local current, including the
   // sideways motion round a stone. Calm water keeps its clear surface.
-  let head = max(breaking, smoothstep(0.66, 0.97, r.runs.z) * current);
-  let sill = smoothstep(0.5, 0.09, r.lies.w) * smoothstep(0.39, 1.18, speed);
-  let ribbon = station + bar * vec2f(0.76, 0.33) + (m.yx - 0.5) * vec2f(0.12, 0.157);
-  let lengthwise = vec2f(6.45, 1.54);
-  let f = mix(textureSample(stream, repeated, (ribbon - gone * (a - 0.5)) / lengthwise + first_tile),
-              textureSample(stream, repeated, (ribbon - gone * (b - 0.5)) / lengthwise + second_tile), second);
-  let line = 0.76 * f.w + 0.24 * m.w;
-  let jet = smoothstep(0.055, 0.50, max(r.trail, r.runs.z)) * fast;
-  let aerated = max(head * 0.65, jet * (0.74 - 0.15 * head + 0.16 * bar.y));
-  let churn = max(aerated, 0.68 * sill * (1.0 - 0.5 * head) + 0.21 * r.trail * current);
-  let white = max(saturate(churn * (0.89 + 0.25 * bar.x + 0.14 * (m.z - 0.4)) * water.banks.z), wake_foam(ring.w));
-  let seams = mix(0.64 * line + 0.19 * bubbles.r + 0.17 * fine.w,
-                  0.26 * line + 0.39 * bubbles.r + 0.16 * fine.w + 0.19 * bubbles.b, head);
+  // Let a standing fold split the tongue before it thins out. Use the
+  // threads of that very current so its edges turn with the ripples.
+  let supply = mix(r.trail, r.runs.z, 0.32);
+  let head = max(breaking, smoothstep(0.41, 0.86, supply) * current);
+  let eddy = bar.y * 0.42 + (crests.z - 0.41) * 0.46 + (m.z - 0.4) * 0.28;
+  let sill = smoothstep(0.53, 0.08, r.lies.w - 0.54 * eddy) * smoothstep(0.32, 1.32, speed);
+  let jet = smoothstep(0.04, 0.62, supply + eddy * min(1.0, supply * 5.0)) * fast;
+  let churn = max(max(head * 0.70, jet * 0.66), 0.60 * sill + 0.17 * r.trail * current);
+  let white = max(saturate(churn * (0.91 + 0.42 * bar.x + 0.56 * eddy) * water.banks.z), wake_foam(ring.w));
+  let seams = mix(0.48 * m.w + 0.26 * bubbles.r + 0.13 * fine.w + 0.13 * bubbles.b,
+                  0.18 * m.w + 0.47 * bubbles.r + 0.14 * fine.w + 0.21 * bubbles.b, head);
   let web = saturate(mix(0.39 + 1.87 * (seams - 0.51) + 0.068 * head, 0.43, smoothstep(0.068, 0.38, along)));
   let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
   var light = water_light(Point(r.place, n, lost, white, vec4f(bubbles.g, mix(m.z, ripple.z, 0.38), 1.0 - r.lies.z, web), 0.25 * m.z, r.lies.w, saturate(water.banks.z * smoothstep(0.35, 1.8, speed)) * 0.51), r.at.xy, down, sun_on(r.place, r.at.xy));

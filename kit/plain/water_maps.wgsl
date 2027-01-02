@@ -4,20 +4,22 @@
 @group(0) @binding(1) var white_maps: texture_2d_array<f32>;
 @group(0) @binding(2) var soft_: sampler;
 
-// The slope of the surface along x and z, how much it is pushed together, and what is left of its foam.
+// The slope of the surface along x and z, height on the near map, and what is left of its foam.
 fn slope_of(layer: u32, uv: vec2f) -> vec4f {
   let map = terms.maps[layer];
   let p = map.xy + (uv - 0.5) * map.z;
   var lean = vec2f(0.0);
   var pushed = 0.0;
+  var height = 0.0;
   for (var i = 0u; i < u32(map.w); i++) {
     let w = terms.waves[i];
     let t = of_turn(dot(w.at.xy, p) + w.at.z) * w.seen[layer];
     lean -= w.lean.xy * t.x;
     pushed += w.at.w * t.y;
+    if (layer == 0u) { height += w.breaks.w * t.y; }
   }
   // where the crests have pushed the water together, its slopes are steeper by as much
-  return vec4f(lean / max(1.0 - pushed, 0.3), pushed, textureSampleLevel(white_maps, soft_, uv, layer, 0.0).r);
+  return vec4f(lean / max(1.0 - pushed, 0.3), height, textureSampleLevel(white_maps, soft_, uv, layer, 0.0).r);
 }
 struct Maps {
   @location(0) a: vec4f,

@@ -59,6 +59,31 @@ priv fn wash(points: [kit.RiverPoint], across: u64) -> Vec<f32> {
     out
 }
 
+// A cut belongs to two faces. Looking up the slope of just one of them
+// leaves a crease across the whole fall. Let the nearby wet points share
+// their slopes and foam, without moving the surface or changing the flow.
+priv fn river_surface(points: [kit.RiverPoint], trail: [f32], across: u64, i: u64) -> (f32, f32, f32) {
+    let p = points[i]
+    if p.cell.deep <= 0.0 { return (p.lean_x, p.lean_z, 0.0f32) }
+    let (x, z, white, weight) = (p.lean_x * 2.0, p.lean_z * 2.0, trail[i] * 2.0, 2.0f32)
+    for step in [1u64, across] {
+        for ahead in [true, false] {
+            if !ahead && i < step { continue }
+            let j = if ahead { i + step } else { i - step }
+            if j >= points.len() || (step == 1 && i / across != j / across) { continue }
+            let q = points[j]
+            if q.cell.deep <= 0.0 { continue }
+            // Never reach across a broad channel on a sparse survey.
+            let k = 1.0 - kit.soft(0.55, 1.5, q.at.far_from(p.at))
+            x += q.lean_x * k
+            z += q.lean_z * k
+            white += trail[j] * k
+            weight += k
+        }
+    }
+    (x / weight, z / weight, white / weight)
+}
+
 fn Painter.prepare_rivers(mut p: Painter, level: f32) {
     if p.water.waves.basin.rivers.is_empty() { return }
     p.shader(WATER_SHADERS + 7, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIGHT_WGSL$RIVER_WGSL")
@@ -75,9 +100,10 @@ fn Painter.prepare_rivers(mut p: Painter, level: f32) {
         let trail = wash(points, across)
         for i in 0..points.len() {
             let q = points[i]
+            let (x, z, white) = river_surface(points, trail, across, i)
             let _ = put(mut b, [
                 q.at.x, q.at.y, q.at.z, q.far, q.down.x, q.down.z, q.side, q.cell.along,
-                q.cell.aside, q.cell.white, q.cell.uneven, trail[i], q.lean_x, q.lean_z, kit.sea_share(q.at.y, level), q.cell.deep,
+                q.cell.aside, q.cell.white, q.cell.uneven, white, x, z, kit.sea_share(q.at.y, level), q.cell.deep,
             ])
         }
         let (rows, corners) = (points.len() / across, std.bytes.Bytes.new())

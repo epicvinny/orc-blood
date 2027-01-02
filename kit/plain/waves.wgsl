@@ -74,12 +74,16 @@ fn lifted(p: vec2f, many: u32, cell: f32) -> Lift {
   }
   return out;
 }
+// Keep the film left on the beach in step with the last breaker.
+fn surf_turn(shore: f32, at: vec2f) -> f32 {
+  return water.surf.w + shore * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
+}
+
 // How much higher the water stands for the waves that come in to the shore, so many seconds away from it, and how white they are. The same as `Surf.at` in
 // kit/water.blood; `at`: a place in the world.
 fn surf_at(shore: f32, at: vec2f) -> vec2f {
   if (water.surf.x <= 0.0 || shore >= 9.0) { return vec2f(0.0); }
-  // no beach is straight, and no wave comes to all of it at once
-  let turn = water.surf.w + shore * water.surf.z + 0.25 * sin(0.11 * at.x + 0.07 * at.y) + 0.2 * sin(0.13 * at.y - 0.06 * at.x + 1.7);
+  let turn = surf_turn(shore, at);
   let f = fract(turn);
   let wave = floor(turn) + smoothstep(0.55, 0.90, f);
   let many = 0.72 + 0.28 * of_turn(wave * 0.3876953125 + 0.011 * at.x - 0.017 * at.y).x;
@@ -89,6 +93,6 @@ fn surf_at(shore: f32, at: vec2f) -> vec2f {
   let climb = sin(PI * sqrt(f));
   let high = many * (water.surf.x * smoothstep(9.0, 3.0, shore) * smoothstep(0.0, 1.2, shore) * crest + water.surf.y * smoothstep(2.0, 0.2, shore) * climb * climb);
   // it breaks when it comes near, and its foam lies behind it until the next one
-  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 7.3)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
+  let white = smoothstep(6.0, 2.5, shore) * many * max(exp(-before * before * 4.0), exp(-f * 5.1)) * smoothstep(0.08, 0.42, water.rest.y) * water.banks.y;
   return vec2f(high, white);
 }

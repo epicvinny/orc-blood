@@ -456,7 +456,9 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         let _ = put(mut terms, [one.x, one.z, turn, push, one.lean_x, one.lean_z, back.cos(), back.sin()])
         for n in 0..4u64 { let _ = put(mut terms, [softly(5.0, 8.0, cells / (MAP_CELLS[n] * 512.0))]) }
         for n in 0..3u64 { let _ = put(mut terms, [push * p.water.breaking(one, n, maps_at.white_side)]) }
-        let _ = put(mut terms, [0.0])
+        // The fourth word lets the near map give wet surfaces their
+        // local waterline without adding up the waves a second time.
+        let _ = put(mut terms, [one.high])
     }
     p.out.write_buffer(WATER_NUMBERS, 0, b.view_of())
     p.out.write_buffer(WATER_TERMS, 0, terms.view_of())
