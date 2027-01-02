@@ -66,12 +66,15 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     // The mesh lists and their planted copies need not live together.
     if G.clusters() {
         painter.clusters.built = run.game.assemblies()
-        let roots = run.game.planted()
-        if !painter.shared.want.pyramid && (roots.any { c => c.occlusion }) {
+        let plan = run.game.plant_parts()
+        let roots: Vec<kit.Cluster> = if plan.is_none() { run.game.planted() } else { [] }
+        let depth = if plan is .Some(parts) { parts.occlusion } else { roots.any { c => c.occlusion } }
+        if !painter.shared.want.pyramid && depth {
             painter.require_frame(kit.FrameTargets { pyramid: true })
             painter.range_pipelines()
         }
-        painter.roots(mut roots, about.models().len())
+        if plan is .Some(parts) { painter.wait_for_parts(parts, about.models().len()) }
+        else { painter.roots(mut roots, about.models().len()) }
     }
     if G.mapped_meshes() { painter.map_pipelines() }
     painter.reflections_are(about.reflections())
@@ -136,7 +139,10 @@ fn Stage.draw<G: kit.Game>(mut s: Stage<G>, width: u32, height: u32, between: f3
     s.order.shows(places)
     // It would have a hole. What came goes to the card all the same, and the page keeps the picture before.
     if !s.order.lacks.is_empty() { return }
-    if G.clusters() { s.painter.loaded_roots() }
+    if G.clusters() {
+        if s.painter.clusters.parts.is_some() { s.painter.grow_parts(s.run.game) }
+        s.painter.loaded_roots()
+    }
     s.has_drawn = true
     s.drawn_camera = p.camera
     s.drawn_labels = p.labels.clone()
@@ -402,6 +408,14 @@ pub fn commands<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
 pub fn batch<G: kit.Game + std.Storable>(h: u64, index: u32, mut out: [u8]) -> u32 {
     let s = std.hot.box_take<Stage<G>>(h)
     let n = s.painter.batch(index.to_u64(), mut out, kit.Game.clusters<G>())
+    std.hot.box_put(h, move s)
+    n
+}
+/// Copy up to out.len() bytes of orc_commands at a byte offset. The caller
+/// puts them back together before reading any commands.
+pub fn command_slice<G: kit.Game + std.Storable>(h: u64, offset: u32, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Stage<G>>(h)
+    let n = s.painter.command_slice(offset.to_u64(), mut out, kit.Game.clusters<G>())
     std.hot.box_put(h, move s)
     n
 }

@@ -2,6 +2,17 @@
 /// Its cheaper shapes take their place as their error in metres falls below one pixel.
 namespace kit
 
+/// A static population given a part at a time, once its models have arrived.
+/// Give all assemblies in the first part. Room is an estimate in copies.
+pub struct PlantParts {
+    pub parts: u32
+    pub room: u64
+    pub models: Vec<u32> = []
+    pub crowns: bool = false
+    pub near: bool = false
+    pub occlusion: bool = false
+}
+
 @derive(Copy)
 pub struct Cluster {
     pub thing: Thing

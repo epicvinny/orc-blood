@@ -23,6 +23,34 @@ function game() {
 }
 const picture = { length: WAITING / 4 };
 
+test('a single large write leaves the game in slices and is read as one command stream', () => {
+  const { g } = game(), block = new Uint8Array(4 << 20);
+  let calls = 0, free = 0, cleared = 0, short = false;
+  g.steps = 0;
+  g.i.has = (k) => k === 'orc_command_slice';
+  g.i.alloc = (n) => { assert.equal(n, block.length); return 16; };
+  g.i.memoryBytes = () => WAITING + 7;
+  g.i.bytes = (at, n) => block.subarray(0, n);
+  g.i.call = (k, h, offset, at, n) => {
+    if (k === 'orc_draw') return;
+    if (k === 'orc_commands') return WAITING + 7;
+    if (k === 'blood_free') { free++; return; }
+    if (k === 'orc_clear') { cleared++; return; }
+    assert.equal(k, 'orc_command_slice');
+    assert.equal(at, 16);
+    block.fill(++calls);
+    return short ? n - 1 : n;
+  };
+  const bytes = g.draw(320, 180);
+  assert.equal(bytes.length, WAITING + 7);
+  assert.deepEqual([bytes[0], bytes[block.length], bytes.at(-1)], [1, 2, 6]);
+  assert.equal(cleared, 1);
+  short = true;
+  assert.throws(() => g.draw(320, 180), /wrong size/);
+  assert.equal(free, 2);
+  assert.equal(cleared, 1);
+});
+
 test('a large opening comes out one complete batch at a time and clears once', async () => {
   const { g } = game(), calls = [];
   let index;

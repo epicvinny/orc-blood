@@ -28,6 +28,28 @@ test "the opening batches joined together give exactly the ordinary stream, incl
     assert p.batch(3, mut small, true) == 0
 }
 
+test "every slice matches commands across meshes, a planted draw and the last requests" {
+    let p = Painter.new(2)
+    p.out.clear()
+    p.opening.push([1u8, 2, 3, 4])
+    p.opening.push([5u8, 6, 7, 8])
+    p.out.free(17)
+    p.extra(34, [4u32, 12])
+    p.out.free(19)
+    p.requests.push_u32_le(1234)
+    for planted in [false, true] {
+        let empty: Vec<u8> = []
+        let bytes = Vec.filled(p.commands(mut empty, planted).to_u64(), 0u8)
+        assert p.commands(mut bytes, planted).to_u64() == bytes.len()
+        for off in 0..bytes.len() + 2 {
+            let small: [u8; 13] = [0; 13]
+            let n = p.command_slice(off, mut small, planted).to_u64()
+            assert n == std.num.min(13u64, bytes.len() - std.num.min(bytes.len(), off))
+            for k in 0..n { assert small[k] == bytes[k + off] }
+        }
+    }
+}
+
 test "ordinary pictures add no request, a packed sheet appends a replayable one" {
     let p = Painter.new(2)
     p.out.clear()

@@ -111,6 +111,42 @@ fn Painter.batch(p: Painter, index: u64, mut out: [u8], planted: bool) -> u32 {
     if index == p.opening.len() { return p.last_batch(mut out, planted) }
     0
 }
+
+// A single write can be larger than all the other commands together.
+// Copy an interval of the stream without making a second copy of it here.
+struct CommandSlice { skip: u64, used: u64 = 0 }
+
+priv fn CommandSlice.take(mut part: CommandSlice, mut out: [u8], data: [u8]) {
+    if part.skip >= data.len() { part.skip -= data.len() ; return }
+    let n = std.num.min(out.len() - part.used, data.len() - part.skip)
+    let _ = std.slice.copy_bytes(mut out[part.used..part.used + n], data[part.skip..part.skip + n])
+    part.used += n
+    part.skip = 0
+}
+
+fn Painter.command_slice(p: Painter, offset: u64, mut out: [u8], planted: bool) -> u32 {
+    let part = CommandSlice { skip: offset }
+    for bytes in p.opening {
+        part.take(mut out, bytes.view_of())
+        if part.used == out.len() { return part.used.to_u32() }
+    }
+    let old = p.out.bytes()
+    let (read_at, used) = (0u64, 0u64)
+    if planted {
+        let extra = p.clusters.added.view_of()
+        for (at, end) in p.clusters.extra {
+            part.take(mut out, old[read_at..at])
+            part.take(mut out, extra[used..end])
+            read_at = at
+            used = end
+            if part.used == out.len() { return part.used.to_u32() }
+        }
+    }
+    part.take(mut out, old[read_at..old.len()])
+    part.take(mut out, p.requests.view_of())
+    part.used.to_u32()
+}
+
 priv fn Painter.last_batch(p: Painter, mut out: [u8], planted: bool) -> u32 {
     let old = p.out.bytes()
     if !planted && p.requests.is_empty() { return give(mut out, old) }

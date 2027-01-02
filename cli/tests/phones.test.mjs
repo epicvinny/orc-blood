@@ -108,6 +108,25 @@ async function visit({ about = null, saves = true, edges = null, files = (t) => 
 const pinch = async (v, x, y) => { await v.touch('touchStart', [x - 12, y], [x + 12, y]); for (let k = 1; k <= 12; k++) await v.touch('touchMove', [x - 12 - k * 8, y], [x + 12 + k * 8, y]); await v.touch('touchEnd'); await new Promise((r) => { setTimeout(r, 300); }); return v.page.evaluate(() => visualViewport.scale); };
 const goes = async (v, to) => { await v.page.keyboard.down('ArrowRight'); assert.ok(await until(async () => (await v.told())?.mark >= to), 'it goes on'); await v.page.keyboard.up('ArrowRight'); await new Promise((r) => { setTimeout(r, 100); }); return (await v.told()).mark; };
 
+test('a title picture waits for the game and leaves as soon as play starts', async () => {
+  const gate = Promise.withResolvers();
+  const v = await visit({
+    files: (s) => s.replace('id="orc-files">{', 'id="orc-files">{"assets/orc-title.jpg":100,'),
+    before: async (page) => {
+      await page.route('**/game.wasm', async (r) => { await gate.promise; await r.continue(); });
+      await page.route('**/orc-title.jpg', (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>' }));
+    },
+  });
+  try {
+    const image = v.page.locator('#loading img');
+    await image.waitFor({ state: 'visible' });
+    assert.equal(await image.evaluate((i) => getComputedStyle(i).objectFit), 'contain');
+    gate.resolve();
+    await v.begun();
+    assert.equal(await image.count(), 0);
+  } finally { gate.resolve(); await v.close(); }
+});
+
 test('two fingers on the game, its button and its panel don\'t zoom the page, and a page that is zoomed can be left', async () => {
   const v = await visit();
   try {
