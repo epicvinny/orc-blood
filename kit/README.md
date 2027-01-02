@@ -1063,6 +1063,29 @@ For a sharp change of course at a run, `pivots: true` in `kit.Legs` brings the o
 
 On a figure with legs keep a `kit.MotionWalk.new()` instead of the bare player. Call `walk.choose(actor, set, walker, wish, group)` after `treads`. It takes the past from the last twelve steps, the foot places from the plan and the path ahead from the same steering and springs. Give the resulting `pick` to `actor.cut_to(name, pick.at(), pick.jump, pick.rate, 0.16, pick.twist)`. It fits the pace by at most 15 percent and steers the hips by at most 30 degrees. For a straight repeating stride pass `true` as the fourth argument to `set.add`, including a last sample with the first pose one stride further along. The search sees across the seam.
 
+### When the recordings lead
+
+With `treads` the body goes after the walker and finds its own steps. With good recordings of starts, turns and stops it can be the other way round. `actor.led(set, walker, wish, way, groups, leading, solids, land)` takes the place of `treads` in a step. The body goes the way that the recorded person went, with that weight, and is only drawn to the walker, half of what is between them in 0.3 seconds. So he falls ahead before his first step. When he turns round on the run he runs on, plants a foot and pushes off the other way while the walker has long turned. Rules, hits and cameras stay with `g.hero`.
+
+```blood
+// in start, for each recording: a number, its clip, its samples, and whether it goes round and round
+let _ = set.leads(7, "Run", frames, true)
+// then what belongs together, and which moments tell one from another
+let _ = set.group(kit.MotionGroup { number: TURNS, stays: 0.35, glimpses: [
+    kit.MotionGlimpse { at: -0.2, place: 1.0, speed: 1.0 }, kit.MotionGlimpse { at: 0.5, place: 1.0, speed: 1.0 }, kit.MotionGlimpse { at: 1.0, place: 1.0, front: 1.0 } ] }, [11, 12, 13])
+
+// in each step after the walker
+g.man.led(g.set, g.hero, wish, way, [LOOPS, STARTS], kit.Leading { moves: wish.length() > 0.1, anew }, g.solids, g.land)
+```
+
+The samples are those of `add`, with the joints at the balls of his feet. Name the groups that fit what he does now: starts while he speeds up, turns when his way ahead bends sharply, stops and rest without a wish. Set `anew` in the step in which that changes. He looks for a better moment in every third step and whenever wish or groups change. What plays goes on unless another is cheaper by the `stays` of its group, where a difference as large as the recordings usually have among each other costs 1. A new recording comes over him in `fade` seconds and the earlier ones go on beneath it.
+
+A foot stays where it came down until the recording lifts it, he is 35 cm away or has turned 45 degrees against it. If you know from the recording when each foot stands, give `leads` a `kit.MotionMark` for each sample. `even` in it is 1 where the clip may keep up with the walker and 0 where a start or a turn has a time of its own. Without marks slow and low counts as standing.
+
+`Leading` holds the rest: `fade` and `sudden` for how a new one comes, `ahead` to begin it a little later than it fits, `half` and `half_at_rest` for how he is drawn, `tip` for a further lean from the hips up. `actor.leads()` lists what has him now, and `actor.turns_yet()` how far it will still turn him, for a game that lets a turn end before it asks for something else.
+
+Call `led` in some steps and `treads`, `act` or `step` in others as you like. What he did before goes on for a quarter of a second beneath what he does now, so neither hips nor feet jump.
+
 Why did it take that moment? Give `fn reasons(g: Play, mut r: kit.Reasons) { r.walk(g.hero.man, g.hero.walk, g.steps, g.names) }` in `impl kit.Game`, with the names of the clips by their numbers. `orc trace` then says what each choice cost by part, and what it beat. `r.chose(actor, "what next", ways)` tells any other choice, the one taken first. Only that tool asks, so it costs the game nothing.
 
 ### Thousands of walkers

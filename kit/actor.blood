@@ -76,6 +76,8 @@ pub struct Actor {
     priv morphs: Vec<Morph> = []
     priv too_many_morphs: bool = false
     priv strider: Option<Strider> = .None
+    priv lead: Option<Led> = .None
+    priv former: Vec<Former> = []
     priv playing: Option<Playing> = .None
     priv hanging: Hanging = Hanging {}
 }
@@ -248,6 +250,8 @@ priv fn around(way: Vec3) -> (f32, f32, f32) {
 pub fn Actor.jump_to(mut a: Actor, place: Vec3) {
     if !a.hanging.chains.is_empty() { a.settle() }
     a.playing = .None
+    a.lead = .None
+    a.former.clear()
     a.at = place
     a.was_at = place
     a.fresh = true
@@ -258,6 +262,7 @@ pub fn Actor.jump_to(mut a: Actor, place: Vec3) {
 /// One step on, after everything else: where its feet are, and which way it goes. Up and down in the way don't count, and with none it stays
 /// turned as it is.
 pub fn Actor.step(mut a: Actor, place: Vec3, way: Vec3) {
+    a.was_led()
     let dt = STEP
     a.was_at = if a.fresh { place } else { a.at }
     let ground = place.minus(a.was_at).level().length()
@@ -271,6 +276,7 @@ pub fn Actor.step(mut a: Actor, place: Vec3, way: Vec3) {
         if a.yaw.abs() > std.f32.TAU { let whole = std.f32.TAU * (a.yaw / std.f32.TAU).trunc() ; a.yaw -= whole ; a.was_yaw -= whole }
         if a.fresh { a.was_yaw = a.yaw }
     }
+    a.former_goes_on(.None, Vec3 {}, way, [], EmptyGround {})
     a.goes_on(a.fresh, if ground.is_finite() { ground.to_f64() } else { 0.0 })
 }
 /// In place of `step` or `treads` in a step in which it stands still as it is, such as the moment in which a blow meets it. Without either of them the pictures between
@@ -293,6 +299,7 @@ pub fn Actor.halt(mut a: Actor) {
     for i in 0..a.grips.len() { a.grips[i].was = a.grips[i].now ; a.grips[i].was_much = a.grips[i].much }
     for i in 0..a.morphs.len() { a.morphs[i].was = a.morphs[i].now }
     if std.mem.replace(mut a.strider, .None) is .Some(s) { s.halts() ; a.strider = .Some(move s) }
+    if std.mem.replace(mut a.lead, .None) is .Some(l) { l.halts() ; a.lead = .Some(move l) }
 }
 priv fn Voices.halts(mut v: Voices) { for i in 0..v.all.len() { v.all[i].was_at = v.all[i].at ; v.all[i].was_share = v.all[i].share ; v.all[i].was_feet = v.all[i].feet } }
 /// The rest of a step, when it is where it belongs. `put`: it was put there, and comes from nowhere. `ground`: metres that it covered.
@@ -484,7 +491,7 @@ pub struct SeenLimb { pub joint: str, pub clips: Vec<SeenClip>, pub shows: f32 }
 pub struct SeenLook { pub joint: str, pub tip: Option<str> = .None, pub to: Vec3, pub much: f32 }
 pub struct SeenMorph { pub name: str, pub weight: f32 }
 /// What an actor does at one moment between two steps.
-pub struct Seen { pub cuts: Vec<ClipCut> = [], pub file: str, pub tall: f32, pub at: Vec3, pub yaw: f32, pub clips: Vec<SeenClip>, pub limbs: Vec<SeenLimb>, pub looks: Vec<SeenLook>, pub reaches: Vec<SeenReach> = [], pub floors: Vec<Solid> = [], pub slopes: Vec<Slope> = [], pub morphs: Vec<SeenMorph> = [], pub legs: Option<SeenLegs> = .None, pub fade: f32 }
+pub struct Seen { pub cuts: Vec<ClipCut> = [], pub former: Vec<(Seen, f32)> = [], pub file: str, pub tall: f32, pub at: Vec3, pub yaw: f32, pub clips: Vec<SeenClip>, pub limbs: Vec<SeenLimb>, pub looks: Vec<SeenLook>, pub reaches: Vec<SeenReach> = [], pub floors: Vec<Solid> = [], pub slopes: Vec<Slope> = [], pub morphs: Vec<SeenMorph> = [], pub legs: Option<SeenLegs> = .None, pub lead: Option<SeenLead> = .None, pub fade: f32 }
 /// All the names it was asked for so far: `figure.Body.lacks_names` and `lacks_morphs` tell of the first that the file doesn't have.
 /// The current file, without evaluating any clips or making a pose.
 pub fn Actor.file_name(a: Actor) -> str { a.file.clone() }
@@ -514,8 +521,10 @@ pub fn Actor.cut_to(mut a: Actor, clip: str, at: f64, jump: bool, rate: f32 = 1.
 }
 pub fn Actor.seen(a: Actor, between: f32) -> Seen {
     let k = if between.is_finite() { between.clamp(0.0, 1.0) } else { 1.0 }
-    let (clips, cuts) = if a.playing is .Some(p) && p.ready { p.seen(k) } else { (a.body.seen(k, 1.0, a.strider), Vec.new<ClipCut>()) }
-    let legs: Option<SeenLegs> = if a.strider is .Some(s) {
+    let (clips, cuts) = if a.lead is .Some(l) { (l.clips(k), Vec.new<ClipCut>()) } else if a.playing is .Some(p) && p.ready { p.seen(k) } else { (a.body.seen(k, 1.0, a.strider), Vec.new<ClipCut>()) }
+    let at = a.was_at.mix(a.at, k)
+    let lead: Option<SeenLead> = if a.lead is .Some(l) { .Some(l.seen(k, at.y)) } else { .None }
+    let legs: Option<SeenLegs> = if lead.is_some() { .None } else if a.strider is .Some(s) {
         let l = s.seen(k, a.tall, a.going(k), a.acting(k), a.treading(k))
         if a.playing is .Some(p) && p.ready {
             l.twist = mid(p.was_twist, p.twist, k)
@@ -523,7 +532,7 @@ pub fn Actor.seen(a: Actor, between: f32) -> Seen {
         .Some(l)
     } else { .None }
     Seen {
-        file: a.file.clone(), tall: a.tall, at: a.was_at.mix(a.at, k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips, cuts, fade: a.fade
+        file: a.file.clone(), tall: a.tall, at, lead, former: a.seen_before(k), yaw: a.was_yaw + turn_between(a.was_yaw, a.yaw) * k, clips, cuts, fade: a.fade
         limbs: [SeenLimb { joint: l.joint.clone(), clips: l.voices.seen(k, 0.0, .None), shows: mid(l.was_shows, l.shows, k) } for l in a.limbs]
         looks: [SeenLook { joint: l.joint.clone(), tip: l.tip.clone(), to: l.was.mix(l.now, k), much: mid(l.was_much, l.much, k) } for l in a.looks]
         reaches: [SeenReach { root: r.root.clone(), tip: r.tip.clone(), on: r.on.clone(), pole: r.pole, to: r.was.mix(r.now, k), much: mid(r.was_much, r.much, k) } for r in a.grips if !r.tip.is_empty()]

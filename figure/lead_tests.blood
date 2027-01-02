@@ -1,0 +1,74 @@
+namespace figure
+
+priv fn Him.led(mut h: Him, l: Lead, at: f64 = 0.0) { h.f.led(h.b, Act { cues: [Cue { clip: "Go", at }] }, h.feet, h.w, l) }
+priv fn Him.joint(h: Him, n: u64) -> model.Vec3 { spot(h.f.place(Joint { node: n })) }
+priv fn free() -> Hold { Hold { at: v3(0.0, 0.0, 0.0), holds: 0.0, off: v3(0.0, 0.0, 0.0) } }
+
+test "feet that nothing holds are where the clip has them" {
+    let (.Some(h), .Some(g)) = (him(of(sticks())?), him(of(sticks())?)) else { assert false ; return }
+    for at in [0.0f64, 0.2, 0.5, 0.75] {
+        h.led(Lead { left: free(), right: free() }, at)
+        g.f.act(g.b, Act { cues: [Cue { clip: "Go", at }] })
+        for k in 0..11u64 { assert h.joint(k).minus(g.joint(k)).length() < 0.0001 }
+    }
+}
+test "a foot that stands is at its place, whatever the clip does, and the other goes on" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    h.f.at = v3(2.0, 0.0, 1.0)
+    let there = v3(2.12, 0.0, 1.16)
+    for at in [0.0f64, 0.2, 0.25] {
+        h.led(Lead { left: Hold { at: there, holds: 1.0, off: v3(0.0, 0.0, 0.0) }, right: free() }, at)
+        let p = h.joint(LEFT + 3)
+        assert v3(p.x - there.x, 0.0, p.z - there.z).length() < 0.001
+        assert h.joint(LEFT + 1).z >= 1.0
+    }
+    h.led(Lead { left: Hold { at: there, holds: 1.0, off: v3(0.0, 0.0, 0.0), rise: 0.1 }, right: free() })
+    assert h.joint(LEFT + 3).y > 0.12
+}
+test "a foot thrown up over ground that rises behind him stays under his hips, and one that comes down lies on it" {
+    let (.Some(h), .Some(g)) = (him(of(sticks())?), him(of(sticks())?)) else { assert false ; return }
+    let behind: Hold = Hold { rise: 0.35, ..free() }
+    // the right knee is up at a quarter of the round, and the leg bent
+    g.led(Lead { left: free(), right: free() }, 0.25)
+    h.led(Lead { left: free(), right: behind }, 0.25)
+    assert h.joint(RIGHT + 2).y < h.joint(RIGHT).y - 0.25
+    assert h.joint(RIGHT + 2).y >= g.joint(RIGHT + 2).y - 0.001
+    // and the left one stands
+    h.led(Lead { left: behind, right: free() }, 0.25)
+    assert (h.joint(LEFT + 3).y - g.joint(LEFT + 3).y - 0.35).abs() < 0.02
+}
+test "feet may come from another mix of the clips than the rest" {
+    let (.Some(h), .Some(g)) = (him(of(sticks())?), him(of(sticks())?)) else { assert false ; return }
+    let cues: Vec<Cue> = [Cue { clip: "Stand", at: 0.0, share: 0.5 }, Cue { clip: "Go", at: 0.25, share: 0.5 }]
+    h.f.led(h.b, Act { cues: cues.clone() }, h.feet, h.w, Lead { left: free(), right: free(), steps: [0.0, 1.0] })
+    g.f.act(g.b, Act { cues: [Cue { clip: "Go", at: 0.25 }] })
+    assert h.joint(RIGHT + 2).minus(g.joint(RIGHT + 2)).length() < 0.002
+    // with a limb over it as well
+    h.f.led(h.b, Act { cues: cues.clone(), over: [Over { from: "head", cues: [Cue { clip: "Stand", at: 0.0 }] }] }, h.feet, h.w, Lead { left: free(), right: free(), steps: [0.0, 1.0] })
+    assert h.joint(RIGHT + 2).minus(g.joint(RIGHT + 2)).length() < 0.002
+    g.f.act(g.b, Act { cues: [Cue { clip: "Stand", at: 0.0 }] })
+    assert h.joint(RIGHT + 2).minus(g.joint(RIGHT + 2)).length() > 0.05
+}
+test "who leans further leans from the hips, and his feet stay" {
+    let (.Some(h), .Some(g)) = (him(of(sticks())?), him(of(sticks())?)) else { assert false ; return }
+    h.led(Lead { left: free(), right: free(), tip: 0.2 }, 0.25)
+    g.led(Lead { left: free(), right: free() }, 0.25)
+    for k in [LEFT + 2, LEFT + 3, RIGHT + 2, RIGHT + 3] { assert h.joint(k).minus(g.joint(k)).length() < 0.002 }
+    let (one, two) = (h.joint(HEAD).minus(h.joint(HIPS)), g.joint(HEAD).minus(g.joint(HIPS)))
+    assert (std.f32.atan2(one.z, one.y) - std.f32.atan2(two.z, two.y) - 0.2).abs() < 0.01
+}
+test "going over from one pose to another begins in the one and ends in the other, in the world" {
+    let .Some(h) = him(of(sticks())?) else { assert false ; return }
+    h.f.at = v3(0.3, 0.0, 0.0)
+    h.f.act(h.b, Act { cues: [Cue { clip: "Go", at: 0.25 }] })
+    let (was, one): (Former, Vec<model.Vec3>) = (h.f.former(h.b), [h.joint(k) for k in 0..11u64])
+    h.f.at = v3(0.0, 0.0, 0.0)
+    h.f.act(h.b, Act { cues: [Cue { clip: "Stand", at: 0.0 }] })
+    let (now, two): (Former, Vec<model.Vec3>) = (h.f.former(h.b), [h.joint(k) for k in 0..11u64])
+    h.f.goes_over(h.b, was, now, 1.0)
+    for k in 0..11u64 { assert h.joint(k).minus(one[k]).length() < 0.0005 }
+    h.f.goes_over(h.b, was, now, 0.0)
+    for k in 0..11u64 { assert h.joint(k).minus(two[k]).length() < 0.0005 }
+    h.f.goes_over(h.b, was, now, 0.5)
+    assert (h.joint(HIPS).x - 0.15).abs() < 0.0005
+}

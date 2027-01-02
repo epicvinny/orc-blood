@@ -126,15 +126,16 @@ test "the last moments of a one-way recording are played but never entered" {
     let .Some(b) = pb.step(shut, q, 0, true) else { assert false ; return }
     // any moment may be nearest now, but none of the tail
     assert b.clip == 1 || b.frame < 37
-    // Once inside the shut tail the player goes on to the end and then leaves it.
+    // Who slows down with it comes into the shut tail, goes on to its end, and then leaves it.
     let p = MotionPlayer {}
     let .Some(first) = p.step(shut, motion_query(slow, 20), 0, true) else { assert false ; return }
-    assert first.clip == 2
-    let last = first.frame
-    for i in 0..((45 - last) * 2 + 2) {
-        let .Some(r) = p.step(shut, q, 0, false) else { assert false ; return }
-        if i < (45 - last) * 2 { assert r.clip == 2 && r.jump == false }
+    assert first.clip == 2 && first.frame == 20
+    for i in 1..51u64 {
+        let .Some(r) = p.step(shut, motion_query(slow, 20 + i / 2), 0, false) else { assert false ; return }
+        assert r.clip == 2 && !r.jump
+        assert r.frame == 20 + i / 2
     }
     let .Some(far) = p.step(shut, q, 0, false) else { assert false ; return }
-    assert far.clip == 1
+    assert far.jump
+    assert far.clip == 1 || far.frame < 37
 }

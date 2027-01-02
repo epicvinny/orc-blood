@@ -65,6 +65,10 @@ pub struct MotionSet {
     priv sums: [Vec3; 13] = [Vec3 {}; 13]
     priv squares: [Vec3; 13] = [Vec3 {}; 13]
     scales: [Vec3; 13] = [Vec3 {}; 13]
+    /// For actors who are led: see lead.blood and lead_search.blood.
+    courses: Vec<Course> = []
+    shelves: Vec<Shelf> = []
+    spreads: Vec<Apart> = []
 }
 
 pub fn MotionSet.new() -> MotionSet { MotionSet {} }

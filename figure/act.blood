@@ -73,7 +73,7 @@ fn Figure.clips_of(mut f: Figure, b: Body, a: Act, later: bool = false) {
 }
 fn part(x: f32) -> f32 { if x > 0.0 { std.f32.min(x, 1.0) } else { 0.0 } }
 
-priv fn Figure.cue(mut f: Figure, b: Body, q: Cue, share: f32) {
+fn Figure.cue(mut f: Figure, b: Body, q: Cue, share: f32) {
     let .Some(i) = b.model.find_clip(q.clip) else { return }
     // for ever is the end of a clip that stays there, and nothing for one that repeats
     let at: f64 = if q.at > 0.0 { if q.at.is_finite() { q.at } else { b.model.clips[i].length } } else { 0.0 }
