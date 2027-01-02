@@ -37,3 +37,12 @@ test "a local wake still tells the rules a small ring and can be drawn farther a
     let made = w.stirs()
     assert made.len() == 1 && made[0].local && made[0].high.abs() <= 0.009
 }
+
+test "a wet edge needs a finite height and amount" {
+    let a = actor("coat.glb", 1.8, Vec3 {})
+    a.wet_height = 0.66
+    a.wetness = 0.8
+    assert a.odd().is_empty()
+    a.wetness = std.f32.NAN
+    assert a.odd().contains("wetness")
+}

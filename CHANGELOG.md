@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- Actors can show a wet surface below a given height through `wet_height` and `wetness`.
+
 - A moving patch of ripples can follow two objects through a current. Lit cards take light from six sides, with motion between frames. Droplets and mist share a draw.
 
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
