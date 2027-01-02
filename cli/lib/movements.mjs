@@ -4,6 +4,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { measured } from '../studio/measure.js';
 import { opened, packed } from '../studio/take.js';
 import { wayOf } from '../studio/space.js';
+import { fits } from './room.mjs';
 import { beginnings } from './run.mjs';
 import { ofPlay } from './takes.mjs';
 
@@ -100,6 +101,7 @@ export function movesInWords(m) {
 /** The player and whoever comes near him, in each of these plays: [{ name, steps, figures }]. `hears(name)` after each. `wide`: so many threads. Null for a game that doesn't tell how its
  *  figures stand, as one with an older engine, or when `signal` ends it. */
 export async function movementsOf(game, module, plays, { wide = 2, hears = () => {}, signal } = {}) {
+  wide = fits(game, wide);
   let silent = false;
   const out = [], next = plays.map((play, i) => ({ play, i })).sort((a, b) => `${a.play.seed} ${a.play.scene}`.localeCompare(`${b.play.seed} ${b.play.scene}`)), part = Math.ceil(next.length / wide);
   await Promise.all(Array.from({ length: Math.min(wide, next.length) }, (_, k) => next.slice(k * part, (k + 1) * part)).filter((jobs) => jobs.length).map((jobs) => new Promise((done, fail) => {

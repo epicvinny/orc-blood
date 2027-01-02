@@ -17,6 +17,7 @@ Every command answers in short text, or in JSON with `--json`. The exit code is 
 | `lib/cache.mjs` | Keeps what Blood keeps below a limit, also while others build |
 | `lib/talk.mjs`, `lib/voices.mjs`, `lib/door.mjs`, `lib/cards.mjs`, `lib/gateways.mjs`, `lib/purse.mjs` | A real voice for people who talk: the command, what is missing for it, the one door to it, cards, gateways, and the keys and the money |
 | `lib/open.mjs` | Serves a game for a person's own browser, and builds again when a file changes |
+| `lib/room.mjs` | How many plays and browsers go on at once: as many as fit into the memory that is free |
 | `lib/builds.mjs`, `lib/known.mjs` | What one folder built or checked is known in all others: finished modules, and the steps of a check that passed, each under one sum of all that it depends on |
 | `lib/marks.mjs`, `web/diary.js`, `web/marks.js` | `orc marks`: what somebody kept with F8 while they played, and the page's side of it |
 | `lib/pose.mjs`, `lib/takes.mjs`, `studio/` | `orc pose`: takes what figures do out of a play or a clip as numbers, and a small page of its own draws them from all sides |

@@ -15,6 +15,7 @@ import { pointsOf } from './png.mjs';
 import { pose } from './pose.mjs';
 import { assetsOf, build, filesIn, findGame } from './project.mjs';
 import { beginnings, runAbout } from './run.mjs';
+import { fits } from './room.mjs';
 import { noLink, options, stopped, tell } from './say.mjs';
 import { Stage } from './stage.mjs';
 import { sumOf, sums } from './known.mjs';
@@ -188,7 +189,7 @@ export async function compare(argv, { json = false } = {}) {
     const knows = (side) => places.every((x) => { const had = kept(a.key('state', x.scene), 'json'); return had && Object.values(camerasOf(JSON.parse(had))).every((c) => isKept(side.pictureKey(x, c), 'png')); });
     // while one version is only looked up, two browsers draw the other
     const known = [a, b].map(knows), lanes = [a, b].flatMap((side, i) => {
-      if (known[i] || !known[1 - i] || places.length < 2) return [[side, i, places]];
+      if (known[i] || !known[1 - i] || places.length < 2 || fits(game, 4) < 4) return [[side, i, places]];
       const second = new Side(versions[i], made[i], level);
       more.push(second);
       return [[side, i, places.filter((_, k) => k % 2 === 0)], [second, i, places.filter((_, k) => k % 2)]];

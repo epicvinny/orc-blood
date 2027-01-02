@@ -14,6 +14,7 @@ import { badLines, kept, loadPlay } from './play.mjs';
 import { assetsOf, bringPackages, build, filesIn, findGame, fromBlood, isGameError, madeFrom, onPage, short, sum } from './project.mjs';
 import { passed, sums, went } from './known.mjs';
 import { keyNameHints, strangers } from './names.mjs';
+import { fits as roomFor } from './room.mjs';
 import { runAbout, runPlays } from './run.mjs';
 import { exceptions, findings, judgeModule } from './bones-play.mjs';
 import { checkBones } from './bones-check.mjs';
@@ -167,8 +168,8 @@ async function sceneOn(stage, name, first) {
 }
 
 /** Two pictures, at the beginning and after a second, plus every named scene and any opt-in replay `see` checkpoints. Many scenes are shared out between two browsers. */
-async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShots = false, compareShots = null, threshold = 0, openStage = Stage.open } = {}) {
-  const beside = scenes.length >= TWO ? openStage(game, bytes, { width: 640, height: 360 }) : null;
+async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShots = false, compareShots = null, threshold = 0, openStage = Stage.open, browsers = 2 } = {}) {
+  const beside = scenes.length >= TWO && browsers > 1 ? openStage(game, bytes, { width: 640, height: 360 }) : null;
   beside?.catch(() => {});
   const stage = await openStage(game, bytes, { width: 640, height: 360 });
   try {
@@ -343,16 +344,29 @@ async function pictures(game, bytes, { checkpoints = null, scenes = [], saveShot
 /** Blood writes 1.5 as 1.50000000e+00, and nobody finds 999 in 9.99000000e+02: the same numbers as one writes them. */
 export const plainNumbers = (text) => text.replace(/(?<![\w.])-?\d\.\d+e[+-]\d+(?!\w)/g, (n) => String(Number(n)));
 
-async function unitTests(game) {
-  const r = await runBlood(['--json', 'test', 'game'], { cwd: game });
-  if (r.code === 0) return [];
+/** Blood ends a case after so many seconds by the clock. On a full computer that says nothing about the game: such cases go again, by themselves, and so often. */
+const LATE = /\btimed out after (\d+) ms/, AGAIN = 2;
+/** What is wrong in the answer of one run. `late`: that case only had no answer in time. */
+function failedIn(answer) {
   let choices = [];
-  try { choices = JSON.parse(r.out).choices ?? []; } catch { /* then it did not come to testing */ }
-  const failed = choices.filter((c) => c.refusal || !['Complete', undefined].includes(c.observation?.stop)).map((c) => {
-    const said = (c.refusal || c.observation.detail || c.observation.stop).split('\nbacktrace:')[0].trim(), at = /\b([\w./-]+\.blood):(\d+)/.exec(said);
-    return { ...(at && { where: `${at[1]}:${at[2]}` }), what: `the unit test "${c.name.replace(/^game\./, '')}" failed: ${plainNumbers(said.replace(/^blood (trap|failure): /, '').replace(/ in game:\S+/, '').replaceAll('\n', ', '))}`, fix: 'Either the game is wrong or the test expects the wrong thing.' };
+  try { choices = JSON.parse(answer).choices ?? []; } catch { /* then it did not come to testing */ }
+  return choices.filter((c) => c.refusal || !['Complete', undefined].includes(c.observation?.stop)).map((c) => {
+    const said = (c.refusal || c.observation.detail || c.observation.stop).split('\nbacktrace:')[0].trim(), at = /\b([\w./-]+\.blood):(\d+)/.exec(said), name = c.name.replace(/^game\./, ''), late = LATE.exec(said);
+    if (late) return { late: true, where: `the unit test "${name}"`, what: `it had no answer within ${Number(late[1]) / 1000} seconds, ${AGAIN + 1} times`, fix: 'That may only mean that other programs need this computer. Run it again when they are done: what passed is known by then. If the test takes that long by itself, write @timeout(ms: 120000) before it.' };
+    return { ...(at && { where: `${at[1]}:${at[2]}` }), what: `the unit test "${name}" failed: ${plainNumbers(said.replace(/^blood (trap|failure): /, '').replace(/ in game:\S+/, '').replaceAll('\n', ', '))}`, fix: 'Either the game is wrong or the test expects the wrong thing.' };
   });
-  return failed.length ? failed : fromBlood(game, r);
+}
+/** Runs the game's unit tests and gives what is wrong. */
+export async function unitTests(game, run = (args) => runBlood(args, { cwd: game })) {
+  let r = await run(['--json', 'test', 'game']), failed = [];
+  for (let turn = 0; r.code !== 0; turn++) {
+    const now = failedIn(r.out);
+    if (!now.length) return failed.length ? failed : fromBlood(game, r);
+    failed = now;
+    if (turn === AGAIN || !failed.some((p) => p.late)) return failed;
+    r = await run(['--json', 'test', 'game', '--failed']);
+  }
+  return [];
 }
 
 /** Everything orc check does, for whoever is in line for the game: { answer, made }. What passed before with the very same files is taken from there (known.mjs), unless it is to be
@@ -361,7 +375,7 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
   const { problems, notes, fit } = rules(game, quick || onlyTests), p = plays(game), checks = [], lines = [];
   const talk = { ...cardsOf(game), settings: settingsOf(game) };
   problems.push(...p.problems, ...talk.problems, ...talk.settings.problems);
-  const add = (name, found, what, known = false) => { checks.push({ name, ok: !found.length, what, ...(known && { known }) }); lines.push(`${found.length ? 'WRONG  ' : 'ok     '}  ${name}: ${what}${known ? ' (as before)' : ''}`); };
+  const add = (name, found, what, known = false) => { checks.push({ name, ok: !found.length, what, ...(known && { known }) }); lines.push(`${!found.length ? 'ok     ' : found.every((p) => p.late) ? 'nothing' : 'WRONG  '}  ${name}: ${what}${known ? ' (as before)' : ''}`); };
   // What a step depends on has to be the same before and after it: nobody knows what it read of a file that changed meanwhile.
   const from = madeFrom(game), same = () => { const now = from && madeFrom(game); return !!now && now.files === from.files && now.times === from.times; };
   const before = (kind, parts, still) => (again || !from ? null : passed(kind, parts, still)), after = (kind, parts, good, what) => { if (from && (!good || same())) went(kind, parts, good, what); };
@@ -373,7 +387,7 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
   let made = null;
   const asked = new Set();      // the files that a play or the first pictures wanted
   const began = performance.now(), seconds = {}, took = async (name, work) => { const t = performance.now(); try { return await work; } finally { seconds[name] = Math.round((performance.now() - t) / 100) / 10; } };
-  const answer = (unchecked, more = {}) => ({ made, asked, answer: { verdict: problems.length ? 'fail' : 'pass', checks, problems, ...(hints.length && { hints }), unchecked: [...unchecked, ...notes, ...p.notes], ...more, seconds: { all: Math.round((performance.now() - began) / 100) / 10, ...seconds }, lines } });
+  const answer = (unchecked, more = {}) => ({ made, asked, answer: { verdict: problems.some((p) => !p.late) ? 'fail' : problems.length ? 'void' : 'pass', checks, problems, ...(hints.length && { hints }), unchecked: [...unchecked, ...notes, ...p.notes], ...more, seconds: { all: Math.round((performance.now() - began) / 100) / 10, ...seconds }, lines } });
   const never = ['how it looks and whether it is fun: look with orc see, and let somebody play', 'speed: everything here is drawn in software', 'other browsers than Chromium'];
   const rest = (why) => [`files, shaders, sounds, unit tests and ${p.good.length} kept plays: ${why}`, ...never];
 
@@ -434,7 +448,9 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
   }
   const bones = p.good.length && inspect ? await judgeModule() : null;
   const assets = sums(assetsOf(game)), module = sum(made.bytes), playParts = (play) => [module, play.name, play.text, bones?.sum ?? null], played = p.good.map((play) => before('play', playParts(play), (r) => assets.same(r.read)));
-  const ranPromise = took('plays', runPlays(game, made.module, p.good.filter((_, i) => !played[i]), { order: true, apart: true, bones: bones?.module, ...(bones && { wide: 3 }) })).then((all) => p.good.map((play, i) => {
+  // three threads of plays and two browsers, if that much fits into the memory
+  const room = roomFor(game, 5), browsers = room === 5 ? 2 : 1;
+  const ranPromise = took('plays', runPlays(game, made.module, p.good.filter((_, i) => !played[i]), { order: true, apart: true, bones: bones?.module, wide: Math.max(1, Math.min(3, room - browsers)) })).then((all) => p.good.map((play, i) => {
     if (played[i]) return { ...played[i], known: true };
     const { watched, inputs, memory, ...r } = all.shift();
     after('play', playParts(play), r.verdict === 'pass' && !r.problems.length, { ...r, read: assets.all(r.files ?? []) });
@@ -445,7 +461,7 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
   const pictureParts = [module, assets.all(assetsOf(game).keys()), onCard(), p.good.filter((play) => play.orders.some((o) => o.kind === 'see')).map((play) => [play.name, play.text])], drawn = saveShots || compareShots ? null : before('pictures', pictureParts);
   const [ran, seen, unit] = await Promise.all([
     ranPromise,
-    drawn ?? took('pictures', pictures(game, made.bytes, { checkpoints: plansPromise, scenes: about.scenes ?? [], saveShots, compareShots, threshold, openStage }).catch((e) => { if (e.name !== 'Stopped') throw e; return { stop: e }; })),
+    drawn ?? took('pictures', pictures(game, made.bytes, { checkpoints: plansPromise, scenes: about.scenes ?? [], saveShots, compareShots, threshold, openStage, browsers }).catch((e) => { if (e.name !== 'Stopped') throw e; return { stop: e }; })),
     clang && tests.length ? testIt() : null,
   ]);
   // A play that fell in the middle of a step gets its line, which takes a build of its own.

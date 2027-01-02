@@ -8,6 +8,7 @@ import { Tracks } from './tracks.mjs';
 import { asMarked } from '../web/diary.js';
 import { readWords } from '../web/words.js';
 import { asProblem, isGameError, newGame, reader } from './project.mjs';
+import { fits } from './room.mjs';
 import { written, proveSave } from './prove-save.mjs';
 import { stopped } from './say.mjs';
 import { heaviestModels, weighModels } from './weight.mjs';
@@ -234,11 +235,12 @@ export async function runAbout(module) {
   try { return (await Promise.race([once(worker, 'message'), late]))[0]; } finally { over(); await worker.terminate(); }
 }
 
-/** So many plays at once: each has two games in the memory. */
+/** So many plays at once, if that many fit into the memory: each has two games there, and the world that they begin with. */
 const WIDE = 4;
 /** Plays all of them side by side and gives their results in order: [{ verdict, problems, judged, steps, numbers, watched, inputs, memory }]. Those with the same world go one after the
  *  other in one thread. `apart`: the first one begins twice. */
 export async function runPlays(game, module, plays, { wide = WIDE, ...options } = {}) {
+  wide = fits(game, wide);
   const out = [], most = Math.max(1, Math.ceil(plays.length / wide)), groups = [];
   const all = plays.map((play, i) => ({ i, play, how: `${play.seed} ${play.level}`, options: { name: play.name, ...options, ...(i && { apart: false }) } })).sort((a, b) => a.how.localeCompare(b.how) || `${a.play.scene}`.localeCompare(`${b.play.scene}`) || a.i - b.i);
   for (const job of all) { const last = groups.at(-1); if (last?.[0].how === job.how && last.length < most) last.push(job); else groups.push([job]); }
