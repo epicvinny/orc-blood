@@ -1,0 +1,193 @@
+/// A section through the two-dimensional calculation. With identical
+/// rows the other pair of faces cancels. These tanks have no forcing.
+namespace plain
+
+priv const GRAVITY: f32 = 9.81
+priv const SLOT: f32 = 0.0625
+priv const STEP_SIZE: f32 = 1.0 / 240.0
+priv const COUNT: u64 = 192
+
+@derive(Copy)
+struct Column { h: f32, z: f32, q: f32 = 0.0, across: f32 = 0.0 }
+@derive(Copy)
+struct Edge { h: f32, e: f32, u: f32, v: f32 }
+@derive(Copy)
+struct Exchange { mass: f32, left: f32, right: f32, across: f32 }
+
+priv fn Column.edge(c: Column) -> Edge {
+    let hh = c.h*c.h
+    let dry = 0.004f32
+    let scale = c.h / ((hh*hh + (hh*hh).max(dry*dry*dry*dry))*0.5).sqrt()
+    Edge { h: c.h, e: c.h+c.z, u: c.q*scale, v: c.across*scale }
+}
+
+priv fn limited(a: f32, b: f32, c: f32) -> f32 {
+    let l = 0.7*(b-a)
+    let r = 0.7*(c-b)
+    let m = 0.25*(c-a)
+    l.min(r).min(m).max(0.0) + l.max(r).max(m).min(0.0)
+}
+
+priv fn face_of(a: Edge, b: Edge, c: Edge, way: f32) -> Edge {
+    let wet = if a.h.min(b.h).min(c.h) < 0.004 { 0.0f32 } else { way }
+    Edge { h: b.h + wet*limited(a.h,b.h,c.h), e: b.e + wet*limited(a.e,b.e,c.e),
+        u: b.u + way*limited(a.u,b.u,c.u), v: b.v + way*limited(a.v,b.v,c.v) }
+}
+
+priv fn exchange(a: Edge, b: Edge, c: Edge, d: Edge) -> Exchange {
+    if b.h.max(c.h) < 0.004 { return Exchange { mass: 0.0, left: 0.0, right: 0.0, across: 0.0 } }
+    let l = face_of(a,b,c,1.0)
+    let r = face_of(b,c,d,-1.0)
+    let top = (l.e-l.h).max(r.e-r.h)
+    let (h, k) = ((l.e-top).max(0.0),(r.e-top).max(0.0))
+    let (cl, cr) = ((GRAVITY*h).sqrt(),(GRAVITY*k).sqrt())
+    let middle = 0.5*(l.u+r.u) + cl-cr
+    let spread = 0.5*(cl+cr) + 0.25*(l.u-r.u)
+    let sl = (if h < 0.00001 { r.u-2.0*cr } else { (l.u-cl).min(middle-spread) }).min(0.0)
+    let sr = (if k < 0.00001 { l.u+2.0*cl } else { (r.u+cr).max(middle+spread) }).max(0.0)
+    let div = (sr-sl).max(0.0000001)
+    let mass = (sr*h*l.u - sl*k*r.u + sl*sr*(k-h))/div
+    let f = (sr*(h*l.u*l.u + 0.5*GRAVITY*h*h) - sl*(k*r.u*r.u + 0.5*GRAVITY*k*k) + sl*sr*(k*r.u-h*l.u))/div
+    Exchange { mass, across: mass * (if mass < 0.0 { r.v } else { l.v }),
+        left: f + 0.5*GRAVITY*((b.h+l.h)*(l.e-b.e)-h*h),
+        right: f + 0.5*GRAVITY*((c.h+r.h)*(r.e-c.e)-k*k) }
+}
+
+priv fn advance(old: [Column], now: [Column], rough: f32, finish: bool) -> Vec<Column> {
+    let sides = [c.edge() for c in now]
+    let faces: Vec<Exchange> = []
+    for j in 0..COUNT+1 {
+        faces.push(exchange(sides[std.num.max(2u64,j)-2], sides[std.num.max(1u64,j)-1],
+            sides[std.num.min(j,COUNT-1)], sides[std.num.min(j+1,COUNT-1)]))
+    }
+    let out: Vec<Column> = []
+    let k = STEP_SIZE / SLOT
+    for i in 0..COUNT {
+        let (a, b) = (faces[i],faces[i+1])
+        let c = now[i]
+        let h = c.h - k*(b.mass-a.mass)
+        let q = c.q - k*(b.left-a.right)
+        let v = c.across - k*(b.across-a.across)
+        if finish { h = (old[i].h+h)*0.5 ; q = (old[i].q+q)*0.5 ; v = (old[i].across+v)*0.5 }
+        if h < 0.004 { out.push(Column { h: h.max(0.0), z: c.z }) ; continue }
+        let speed = (q*q+v*v).sqrt()/h
+        let drag = 1.0 + STEP_SIZE*(if finish { 0.75f32 } else { 0.5f32 })*GRAVITY*rough*rough*speed/h.pow(1.3333333)
+        let keep = 1.0/drag.max(speed/7.0)
+        out.push(Column { h, z: c.z, q: q*keep, across: v*keep })
+    }
+    out
+}
+
+priv fn run_tank(move row: Vec<Column>, steps: u64, rough: f32 = 0.0) -> Vec<Column> {
+    for _ in 0..steps {
+        let trial = advance(row,row,rough,false)
+        row = advance(row,trial,rough,true)
+    }
+    row
+}
+
+// Metres at the same eight gauges as tools/test-tide.mjs. The two
+// solvers must reproduce these readings independently within 0.5 mm.
+priv const TANK_LAKE: [f32; 8] = [0.2500000, 0.2812500, 0.3750000, 0.1875000, 0.2500000, 0.0937500, 0.3125000, 0.0000000]
+priv const TANK_MASS: [f32; 8] = [0.6182753, 0.6184282, 0.5023868, 0.5023867, 0.6177511, 0.6182187, 0.6182752, 0.5000020]
+priv const TANK_DAM: [f32; 8] = [0.7226136, 0.6508633, 0.5510517, 0.5510143, 0.5518243, 0.5518137, 0.5517354, 0.5499106]
+priv const TANK_JUMP: [f32; 8] = [0.2500000, 0.2500000, 0.3605099, 0.6977099, 0.7499558, 0.7498248, 0.7501622, 0.7424699]
+priv const TANK_WASH: [f32; 8] = [0.2607114, 0.2611999, 0.1404850, 0.1289458, 0.0668849, 0.0527418, 0.0414004, 0.0000000]
+priv const TANK_SLOPE: [f32; 8] = [0.2586737, 0.2531307, 0.1191415, 0.1062520, 0.0035110, 0.0035053, 0.0034900, 0.0000000]
+
+priv fn gauges(row: [Column], expected: [f32; 8]) -> bool {
+    let at = [75u64,80,95,96,106,112,116,128]
+    for i in 0..8u64 { if !((row[at[i]].h-expected[i]).abs() < 0.0005) { return false } }
+    true
+}
+
+priv fn volume(row: [Column]) -> f32 {
+    let total = 0.0f64
+    for c in row { total += c.h.to_f64() }
+    total.to_f32()
+}
+
+test "a rough lake and its dry islands stay at rest" {
+    let row: Vec<Column> = []
+    for i in 0..COUNT {
+        let z = ((i * 37) % 31).to_f32()/32.0
+        row.push(Column { h: (0.75-z).max(0.0), z })
+    }
+    let end = run_tank(row.clone(),80)
+    assert gauges(end,TANK_LAKE)
+    for i in 0..COUNT { assert (end[i].h-row[i].h).abs() < 0.00001 && end[i].q.abs() < 0.00001 }
+}
+
+test "a pulse spreading both ways keeps its mass" {
+    let row = [Column { h: if i >= 86 && i < 106 { 0.75 } else { 0.5 }, z: 0.0 } for i in 0..COUNT]
+    let end = run_tank(move row,96,0.034)
+    assert gauges(end,TANK_MASS)
+    assert (volume(end)-101.0).abs() < 0.0001
+    assert end[75].q < 0.0 && end[116].q > 0.0
+}
+
+/// Intersect the rarefaction from the reservoir and the shock into
+/// the tailwater. Compare all cells reached by either wave.
+priv fn dam_depth(speed: f32) -> f32 {
+    let c = GRAVITY.sqrt()
+    let (lo, hi) = (0.25f32,1.0f32)
+    for _ in 0..24u64 {
+        let h = 0.5*(lo+hi)
+        if (h-0.25)*(0.5*GRAVITY*(4.0+1.0/h)).sqrt() > 2.0*(c-(GRAVITY*h).sqrt()) { hi = h } else { lo = h }
+    }
+    let mid = (GRAVITY*lo).sqrt()
+    let u = 2.0*(c-mid)
+    if speed < -c { 1.0 } else if speed < u-mid { let a = (2.0*c-speed)/3.0 ; a*a/GRAVITY }
+    else if speed < u*lo/(lo-0.25) { lo } else { 0.25 }
+}
+
+test "a dam break follows the exact profile to three percent" {
+    let row = [Column { h: if i < 96 { 1.0 } else { 0.25 }, z: 0.0 } for i in 0..COUNT]
+    let end = run_tank(move row,180)
+    assert gauges(end,TANK_DAM)
+    let (err, total) = (0.0f32,0.0f32)
+    for i in 58..134u64 {
+        let h = dam_depth((i.to_f32()-95.5)*SLOT/0.75)
+        err += (end[i].h-h).abs()
+        total += h
+    }
+    assert err/total < 0.03
+}
+
+test "a stationary hydraulic jump keeps the conjugate depth" {
+    let upstream = 0.25f32
+    let discharge = (0.5*GRAVITY*upstream*0.75).sqrt()
+    let fr = discharge/(upstream*(GRAVITY*upstream).sqrt())
+    let below = upstream*0.5*((1.0+8.0*fr*fr).sqrt()-1.0)
+    let row = [Column { h: if i < 96 { upstream } else { 0.75 }, z: 0.0, q: discharge } for i in 0..COUNT]
+    let end = run_tank(move row,120)
+    assert gauges(end,TANK_JUMP)
+    assert (end[112].h-below).abs() < 0.01 && (end[80].h-upstream).abs() < 0.01
+}
+
+test "a wave wets a dry slope and drains without holes" {
+    let row: Vec<Column> = []
+    for i in 0..COUNT {
+        let z = ((i.to_f32()-105.0)*0.0125).max(-0.25)
+        let at = (i.to_f32()-78.0)/7.0
+        let pulse = 0.14*(-at*at).exp()
+        row.push(Column { z, h: (pulse-z).max(0.0), q: pulse*(0.25*GRAVITY).sqrt() })
+    }
+    let run = run_tank(move row,360,0.034)
+    let end = run_tank(run.clone(),600,0.034)
+    assert gauges(end,TANK_SLOPE)
+    assert gauges(run,TANK_WASH)
+    for i in 0..COUNT {
+        assert run[i].h.is_finite() && run[i].h >= 0.0 && end[i].h.is_finite() && end[i].h >= 0.0
+        if i < 101 { assert run[i].h > 0.0 && end[i].h > 0.0 }
+    }
+    assert run[106].h > 0.004 && end[106].h < 0.004
+}
+
+test "the water patch moves by whole cells and restarts after a cut" {
+    assert tide_side(0) == 0 && tide_side(1) == 192 && tide_side(2) == 256 && tide_side(3) == 384
+    let t = Tide { side: 384, ready: true, x: -192, z: -192, tick: 0 }
+    let a = t.follow(kit.vec3(0.24,0.0,0.0),1.0/120.0,0.0)
+    assert a.dx == 1 && a.dz == 0 && a.count == 1 && a.blend == 0.5
+    assert t.follow(kit.vec3(25.0,0.0,0.0),0.0,0.0).count == 100
+}

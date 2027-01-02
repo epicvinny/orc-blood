@@ -81,6 +81,7 @@ priv const MAP_CELLS: [f32; 4] = [0.066, 0.27, 1.14, 4.8]
 /// A point looks for its foam at sixteen moments, so many seconds apart.
 priv const FOAM_GAP: f32 = 0.27
 struct WaterRoom {
+    tide: Tide = Tide {}
     /// Keep the maps the size they were made at. The sheet and the light can change level every picture.
     level: u32 = 0
     waves: kit.Waves
@@ -169,8 +170,10 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32, dive
     p.out.texture(WATER_BED, wide, high, 1, 1, .Rgba16Float, render.SAMPLED)
     p.out.write_texture(WATER_BED, 0, 0, wide, high, wide * 8, bed.view_of())
     p.water.waves.basin = basin
-    p.out.layout(WATER_LAYOUT, [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler, .Texture, .Texture, .TextureArray, .Uniform, .TextureArray])
-    p.shader(WATER_SHADERS + 5, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIVE_WGSL$FOAM_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
+    let slots: Vec<render.Binding> = [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler, .Texture, .Texture, .TextureArray, .Uniform, .TextureArray]
+    if p.water.tide.side > 0 { p.prepare_tide() ; slots.push(.Storage) }
+    p.out.layout(WATER_LAYOUT, slots)
+    p.shader(WATER_SHADERS + 5, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
     p.out.pipeline(WATER_SHEET, render.Pipeline { shader: WATER_SHADERS + 5, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     if p.shared.want.motion { p.water_travels(SHEET_TRAVEL, WATER_WGSL, "Sheet", []) }
     p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_WET_WGSL")
@@ -206,7 +209,9 @@ priv fn Painter.fit_water(mut p: Painter) {
     p.water.wide = p.inner.0
     p.water.high = p.inner.1
     let (lace, torn) = if p.water.charts.is_empty() { (WATER_LACE, WATER_STREAM) } else { (CURRENT_LACE, CURRENT_TORN) }
-    p.out.group(WATER_GROUP, WATER_LAYOUT, [(.Uniform, WATER_NUMBERS), (.DepthTexture, DEPTH), (.Texture, GLOW), (.TextureArray, WATER_MAPS), (.TextureArray, WATER_SKINS), (.Texture, lace), (.Texture, AROUND), (.Sampler, SMOOTH), (.Sampler, WATER_SHARP), (.Texture, WATER_BED), (.Texture, torn), (.TextureArray, WATER_STIRS), (.Uniform, if p.shared.want.motion { OLD_FRAME } else { FRAME }), (.TextureArray, SWELL_FIELDS)])
+    let items: Vec<(render.Binding, u32)> = [(.Uniform, WATER_NUMBERS), (.DepthTexture, DEPTH), (.Texture, GLOW), (.TextureArray, WATER_MAPS), (.TextureArray, WATER_SKINS), (.Texture, lace), (.Texture, AROUND), (.Sampler, SMOOTH), (.Sampler, WATER_SHARP), (.Texture, WATER_BED), (.Texture, torn), (.TextureArray, WATER_STIRS), (.Uniform, if p.shared.want.motion { OLD_FRAME } else { FRAME }), (.TextureArray, SWELL_FIELDS)]
+    if p.water.tide.side > 0 { items.push((.Storage, TIDE_VIEW)) }
+    p.out.group(WATER_GROUP, WATER_LAYOUT, items)
 }
 
 priv fn softly(low: f32, high: f32, x: f32) -> f32 { let k = ((x - low) / (high - low)).clamp(0.0, 1.0) ; k * k * (3.0 - 2.0 * k) }
@@ -316,7 +321,7 @@ priv fn counted(reach: [f32], least: f32) -> f32 {
 // of the water. The first picture need not be close to the surface.
 priv fn Painter.prepare_dive(mut p: Painter) {
     p.water.dive = true
-    p.shader(WATER + 54, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIVE_WGSL$FOAM_WGSL$WATER_LIGHT_WGSL$WATER_DIVE_WGSL")
+    p.shader(WATER + 54, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$WATER_DIVE_WGSL")
     p.out.pipeline(WATER_DIVE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
         targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     p.out.pipeline(WATER_UNDERSIDE, render.Pipeline { shader: WATER + 54, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT],
@@ -437,6 +442,10 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
         if ripples { p.paint_swell(w, time, maps_at.skin_side) }
         p.paint_water_maps(round, ripples)
     }
+    if p.water.tide.side > 0 {
+        p.paint_tide(picture, w.level, [(c.at.x - corner_x + cell * 0.5) / wide, (c.at.z - corner_z + cell * 0.5) / long,
+            1.0 / wide, 1.0 / long, if cols > 0 { w.level - told } else { 0.0 }])
+    }
     p.paint_rings(rings)
     // A small copy of the picture. The glow has room for one, and is made only later.
     p.over(SHRINK, GLOW, 0, LIGHT_GROUP, .Some([0.0, 0.0, 0.0, 1.0]))
@@ -481,7 +490,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
 /// The same corners once more, for where their water was in the last picture: `text` with a `fs` that says that, `shape` what it gets from its corners.
 fn Painter.water_travels(mut p: Painter, pipeline: u32, text: str, shape: str, move slots: Vec<render.VertexSlot>) {
     let (sheet, says) = (text.replace("fn fs(", "fn lit("), WATER_TRAVEL_WGSL.replace("SHAPE", shape))
-    p.out.shader(pipeline + 1, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_LIVE_WGSL$FOAM_WGSL$WATER_LIGHT_WGSL$sheet$says")
+    p.out.shader(pipeline + 1, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$sheet$says")
     p.out.pipeline(pipeline, render.Pipeline { shader: pipeline + 1, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots, targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0 })
 }
 /// Metres across the two maps of what stirs the water.

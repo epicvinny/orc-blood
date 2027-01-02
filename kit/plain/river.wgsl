@@ -34,6 +34,8 @@ fn heave(far: f32, side: f32) -> f32 {
     place = mix(place, vec3f(place.x + sea.x, water.rest.x + sea.y + surf_at(under.y, at.xz).x, place.z + sea.z), lies.z);
   }
   place.y += stirred(place.xz).z;
+  let local = live_at(at.xz);
+  place.y += local.rise * local.share;
   let goes = select(vec2f(down.x * down.w - down.y * runs.x, down.y * down.w + down.x * runs.x), down.xy * runs.z, mapped);
   let old = then_at(place - vec3f(goes.x, dot(goes, lies.xy), goes.y) * water.past.w);
   return Ribbon(frame.matrix * vec4f(place, 1.0), place, vec4f(down.xy, at.w, down.z), vec4f(down.w, runs.xyz), lies, old, runs.w);

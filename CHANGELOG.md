@@ -10,6 +10,10 @@ For those who change the engine: whoever changes something that a game notices w
 
 - `River.charted` takes measured flow, relief and drift from linear maps. The rules follow the triangles of the near ribbon.
 - **Breaks**. Wind seas have a new directional spectrum. Waves from 0.38 m lift bodies, with four shorter bands drawn by compute. Recheck boats and swimming in saved plays. No change to game code is needed.
+- With `fn tides() -> bool { true }`, nearby water runs over the bed,
+  around solid shapes and past a moving body. It takes its edges from
+  the same wind and rivers as play. Low keeps the ordinary water.
+  Breaking water carries fresh foam, older lace and air with the current.
 
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
 - `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.

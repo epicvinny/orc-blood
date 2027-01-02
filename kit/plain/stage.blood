@@ -46,6 +46,7 @@ fn open<G: kit.Game>(seed: u64, level: u32, parts: bool = false) -> Stage<G> {
     painter.require_frame(G.frame_targets())
     if G.indirect() { painter.needs_bounce(level) }
     if G.temporal() { painter.start_image(level) }
+    if G.waters() && G.tides() { painter.water.tide.side = tide_side(level) }
     if G.clusters() {
         painter.clusters.motion = painter.shared.want.motion
         painter.clusters.fixed = G.cluster_depth()

@@ -44,7 +44,9 @@ fn small_lift(rest: vec2f, cell: f32) -> vec3f {
   let moved = (lift.by + small_lift(rest, span)) * part;
   let ring = stirred(rest + moved.xz);
   let curve = dot(rest, rest) / 12742000.0;
-  let place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z - curve, rest.y + moved.z);
+  var place = vec3f(rest.x + moved.x, water.rest.x + moved.y + surf_at(under.y, rest + sun.eye.xz).x + ring.z - curve, rest.y + moved.z);
+  let local = live_at(place.xz + sun.eye.xz);
+  place.y += local.rise * local.share;
   let world = rest + sun.eye.xz;
   // gusts come over the water in patches: where one touches it the ripples stand up, and between them it lies smooth
   let gone = water.wind.xy * water.rest.w;
@@ -144,6 +146,10 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   // rings stand where they are seen, and not where that water would rest
   let ring = stirred(s.place.xz);
   lean += ring.xy;
+  let local = live_at(s.place.xz + sun.eye.xz);
+  lean += local.lean * local.share;
+  let froth = foam_at(world,local.flow,local.foam,local.old,far,dpdx(world),dpdy(world));
+  white = max(white,local.share * water.banks.y * froth.cover);
   white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough
