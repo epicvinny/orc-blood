@@ -9,6 +9,7 @@ For those who change the engine: whoever changes something that a game notices w
 ## Unreleased
 
 - A steady `Spray` carries its mist with the wind in torn wisps, throws short streaks, and is left out beyond 54 m of the last camera.
+- Strands of foam swing in long bends and no longer fold into loops. Where foam heaps up, its lumps are nearly round.
 - Nearby water follows the measured current of a river with a map. Smooth whirls bend the strands of foam, and the filter counts how much a shearing current squeezes them.
 - Running water draws its foam into strands along the current. A long fall leaps clear of the rock in straight threads, and waves narrower than a pixel blur what they mirror.
 - `River.charted` takes measured flow, relief and drift from linear maps. The rules follow the triangles of the near ribbon.

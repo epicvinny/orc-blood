@@ -131,8 +131,10 @@ fn eddies(uv: vec2f) -> vec2f {
   // the distance downstream so a steep face does not smear into a curtain.
   let grade = min(abs(dot(r.lies.xy, way)), 1.7);
   let falling = smoothstep(0.22, 0.94, grade);
-  drawn_out = 0.19;
-  let sway = eddies(r.down.wz * vec2f(0.13, 0.071) + time * vec2f(0.017, -0.11)) * 1.1;
+  drawn_out = 0.24;
+  // Bends much longer than they are deep: the strands swing and never fold.
+  let sway = eddies(r.down.wz * vec2f(0.047, 0.026) + time * vec2f(0.006, -0.040)) * 0.62;
+  falls = falling;
   let p = vec2f(r.down.w + sway.x * 0.85 * saturate(speed) * (1.0 - 0.9 * falling), (r.down.z - world.y) * drawn_out);
   let dx = dpdx(p);
   let dy = dpdy(p);
