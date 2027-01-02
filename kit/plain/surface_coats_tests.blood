@@ -64,8 +64,17 @@ test "fine ground slopes leave the height used to mix neighbouring materials alo
         let code = coated_text(map_light(false), 3, shared, true)
         assert code.contains("clamp(detail[i].rg + (slopes.rg - 0.5)")
         assert code.contains("detail[i] = vec4f(lean, detail[i].b,")
-        assert code.contains("raised[i] = shares[i] + 0.52 * (detail[i].b - 0.5);")
+        assert code.contains("raised[i] = shares[i] + relief_range * (detail[i].b - 0.5);")
     }
+}
+
+test "a ground tile must be out of reach even at full height before its samples are skipped" {
+    for code in [map_light(false), coated_text(map_light(false), 3, true, true)] {
+        assert code.contains("largest - (relief_range + blend + 0.00001)")
+        assert code.contains("if (shares[i] <= buried) { continue; }")
+        assert code.contains("raised - top + blend")
+    }
+    assert !map_light(true).contains("let buried =")
 }
 
 test "a tile needs a matching atlas" {

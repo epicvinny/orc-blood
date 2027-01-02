@@ -23,6 +23,12 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
 
   let first = vec3f(p.uv, p.layer.x);
   let shares = vec4f(first, max(0.0, 1.0 - dot(first, vec3f(1.0))));
+  // Even a peak beside a hollow can gain only the full height range.
+  // Leave a little room for rounding at the edge of the blend.
+  let relief_range = 0.52;
+  let blend = 0.44;
+  let largest = max(max(shares.x, shares.y), max(shares.z, shares.w));
+  let buried = max(0.0, largest - (relief_range + blend + 0.00001));
   // Bend the repeat a little, in patches several metres across. The small slope change cannot bring
   // a fine grain back from a coarse mip. Different periods keep adjacent materials out of step.
   let bend = vec2f(cloudy(vec3f(at * 0.81, 8.1)), cloudy(vec3f(at * 0.93, 1.3)));
@@ -32,7 +38,7 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
   var detail: array<vec4f, 4>;
   var raised = vec4f(-1.0);
   for (var i = 0u; i < 4u; i++) {
-    if (shares[i] <= 0.0) { continue; }
+    if (shares[i] <= buried) { continue; }
     let offset = vec2f(f32(i & 1u), f32(i >> 1u));
     let rate = rates[i];
     let uv = (offset + 0.0625 + fract(here * rate) * 0.875) * 0.5;
@@ -40,11 +46,11 @@ fn on_ground(p: Point, right: vec3f, down: vec3f) -> Coating {
     base[i] = textureSampleGrad(color_picture, pictures, uv, dx * step_, dy * step_).rgb;
     detail[i] = textureSampleGrad(surface_picture, pictures, uv, dx * step_, dy * step_);
     // finish tiles
-    raised[i] = shares[i] + 0.52 * (detail[i].b - 0.5);
+    raised[i] = shares[i] + relief_range * (detail[i].b - 0.5);
   }
   // A high stone shows through before the dirt beside it. At zero share a tile always contributes zero.
   let top = max(max(raised.x, raised.y), max(raised.z, raised.w));
-  var w = shares * max(vec4f(0.0), raised - top + 0.44);
+  var w = shares * max(vec4f(0.0), raised - top + blend);
   w /= max(0.00001, dot(w, vec4f(1.0)));
   let first_tile = vec3f(p.layer.zw, p.tint.w);
   let color = base[0] * first_tile * w.x + base[1] * w.y + base[2] * w.z + base[3] * w.w;
