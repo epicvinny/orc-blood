@@ -1,0 +1,59 @@
+/// A walk seen from outside. There are places, speeds and turns, but no keys.
+/// Keep one per walker, after the line has filled in the steps between messages.
+namespace kit
+
+@derive(Copy)
+pub struct WalkView {
+    priv last: Option<Vec3> = .None
+    priv at: Vec3 = Vec3 {}
+    priv pace: Vec3 = Vec3 {}
+    priv yaw: f32 = 0.0
+    priv moving: bool = false
+    priv still: u32 = 0
+}
+
+pub fn WalkView.new() -> WalkView { WalkView {} }
+
+@derive(Copy)
+pub struct SeenWalk {
+    pub body: Walker
+    pub wish: Vec3
+    pub yaw: f32
+    /// A first sight or a jump to another place. Start the picture here.
+    pub put: bool
+}
+
+/// Once a step, for drawing only. Keep height, footing and the speed of a jump.
+/// A new place more than three metres away puts him there at once.
+pub fn WalkView.step(mut v: WalkView, w: Walker, yaw: f32) -> SeenWalk {
+    let last = v.last ?? w.at
+    let put = v.last.is_none() || w.at.far_from(last) > 3.0
+    v.last = .Some(w.at)
+    let speed = w.steer.velocity.level()
+    if put {
+        v.at = w.at
+        v.pace = speed
+        v.yaw = yaw
+        v.still = 0
+        v.moving = false
+    } else {
+        // A line that has run out of guesses can leave a runner standing there
+        // at full speed. Allow a few steps alike for rounding at a slow walk.
+        v.still = if w.at == last { std.num.min(v.still + 1, 6) } else { 0 }
+        if v.still == 6 { speed = Vec3 {} }
+        v.pace = v.pace.mix(speed, 0.4)
+        // Carry him by the speed he sent. Only the error in place needs to
+        // fade. A steady run then has no extra delay, even through a gap.
+        let next = v.at.plus(speed.times(STEP))
+        let error = next.minus(w.at).level().times(0.72).at_most(0.18)
+        v.at = w.at.plus(error)
+        v.yaw = turn_between(0.0, v.yaw + turn_between(v.yaw, yaw) * 0.45)
+    }
+    let fast = v.pace.length()
+    v.moving = if v.moving { fast > 0.10 } else { fast > 0.25 }
+    let body = w
+    body.at = v.at
+    body.steer.speed = if v.moving { fast } else { 0.0 }
+    body.steer.velocity = (if v.moving { v.pace } else { Vec3 {} }).plus(UP.times(w.steer.velocity.y))
+    SeenWalk { body, yaw: v.yaw, put, wish: if v.moving { v.pace.unit_or(AHEAD) } else { Vec3 {} } }
+}
