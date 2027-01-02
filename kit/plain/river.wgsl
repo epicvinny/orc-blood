@@ -118,7 +118,6 @@ fn stream_axes(p: vec2f, go: vec2f) -> vec2f {
   }
   ripples *= (mix(0.12, 1.35, smoothstep(0.2, 2.4, speed)) + rest * 4.0) * saturate(deep * 9.0) * water.banks.w;
 
-  // Count the drop as well as horizontal travel over a steep lip.
   // Stretch the rafts along the run. Count the vertical drop as well as
   // the distance downstream so a steep face does not smear into a curtain.
   let grade = min(abs(dot(r.lies.xy, way)), 1.7);
