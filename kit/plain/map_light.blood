@@ -33,6 +33,10 @@ priv const LEAF_SIDE: str = "let face = cross(dpdx(PLACE), dpdy(PLACE)); if (TOL
 // mean of a plant the glancing ones weigh most: with the edge of a smooth ball they would mirror twice as much sky as their own green.
 priv const LEAF_WAX: str = "vec2f(0.025, 0.09)";
 
+// The same for the sun and for lamps. With the sun low behind a crown, all its needles and leaves are seen at a glancing angle, and the
+// edge of a smooth ball would line every bough with white.
+priv const LEAF_GLANCE: (str, str) = ("let f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);", "let f = f0 + (max(vec3f(wax.y), f0) - f0) * pow(1.0 - vh, 5.0);")
+
 // A single leaf mirrors the sun. A point that holds many of them, turned every way, does not, or a whole spray would flash white against
 // a low sun. `point_` is how large a point of the screen is on the plant, in metres.
 priv const LEAF_DULL: str = "mix(0.40, 0.88, smoothstep(0.0015, 0.011, point_))";
@@ -64,7 +68,10 @@ priv const LEAF_BACK: str = r#"let back = saturate(-dot(n, sun.to_sun.xyz));
     // the gaps between the blades stay deep, or a meadow looks like felt.
     let scattered = sun.ambient_down.rgb + sun.ambient_up.rgb * select(0.8 - 0.4 * shade, 0.34, told);
     let returned = s.albedo * scattered * (s.occlusion * select(0.7, 1.0, told));
-    c += p.sky.y * (returned + s.albedo * filtered * (through * shade * mix(0.55, 1.0, more.r) / PI));"#
+    c += p.sky.y * (returned + s.albedo * filtered * (through * shade * mix(0.55, 1.0, more.r) / PI));
+    // A shadow map knows only all or nothing. Of the sun that falls on a crown a part goes on from leaf to
+    // leaf and comes out on its dark side: without it a bush against the sun is a black hole in a bright meadow.
+    if (told) { c += s.albedo * filtered * (0.30 * cloud / PI) * (p.sky.y * s.occlusion); }"#
 
 fn map_light(leaves: bool, triplanar: bool = false) -> str {
     // A whole spray can share one normal. Its broad reflection must follow the
@@ -83,7 +90,7 @@ fn map_light(leaves: bool, triplanar: bool = false) -> str {
             .replace(COLOR_READ, "let told = p.sky.z > 0.5; let paint = textureSampleBias(color_picture, pictures, p.uv, $LEAF_SHARP);")
             .replace(NORMAL_READ, "let data = textureSampleBias(surface_picture, pictures, p.uv, $LEAF_SHARP); let slopes = data.rg * 2.0 - 1.0; let bump = select(vec3f(slopes * 0.55, 1.0), vec3f(slopes, -1.0), told);")
             .replace("s.occlusion = more.r * seen;", "s.occlusion = select(mix(0.15, 1.0, more.r) * seen * p.sky.x, mix(0.10, 1.0, pow(more.r * p.sky.x, 0.60)) * mix(1.0, seen, 0.5), told);")
-            .replace("let ao = vec3f(s.occlusion);", "let ao = s.occlusion * select(vec3f(1.0), mix(vec3f(0.80, 1.06, 0.72), vec3f(1.0), s.occlusion), wax.y < 1.0);")
+            .replace("let ao = vec3f(s.occlusion);", "let ao = s.occlusion * select(vec3f(1.0), mix(vec3f(0.84, 1.04, 0.88), vec3f(1.0), s.occlusion), wax.y < 1.0);")
             .replace("let f0 = mix(vec3f(0.04), s.albedo, s.metallic);\n  let f = f0 + (max(vec3f(1.0 - s.roughness), f0) - f0)", "let f0 = mix(vec3f(wax.x), s.albedo, s.metallic);\n  let f = f0 + (min(max(vec3f(1.0 - s.roughness), f0), vec3f(wax.y)) - f0)")
             .replace("mirror * f * s.occlusion", "mirror * f * (s.occlusion * veil)")
             .replace("shade = sun_shadow_by(p.place, flat_,", "shade = sun_shadow_by(p.place, select(flat_, -flat_, told && dot(flat_, sun.to_sun.xyz) < 0.0),")
@@ -143,7 +150,8 @@ fn Painter.map_pipelines(mut p: Painter) {
         let base = if leaves { FOLIAGE } else { TILES }
         let body = if leaves { p.blade_text(crown_shader(map_light(true), p.clusters.card, false)) } else { map_light(false, p.triplanar) }
         let frame = p.blade_frame()
-        p.shader(shader, "$frame$WIND_WGSL${sun.WGSL}$AIR_WGSL$STUFF_WGSL$LAID_WGSL$body")
+        let light = if leaves { sun.WGSL.replace(LEAF_GLANCE.0, LEAF_GLANCE.1) } else { sun.WGSL.clone() }
+        p.shader(shader, "$frame$WIND_WGSL$light$AIR_WGSL$STUFF_WGSL$LAID_WGSL$body")
         for pass in [THING, THING_ALONE] {
             let equal = before && pass == THING
             p.pipeline(base + pass, render.Pipeline { shader, layouts: [FRAME_LAYOUT, p.light.layout(), SURFACE_LAYOUT, SEEN_LAYOUT], slots: slots.clone(), targets: [.Rgba16Float], depth: .Some(if equal { .Equal } else { .Greater }), depth_write: !equal, cull: if leaves { 0 } else { 1 } })

@@ -25,6 +25,7 @@ For those who change the engine: whoever changes something that a game notices w
 
 - Leaves shade each other and the ground below them nearly in full again. With most of that shade gone a meadow looked flat, and its darkest tenth was twice as light as in the valley it was held against.
 - Grass and sprays that say nothing of their leaves give back their own green instead of a pale veil, and the gaps between blades stay deep. A game that had darkened its paint for the veil may lighten it again.
+- On leaves with `Mesh.leaf` the sun and lamps mirror no more at a glancing angle than the sky does, so a low sun no longer lines a crown with white. A part of the sun comes through to the dark side of a crown: bushes against the sun are green and not black. Leaves told to be `thin` get lighter by it.
 - Leaves with `Mesh.leaf` lose their mirror where a point of the screen holds many of them. Whole sprays no longer flash white against a low sun.
 - Planted copies that end with `fade` take room on the card only for those that can be near one eye at once. In a valley with 444,529 such tufts their lists went from 97 to 6 MB. What is free again gives every square of sunlight its own list, which saves it the casters of the others.
 - A copy with `crown` may be its picture from the start, if it throws no shadow. When planted copies ask for too much room, the message says how much.
