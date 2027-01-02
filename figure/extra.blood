@@ -52,6 +52,18 @@ fn Judge.check_extra(j: Judge, b: Body, s: Sample, extra: [SmallJoint], mut r: R
         let delta = at.within(on)
         let d = Axes { x: delta.told(x.frame.x), y: delta.told(x.frame.y), z: delta.told(x.frame.z) }.within(x.frame)
         let angle = change_of(j.who.stands.within(j.who.stands), d)
+        if x.kind == .Toe && s.floor_at(s.world.point(spot_of(s.final_pose[x.node])), x.side, j.tall * s.size) {
+            let at = s.world.point(spot_of(s.final_pose[x.node]))
+            let level = if s.length > 0.0 { ((s.recording[x.node].m[7] - j.low) * s.size).min(0.0) } else { 0.0f32 }
+            r.limit(s.step, name, "toe height", s.height(at, x.side), level - 0.015 - 0.04 * (s.slope(x.side) + s.blend()), 1.0e9, "m", "passes through the ground")
+        }
+        if x.kind == .Finger || x.kind == .Thumb {
+            if j.fingers.gripping(s, x.node) && -x.side * angle.z >= 0.0 { continue }
+        } else if s.length > 0.0 {
+            let off = apart(relative(b, s.final_pose, x.node), relative(b, s.recording, x.node))
+            let tilt = if x.kind == .Toe || x.kind == .Ankle { 57.29578 * s.slope(x.side) } else { 0.0f32 }
+            if off <= SPARE + 180.0 * s.blend() + tilt { continue }
+        }
         r.limit(s.step, name, "local turn", apart(at, on), 0.0, 135.0, "degrees", "turns too far on its parent")
         let (bend, lo, hi, aside, width, roll, twist): (f32, f32, f32, f32, f32, f32, f32) = match x.kind {
             .Back => (angle.x, -25.0, 45.0, angle.z, 25.0, angle.y, 35.0)
@@ -65,8 +77,5 @@ fn Judge.check_extra(j: Judge, b: Body, s: Sample, extra: [SmallJoint], mut r: R
         if x.kind != .Ankle { r.limit(s.step, name, "local bend", bend, lo, hi, "degrees", "bends too far on its parent") }
         r.limit(s.step, name, "local side", aside, -width, width, "degrees", "leans too far sideways on its parent")
         r.limit(s.step, name, "local twist", roll, -twist, twist, "degrees", "twists too far on its parent")
-        if x.kind == .Toe && s.air < 0.2 {
-            r.limit(s.step, name, "toe height", s.height(s.world.point(spot_of(s.final_pose[x.node])), x.side), -0.015, 1.0e9, "m", "passes through the ground")
-        }
     }
 }

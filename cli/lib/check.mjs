@@ -36,8 +36,8 @@ export const help = `orc check [--quick | --tests] [--anew] [--accept-bones] [--
   --quick             only types, rules and those names, in a second or two. The rest is then named as not checked.
   --tests             only types, rules, those names and the game's own unit tests: for tuning numbers. The rest is named, too.
   --anew              do everything, also what passed before with the very same files. Without it those steps say "as before".
-  --accept-bones      after reviewing .orc/check/bones.json, keep the counts of this full check in plays/bones-kept.json.
-                      A play fails for movement only above its own kept count (zero by default).
+  --accept-bones      after reviewing .orc/check/bones.json, keep the faults of this full check in plays/bones-kept.json.
+                      A new fault, a longer stretch or a larger excess fails the movement check.
   --save-shots        keep PNG screenshots of checked replay checkpoints in .orc/check/.
   --compare-shots DIR compare checked replay checkpoints against baseline PNGs in DIR (cannot be .orc/check/); fails on missing, mismatched, or over-threshold baselines.
   --threshold N       with --compare-shots: allowed changed-pixel fraction from 0 to 1 (default 0).`;
@@ -539,7 +539,7 @@ export async function judge(game, quick, onlyTests = false, { anew = false, agai
     lines.push(...review.lines);
     if (review.bones.unchecked) notes.push(`some joints or actors, see ${review.bones.report}`);
   }
-  if (acceptBones && !review?.bones.accepted) lines.push('No movement counts kept. Check the errors above or keep a play with actors first.');
+  if (acceptBones && !review?.bones.accepted) lines.push('No movement faults kept. Check the errors above or keep a play with actors first.');
   return answer([later, ...never], { ...(review && { bones: review.bones }), ...(saveShots && seen.shots?.length && { shots: seen.shots }), ...(compareShots && { comparisons: seen.comparisons ?? [] }) });
 }
 

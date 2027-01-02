@@ -9,9 +9,33 @@ pub struct StrideReading {
 
 @derive(Copy)
 struct Print {
-    down: bool = false, at: model.Vec3 = model.Vec3 {}, mark: model.Vec3 = model.Vec3 {}
+    down: bool = false, at: model.Vec3 = model.Vec3 {}, mark: u64 = 0
     fixed: bool = false, cue: u64 = 0, phase: f32 = -1.0, support: u64 = 0
     planted: u64 = 0, since: u64 = 0, knee: f32 = 0.0, middle: u64 = 0
+}
+
+/// Follow the same points on the skin when the toes bend away from the ankle.
+struct FootSkin { dots: Vec<Vec<(u64, f32, model.Vec3)>> = [], toe: u64 = 0 }
+
+fn Judge.shoes(j: Judge, b: Body) -> [FootSkin; 2] {
+    let corners = b.corners_at_rest()
+    let all = b.soles(corners, box_of(corners))
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let places = spots(all, rest)
+    let shoes = [FootSkin {}, FootSkin {}]
+    let front: [f32; 2] = [-1.0e9, -1.0e9]
+    for k in 0..all.len() {
+        let (most, who) = (0.0f32, NOWHERE)
+        for (n, weight, _) in all[k] { if weight > most { most = weight ; who = j.who.of[n] } }
+        if who == NOWHERE || j.who.pieces[who].limb != .Foot { continue }
+        let p = j.who.pieces[who]
+        let side = if p.side > 0.0 { 0u64 } else { 1u64 }
+        let z = p.axes.seen(places[k].minus(p.at)).z
+        if z > front[side] { front[side] = z ; shoes[side].toe = shoes[side].dots.len() }
+        shoes[side].dots.push(all[k].clone())
+    }
+    shoes
 }
 
 /// Nominal seconds of support and of flight at this pace, and the actual load on each foot.
@@ -29,17 +53,37 @@ struct Bearing {
     since: [u64; 2] = [0, 0]
     expected: [f32; 2] = [0.0, 0.0]
     aloft: u64 = 0, longest: f32 = 0.0
+    previous: u64 = 0, changed: u64 = 0, cue: u64 = 0
+    last_mark: u64 = 0, marked: bool = false, period: u64 = 0
 }
 
 /// Test individual intervals. A whole stride can look right even with a landing lost on a slope.
-fn Bearing.follows(mut b: Bearing, step: u64, t: StepTiming, air: f32, left: str, right: str, mut r: Review) {
+fn Bearing.follows(mut b: Bearing, step: u64, t: StepTiming, air: f32, left: str, right: str, mut r: Review, cue: u64 = 0) {
     let down: [bool; 2] = [t.on_left, t.on_right]
     let gait = if air < 0.2 { t.gait } else { 0u64 }
-    if gait == 0 || b.gait != gait {
-        // A track or gait can begin in the middle of a stance. Wait for a new landing.
-        b = Bearing { gait, down }
+    if gait == 0 || b.gait == 0 {
+        b = Bearing { gait, down, cue, marked: t.left > 0.0 }
         return
     }
+    // A led gait already identifies its recording. Its strongest body cue can follow the feet a few steps later.
+    let led = gait >= 1000000
+    if gait != b.gait || !led && cue != b.cue {
+        if b.changed > 0 && (b.previous == gait || led && b.gait >= 1000000 && b.previous >= 1000000) {
+            r.limit(step, "feet", "gait changes", (step - b.changed).to_f32(), 15.0, 1.0e9, "steps", "change stride twice within a quarter second")
+        }
+        let previous = b.gait
+        b.changed = step ; b.previous = previous ; b.cue = cue
+    }
+    if b.gait != gait {
+        // A track or gait can begin in the middle of a stance. Wait for a new landing.
+        b = Bearing { gait, down, cue, marked: t.left > 0.0, changed: b.changed, previous: b.previous }
+        return
+    }
+    if led && !b.marked && t.left > 0.0 {
+        if b.last_mark > 0 { b.period = step - b.last_mark }
+        b.last_mark = step
+    }
+    b.marked = t.left > 0.0
     for i in 0..2u64 {
         if down[i] && !b.down[i] {
             b.since[i] = step
@@ -49,7 +93,10 @@ fn Bearing.follows(mut b: Bearing, step: u64, t: StepTiming, air: f32, left: str
         if !down[i] && b.down[i] && b.since[i] > 0 {
             let stood = (step - b.since[i]).to_f32()
             let joint = if i == 0 { left } else { right }
-            r.limit(step, joint, "short landing", stood, b.expected[i] * 0.5, 1.0e9, "steps", "lets go too soon after landing", b.since[i])
+            // Coming into a recording halfway through a stance is not an early release.
+            if !led || (if i == 0 { t.left } else { t.right }) > 0.0 {
+                r.limit(step, joint, "short landing", stood, b.expected[i] * 0.5, 1.0e9, "steps", "lets go too soon after landing", b.since[i])
+            }
             b.since[i] = 0
         }
     }
@@ -57,12 +104,15 @@ fn Bearing.follows(mut b: Bearing, step: u64, t: StepTiming, air: f32, left: str
     if down[0] || down[1] { b.aloft = 0 ; b.longest = 0.0 ; return }
     b.aloft += 1
     // With a changing pace allow the longest gap of the same gait across this flight.
-    b.longest = b.longest.max((60.0 * t.flight).round())
-    r.limit(step, "feet", "long flight", b.aloft.to_f32(), 0.0, 1.4 * b.longest, "steps", "stay off the ground too long between landings")
+    let span = 60.0 * t.flight
+    b.longest = b.longest.max(if led { (span - 0.0001).ceil() } else { 1.4 * span.round() })
+    r.limit(step, "feet", "long flight", b.aloft.to_f32(), 0.0, b.longest, "steps", "stay off the ground too long between landings")
 }
 
 struct GaitHistory {
+    free: [u64; 2] = [0, 0]
     bearing: Bearing = Bearing {}
+    shoes: [FootSkin; 2]
     speed: f32 = 0.0, still: u64 = 0, changing: u64 = 0, transition: str = "start"
     left: Print = Print {}, right: Print = Print {}
     length: f32 = 0.0, flying: u64 = 0, sum: f32 = 0.0, high: f32 = 0.0, low: f32 = 2.0
@@ -91,12 +141,20 @@ priv fn GaitHistory.landed(mut g: GaitHistory, s: Sample, mut r: Review) {
         let height = g.sum / count
         let spread = if g.raw > 0.12 { g.span / g.raw } else { 0.0f32 }
         r.strides.push(StrideReading { step: s.step, speed: pace, metres: g.length, steps_per_second: rate, flying: air, height, bob: g.high - g.low, spread })
-        if pace >= 0.8 && pace <= 6.5 {
+        if s.led() {
+            if g.bearing.period > 0 {
+                let beat = 120.0 / g.bearing.period.to_f32()
+                r.limit(s.step, "feet", "cadence", rate, beat * 0.75, beat * 1.25, "steps/s", "step at a different rate from the recording")
+            }
+        } else if pace >= 0.8 && pace <= 6.5 {
             let (span, beat) = typical(pace)
             let slack: f32 = if pace > 4.5 { 0.30 } else { 0.22 }
-            r.limit(s.step, "feet", "stride", g.length, span * (1.0 - slack), span * (1.0 + slack), "m", "takes a different stride at $pace m/s")
+            // A landing can fall between samples at either end of the stride.
+            let one = pace / 60.0
+            r.limit(s.step, "feet", "stride", g.length, span * (1.0 - slack) - one, span * (1.0 + slack) + one, "m", "takes a different stride at $pace m/s")
             r.limit(s.step, "feet", "cadence", rate, beat * (1.0 - slack), beat * (1.0 + slack), "steps/s", "steps at a different rate at $pace m/s")
-            r.limit(s.step, "hips", "stride height", height, 0.94, 0.99, "of standing", "rides outside the usual height over a whole stride")
+            let floor = if s.length > 0.0 { SKIN_STEP } else { 0.0f32 }
+            r.limit(s.step, "hips", "stride height", height, 0.94 - floor, 0.99 + floor, "of standing", "rides outside the usual height over a whole stride")
             r.limit(s.step, "hips", "bob", g.high - g.low, 0.01, 0.15, "m", "rises and falls unevenly over a stride")
             if pace >= 2.5 { r.limit(s.step, "feet", "flight", air, 0.15, 0.45, "of stride", "spends a different time in the air from the usual 30 per cent") }
             if g.raw > 0.12 { r.limit(s.step, "feet", "off clip stride", spread, 0.75, 1.25, "times", "spreads the feet differently from the recording") }
@@ -127,60 +185,67 @@ priv fn Sample.heading(s: Sample) -> f32 {
     std.f32.atan2(v.x, v.z)
 }
 
-priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: Print, even: bool, run: bool, mut r: Review) -> (Print, f32, u64) {
+priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, shoe: FootSkin, was: Print, even: bool, run: bool, mut r: Review) -> (Print, f32, u64) {
     let foot = j.who.piece(.Foot, side) ?? 0
-    let shin = j.who.pieces[foot].up
-    let thigh = j.who.pieces[shin].up
-    let key = b.model.nodes[j.who.pieces[foot].node].name
-    let knee = b.model.nodes[j.who.pieces[shin].node].name
-    let ankle = now[foot]
     let piece = j.who.pieces[foot]
-    let raw = b.turned_at(s.recording, piece.node)
-    let recorded = 1.0e9f32
-    let (low, toe): (f32, f32) = (1.0e9, 1.0e9)
-    let far = 0.0f32
-    let mark = model.Vec3 {}
-    for dot in j.soles[foot] {
-        recorded = recorded.min((raw.point(piece.axes.told(dot)).y - j.low) * s.size)
-        let at = s.world.point(ankle.at.plus(ankle.axes.told(dot)))
-        let h = s.height(at, side)
-        if h < low { low = h ; mark = dot }
-        if dot.z > far { far = dot.z ; toe = h }
+    let shin = piece.up
+    let thigh = j.who.pieces[shin].up
+    let key = b.model.nodes[piece.node].name
+    let knee = b.model.nodes[j.who.pieces[shin].node].name
+    let sole = spots(shoe.dots, s.final_pose)
+    let raw = spots(shoe.dots, s.recording)
+    let (low, recorded) = (1.0e9f32, 1.0e9f32)
+    let mark = 0u64
+    for i in 0..sole.len() {
+        let h = s.height(s.world.point(sole[i]), side)
+        if h < low { low = h ; mark = i }
+        recorded = recorded.min((raw[i].y - j.low) * s.size)
     }
     let tracked = s.feet.len() == 2 && s.plant > 0.5
-    let phase = if tracked { s.feet[if side > 0.0 { 0u64 } else { 1u64 }].beat } else { -1.0f32 }
-    // While the body is in the air the targets may be frozen at take-off or already
-    // anticipating the landing. Neither is a mark on which a foot still stands.
-    let down = s.air < 0.2 && if tracked { phase >= 0.0 && phase < 1.0 } else { low <= 0.025 }
-    // A planner can keep asking for support through a whole action. Its phase alone cannot keep a footprint alive.
-    let heel = s.height(s.world.point(ankle.at), side) - (piece.at.y - j.low) * s.size
-    let fixed = down && low <= 0.045 && heel <= 0.10 && (s.length <= 0.0 || recorded <= 0.025)
+    let index = if side > 0.0 { 0u64 } else { 1u64 }
+    let phase = if tracked { s.feet[index].beat } else { -1.0f32 }
+    let down = s.air < 0.2 && if tracked { phase >= 0.0 && phase < 1.0 } else { s.feet.is_empty() && low <= 0.025 }
+    let flat = !s.led() || tracked && s.feet[index].holds >= 0.5
+    let here = !sole.is_empty() && s.floor_at(s.world.point(sole[mark]), side, j.tall * s.size)
+    let heel = s.height(s.world.point(now[foot].at), side) - (piece.at.y - j.low) * s.size
+    let fixed = down && flat && low <= 0.045 && heel <= 0.10 && (s.length <= 0.0 || recorded <= 0.025)
     let holds = fixed && was.fixed && s.cue == was.cue && phase >= was.phase && s.support == was.support
     let out = Print { down, fixed, cue: s.cue, phase, support: s.support, ..was }
     let k = s.height(s.world.point(now[shin].at), side)
-    if s.air < 0.2 && k < r.knee { r.knee = k ; r.knee_step = s.step }
-    if s.air < 0.2 && (s.feet.is_empty() || tracked) {
-        r.limit(s.step, knee, "clearance", k, 0.20 * r.standing, 1.0e9, "m", "comes too close to the ground")
-    }
-    if s.air < 0.2 && low < 1.0e8 {
-        r.limit(s.step, key, "sole", low, -0.025, 1.0e9, "m", "sinks into the ground")
-        r.limit(s.step, key, "toes", toe, -0.015, 1.0e9, "m", "puts the toes through the ground")
-        if down && s.air < 0.2 {
-            if !was.down { out.since = s.step }
-            if !holds { out.mark = mark ; out.planted = s.step }
-            let at = s.world.point(ankle.at.plus(ankle.axes.told(out.mark)))
-            let here = s.on_ground(at)
-            if !holds { out.at = here } else if s.support == 0 { out.at = out.at.plus(s.carried) }
-            if tracked && phase >= 0.15 && phase <= 0.85 {
-                r.limit(s.step, key, "float", low, -1.0e9, 0.04, "m", "floats while carrying weight")
-            }
-            if s.height(at, side) > 0.045 { out.fixed = false }
-            if holds && out.fixed && (!tracked || phase <= 0.8) {
-                r.limit(s.step, key, "slide", level_distance(here.minus(out.at)), 0.0, 0.045, "m", "slides from the point of contact", out.planted)
-            }
+    if here {
+        if k < r.knee { r.knee = k ; r.knee_step = s.step }
+        let high = if s.length > 0.0 { ((s.recording[j.who.pieces[shin].node].m[7] - j.low) * s.size - 0.05 - 0.20 * (s.slope(side) + s.blend())).min(0.20 * r.standing) } else { 0.20 * r.standing }
+        // A low swinging knee carries no weight. Its height can follow the recorded crouch.
+        if down { r.limit(s.step, knee, "clearance", k, 0.20 * r.standing, 1.0e9, "m", "comes too close to the ground") }
+        // Keep the depth of the recorded shoe. A tilted sole can differ a little even after planting.
+        let margin = 0.04 * s.slope(side) + 0.04 * s.blend()
+        let floor = if s.length > 0.0 { recorded.min(0.0) - margin } else { 0.0f32 }
+        r.limit(s.step, key, "sole", low, floor - 0.025 - SKIN_STEP * j.tall * s.size * 0.5, 1.0e9, "m", "sinks into the ground")
+        let toe = s.world.point(sole[shoe.toe])
+        if low >= floor - 0.025 && s.floor_at(toe, side, j.tall * s.size) {
+            let level = if s.length > 0.0 { ((raw[shoe.toe].y - j.low) * s.size).min(0.0) - margin } else { 0.0f32 }
+            r.limit(s.step, key, "toes", s.height(toe, side), level - 0.015 - SKIN_STEP * j.tall * s.size * 0.5, 1.0e9, "m", "puts the toes through the ground")
         }
     }
-    if down && even && (tracked && phase >= 0.35 && phase <= 0.65 || !tracked && s.step == out.since + 5) {
+    // A foot can slide right off its target. Keep following the mark after it leaves that patch of ground.
+    if down && !sole.is_empty() {
+        if !was.down { out.since = s.step }
+        if !holds { out.mark = mark ; out.planted = s.step }
+        let at = s.world.point(sole[out.mark])
+        let place = s.on_ground(at)
+        if !holds { out.at = place } else if s.support == 0 { out.at = out.at.plus(s.carried) }
+        if here && tracked && phase >= 0.15 && phase <= 0.85 {
+                let bearing = if side > 0.0 { s.timing.on_left } else { s.timing.on_right }
+                if (s.timing.gait == 0 || bearing) && (s.length <= 0.0 || recorded <= 0.025) {
+                    r.limit(s.step, key, "float", low, -1.0e9, 0.04, "m", "floats while carrying weight")
+                }
+        }
+        if s.height(at, side) > 0.045 { out.fixed = false }
+        if holds && out.fixed && (!tracked || phase <= 0.8) {
+            r.limit(s.step, key, "slide", level_distance(place.minus(out.at)), 0.0, 0.045 + SKIN_STEP * j.tall * s.size * 0.5, "m", "slides from the point of contact", out.planted)
+        }
+    }
+    if here && down && even && s.length <= 0.0 && (tracked && phase >= 0.35 && phase <= 0.65 || !tracked && s.step == out.since + 5) {
         let a = now[thigh].at.minus(now[shin].at)
         let c = now[shin].at.minus(now[foot].at)
         let bent = std.f32.atan2(a.cross(c).length(), a.dot(c)) * 57.29578
@@ -188,10 +253,10 @@ priv fn Judge.contact(j: Judge, b: Body, s: Sample, now: [Now], side: f32, was: 
         if run { r.limit(s.step, knee, "running knee", bent, 40.0, 50.0, "degrees", "bends outside the usual range at mid-stance in a run") }
         else { r.limit(s.step, knee, "walking knee", bent, 15.0, 30.0, "degrees", "bends outside the usual range at mid-stance in a walk") }
     }
-    (out, low, j.who.pieces[foot].node)
+    (out, low, piece.node)
 }
 
-fn Judge.gait(j: Judge, b: Body, s: Sample, before: Sample, now: [Now], moving: f32, mut g: GaitHistory, mut r: Review) {
+fn Judge.gait(j: Judge, b: Body, s: Sample, before: Sample, now: [Now], recorded: [Now], moving: f32, mut g: GaitHistory, mut r: Review) {
     let same = s.support != 0 && s.support == before.support
     let travel = if same { s.on_ground(s.root).minus(before.on_ground(before.root)) } else { s.root.minus(before.root).minus(s.carried) }
     let distance = if r.steps == 0 { 0.0f32 } else { level_distance(travel) }
@@ -211,15 +276,19 @@ fn Judge.gait(j: Judge, b: Body, s: Sample, before: Sample, now: [Now], moving: 
     if r.steps == 0 || height < r.lowest { r.lowest = height ; r.low_step = s.step }
     if on && (go || g.changing >= s.step) {
         let kind = if !even { g.transition.clone() } else if run { "run" } else { "walk" }
-        r.limit(s.step, "hips", "$kind height", height, if even { 0.88 } else { 0.86 }, 1.08, "of standing", "are at an unusual height in a $kind")
+        // With foot placement Judge.compare has already measured this height against the recording.
+        if s.length <= 0.0 || s.feet.is_empty() && !s.led() { r.limit(s.step, "hips", "$kind height", height, if even { 0.88 } else { 0.86 }, 1.08, "of standing", "are at an unusual height in a $kind") }
         let at = j.who.pieces[0].node
-        r.limit(s.step, "hips", "rise", ((s.final_pose[at].m[7] - before.final_pose[at].m[7]) * s.size).abs(), 0.0, 0.045, "m/step", "move sharply up or down")
+        let rise = (s.final_pose[at].m[7] - before.final_pose[at].m[7]) * s.size
+        let take = (s.recording[at].m[7] - before.recording[at].m[7]) * s.size
+        let bound = if s.continues(before) && take * rise > 0.0 { 0.045f32.max(take.abs() + 0.01) } else { 0.045f32 }
+        r.limit(s.step, "hips", "rise", rise.abs(), 0.0, bound, "m/step", "move sharply up or down")
     }
     g.speed = speed
-    let (left, l, a) = j.contact(b, s, now, 1.0, g.left, even, run, mut r)
-    let (right, h, c) = j.contact(b, s, now, -1.0, g.right, even, run, mut r)
-    g.bearing.follows(s.step, s.timing, s.air, b.model.nodes[a].name, b.model.nodes[c].name, mut r)
-    if !even {
+    let (left, l, a) = j.contact(b, s, now, 1.0, g.shoes[0], g.left, even, run, mut r)
+    let (right, h, c) = j.contact(b, s, now, -1.0, g.shoes[1], g.right, even, run, mut r)
+    g.bearing.follows(s.step, s.timing, s.air, b.model.nodes[a].name, b.model.nodes[c].name, mut r, s.cue)
+    if !even || s.timing.gait != before.timing.gait {
         g.last = 0
     } else {
         if left.down && !g.left.down { g.landed(s, mut r) }
@@ -235,21 +304,45 @@ fn Judge.gait(j: Judge, b: Body, s: Sample, before: Sample, now: [Now], moving: 
     if !go && moving < 0.5 { g.still += 1 } else { g.still = 0 }
     r.limit(s.step, "body", "still", g.still.to_f32() / 60.0, 0.0, 1.0, "s", "stands without even a small movement")
     if !on { return }
-    if speed < 0.45 {
+    if speed < 0.45 && moving < 90.0 && turn < 0.01 && s.step > g.changing && left.down && right.down {
         let (out, feet) = j.beside(now)
-        if feet > 0 { r.limit(s.step, "hips", "balance", out * s.size, -1.0e9, 0.05, "m", "puts weight outside the feet while slow") }
+        let spare = if s.length > 0.0 { j.beside(recorded).0.max(0.0) * s.size + 0.20 * s.blend() } else { 0.0f32 }
+        if feet == 2 { r.limit(s.step, "hips", "balance", out * s.size, -1.0e9, 0.05 + spare, "m", "puts weight outside the feet while slow") }
     }
     let chest = now[j.who.chest]
     let trunk = chest.at.minus(now[0].at)
     let angle = std.f32.atan2(level_distance(trunk), trunk.y) * 57.29578
-    r.limit(s.step, "chest", "lean", angle, 0.0, if run { 35.0 } else { 25.0 }, "degrees", "leans far from upright")
+    let limit = if run { 35.0f32 } else { 25.0f32 }
+    if !recorded.is_empty() {
+        let raw = recorded[j.who.chest].at.minus(recorded[0].at)
+        let slope = s.slope(1.0).max(s.slope(-1.0))
+        limit = limit.max(std.f32.atan2(level_distance(raw), raw.y) * 57.29578 + SPARE + 57.29578 * slope + 90.0 * s.blend())
+    }
+    r.limit(s.step, "chest", "lean", angle, 0.0, limit, "degrees", "leans far from upright")
     for side in [1.0f32, -1.0f32] {
         let arm = j.who.piece(.Arm, side) ?? 0
         let elbow = j.who.piece(.Forearm, side) ?? 0
+        // Only judge the carriage of a free arm. A hand reaching for a load has its own target.
+        let upper = j.who.pieces[arm].node
+        let hand = if side > 0.0 { 0u64 } else { 1u64 }
+        if j.fingers.covered(b, s, upper) || (s.loads.any { h => b.hangs_on(h.on, upper) }) {
+            g.free[hand] = s.step + 15
+            continue
+        }
+        if s.step < g.free[hand] { continue }
         let key = b.model.nodes[j.who.pieces[arm].node].name
         let gap = chest.axes.seen(now[j.who.head].at.minus(now[arm].at)).y / j.tall
-        r.limit(s.step, key, "shrug", gap, 0.055, 1.0, "of height", "comes up to the ear")
         let out = chest.axes.seen(now[elbow].at.minus(chest.at)).x * side / j.tall
-        r.limit(s.step, key, "spread", out, 0.075, 0.16, "of height", if out > 0.16 { "holds the elbow wide" } else { "presses the elbow into the body" })
+        let (least, lo, hi) = (0.055f32, 0.075f32, 0.16f32)
+        if !recorded.is_empty() {
+            let raw = recorded[j.who.chest]
+            let high = raw.axes.seen(recorded[j.who.head].at.minus(recorded[arm].at)).y / j.tall
+            let wide = raw.axes.seen(recorded[elbow].at.minus(raw.at)).x * side / j.tall
+            let spare = 0.035 + 0.25 * s.blend()
+            least = least.min(high - spare)
+            lo = lo.min(wide - spare) ; hi = hi.max(wide + spare)
+        }
+        r.limit(s.step, key, "shrug", gap, least, 1.0, "of height", "comes up to the ear")
+        r.limit(s.step, key, "spread", out, lo, hi, "of height", if out > hi { "holds the elbow wide" } else { "presses the elbow into the body" })
     }
 }
