@@ -15,6 +15,10 @@ pub fn Figure.told(mut f: Figure) -> Vec<Stage> {
     std.mem.replace(mut f.stages, [])
 }
 
+/// So many steps are written down so far, and all behind so many are forgotten: those of a pose that somebody only asks for on his way to another.
+pub fn Figure.steps_told(f: Figure) -> u64 { f.stages.len() }
+pub fn Figure.forgets_from(mut f: Figure, step: u64) { if f.stages.len() > step { f.stages.truncate(step) } }
+
 /// A step is done, and this is how it stands.
 fn Figure.tell(mut f: Figure, name: str) {
     if f.telling { f.stages.push(Stage { name: name.clone(), places: f.places.clone(), says: [] }) }

@@ -368,10 +368,11 @@ priv fn Guest.does(mut g: Guest, s: kit.Seen, front: kit.Vec3, print: Option<kit
     if !placed { g.pose(act, print) }
     if s.former.is_empty() { return }
     // the same figure stands as the one and then as the other: nothing of the first is kept but this
-    let (now, left) = (g.figure.former(g.body), s.former[0].1)
+    let (now, left, told) = (g.figure.former(g.body), s.former[0].1, g.figure.steps_told())
     let _ = g.stands_for(s.former[0].0, front)
     g.does(s.former[0].0, front, .None)
     let was = g.figure.former(g.body)
+    g.figure.forgets_from(told)
     let _ = g.stands_for(s, front)
     g.figure.goes_over(g.body, was, now, left)
 }

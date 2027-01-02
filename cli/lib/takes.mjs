@@ -10,6 +10,7 @@ import { MAKING, readMaking, readReasons, REASONS, reckoned } from '../studio/ma
 import { isPerson, rolesOf, stands } from '../studio/measure.js';
 import { wayOf } from '../studio/space.js';
 import { capture } from './capture.mjs';
+import { ledShort, legsOfLed } from './leading.mjs';
 import { assetsOf, newGame, reader } from './project.mjs';
 import { stopped } from './say.mjs';
 
@@ -47,7 +48,7 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
       t.files.set(a.file, (t.files.get(a.file) ?? 0) + 1);
       const joints = new Float32Array(a.joints.length * 12), raw = new Float32Array(a.joints.length * 12);
       a.joints.forEach((j, k) => { joints.set(j.pose, k * 12); raw.set(j.raw, k * 12); });
-      t.steps[i] = { world: a.world, feet: a.place, yaw: a.yaw, size: a.size, legs: a.legs, clip: { name: a.clip, second: a.second, length: a.length, share: a.share, still: a.still > 0 }, joints, raw, held: a.held };
+      t.steps[i] = { world: a.world, feet: a.place, yaw: a.yaw, size: a.size, legs: a.legs ?? (a.lead && legsOfLed(a.lead)), ...(a.lead && { lead: a.lead }), clip: { name: a.clip, second: a.second, length: a.length, share: a.share, still: a.still > 0 }, joints, raw, held: a.held };
     }
     if (makes) {
       // whom it is about is known from the first step on: the nearest to the player, or who was named
@@ -85,7 +86,7 @@ export async function ofPlay(game, module, play, { from = 0, to = Infinity, who 
   const nearby = others > 0 ? tracks.filter((t) => t !== lead && t.steps.some((s, i) => s && lead.steps[i] && Math.hypot(s.feet[0] - lead.steps[i].feet[0], s.feet[2] - lead.steps[i].feet[2]) < others)) : [];
   const all = [lead, ...nearby].map((t) => {
     const a = t.steps.find(Boolean), glb = files.read(t.file), rest = glb ? skeleton(openedGlb(glb).json).rest : null, { low, tall, joints } = t.first;
-    return { about: { ...aboutOf({ file: t.file, label: nameOf(t.file), nodes: joints, rest, low, size: a.size, tall }), ...(t !== lead && { plain: true }) }, steps: t.steps, ...(t.makes && { makes: t.makes }) };
+    return { about: { ...aboutOf({ file: t.file, label: nameOf(t.file), nodes: joints, rest, low, size: a.size, tall }), ...(t !== lead && { plain: true }), ...(t.steps.some((s) => s?.lead?.leads.length) && { led: t.steps.map((s) => (s?.lead?.leads.length ? ledShort(s) : '')) }) }, steps: t.steps, ...(t.makes && { makes: t.makes }) };
   });
   return { all, first: from, steps: g.steps, parts, words, ground: (step) => lead.steps[step - from]?.feet[1] ?? 0, there: tracks.map((t, i) => ({ number: i + 1, file: t.file, steps: t.steps.filter(Boolean).length, lead: t === lead })) };
 }

@@ -33,7 +33,7 @@ priv fn pose_numbers(mut out: std.bytes.Bytes, numbers: [f32]) {
 
 fn Stage.poses<G: kit.Game>(mut s: Stage<G>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
-    out.push_u32_le(3)
+    out.push_u32_le(4)
     if G.figures().is_empty() { out.push_u32_le(0) ; out.push_u32_le(0) ; return out }
     let p = s.run.picture(1.0, s.measured())
     s.order.shows(places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps))
@@ -136,6 +136,26 @@ fn screen_share(eye: kit.Camera, at: kit.Vec3, tall: f32, aspect: f32) -> f32 {
     size.clamp(0.0, 1.0)
 }
 
+/// What leads him: where the walker is, each recording with its second and its length, and how each foot is held.
+priv fn Guest.tells_leading(g: Guest, l: kit.ToldLeading, mut out: std.bytes.Bytes) {
+    out.push_u32_le(1)
+    pose_numbers(mut out, [l.walker.x, l.walker.y, l.walker.z, l.low, l.tip, l.price])
+    out.push_u32_le(l.taken)
+    out.push_u32_le(l.leads.len().to_u32())
+    for r in l.leads {
+        let long = if g.body.model.find_clip(r.clip) is .Some(i) { g.body.model.clips[i].length } else { 0.0f64 }
+        let at = if r.once || !(long > 0.0) { r.at } else { r.at - (r.at / long).floor() * long }
+        pose_word(mut out, r.clip)
+        pose_numbers(mut out, [at.to_f32(), long.to_f32(), r.rate, r.share, r.steps, r.since, r.seconds])
+        out.push_u32_le(r.group)
+    }
+    for f in l.feet {
+        out.push_u32_le(if f.stands { 1 } else { 0 })
+        pose_numbers(mut out, [f.at.x, f.at.y, f.at.z, f.up.x, f.up.y, f.up.z, f.holds, f.off, f.turn, f.by])
+        pose_word(mut out, f.why)
+    }
+}
+
 fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.Bytes, beside: str = "", aspect: f32 = 1.7777778) {
     c.wind = p.wind
     c.eye = p.camera.at
@@ -164,6 +184,7 @@ fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.B
                 pose_numbers(mut out, [f.at.x, f.at.y, f.at.z, f.up.x, f.up.y, f.up.z, f.beat, f.flat, f.sinks])
             }
         } else { out.push_u32_le(0) }
+        if a.tells_leading() is .Some(l) { g.tells_leading(l, mut out) } else { out.push_u32_le(0) }
         // Use the strongest whole-body cue alone for comparison, before cuts, overlays and planting.
         let q = figure.Cue { clip: "", at: 0.0, share: 0.0 }
         for v in s.clips {

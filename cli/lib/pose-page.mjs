@@ -11,6 +11,7 @@ import { marks } from './marks.mjs';
 import { assetsOf, madeFrom } from './project.mjs';
 import { stopped, tell } from './say.mjs';
 import { ONLY_HERE, TYPES } from './stage.mjs';
+import { rowsOfLed } from './leading.mjs';
 import { rowsOf } from './trace.mjs';
 
 const STUDIO = path.join(CLI, 'studio'), HOST = '127.0.0.1';
@@ -29,7 +30,10 @@ export function serving(of) {
       const file = pages.get(name);
       body = own && ask.method === 'GET' ? (file ? fs.readFileSync(file) : await of(name, url)) : null;
     } catch (e) { body = null; tell(`the page of orc pose: ${e.message}`); }
-    answer.writeHead(body === null || body === undefined ? 404 : 200, { 'content-type': TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream', 'content-security-policy': ONLY_HERE, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    // a browser goes to and fro in a film only when it may ask for parts of it
+    const part = body && /^bytes=(\d+)-(\d*)$/.exec(ask.headers.range ?? ''), all = body?.length ?? 0;
+    if (part && Number(part[1]) < all) { const from = Number(part[1]), to = part[2] ? Math.min(all - 1, Number(part[2])) : all - 1; answer.setHeader('content-range', `bytes ${from}-${to}/${all}`); body = Buffer.from(body).subarray(from, to + 1); }
+    answer.writeHead(body === null || body === undefined ? 404 : part && answer.hasHeader('content-range') ? 206 : 200, { 'accept-ranges': 'bytes', 'content-type': TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream', 'content-security-policy': ONLY_HERE, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
     answer.end(body ?? undefined);
   });
 }
@@ -50,6 +54,11 @@ export function figureFor(json, figures) {
   const rest = (j) => { const { nodes, rest: r } = skeleton(j); return new Map(nodes.map((n, k) => [n.name, [r[k * 12 + 3], r[k * 12 + 7], r[k * 12 + 11]]])); }, its = rest(json);
   const far = figures.map((f) => { const own = rest(f.json); let n = 0, sum = 0; for (const [name, p] of its) { const q = own.get(name); if (q) { n += 1; sum += Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); } } return { file: f.file, size: f.size, n, far: n ? sum / n : Infinity }; }).filter((f) => f.n >= its.size * 0.6);
   return far.sort((a, b) => b.n - a.n || Math.round((a.far - b.far) * 1e4) || b.size - a.size)[0]?.file ?? null;
+}
+/** The figure of this game that movements without a skin of their own fit, as a file of this computer, or null. */
+export function wornBy(game, json) {
+  const figures = [...assetsOf(game)].filter(([f]) => /\.glb$/i.test(f)).flatMap(([file, at]) => { const head = headOf(at); return head?.skins?.length ? [{ file, json: head, size: fs.statSync(at).size }] : []; }), file = figureFor(json, figures);
+  return file && assetsOf(game).get(file);
 }
 /** All there is to look at: { plays, marks, files: [{ file, clips, on, like }], figures }. `like`: the same figure with fewer corners lies under this one. */
 export function listOf(game) {
@@ -117,7 +126,7 @@ export async function workshop({ game, take, first, extra = [], port = 0 }) {
     if (!packs.has(key)) {
       const { taken, title, making, notes } = e.now, before = both && e.before ? e.before.taken.all.map(({ about, steps }) => ({ about: { ...about, set: 1, label: 'before' }, steps })) : [];
       if (packs.size >= 4) packs.delete(packs.keys().next().value);
-      packs.set(key, packed({ title, first: taken.first, notes, said: rowsOf(taken.words ?? []), ...(making && { making }), v: e.v, ms: e.now.ms, at: e.now.at, hasBefore: !!e.before, there: taken.there ?? [], steps: taken.steps ?? 0 }, [...taken.all, ...before]));
+      packs.set(key, packed({ title, first: taken.first, notes, said: [...rowsOfLed(taken.all[0].steps), ...rowsOf(taken.words ?? [])], ...(making && { making }), v: e.v, ms: e.now.ms, at: e.now.at, hasBefore: !!e.before, there: taken.there ?? [], steps: taken.steps ?? 0 }, [...taken.all, ...before]));
     }
     return packs.get(key);
   };

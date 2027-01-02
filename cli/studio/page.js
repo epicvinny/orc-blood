@@ -1,5 +1,6 @@
 // The page of orc pose. With ?sheet it only answers orc, which wants a picture of some moments from some sides. Else somebody looks at the take here: all sides at once beside a
 // free one, forwards and backwards in any speed, with bones, feet, ways and the last poses over it.
+import { film } from './film.js';
 import { PLAIN, ROW, SIDES, Studio } from './scene.js';
 import { opened } from './take.js';
 import { add, wayOf } from './space.js';
@@ -33,22 +34,12 @@ const FONT = 'system-ui, "Segoe UI", sans-serif', FIVE = ['front', 'front left',
 async function sheet(studio, { frames, sides, tile: [w, h], across, title, note = '', show, lanes = 150, from, to, zoom = null, aim, over = false }) {
   zoom ??= studio.fits(frames, w / h);
   const sets = studio.leads.length < 2 ? [0] : over ? [null] : [0, 1], one = frames.length === 1, columns = one ? Math.min(across ?? 5, sides.length) : frames.length, lines = one ? Math.ceil(sides.length / columns) : sides.length, rows = lines * sets.length, head = 46, top = one ? 0 : 18, gap = 2;
-  const width = columns * (w + gap) - gap, tall = rows * (h + gap) - gap, size = [width, tall], { device } = studio, fields = [];
+  const width = columns * (w + gap) - gap, tall = rows * (h + gap) - gap, fields = [];
   for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) { const line = Math.floor(r / sets.length), side = sides[one ? line * columns + c : line]; if (side) fields.push({ i: frames[one ? 0 : c], side, set: sets[r % sets.length], field: [c * (w + gap), r * (h + gap), w, h], zoom, aim, thick: Math.min(1, h / 420) }); }
-  const target = device.createTexture({ size, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }), seen = studio.render(target, width, tall, fields, { ...PLAIN, ...show });
-  const row = Math.ceil(width * 4 / 256) * 256, back = device.createBuffer({ size: row * tall, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), work = device.createCommandEncoder();
-  work.copyTextureToBuffer({ texture: target }, { buffer: back, bytesPerRow: row }, size);
-  device.queue.submit([work.finish()]);
-  await back.mapAsync(GPUMapMode.READ);
-  const all = new Uint8Array(back.getMappedRange()), image = new ImageData(width, tall);
-  for (let y = 0; y < tall; y++) image.data.set(all.subarray(y * row, y * row + width * 4), y * width * 4);
-  back.destroy();
-  target.destroy();
+  const { canvas: drawn, seen } = await studio.picture(fields, width, tall, { ...PLAIN, ...show });
   const low = lanes ? lanes + studio.rows(from, to).length * ROW : 0, paper = new OffscreenCanvas(width, head + top + tall + (low ? low + 4 : 0)), g = paper.getContext('2d');
   g.fillStyle = '#12151b';
   g.fillRect(0, 0, paper.width, paper.height);
-  const drawn = new OffscreenCanvas(width, tall);
-  drawn.getContext('2d').putImageData(image, 0, 0);
   g.drawImage(drawn, 0, head + top);
   g.fillStyle = '#fff';
   g.textBaseline = 'top';
@@ -238,4 +229,4 @@ async function workshop() {
   setTimeout(asks, 500);
 }
 
-if (params.has('sheet')) { const studio = began(); window.sheet = async (spec) => sheet(await studio, spec); } else workshop().catch((e) => { const no = document.createElement('div'); no.id = 'no'; no.textContent = e.message; $('#stage').append(no); });
+if (params.has('sheet')) { const studio = began(); window.sheet = async (spec) => sheet(await studio, spec); window.film = async (spec) => film(await studio, spec); } else workshop().catch((e) => { const no = document.createElement('div'); no.id = 'no'; no.textContent = e.message; $('#stage').append(no); });

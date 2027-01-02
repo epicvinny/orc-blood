@@ -3,6 +3,7 @@
 import { STEPS } from '../web/game.js';
 import { steps as readSteps } from '../web/play.js';
 import { COLUMNS } from '../studio/making.js';
+import { apartAt, feetAt, leaderOf, ledAt, ledIn, ledInWords } from './leading.mjs';
 import { inLine } from './line.mjs';
 import { asPlayed } from './marks.mjs';
 import { badLines, loadPlay } from './play.mjs';
@@ -42,6 +43,8 @@ export function verdictOf(t, stands, before = []) {
 }
 
 const costsOf = (w, most = 4) => Object.entries(w.parts).filter(([, v]) => Math.abs(v) >= 0.05).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, most).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', ');
+/** In which order the parts are told: as they are made, and one that nobody knows here last. */
+const ranks = (name) => { const k = Object.keys(COLUMNS).indexOf(name); return k < 0 ? 99 : k; };
 /** The choices that were made in these steps, each once and only where something changed: [{ step, what, took, beat }]. */
 export function chosenIn(steps) {
   const all = [];
@@ -102,19 +105,25 @@ export async function trace(argv) {
   const stands = about.stands, worst = steps.reduce((a, b) => (b.hips < a.hips ? b : a)), lines = [];
   lines.push(`${about.label} in ${play.name.replace(/^plays\/|\.play$/g, '')}, steps ${steps[0].step} to ${steps.at(-1).step}: his hips are ${cm(stands)} cm up when he stands.`);
   lines.push(`${steps.length > 1 ? 'Lowest at step' : 'Step'} ${worst.step} (${(worst.step / STEPS).toFixed(2)} s), ${worst.clip ? `${worst.clip.clip} at ${worst.clip.second.toFixed(2)} s: ` : ''}${verdictOf(worst, stands, steps)}.`);
+  // who is led by his recordings: that comes first, for everything else follows from it
+  const led = ledIn(r.all[0].steps, from), of = (step) => r.all[0].steps[step - from];
+  if (led) lines.push(...(at === null ? ledInWords(led, { most: named.all ? Infinity : 8 }) : of(at)?.lead ? ledAt(of(at)) : []));
   // the part that took most over the whole stretch
-  const names = [...new Set(steps.flatMap((t) => t.heights.map((h) => h.name)))].sort((a, b) => Object.keys(COLUMNS).indexOf(a) - Object.keys(COLUMNS).indexOf(b)), sum = (name) => steps.reduce((n, t) => n + (t.heights.find((h) => h.name === name)?.by ?? 0), 0) / steps.length, most = names.toSorted((a, b) => sum(a) - sum(b))[0];
+  const names = [...new Set(steps.flatMap((t) => t.heights.map((h) => h.name)))].sort((a, b) => ranks(a) - ranks(b)), sum = (name) => steps.reduce((n, t) => n + (t.heights.find((h) => h.name === name)?.by ?? 0), 0) / steps.length, most = names.toSorted((a, b) => sum(a) - sum(b))[0];
   if (steps.length > 1 && sum(most) < -0.01) lines.push(`Over the whole stretch "${most}" takes most: ${cm(-sum(most))} cm on average, ${cm(-Math.min(...steps.map((t) => t.heights.find((h) => h.name === most)?.by ?? 0)))} at most.`);
   if (at !== null) for (const h of worst.heights) lines.push(`  ${h.name.padEnd(30)} hips ${cm(h.hips).padStart(6)} (${signed(h.by)})   left foot ${cm(h.left[1] - r.ground(at)).padStart(5)} up, right ${cm(h.right[1] - r.ground(at)).padStart(5)}${saysOf(h.says) ? `   ${saysOf(h.says)}` : ''}`);
   else {
-    const shown = names.filter((n) => named.all || steps.some((t) => Math.abs(t.heights.find((h) => h.name === n)?.by ?? 0) >= 0.002)), wide = (n) => Math.max(6, COLUMNS[n].length + 1), gap = every ?? Math.max(1, Math.ceil(steps.length / 20));
-    lines.push(`${'step'.padStart(6)}  ${'clip'.padEnd(22)}${'alone'.padStart(7)}${shown.map((n) => COLUMNS[n].padStart(wide(n))).join('')}${'hips'.padStart(8)}   in cm, and what each part did`);
-    for (const t of steps.filter((s) => (s.step - steps[0].step) % gap === 0 || s === worst)) lines.push(`${String(t.step).padStart(6)}  ${`${t.clip?.clip ?? '-'} ${t.clip ? t.clip.second.toFixed(2) : ''}${t.clip && t.clip.share < 0.995 ? ` ${Math.round(t.clip.share * 100)}%` : ''}`.slice(0, 21).padEnd(22)}${cm(t.clipHips).padStart(7)}${shown.map((n) => { const h = t.heights.find((x) => x.name === n); return (h ? signed(h.by) : '').padStart(wide(n)); }).join('')}${cm(t.hips).padStart(8)}${t === worst ? '  lowest' : ''}`);
+    const shown = names.filter((n) => named.all || steps.some((t) => Math.abs(t.heights.find((h) => h.name === n)?.by ?? 0) >= 0.002)), column = (n) => COLUMNS[n] ?? n.slice(0, 12), wide = (n) => Math.max(6, column(n).length + 1), gap = every ?? Math.max(1, Math.ceil(steps.length / 20));
+    // somebody who is led: the newest of his recordings, how fast it goes on, how far he is from the walker, and which feet stand
+    const told = steps.filter((s) => (s.step - steps[0].step) % gap === 0 || s === worst), who = (t) => { const r = leaderOf(of(t.step)) ?? t.clip; return r ? `${r.clip} ${r.second.toFixed(2)}${r.share < 0.995 ? ` ${Math.round(r.share * 100)}%` : ''}` : '-'; }, long = Math.min(led ? 46 : 21, Math.max(21, ...told.map((t) => who(t).length)));
+    const body = (t) => { const s = of(t.step), r = leaderOf(s); return r ? `${r.rate.toFixed(2).padStart(6)}${cm(apartAt(s)).padStart(8)}${feetAt(s).padStart(6)}` : ' '.repeat(20); };
+    lines.push(`${'step'.padStart(6)}  ${(led ? 'led by' : 'clip').padEnd(long + 1)}${led ? `${'rate'.padStart(6)}${'walker'.padStart(8)}${'feet'.padStart(6)}` : ''}${'alone'.padStart(7)}${shown.map((n) => column(n).padStart(wide(n))).join('')}${'hips'.padStart(8)}   in cm, and what each part did${led ? '. Feet: L and R stand, l and r were let go though the recording has them down' : ''}`);
+    for (const t of told) lines.push(`${String(t.step).padStart(6)}  ${who(t).slice(0, long).padEnd(long + 1)}${led ? body(t) : ''}${cm(t.clipHips).padStart(7)}${shown.map((n) => { const h = t.heights.find((x) => x.name === n); return (h ? signed(h.by) : '').padStart(wide(n)); }).join('')}${cm(t.hips).padStart(8)}${t === worst ? '  lowest' : ''}`);
   }
   const chosen = at === null ? chosenIn(steps) : (steps[0].reasons ?? []).filter((c) => c.ways.length).map((c) => ({ step: at - c.ago, what: c.what, took: c.ways[0], beat: c.ways.slice(1) })), said = saidIn(r.words, from), most_ = 8;
   if (chosen.length) lines.push(at === null ? `It chose anew ${chosen.length === 1 ? 'once' : `${chosen.length} times`}${chosen.length > most_ ? `, the first ${most_}` : ''}; the smaller sum wins:` : 'Chosen; the smaller sum wins:', ...chosen.slice(0, named.all ? Infinity : most_).map((c) => `  ${choiceLine(c)}`));
   if (said.length) lines.push('The game says:', ...said.slice(0, named.all ? Infinity : 12).map((s) => `  step ${s.step}: ${s.changes.join(', ')}`), ...(said.length > 12 && !named.all ? [`  and ${said.length - 12} steps more with changes (--all)`] : []));
   else if (at !== null && r.words[0]) lines.push(`The game says: ${Object.entries(r.words[0]).filter(([k]) => !k.startsWith('sound.')).map(([k, v]) => `${k} ${typeof v === 'number' ? Math.round(v * 1000) / 1000 : v === '' ? '-' : v}`).join(', ')}`);
   lines.push(`in ${((performance.now() - began) / 1000).toFixed(1)} s`);
-  return { verdict: 'pass', figure: about.label, standing: stands, lowest: worst.step, chosen, said, steps, lines };
+  return { verdict: 'pass', figure: about.label, standing: stands, lowest: worst.step, ...(led && { led }), chosen, said, steps: led ? steps.map((t) => ({ ...t, ...(of(t.step)?.lead && { lead: { ...of(t.step).lead, apart: apartAt(of(t.step)) } }) })) : steps, lines };
 }

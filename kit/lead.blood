@@ -166,10 +166,16 @@ struct LedFoot {
     /// On its way back to where the recordings have it, it makes a little step: so many metres it is lifted for that.
     lift: f32 = 0.0, was_lift: f32 = 0.0
     /// Where the recordings have it in the world, and where it was seen in the step before.
-    shown: Vec3 = Vec3 {}, seen: Vec3 = Vec3 {}, goes: Vec3 = Vec3 {}
+    shown: Vec3 = Vec3 {}, seen: Vec3 = Vec3 {}, goes: Vec3 = Vec3 {}, was_goes: Vec3 = Vec3 {}
     /// It let go because he had gone too far from it, and doesn't stand again until the recordings have it nearly there.
     torn: bool = false
+    /// Why it let go the last time, and by how much, for `orc trace`.
+    let_go: LetsGo = .Lifted, by: f32 = 0.0
 }
+/// Why a foot stands no longer. The recordings lift it; or it is too far from where they have it, metres; or he is turned too far round it, radians; or his hips would have to go down too far
+/// for it, metres.
+@derive(Copy, Eq)
+enum LetsGo { Lifted, Far, Turned, Low }
 /// What an actor keeps who is led.
 @derive(Eq)
 struct Led {
@@ -196,8 +202,8 @@ struct Led {
     fell: Vec<Footfall> = []
     /// Steps since he looked for another recording, where, and what he wanted then.
     looked: u32 = 99, groups: Vec<u32> = [], wanted: Vec3 = Vec3 {}
-    /// The price of what was taken last, and how often something was taken.
-    price: f32 = 0.0, taken: u32 = 0
+    /// The price of what was taken last, where the search had it, and how often something was taken.
+    price: f32 = 0.0, taken_at: f64 = 0.0, taken: u32 = 0
 }
 
 /// A standing foot lets go beyond so many metres or radians, and holds again when the recordings have it nearer than this part of that. And it lets go rather than have
@@ -373,7 +379,7 @@ priv fn Actor.led_near<G: Ground>(mut a: Actor, set: MotionSet, w: Walker, want:
     l.fell.clear()
     for i in 0..2u64 {
         let f = l.feet[i]
-        l.feet[i] = LedFoot { was_at: f.at, was_off: f.off, was_turn: f.turn, was_holds: f.holds, was_ground: f.ground, was_up: f.up, was_lift: f.lift, seen: f.shown.plus(f.off), ..f }
+        l.feet[i] = LedFoot { was_at: f.at, was_off: f.off, was_turn: f.turn, was_holds: f.holds, was_ground: f.ground, was_up: f.up, was_lift: f.lift, seen: f.shown.plus(f.off), was_goes: f.goes, ..f }
     }
     for b in mut l.behind { b.ago += STEP }
     l.behind.retain { b => b.ago < NOT_AGAIN }
@@ -545,6 +551,7 @@ priv fn Led.takes(mut l: Led, mut a: Actor, set: MotionSet, w: Walker, wish: Vec
     let .Some(best) = set.cheapest(q, groups, l.price, behind) else { l.hurries(set, q, how) ; return }
     let .Some(k) = set.course(best.clip) else { return }
     l.price = best.price
+    l.taken_at = best.at
     l.taken += 1
     let name = set.courses[k].name.clone()
     note(mut a.clips, name)
@@ -609,9 +616,11 @@ priv fn Led.stands<G: Ground>(mut l: Led, a: Actor, set: MotionSet, size: f32, a
             let lacks = hips.y - f.shown.y - (most * most - d * d).max(0.0).sqrt()
             // for one that he sets down before him he sinks, and one that is behind him goes
             let before = part_of(f.at.minus(hips).dot(way_of(a.yaw, 0.0)), 0.0, 0.25 * size)
-            let gone = off.length() > LETS_GO_AT * size || f.turn.abs() > LETS_GO_TURNED || lacks > mid(LOW_FOR_IT, LOW_BEFORE, before) * size
+            let (why, by): (LetsGo, f32) = if off.length() > LETS_GO_AT * size { (.Far, off.length()) } else if f.turn.abs() > LETS_GO_TURNED { (.Turned, f.turn.abs()) }
+                else if lacks > mid(LOW_FOR_IT, LOW_BEFORE, before) * size { (.Low, lacks) } else { (.Lifted, off.length()) }
+            let gone = why != .Lifted
             if gone { f.torn = true } else if down[i] >= 0.35 { low = low.max((lacks + a.at.y - f.ground).min(DOWNHILL * size)) }
-            if gone || down[i] < 0.35 { f.stands = false ; f.drifts = Vec3 {} ; f.turns = 0.0 }
+            if gone || down[i] < 0.35 { f.stands = false ; f.drifts = Vec3 {} ; f.turns = 0.0 ; f.let_go = why ; f.by = by }
             else { f.off = off }
         } else if down[i] > 0.6 {
             if f.torn && f.off.length() < AGAIN_AT * LETS_GO_AT * size { f.torn = false }
@@ -722,6 +731,23 @@ fn Led.halts(mut l: Led) {
     l.was_tip = l.tip
     l.was_low = l.low
     l.fell.clear()
+}
+/// Why he goes by the recording that leads him now, for `orc trace`: what it costs by part, then what it would have cost to go on with the one before it, and the best moment of each of three
+/// others. To be called in `Game.reasons`; `w`: the walker that `led` was given in this step.
+pub fn Reasons.led(mut r: Reasons, who: Actor, set: MotionSet, w: Walker) {
+    let .Some(l) = who.lead else { return }
+    let n = l.leads.len()
+    if n == 0 || l.groups.is_empty() { return }
+    // he was asked before his feet went on
+    let was = l.clone()
+    for f in mut was.feet { f.shown = f.seen ; f.off = Vec3 {} ; f.goes = f.was_goes }
+    let (q, now) = (was.asks(who, w, l.wanted, l.faced, set.looks_on(l.groups)), l.leads[n - 1].clone())
+    let (fresh, ways): (bool, Vec<(str, Vec<(str, f32)>)>) = (now.since == 0.0, [])
+    let at = if fresh { l.taken_at } else { now.at }
+    ways.push(("${set.moment(now.clip, at)}${if fresh { "" } else { ", to go on" }}", set.costs(q, now.clip, at, now.group, !fresh)))
+    if fresh && n > 1 { let last = l.leads[n - 2].clone() ; ways.push(("${set.moment(last.clip, last.at)}, to go on", set.costs(q, last.clip, last.at, last.group, true))) }
+    for c in set.others(q, l.groups, now.clip, 3) { ways.push((set.moment(c.clip, c.at), set.costs(q, c.clip, c.at, c.group, false))) }
+    r.chose(who, "recording", move ways, l.looked)
 }
 /// How far the recording that leads him will still turn him in its next two seconds, radians to the left. Nothing when he isn't led.
 pub fn Actor.turns_yet(a: Actor) -> f32 { if a.lead is .Some(l) { l.yet } else { 0.0 } }

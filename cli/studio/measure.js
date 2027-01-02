@@ -35,10 +35,11 @@ export const CURVES = [
   { key: 'clipLean', name: 'trunk in the clip', unit: '°', colour: '#8d99ae', says: 'the same in its strongest clip alone' },
   { key: 'elbowL', name: 'left elbow', unit: '°', colour: '#3a86ff', says: 'bend' }, { key: 'elbowR', name: 'right elbow', unit: '°', colour: '#ff70a6', says: 'bend' },
   { key: 'speed', name: 'speed', unit: 'm/s', colour: '#ffffff', says: 'over the ground' },
+  { key: 'apart', name: 'from walker', unit: 'cm', colour: '#ffd166', says: 'how far the body is from where the game has him, for one who is led by his recordings' },
 ];
 
 /** How far the scale of a lane may go at most: one wild number must not press all others flat. */
-const WIDEST = { hips: [0, 130], knees: [-40, 180], elbows: [-40, 180], lean: [-90, 90], speed: [0, 12] };
+const WIDEST = { hips: [0, 130], knees: [-40, 180], elbows: [-40, 180], lean: [-90, 90], speed: [0, 12], apart: [0, 300] };
 /** The scale of a lane takes in all that is there: whoever sits deeper than it usually goes must not run along its edge. */
 export function scaleOf(key, { lo, hi, marks, ...lane }, values) {
   const [least, most] = WIDEST[key];
@@ -70,6 +71,8 @@ export function measured(f) {
     }
     put('low', i, Math.min(at(i, 'kneeL')[1], at(i, 'kneeR')[1]) - ground);
     if (r.neck !== undefined) for (const [k, raw] of [['lean', false], ['clipLean', true]]) { const t = sub(at(i, 'neck', raw), at(i, 'hips', raw)); put(k, i, Math.atan2(dot(t, wayOf(f.yaw(i))), t[1]) * 180 / Math.PI); }
+    const w = f.walker(i);
+    if (w) put('apart', i, Math.hypot(w[0] - f.feet(i)[0], w[2] - f.feet(i)[2]) * 100);
     const a = Math.max(0, i - 1), b = Math.min(f.frames - 1, i + 1);
     if (f.there(a) && f.there(b) && b > a) { const d = sub(f.feet(b), f.feet(a)); put('speed', i, Math.hypot(d[0], d[2]) * 60 / (b - a)); }
   }

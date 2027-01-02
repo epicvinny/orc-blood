@@ -40,7 +40,7 @@ export function readMaking(bytes) {
 }
 
 /** The steps in which the hips can go up or down, in their order, and how they are called in a narrow column. */
-export const COLUMNS = { clips: 'blend', 'limbs over it': 'limbs', 'what is left of a cut': 'cut', 'low in the knees': 'low', 'hips turned to the way': 'turned', leans: 'leans', 'feet of the clip on the ground': 'ground', 'down for a short leg': 'short leg', 'left foot': 'left foot', 'right foot': 'right foot', looks: 'looks', 'hands reach': 'hands', 'at last': 'hangs' };
+export const COLUMNS = { clips: 'blend', 'limbs over it': 'limbs', 'what is left of a cut': 'cut', 'low in the knees': 'low', 'hips turned to the way': 'turned', leans: 'leans', 'feet of the clip on the ground': 'ground', 'down for a short leg': 'short leg', 'tipped about the hips, and down for a short leg': 'for a foot', 'left foot': 'left foot', 'right foot': 'right foot', looks: 'looks', 'hands reach': 'hands', 'what he did before goes': 'before', 'at last': 'hangs' };
 
 /** What each step did: { clip, clipAt, heights: [{ name, hips, by, left, right, says }], at last }, all heights in metres over the ground under him. `pose`: the same actor out of mode 3. */
 export function reckoned(making, pose, roles) {
