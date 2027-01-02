@@ -1,0 +1,197 @@
+namespace kit
+
+const ON_THE_RUN: u32 = 1
+const AT_REST: u32 = 2
+const ROUND: u32 = 3
+/// Somebody at four metres a second as a recorder would have him: each foot stands for a third of a round of .6 seconds and swings for the rest. `turns`: after so many
+/// seconds he goes the other way, within a quarter of a second.
+fn runner(seconds: f32, turns: f32 = 99.0) -> Vec<MotionFrame> {
+    let (out, at): (Vec<MotionFrame>, Vec3) = ([], Vec3 {})
+    let (left, right) = (vec3(-0.1, 0.02, 0.2), vec3(0.1, 0.02, 0.2))
+    for i in 0..(seconds * 30.0).round().to_u64() + 1 {
+        let t = i.to_f32() / 30.0
+        let k = ((t - turns) / 0.25).clamp(0.0, 1.0)
+        let yaw = std.f32.PI * k
+        let goes = AHEAD.times(4.0 * (1.0 - 2.0 * k))
+        if i > 0 { at = at.plus(goes.times(1.0 / 30.0)) }
+        for side in [0u32, 1] {
+            let x = t / 0.6 + (if side == 0 { 0.0f32 } else { 0.5 })
+            let u = x - x.floor()
+            let (ahead, high): (f32, f32) = if u < 0.3333 { (0.4 - 0.8 * u * 3.0, 0.02) } else { let s = (u - 0.3333) * 1.5 ; (-0.4 + 0.8 * s, 0.02 + 0.3 * (s * std.f32.PI).sin()) }
+            let p = at.plus(vec3(if side == 0 { -0.1 } else { 0.1 }, high, -ahead).turned(yaw))
+            if side == 0 { left = p } else { right = p }
+        }
+        out.push(MotionFrame { root: at, yaw, left, right, hips: at.plus(UP.times(0.92)) })
+    }
+    out
+}
+fn rest_frames() -> Vec<MotionFrame> { Vec.filled(31, MotionFrame { root: Vec3 {}, yaw: 0.0, left: vec3(-0.15, 0.02, 0.1), right: vec3(0.15, 0.02, -0.1), hips: UP.times(0.95) }) }
+fn recordings() -> MotionSet {
+    let s = MotionSet.new()
+    let _ = s.leads(0, "Run", runner(1.2), true)
+    let _ = s.leads(1, "Rest", rest_frames(), true)
+    let _ = s.leads(2, "Round", runner(3.0, 1.5))
+    let way: Vec<MotionGlimpse> = [MotionGlimpse { at: 0.0, speed: 1.0 }, MotionGlimpse { at: 0.4, place: 1.0, speed: 1.0 }, MotionGlimpse { at: 0.8, place: 1.0, speed: 1.0 }]
+    let _ = s.group(MotionGroup { number: ON_THE_RUN, glimpses: way.clone(), stays: 0.05 }, [0])
+    let _ = s.group(MotionGroup { number: AT_REST, glimpses: way.clone(), stays: 0.05 }, [1])
+    let _ = s.group(MotionGroup { number: ROUND, glimpses: way, stays: 0.3 }, [2])
+    s
+}
+struct Led2 { man: Actor, goer: Walker, set: MotionSet }
+fn led_man() -> Led2 { Led2 { man: actor("man.glb", 1.8, Vec3 {}), goer: walker(Vec3 {}), set: recordings() } }
+fn floor_under() -> Solid { block(vec3(0.0, -0.5, 0.0), vec3(200.0, 1.0, 200.0)) }
+fn Led2.goes(mut g: Led2, want: Vec3, groups: [u32], wall: Option<Solid> = .None) {
+    let solids: Vec<Solid> = [floor_under()]
+    if wall is .Some(w) { solids.push(w) }
+    g.goer.steer.speed = 4.0
+    g.goer.step(want, false, false, solids)
+    g.man.led(g.set, g.goer, want, if want.length() > 0.1 { want } else { way_of(g.man.seen(1.0).yaw, 0.0) }, groups, Leading { moves: want.length() > 0.1 }, solids, EmptyGround {})
+}
+
+test "a recording that is none is not taken, and no group with a clip that nobody knows" {
+    let s = MotionSet.new()
+    assert !s.leads(0, "One", [MotionFrame { root: Vec3 {}, yaw: 0.0, left: Vec3 {}, right: Vec3 {}, hips: Vec3 {} }])
+    let bad = runner(0.5)
+    bad[3].root.x = std.f32.NAN
+    assert !s.leads(0, "Bad", bad)
+    assert !s.leads(0, "Marks", runner(0.5), false, [MotionMark { left: 1.0, right: 0.0, even: 1.0 }])
+    assert s.leads(0, "Run", runner(1.2), true)
+    assert !s.group(MotionGroup { number: 1, glimpses: [MotionGlimpse { at: 0.4, place: 1.0 }] }, [7])
+    assert !s.group(MotionGroup { number: 1, glimpses: [] }, [0])
+    assert s.group(MotionGroup { number: 1, glimpses: [MotionGlimpse { at: 0.4, place: 1.0 }] }, [0])
+}
+test "a foot stands where it is slow and low" {
+    let s = recordings()
+    let marks = s.courses[0].marks.clone()
+    assert marks[3].left == 1.0
+    assert marks[3].right == 0.0
+    assert marks[12].left == 0.0
+    assert marks[3].even == 1.0
+}
+test "the body goes with its recording and is never far from who leads it at an even run" {
+    let g = led_man()
+    for _ in 0..180u32 { g.goes(AHEAD, [ON_THE_RUN]) }
+    assert g.man.leads()[0].0 == "Run"
+    assert g.man.place().far_from(g.goer.at) < 0.35
+}
+test "a foot that stands stays where it is while the body goes over it" {
+    let g = led_man()
+    for _ in 0..120u32 { g.goes(AHEAD, [ON_THE_RUN]) }
+    let (was, most): (Option<Vec3>, f32) = (.None, 0.0)
+    for _ in 0..90u32 {
+        g.goes(AHEAD, [ON_THE_RUN])
+        let .Some(l) = g.man.seen(1.0).lead else { assert false ; return }
+        if l.left.holds >= 1.0 { if was is .Some(p) { most = most.max(p.far_from(l.left.at)) } ; was = .Some(l.left.at) } else { was = .None }
+    }
+    assert most < 0.0001
+}
+test "who turns round runs on, and comes back" {
+    let g = led_man()
+    for _ in 0..120u32 { g.goes(AHEAD, [ON_THE_RUN]) }
+    let furthest = 0.0f32
+    for _ in 0..60u32 {
+        g.goes(AHEAD.times(-1.0), [ROUND])
+        furthest = furthest.max(g.man.place().minus(g.goer.at).dot(AHEAD))
+    }
+    assert furthest > 0.10
+    assert turn_between(g.man.seen(1.0).yaw, yaw_of(AHEAD.times(-1.0))).abs() < 0.2
+}
+/// A hillside that rises by 4 metres in 10 towards -z, 200 metres wide and deep.
+fn hillside() -> Option<Heightfield> {
+    let heights: Vec<f32> = []
+    for j in 0..101u64 { for _ in 0..101u64 { heights.push((100.0 - j.to_f32() * 2.0) * 0.4) } }
+    heightfield(vec3(-100.0, 0.0, -100.0), 2.0, 101, 101, heights, Surface {})
+}
+test "up a slope and back he and the foot that stands are on it" {
+    let .Some(land) = hillside() else { assert false ; return }
+    let g = led_man()
+    let (above, under, foot) = (0.0f32, 0.0f32, 0.0f32)
+    for i in 0..300u32 {
+        let want = if i < 150 { AHEAD } else { AHEAD.times(-1.0) }
+        g.goer.steer.speed = 4.0
+        g.goer.step_on(want, false, false, [], land)
+        g.man.led(g.set, g.goer, want, want, if i >= 150 && i < 200 { [ROUND] } else { [ON_THE_RUN] }, Leading { moves: true }, [], land)
+        if i < 30 { continue }
+        let at = g.man.place()
+        above = above.max(at.y + at.z * 0.4)
+        under = under.max(-at.y - at.z * 0.4)
+        let .Some(l) = g.man.seen(1.0).lead else { assert false ; return }
+        if l.left.holds >= 1.0 { foot = foot.max((at.y + l.left.rise + l.left.at.z * 0.4).abs()) }
+    }
+    assert above < 0.05
+    assert under < 0.05
+    assert foot < 0.03
+}
+test "who comes down out of the air goes into his knees and is soon up again" {
+    let g = led_man()
+    for _ in 0..30u32 { g.goes(AHEAD, [ON_THE_RUN]) }
+    let (lowest, last) = (0.0f32, 0.0f32)
+    let air = actor("man.glb", 1.8, Vec3 {}).with_legs(Legs { rest: "Rest", air: "Rest", gaits: [Gait { clip: "Run", speed: 4.0, long: 0.6, down: 0.33 }] })
+    g.man = air
+    g.goer = walker(Vec3 {})
+    for i in 0..90u32 {
+        g.goer.steer.speed = 4.0
+        g.goer.step(AHEAD, i == 5, i < 20, [floor_under()])
+        if g.goer.on_ground() && i > 10 {
+            g.man.led(g.set, g.goer, AHEAD, AHEAD, [ON_THE_RUN], Leading { moves: true }, [floor_under()], EmptyGround {})
+            let .Some(l) = g.man.seen(1.0).lead else { assert false ; return }
+            lowest = lowest.max(l.low)
+            last = l.low
+        } else { g.man.treads(g.goer, AHEAD, AHEAD, [floor_under()]) }
+    }
+    assert lowest > 0.05
+    assert lowest < 0.30
+    assert last < 0.03
+}
+test "a foot that his own legs had down stays there when his recordings take him" {
+    let g = led_man()
+    g.man = actor("man.glb", 1.8, Vec3 {}).with_legs(Legs { rest: "Rest", air: "Rest", gaits: [Gait { clip: "Run", speed: 4.0, long: 0.6, down: 0.33 }] })
+    for _ in 0..40u32 { g.goer.step(Vec3 {}, false, false, [floor_under()]) ; g.man.treads(g.goer, Vec3 {}, AHEAD, [floor_under()]) }
+    let .Some(was) = g.man.seen(1.0).legs else { assert false ; return }
+    assert was.much > 0.6
+    assert was.aloft < 0.3
+    g.goes(Vec3 {}, [AT_REST])
+    let .Some(m) = g.man.seen(1.0).lead else { assert false ; return }
+    assert m.left.at.minus(was.left.at).level() == Vec3 {}
+    for _ in 0..30u32 { g.goes(Vec3 {}, [AT_REST]) }
+    let .Some(l) = g.man.seen(1.0).lead else { assert false ; return }
+    assert l.left.at.minus(was.left.at).level().length() < 0.002
+    assert l.right.at.minus(was.right.at).level().length() < 0.002
+}
+test "a wall is between him and nothing" {
+    let g = led_man()
+    let wall = block(vec3(0.0, 1.0, -12.0), vec3(8.0, 2.0, 1.0))
+    for _ in 0..240u32 {
+        g.goes(AHEAD, [ON_THE_RUN], .Some(wall))
+        assert g.man.place().z > -11.5
+    }
+}
+test "a game without a word about his recordings has the same man as ever" {
+    let (a, b) = (actor("man.glb", 1.8, Vec3 {}), actor("man.glb", 1.8, Vec3 {}))
+    for i in 0..30u32 {
+        a.play("Walk")
+        a.step(AHEAD.times(i.to_f32() * 0.02), AHEAD)
+        b.play("Walk")
+        b.step(AHEAD.times(i.to_f32() * 0.02), AHEAD)
+    }
+    assert a == b
+    assert a.seen(0.5).former.is_empty()
+    assert a.seen(0.5).lead.is_none()
+}
+test "what he did before goes on for a quarter of a second, and then it is gone" {
+    let g = led_man()
+    for _ in 0..20u32 { g.man.play("Wave") ; g.man.step(g.goer.at, AHEAD) }
+    g.goes(Vec3 {}, [AT_REST])
+    assert g.man.seen(1.0).former.len() == 1
+    assert g.man.seen(1.0).former[0].1 > 0.9
+    assert g.man.seen(1.0).clips[0].clip == "Rest"
+    for _ in 0..20u32 { g.goes(Vec3 {}, [AT_REST]) }
+    assert g.man.seen(1.0).former.is_empty()
+    // and the other way round
+    let at = g.man.place()
+    g.man.play("Wave")
+    g.man.step(g.goer.at, AHEAD)
+    assert g.man.leads().is_empty()
+    assert g.man.seen(1.0).former[0].0.clips[0].clip == "Rest"
+    assert g.man.place().far_from(at) < 0.05
+}

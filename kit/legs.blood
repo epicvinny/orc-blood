@@ -792,7 +792,7 @@ pub fn Actor.bound_for(mut a: Actor, place: Vec3, seconds: f32) {
     a.strider = .Some(move s)
 }
 /// The feet that came down in this step, with the ground under them: for the sound of steps, dust and prints.
-pub fn Actor.footfalls(a: Actor) -> Vec<Footfall> { if a.strider is .Some(s) { s.fell.clone() } else { [] } }
+pub fn Actor.footfalls(a: Actor) -> Vec<Footfall> { if a.lead is .Some(l) { l.fell.clone() } else if a.strider is .Some(s) { s.fell.clone() } else { [] } }
 /// Where his body is: a little behind the walker, and over a stair on an even line. For a camera that goes along with him.
 pub fn Actor.place(a: Actor) -> Vec3 { a.at }
 
@@ -862,6 +862,7 @@ pub fn Actor.treads_on<G: Ground>(mut a: Actor, w: Walker, want: Vec3, way: Vec3
 }
 priv fn Actor.treads_near<G: Ground>(mut a: Actor, w: Walker, want: Vec3, way: Vec3, solids: [Solid], land: G) {
     let .Some(s) = std.mem.replace(mut a.strider, .None) else { a.step(w.at, way) ; return }
+    a.leaves_lead(mut s)
     if a.body.wish.is_none() { a.body.wish = .Some(Wish { clip: s.legs.rest.clone(), once: false, goes: true, anew: false }) }
     let size = if a.tall > 0.0 { a.tall / 1.8 } else { 1.0 }
     let (wish, faces) = (if want.is_finite() { want.level().at_most(1.0) } else { Vec3 {} }, way.level())
@@ -885,6 +886,7 @@ priv fn Actor.treads_near<G: Ground>(mut a: Actor, w: Walker, want: Vec3, way: V
     s.reach = .None
     s.bound = .None
     a.strider = .Some(move s)
+    a.former_goes_on(.Some(w), want, way, solids, land)
     a.goes_on(put, 0.0)
 }
 priv fn Strider.goes_after<G: Ground>(mut s: Strider, mut a: Actor, w: Walker, want: Vec3, to: f32, size: f32, solids: [Solid], land: G) {
