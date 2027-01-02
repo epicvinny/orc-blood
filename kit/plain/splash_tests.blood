@@ -1,0 +1,38 @@
+namespace plain
+
+test "a frozen patch draws twice but takes no second step" {
+    let p = ready([])
+    let q = a_picture()
+    let v: [f32; 28] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let r = kit.Ripples {}
+    let weights = kit.RippleWeights { outer: v, inner: v }
+    let pair = [kit.Plough {}, kit.Plough {}]
+    assert p.flow_ripples(q) == 0 && p.water.patch.base == 0
+    for i in 0..6u32 { r.step(i, q.camera.at, kit.RIGHT, pair, weights) }
+    q.ripples = .Some(r.clone())
+    let first = p.flow_ripples(q)
+    assert first != 0 && p.clusters.extra.len() == 8
+    assert p.flow_ripples(q) == first && p.clusters.extra.len() == 8
+    r.step(6, q.camera.at, kit.RIGHT, pair, weights)
+    q.ripples = .Some(r)
+    assert p.flow_ripples(q) != first && p.clusters.extra.len() == 9
+}
+
+test "a strip can fill the last row but cannot read the next sheet" {
+    let s = kit.LightStrip { x: 0, y: 64, wide: 16, high: 32, across: 8, frames: 16, pivot_x: 0.5, pivot_y: 0.9, motion: 0.04 }
+    assert fits_strip(s, 128, 128)
+    assert !fits_strip(kit.LightStrip { frames: 17, ..s }, 128, 128)
+    assert !fits_strip(kit.LightStrip { across: 0, ..s }, 128, 128)
+    assert !fits_strip(kit.LightStrip { x: 1, ..s }, 128, 128)
+}
+
+test "two steady sources share one drawing and need no light sheet" {
+    let p = ready([])
+    let q = a_picture()
+    let s = kit.Spray { at: q.camera.at, speed: kit.UP, age: 0.5, seed: 12, count: 30, spread: 0.6, lift: 1.7, steady: true }
+    q.sprays = [s, s]
+    p.paint_cards(q)
+    let draws = of(read(p.out.bytes()), 17)
+    assert draws.any { w => w[0] == 360 && w[1] == 2 }
+    assert p.cards.cards == 0 && p.cards.drops != 0
+}

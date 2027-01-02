@@ -369,6 +369,24 @@ p.splash(g.seed, g.splashed, since, 1.0)                             // drops an
 
 - It leaves rings that run out, and many of them make a wake. `g.waves.stir(place, 0.5, 0.08, 0.6)` is one by hand, for a stone that falls in: metres wide, metres high, and how much foam stays for a while. There are 64 at most, each for 4 s. They lift what swims, too.
 
+**A moving patch of ripples.** With `waters()` and `clusters()` on, keep a `kit.Ripples {}` in the game. Call
+`r.step(tick, centre, flow, [left, right], weights)` once each game step, then set `p.ripples = .Some(r.clone())`.
+A `kit.Plough` gives position, speed over ground, radius in metres and strength of an impact on that step.
+Leave its radius at zero when clear of the water. Pass `true` last to `wade` for these bodies so their rings only draw outside the patch.
+The two grids have cells of 2.5 and 1.25 cm and move with the current. A new view can replay the last 64 steps.
+For each grid give `kit.RippleWeights` the acceleration per metre of height at each offset from (0,0) to (6,6),
+row by row with the shorter distance second. Include the centre. The weighted sum over all reflections should vanish for flat water.
+Choose stable weights for 60 steps per second. The picture adds at most 1.9 cm to the water height.
+
+**Lit cards and spray.** Return three PNG names from `Game.light_sheets()`. The first holds light from right, left and above in RGB,
+with coverage in alpha. The second holds light from below, in front and behind, with glints in alpha. Use linear values and
+straight alpha in both. The third holds motion to the next frame in red and green. Half means still, one means
+`LightStrip.motion` cells right or down. The motion picture may be smaller with the same proportions.
+Push a `kit.LitCard` into `p.lit_cards` with a strip, a position, width and height in metres and a fractional frame starting at zero.
+Cells run across, then down. A negative width mirrors the strip. Use `floor` for a soft cut at a given height.
+For flying drops push a `kit.Spray` into `p.sprays` with age in seconds and up to 60 drops. A steady source can add mist and wind.
+Allow up to 256 of each kind in one picture. Spray alone needs no files.
+
 **What swims:**
 
 ```blood

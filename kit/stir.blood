@@ -19,6 +19,8 @@ pub struct Stir {
     pub foam: f32 = 0.0
     /// The water there ran so fast, and carries the rings along.
     pub drift: Vec3 = Vec3 {}
+    /// A moving patch already carries this wake. Keep its rings outside the patch.
+    pub local: bool = false
 }
 /// So many of them at once. A new one takes the place of the oldest.
 pub const MOST_STIRS: u64 = 64
@@ -26,12 +28,12 @@ pub const MOST_STIRS: u64 = 64
 pub const STIR_LASTS: f32 = 4.0
 
 /// Something stirs the water here now.
-pub fn Waves.stir(mut w: Waves, at: Vec3, wide: f32, high: f32, foam: f32) {
+pub fn Waves.stir(mut w: Waves, at: Vec3, wide: f32, high: f32, foam: f32, local: bool = false) {
     if !(at.is_finite() && wide.is_finite() && high.is_finite() && foam.is_finite()) || wide <= 0.0 { return }
     let now = w.seconds
     while w.stirred.len() >= MOST_STIRS { let _ = w.stirred.remove(0) catch { _ => return } }
     let drift = if w.basin.rivers.is_empty() { Vec3 {} } else { w.runs(at) }
-    w.stirred.push(Stir { at, when: now, wide: wide.clamp(0.05, 6.0), high: high.clamp(-0.5, 0.5), foam: foam.clamp(0.0, 1.0), drift })
+    w.stirred.push(Stir { at, when: now, wide: wide.clamp(0.05, 6.0), high: high.clamp(-0.5, 0.5), foam: foam.clamp(0.0, 1.0), drift, local })
 }
 /// For the picture: `p.stirs = g.waves.stirs()`.
 pub fn Waves.stirs(w: Waves) -> Vec<Stir> { w.stirred.clone() }
@@ -78,7 +80,7 @@ pub struct Wake {
 }
 /// `at`: where it goes through the surface now, or the lowest point of it. `wide`: metres across what goes through.
 /// Says how hard it has just struck the water, metres a second, and 0 while it only goes on through it: for a splash and its sound.
-pub fn Wake.wade(mut k: Wake, mut w: Waves, at: Vec3, wide: f32) -> f32 {
+pub fn Wake.wade(mut k: Wake, mut w: Waves, at: Vec3, wide: f32, local: bool = false) -> f32 {
     if !at.is_finite() { return 0.0 }
     let here = w.at(at)
     let (is_in, was_in, last) = (here.kind != .Dry && at.y < here.level, k.was_in, k.last ?? at)
@@ -93,13 +95,13 @@ pub fn Wake.wade(mut k: Wake, mut w: Waves, at: Vec3, wide: f32) -> f32 {
     let on = at.level().plus(vec3(0.0, here.level, 0.0))
     if !was_in {
         let struck = through.length().min(20.0)
-        if struck > 0.6 { w.stir(on, wide * 2.0, -(0.02 + struck * 0.02).min(0.10), soft(1.5, 5.0, struck)) ; k.since = 0 }
+        if struck > 0.6 { w.stir(on, wide * 2.0, -(0.02 + struck * 0.02).min(if local { 0.009 } else { 0.10 }), soft(1.5, 5.0, struck), local) ; k.since = 0 }
         return struck
     }
     // it goes up before whatever moves as high as its speed would throw it, and never more than a hand
     if speed > 0.25 && (k.since.to_f32() * STEP * speed > wide * 0.9 || k.since > 20) {
         // These overlap. A stride through the water leaves less foam than striking it.
-        w.stir(on, wide * 1.3, (speed * speed / 19.6 * 0.5).min(0.065), soft(2.0, 6.0, speed) * 0.16)
+        w.stir(on, wide * 1.3, (speed * speed / 19.6 * 0.5).min(if local { 0.003 } else { 0.065 }), soft(2.0, 6.0, speed) * 0.16, local)
         k.since = 0
     }
     0.0

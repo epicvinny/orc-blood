@@ -1,0 +1,50 @@
+/// A sequence in Game.light_sheets. Pixel measures refer to the first sheet.
+/// Pivot is the point in a cell that stays at the anchor, measured from the
+/// top left from zero to one. Motion is a fraction of the cell per frame.
+namespace kit
+
+@derive(Copy)
+pub struct LightStrip {
+    pub x: u32
+    pub y: u32
+    pub wide: u32
+    pub high: u32
+    pub across: u32
+    pub frames: u32
+    pub pivot_x: f32
+    pub pivot_y: f32
+    pub motion: f32
+}
+
+/// An upright card. A negative width turns it over. Give frame as a
+/// fractional number from zero. The anchor can move above the cut plane.
+@derive(Copy)
+pub struct LitCard {
+    pub strip: LightStrip
+    pub at: Vec3
+    pub width: f32
+    pub height: f32
+    pub frame: f32
+    pub opacity: f32 = 1.0
+    pub floor: f32 = -100000.0
+    pub softness: f32 = 0.045
+    pub back: f32 = 1.0
+}
+
+/// Up to sixty droplets and their rings, or a steady source with mist.
+/// Speed gives the main throw. Spread and lift add metres per second.
+@derive(Copy)
+pub struct Spray {
+    pub at: Vec3
+    pub speed: Vec3
+    pub age: f32
+    pub seed: u32
+    pub count: u32
+    pub spread: f32
+    pub lift: f32
+    pub opacity: f32 = 1.0
+    pub wind: Vec3 = Vec3 {}
+    pub mist: f32 = 0.0
+    pub radius: f32 = 0.0
+    pub steady: bool = false
+}

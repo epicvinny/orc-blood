@@ -1,0 +1,55 @@
+/// Pressures on a moving patch. Only the picture keeps the short waves.
+/// The game keeps the inputs, so a camera can arrive after a long absence.
+namespace kit
+
+/// A round object at the surface. Give its speed over ground, even if zero.
+/// Hit is the strength of a single downward impulse, from zero to one.
+@derive(Copy)
+pub struct Plough {
+    pub at: Vec3 = Vec3 {}
+    pub speed: Vec3 = Vec3 {}
+    pub radius: f32 = 0.0
+    pub hit: f32 = 0.0
+}
+
+/// Weights for the acceleration of a gravity wave, in inverse square seconds.
+/// Give one for each distance (x,z) with 0 <= z <= x <= 6, in that order.
+/// The first multiplies the cell itself. All the rest apply in every reflection.
+@derive(Copy)
+pub struct RippleWeights { pub outer: [f32; 28], pub inner: [f32; 28] }
+
+@derive(Copy)
+pub struct RippleStep {
+    pub tick: u32
+    pub at: Vec3
+    pub shift: Vec3
+    pub rest: Vec3
+    pub flow: Vec3
+    pub pushes: [Plough; 2]
+    pub weights: RippleWeights
+}
+
+pub const RIPPLE_HISTORY: u64 = 64
+pub struct Ripples {
+    pub steps: Vec<RippleStep> = []
+    drift: Vec3 = Vec3 {}
+}
+
+/// Follow in whole cells within the current. Rounding each step's flow
+/// instead would leave a slow stream at rest and a still post without a wake.
+pub fn Ripples.step(mut r: Ripples, tick: u32, at: Vec3, flow: Vec3, pushes: [Plough; 2], weights: RippleWeights) {
+    let n = r.steps.len()
+    if n > 0 && (tick == 0 || tick - 1 != r.steps[n - 1].tick || at.far_from(r.steps[n - 1].at) > 6.4) {
+        r.steps.clear()
+        r.drift = Vec3 {}
+    }
+    let travel = flow.level().times(STEP)
+    r.drift = r.drift.plus(travel)
+    let origin = at.minus(r.drift)
+    let centre = vec3((origin.x * 40.0).round() * 0.025, at.y, (origin.z * 40.0).round() * 0.025).plus(r.drift)
+    let shift = if r.steps.is_empty() { Vec3 {} } else {
+        centre.minus(r.steps[n - 1].at).minus(travel).times(40.0)
+    }
+    if r.steps.len() == RIPPLE_HISTORY { let _ = r.steps.remove(0) catch { _ => return } }
+    r.steps.push(RippleStep { tick, at: centre, shift, rest: centre.minus(r.drift), flow, pushes, weights })
+}

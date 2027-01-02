@@ -145,6 +145,7 @@ struct Painter {
     /// The things of the last picture, and how many of them the camera may see.
     thing_count: ThingCount = ThingCount {}
     reflections: Reflections = Reflections {}
+    cards: CardRoom = CardRoom {}
     skies: Skies = Skies {}
     mirror: Mirror = Mirror {}
     targets: Vec<Target> = []
@@ -685,6 +686,7 @@ fn Painter.picture(mut p: Painter, result: [u8]) -> bool {
     if p.surface_picture(head, result, whole) { return true }
     if p.reflection_picture(head, result, whole) { return true }
     if p.sky_picture(head, result, whole) { return true }
+    if p.card_picture(head, result, whole) { return true }
     if !whole { return false }
     let t = head.ticket.to_u64()
     let waiting = std.mem.replace(mut p.tickets[t], [])
@@ -1109,6 +1111,7 @@ fn paint_game<G: kit.Game, O: Others>(mut p: Painter, mut others: O, picture: ki
         p.out.end_pass()
     }
     if G.emitters() && !picture.emitters.is_empty() { p.paint_motes(picture) }
+    if !picture.lit_cards.is_empty() || !picture.sprays.is_empty() { p.paint_cards(picture) }
     if smoke + sparks > 0 {
         p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
         p.out.use_group(0, FRAME_GROUP)

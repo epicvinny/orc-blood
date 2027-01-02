@@ -1,0 +1,84 @@
+/// One pair of buffers for both scales. The camera can change without
+/// changing the simulation. A gap in drawing replays the missing steps.
+namespace plain
+
+struct RippleRoom {
+    base: u32 = 0
+    front: u32 = 0
+    last: Option<kit.RippleStep> = .None
+}
+
+priv fn Painter.prepare_ripples(mut p: Painter) {
+    let b = p.next
+    p.next += 11
+    p.water.patch.base = b
+    p.out.buffer(b, 32 + kit.RIPPLE_HISTORY * 304, render.STORAGE)
+    p.out.shader(b + 1, SPLASH_STEP_WGSL)
+    for i in 0..2u32 {
+        p.out.buffer(b + 2 + i, 16 + (512 * 512 + 256 * 256) * 16, render.STORAGE)
+    }
+    p.out.layout(b + 6, [.Storage, .Storage])
+    p.out.shader(b + 7, "$FOAM_WGSL$SPLASH_SURFACE_WGSL")
+    p.out.pipeline(b + 8, render.Pipeline { shader: b + 7, layouts: [b + 6], targets: [.Rgba16Float], cull: 0, blend: 2 })
+    for i in 0..2u32 {
+        p.extra(32, [b + 4 + i, b + 1, b, b + 2 + i, b + 3 - i])
+        p.out.group(b + 9 + i, b + 6, [(.Storage, b + 2 + i), (.Storage, b)])
+    }
+}
+
+fn first_ripple(last: Option<kit.RippleStep>, steps: [kit.RippleStep]) -> u64 {
+    let .Some(s) = last else { return 0 }
+    if steps.is_empty() || s.tick < steps[0].tick { return 0 }
+    let i = (s.tick - steps[0].tick).to_u64()
+    if i >= steps.len() || steps[i].at != s.at || steps[i].rest != s.rest || steps[i].flow != s.flow { return 0 }
+    i + 1
+}
+
+priv fn write_ripple(mut data: std.bytes.Bytes, step: kit.RippleStep) -> bool {
+    if !put(mut data, [step.shift.x, step.shift.z, 0.0, 0.0]) { return false }
+    for body in step.pushes {
+        let away = body.at.minus(step.at)
+        let speed = body.speed.minus(step.flow).level()
+        let front = speed.unit_or(kit.Vec3 {})
+        let rate = speed.length().min(8.0)
+        let force = kit.soft(0.08, 3.0, rate) * 0.005
+        if !put(mut data, [away.x, away.z, front.x, front.z, body.radius.clamp(0.0, 0.45), force, body.hit.clamp(0.0, 1.5), rate * kit.STEP]) { return false }
+    }
+    put(mut data, step.weights.outer) && put(mut data, step.weights.inner)
+}
+
+fn Painter.flow_ripples(mut p: Painter, q: kit.Picture) -> u32 {
+    let .Some(r) = q.ripples else { p.water.patch.last = .None ; return 0 }
+    let n = r.steps.len()
+    if n == 0 { return 0 }
+    if n > kit.RIPPLE_HISTORY { p.says("Too many ripple steps. Use Ripples.step to keep a moving window.") ; return 0 }
+    let now = r.steps[n - 1]
+    let from = now.at.minus(q.camera.at)
+    let far = from.length()
+    if far > 28.0 || from.dot(q.camera.ahead) < -6.4 { return 0 }
+    let first = first_ripple(p.water.patch.last, r.steps)
+    let data = std.bytes.Bytes.with_capacity(32 + 304 * (n - first))
+    if !put(mut data, [if first == 0 { 1.0 } else { 0.0 }, q.between, now.rest.x, now.rest.z, now.flow.x, now.flow.z, far, 0.0]) {
+        p.says("Non-finite ripple position or flow. Check Ripples.step.")
+        return 0
+    }
+    for i in first..n {
+        if !write_ripple(mut data, r.steps[i]) { p.says("Non-finite ripple force or weight. Check Ripples.step.") ; return 0 }
+    }
+    if p.water.patch.base == 0 { p.prepare_ripples() }
+    let b = p.water.patch.base
+    let front = p.water.patch.front
+    p.out.write_buffer(b, 0, data.view_of())
+    if first < n {
+        // Queue writes precede all passes. Advance the index on the card,
+        // once per dispatch, even for a whole second in one picture.
+        p.out.write_buffer(b + 2 + front, 0, [0, 0, 0, 0])
+        for _ in first..n {
+            p.extra(33, [b + 4 + front, 32, 40, 1])
+            front = 1 - front
+        }
+    }
+    p.water.patch.front = front
+    p.water.patch.last = .Some(now)
+    b + 9 + front
+}

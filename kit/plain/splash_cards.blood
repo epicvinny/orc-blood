@@ -1,0 +1,156 @@
+/// A single set of sheets and a single batch per kind. Neither kind
+/// needs a pipeline or a vertex buffer before it first comes into view.
+namespace plain
+
+struct CardRoom {
+    files: Vec<str> = []
+    tickets: Vec<(u64, u64)> = []
+    sheets: [u32; 3] = [0, 0, 0]
+    width: u32 = 0
+    height: u32 = 0
+    cards: u32 = 0
+    drops: u32 = 0
+}
+
+fn Painter.card_files(mut p: Painter, move files: Vec<str>) {
+    if !files.is_empty() && files.len() != 3 {
+        p.says("Give light_sheets three pictures for the two sets of lights and the motion, or leave it empty.")
+        return
+    }
+    p.cards.files = files
+}
+
+fn Painter.card_came(mut p: Painter, k: u64, ok: bool, bytes: [u8], asker: u64) {
+    let name = p.cards.files[k].clone()
+    if !ok { p.says("The picture assets/$name in light_sheets is missing. Put the file there.") ; return }
+    let ticket = p.tickets.len()
+    p.tickets.push([])
+    p.asked.push(asker)
+    p.cards.tickets.push((ticket, k))
+    p.jobs.push(texture.job(ticket.to_u32(), bytes, .Data, 4096))
+}
+
+fn Painter.card_picture(mut p: Painter, head: texture.Info, result: [u8], whole: bool) -> bool {
+    for (ticket, k) in p.cards.tickets {
+        if ticket != head.ticket.to_u64() { continue }
+        if !whole { p.says("Cannot read assets/${p.cards.files[k]} in light_sheets. Use a PNG up to 4096 pixels on each side.") ; return true }
+        if k < 2 {
+            if p.cards.width != 0 && (head.width != p.cards.width || head.height != p.cards.height) {
+                p.says("The two light sheets differ in size. Give them the same number of pixels.")
+                return true
+            }
+            p.cards.width = head.width
+            p.cards.height = head.height
+        }
+        let id = p.next
+        p.next += 1
+        p.cards.sheets[k] = id
+        let start = head.levels[0].offset
+        let length = head.width.to_u64() * head.height.to_u64() * 4
+        p.out.texture(id, head.width, head.height, 1, 1, .Rgba8, render.SAMPLED)
+        p.out.write_texture(id, 0, 0, head.width, head.height, head.width * 4, result[start..start + length])
+        return true
+    }
+    false
+}
+
+priv const BATCH: u64 = 256
+
+priv fn Painter.prepare_cards(mut p: Painter, drops: bool) -> u32 {
+    let b = p.next
+    p.next += 5
+    let layouts: Vec<u32> = [FRAME_LAYOUT, p.light.layout(), DEPTH_LAYOUT]
+    let attrs: Vec<(u32, u32, render.Attr)> = [(0, 0, .F32x4), (1, 16, .F32x4), (2, 32, .F32x4), (3, 48, .F32x4)]
+    if drops {
+        p.cards.drops = b
+        p.shader(b, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$SPLASH_DROPS_WGSL")
+    } else {
+        p.cards.cards = b
+        p.shader(b, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$SPLASH_CARD_WGSL")
+        p.out.layout(b + 3, [.Texture, .Texture, .Texture, .Sampler])
+        let s = p.cards.sheets
+        p.out.group(b + 4, b + 3, [(.Texture, s[0]), (.Texture, s[1]), (.Texture, s[2]), (.Sampler, SMOOTH)])
+        layouts.push(b + 3)
+        attrs.push((4, 64, .F32x4))
+    }
+    let stride = if drops { 64u32 } else { 80u32 }
+    p.out.buffer(b + 1, BATCH * stride.to_u64(), render.VERTEX)
+    p.out.pipeline(b + 2, render.Pipeline { shader: b, layouts, slots: [render.VertexSlot { stride, per_instance: true, attrs }], targets: [.Rgba16Float], cull: 0, blend: 1 })
+    b
+}
+
+fn fits_strip(s: kit.LightStrip, wide: u32, high: u32) -> bool {
+    if s.wide == 0 || s.high == 0 || s.across == 0 || s.frames == 0 || s.x >= wide || s.y >= high { return false }
+    s.across <= (wide - s.x) / s.wide && (s.frames - 1) / s.across < (high - s.y) / s.high
+}
+
+priv fn Painter.send_cards(mut p: Painter, q: kit.Picture) -> u32 {
+    if q.lit_cards.is_empty() { return 0 }
+    if p.cards.files.is_empty() { p.says("A LitCard needs three pictures. Give them in Game.light_sheets.") ; return 0 }
+    for id in p.cards.sheets { if id == 0 { return 0 } }
+    let order: Vec<(f32, u64)> = []
+    for i in 0..q.lit_cards.len() {
+        let c = q.lit_cards[i]
+        if !fits_strip(c.strip, p.cards.width, p.cards.height) { p.says("LightStrip $i lies outside the light sheet. Check its cell size, corner and frame count.") ; return 0 }
+        if c.frame < 0.0 || c.frame >= c.strip.frames.to_f32() || c.opacity <= 0.0 { continue }
+        let at = c.at.minus(q.camera.at)
+        if at.dot(q.camera.ahead) < -c.height - c.width.abs() { continue }
+        order.push((at.length(), i))
+    }
+    if order.is_empty() { return 0 }
+    order.sort_by { (a: (f32, u64), b: (f32, u64)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
+    let bytes = std.bytes.Bytes.new()
+    for (_, i) in order {
+        let c = q.lit_cards[i]
+        let a = c.at.minus(q.camera.at)
+        let s = c.strip
+        if !put(mut bytes, [a.x, a.y, a.z, c.frame, c.width, c.height, s.pivot_x, s.pivot_y,
+            s.x.to_f32(), s.y.to_f32(), s.wide.to_f32(), s.high.to_f32(), s.across.to_f32(), s.frames.to_f32(), s.motion, 0.0,
+            c.floor - q.camera.at.y, c.softness.max(0.001), c.opacity, c.back]) { p.says("Check LitCard $i for a non-finite value.") ; return 0 }
+    }
+    if p.cards.cards == 0 { let _ = p.prepare_cards(false) }
+    p.out.write_buffer(p.cards.cards + 1, 0, bytes.view_of())
+    order.len().to_u32()
+}
+
+priv fn Painter.send_drops(mut p: Painter, q: kit.Picture) -> u32 {
+    let bytes = std.bytes.Bytes.new()
+    for s in q.sprays {
+        let at = s.at.minus(q.camera.at)
+        if s.count == 0 || s.opacity <= 0.0 || s.age < 0.0 || at.dot(q.camera.ahead) < -4.0 - s.radius { continue }
+        let n = std.num.min(s.count, 60).to_f32()
+        if !put(mut bytes, [at.x, at.y, at.z, s.age, s.speed.x, s.speed.y, s.speed.z, s.spread,
+            (s.seed % 65521).to_f32(), if s.steady { -n } else { n }, s.lift, s.opacity,
+            s.wind.x, s.wind.z, s.radius, s.mist]) { p.says("Check the spray for a non-finite position or speed.") ; return 0 }
+    }
+    if bytes.len() == 0 { return 0 }
+    if p.cards.drops == 0 { let _ = p.prepare_cards(true) }
+    p.out.write_buffer(p.cards.drops + 1, 0, bytes.view_of())
+    (bytes.len() / 64).to_u32()
+}
+
+fn Painter.paint_cards(mut p: Painter, q: kit.Picture) {
+    if q.lit_cards.len() > BATCH || q.sprays.len() > BATCH {
+        p.says("Keep at most $BATCH lit cards and $BATCH spray sources in view.")
+        return
+    }
+    let cards = p.send_cards(q)
+    let drops = p.send_drops(q)
+    if cards + drops == 0 { return }
+    p.out.pass(1, [render.ColorTarget { texture: LIGHT }], .None)
+    p.out.use_group(0, FRAME_GROUP)
+    p.out.use_group(1, p.light.group())
+    p.out.use_group(2, DEPTH_GROUP)
+    if cards > 0 {
+        p.out.use_pipeline(p.cards.cards + 2)
+        p.out.use_group(3, p.cards.cards + 4)
+        p.out.vertices(0, p.cards.cards + 1, 0)
+        p.out.draw(6, cards, 0, 0)
+    }
+    if drops > 0 {
+        p.out.use_pipeline(p.cards.drops + 2)
+        p.out.vertices(0, p.cards.drops + 1, 0)
+        p.out.draw(360, drops, 0, 0)
+    }
+    p.out.end_pass()
+}
