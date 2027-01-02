@@ -10,6 +10,7 @@ import { launch } from '../cli/lib/browser.mjs';
 const here = path.join(import.meta.dirname, '../kit/plain');
 const source = name => fs.readFileSync(path.join(here, name + '.wgsl'), 'utf8');
 const code = source('tide_grid') + source('tide_step');
+const foam = source('tide_grid') + source('tide_froth') + source('tide_foam');
 const gauges = fs.readFileSync(path.join(here, 'tide_tests.blood'), 'utf8');
 const expected = new Map(Array.from(gauges.matchAll(/const TANK_([A-Z]+): .*? = \[(.*?)\]/g),
   ([,name,depths]) => [name.toLowerCase(),depths.split(',').map(Number)]));
@@ -34,7 +35,7 @@ try {
   browser = await launch({card:true});
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const results = await page.evaluate(async ({code,n,tanks}) => {
+  const results = await page.evaluate(async ({code,foam,n,tanks}) => {
     const adapter = await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
     if (!adapter || adapter.info?.isFallbackAdapter) throw Error('A hardware WebGPU adapter is required.');
     const device = await adapter.requestDevice();
@@ -99,6 +100,43 @@ try {
           }
         }
       }
+      // Clear still water, then a fast stream meeting a slower one.
+      // Uniform advection by one fine cell should move its fresh foam
+      // and leave both lace and bubbles in the same parcel.
+      const frothModule = device.createShaderModule({code:foam});
+      const foaming = await device.createComputePipelineAsync({layout:'auto',compute:{module:frothModule,entryPoint:'cs'}});
+      const trail = make(2*bytes,U.STORAGE|U.COPY_SRC);
+      const binding = device.createBindGroup({layout:foaming.getBindGroupLayout(0),
+        entries:[grid,state,clock,trail].map((buffer,binding) => ({binding,resource:{buffer}}))});
+      async function foamRow(layer, velocity) {
+        const stream = new Float32Array(n*n*4);
+        for (let i=0;i<n*n;i++) {
+          stream[4*i] = 0.25;
+          stream[4*i+1] = 0.25*velocity(i%n);
+        }
+        device.queue.writeBuffer(state,0,stream);
+        device.queue.writeBuffer(clock,0,new Uint32Array([0,2,4,layer]));
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(foaming);
+        pass.setBindGroup(0,binding);
+        pass.dispatchWorkgroups(n/8,n/8);
+        pass.end();
+        encoder.copyBufferToBuffer(trail,layer*bytes+n*n*8,read,0,n*16);
+        device.queue.submit([encoder.finish()]);
+        await read.mapAsync(GPUMapMode.READ);
+        const row = Array.from(new Uint32Array(read.getMappedRange())).filter((_,i) => i%4 < 2);
+        read.unmap();
+        return row;
+      }
+      if ((await foamRow(0,() => 0)).some(x => x !== 0)) throw Error('still water made foam');
+      const born = await foamRow(1,i => i < 96 ? 2.5 : 0);
+      const next = await foamRow(0,() => 1.875);
+      const front = row => row.findIndex(x => (x&2047) > 0);
+      const at = front(next);
+      if (front(born) < 0 || at !== front(born)+1 || !((next[at]>>11)&2047) || !(next[at]>>>22)) {
+        throw Error('the jump must leave fresh foam, lace and air one fine cell downstream');
+      }
       const error = await device.popErrorScope();
       if (error) throw Error(error.message);
       return answers;
@@ -106,7 +144,7 @@ try {
       for (const b of buffers) b.destroy();
       device.destroy();
     }
-  }, {code,n,tanks});
+  }, {code,foam,n,tanks});
   const h = name => results[name].filter((_,i) => i%4 === 0);
   for (const [name,row] of Object.entries(results)) {
     assert(row.every(Number.isFinite) && h(name).every(x => x >= 0),name);

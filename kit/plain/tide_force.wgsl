@@ -5,7 +5,7 @@
 @group(0) @binding(4) var<storage,read_write> rim: array<vec4f>;
 @group(0) @binding(5) var<storage,read_write> clock_: TideClock;
 @group(0) @binding(6) var<storage,read_write> last: array<vec4f>;
-struct Push { at: vec4f, by: vec4f }
+struct Push { at: vec4f, by: vec4f, hull: vec4f }
 @group(0) @binding(7) var<storage,read> pushes: array<Push>;
 const DRY = 0.004;
 
@@ -55,6 +55,22 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
     for (var i = 0u; i < grid.bodies; i++) {
       let body = pushes[i];
       let age = now - body.at.z;
+      if (body.hull.w > 0.0) {
+        let dir = body.hull.xy;
+        let delta = world - body.at.xy - age*body.by.xy;
+        let along = dot(dir,delta);
+        let across = delta-dir*along;
+        let width = max(grid.cell,body.at.w*0.5);
+        let half_ = max(grid.cell,body.hull.z*0.5);
+        let normal = across/(width*width) + dir*(along/(half_*half_));
+        let inside = saturate(1.0-dot(normal,delta));
+        let relative = body.by.xy - q.yz/q.x;
+        let push = max(0.0,dot(relative,normal))/max(0.01,dot(normal,normal));
+        // Accelerate water at the bow and drag a slower layer aft.
+        let carried = relative*0.065 + normal*(push*0.31);
+        q = vec4f(q.x,q.yz + carried*(inside*min(q.x,width)),q.w);
+        continue;
+      }
       if (age < -0.0001 || age > 0.225) { continue; }
       let radius = max(grid.cell,body.at.w*0.5);
       let d = (world-body.at.xy-body.by.xy*age)/radius;

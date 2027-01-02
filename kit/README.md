@@ -362,7 +362,9 @@ fn brook() -> kit.River {                                           // cuts from
 current part round solid things. Supply the ground in `basin`. The
 picture looks down at that ground, river cuts and solid triangles,
 including planted copies. A deck over 40 cm clear lets water through.
-These obstacles stay put. For a moving body use `p.stirs`.
+These obstacles stay put. For a moving body use `p.stirs`, or
+`p.hollows` for a boat. Where the water breaks it carries foam and
+air downstream, even after the rush is over.
 
 The square is 48 m across. It has 384 cells across at cinema, 256 at
 high and 192 at medium. Low leaves it out. The last four metres fade

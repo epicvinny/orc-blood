@@ -11,11 +11,14 @@ struct Solid {
   return Solid(overhead(vec2f(dot(p,x),dot(p,z))), dot(p,y)-grid.sea);
 }
 struct Bed { @builtin(frag_depth) depth: f32, @location(0) height: f32 }
-@fragment fn fs(s: Solid) -> Bed {
+@fragment fn fs(s: Solid, @builtin(front_facing) top: bool) -> Bed {
   let p = vec2i(s.at.xy);
   if (!new_ground(p)) { discard; }
   let level = textureLoad(channel,p,0).x;
   let rise = s.height - level;
   if (rise > 0.4 || rise < -3.0) { discard; }
-  return Bed(0.5 + rise*0.125, s.height);
+  // When the uppermost remaining face is the inside of a closed
+  // solid, the cut passed through it. A pier with its top above
+  // water must still obstruct flow. Keep the real height for sorting.
+  return Bed(0.5 + rise*0.125, select(level+0.4,s.height,top));
 }

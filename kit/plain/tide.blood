@@ -17,8 +17,11 @@ priv const TIDE_FORCE: u32 = TIDE + 10
 priv const TIDE_PLAN: u32 = TIDE + 11
 priv const TIDE_DRAW: u32 = TIDE + 12
 priv const TIDE_STEP: u32 = TIDE + 13
+priv const TIDE_TRAIL: u32 = TIDE + 14
+priv const TIDE_FOAM: u32 = TIDE + 15
 priv const TIDE_PART: u32 = TIDE + 24
 priv const TIDE_STAGE: u32 = TIDE + 32
+priv const TIDE_BODIES: u64 = kit.MOST_STIRS + 16
 
 struct Tide {
     side: u32 = 0
@@ -29,6 +32,8 @@ struct Tide {
     room: u64 = 0
     level: f32 = 0.0
     rocks: Vec<TideRock> = []
+    hulls: Vec<kit.Vec3> = []
+    seen: f32 = 0.0
 }
 
 fn tide_side(level: u32) -> u32 {
@@ -46,10 +51,11 @@ fn Painter.prepare_tide(mut p: Painter) {
     let bytes = side.to_u64() * side.to_u64() * 16
     p.out.buffer(TIDE_GRID, 48, render.UNIFORM)
     p.out.buffer(TIDE_CLOCK, 16, render.STORAGE)
-    p.out.buffer(TIDE_PUSH, kit.MOST_STIRS * 32, render.STORAGE)
+    p.out.buffer(TIDE_PUSH, TIDE_BODIES * 48, render.STORAGE)
     p.out.buffer(TIDE_FLOOR, 2 * bytes, render.STORAGE)
     for key in [TIDE_STATE, TIDE_TRIAL, TIDE_RIM, TIDE_LAST] { p.out.buffer(key, bytes, render.STORAGE) }
-    p.out.buffer(TIDE_VIEW, bytes + 16, render.STORAGE)
+    p.out.buffer(TIDE_VIEW, 2 * bytes + 16, render.STORAGE)
+    p.out.buffer(TIDE_TRAIL, 2 * bytes, render.STORAGE)
     p.prepare_tide_bed(side)
     let sea = WAVES_WGSL.replace("@group(2) @binding(0)", "@group(0) @binding(1)")
     sea = sea.replace("water.surf.w + shore", "water.surf.w + wave_age*water.surf.z + shore")
@@ -68,8 +74,10 @@ fn Painter.prepare_tide(mut p: Painter) {
         p.extra(32, [TIDE_STAGE + i, TIDE_STEP + 100, TIDE_GRID, TIDE_STATE, TIDE_TRIAL, TIDE_RIM, TIDE_CLOCK, TIDE_PART + i])
     }
     let map = WATER_LIVE_WGSL.split("@group(2)")[0]
-    p.out.shader(TIDE_DRAW + 100, "$TIDE_GRID_WGSL$map$TIDE_DRAW_WGSL")
-    p.extra(32, [TIDE_DRAW, TIDE_DRAW + 100, TIDE_GRID, TIDE_STATE, TIDE_RIM, TIDE_LAST, TIDE_FLOOR, TIDE_VIEW])
+    p.out.shader(TIDE_FOAM + 100, "$TIDE_GRID_WGSL$TIDE_FROTH_WGSL$TIDE_FOAM_WGSL")
+    p.extra(32, [TIDE_FOAM, TIDE_FOAM + 100, TIDE_GRID, TIDE_STATE, TIDE_CLOCK, TIDE_TRAIL])
+    p.out.shader(TIDE_DRAW + 100, "$TIDE_GRID_WGSL$TIDE_FROTH_WGSL$map$TIDE_DRAW_WGSL")
+    p.extra(32, [TIDE_DRAW, TIDE_DRAW + 100, TIDE_GRID, TIDE_STATE, TIDE_RIM, TIDE_LAST, TIDE_FLOOR, TIDE_VIEW, TIDE_TRAIL, TIDE_CLOCK])
 }
 
 @derive(Copy)
@@ -98,14 +106,29 @@ fn Painter.paint_tide(mut p: Painter, q: kit.Picture, level: f32, basin: [f32; 5
     let first = (at.tick - at.count.to_i32() + 1).to_f32() / 60.0
     let push = std.bytes.Bytes.new()
     for s in q.stirs {
-        if s.when < first - 0.23 || push.len() >= kit.MOST_STIRS * 32 { continue }
-        let _ = put(mut push, [s.at.x, s.at.z, s.when, s.wide, s.drift.x, s.drift.z, s.high, s.foam])
+        if s.when < first - 0.23 || push.len() >= kit.MOST_STIRS * 48 { continue }
+        let _ = put(mut push, [s.at.x, s.at.z, s.when, s.wide, s.drift.x, s.drift.z, s.high, s.foam, 0.0, 0.0, 0.0, 0.0])
     }
+    // The hollow follows the hull. A camera cut loses its velocity,
+    // so a first picture begins with the boat standing in the current.
+    let elapsed = q.time - p.water.tide.seen
+    for i in 0..std.num.min(16u64, q.hollows.len()) {
+        let hull = q.hollows[i]
+        let dir = hull.turn.apply(kit.AHEAD).level().unit_or(kit.AHEAD)
+        let drift = kit.Vec3 {}
+        if elapsed > 0.0001 && elapsed < 0.25 && i < p.water.tide.hulls.len() && at.count < 100 {
+            let v = hull.at.minus(p.water.tide.hulls[i]).times(1.0/elapsed)
+            if v.length() < 24.0 { drift = v }
+        }
+        let _ = put(mut push, [hull.at.x, hull.at.z, q.time, hull.wide, drift.x, drift.z, 0.0, 0.0, dir.x, dir.z, hull.long, 1.0])
+    }
+    p.water.tide.hulls = [h.at for h in q.hollows]
+    p.water.tide.seen = q.time
     if push.len() > 0 { p.out.write_buffer(TIDE_PUSH, 0, push.view_of()) }
     let b = std.bytes.Bytes.new()
     for i in [at.x, at.z, at.dx, at.dz, n.to_i32()] { b.push_u32_le(i.to_u32()) }
     let _ = put(mut b, [at.cell, level, at.blend, eye.x, eye.z, first])
-    b.push_u32_le((push.len() / 32).to_u32())
+    b.push_u32_le((push.len() / 48).to_u32())
     p.out.write_buffer(TIDE_GRID, 0, b.view_of())
     let groups = n / 8
     if at.dx != 0 || at.dz != 0 {
@@ -121,6 +144,7 @@ fn Painter.paint_tide(mut p: Painter, q: kit.Picture, level: f32, basin: [f32; 5
             p.extra(33, [TIDE_FORCE, groups, groups, 1])
             p.extra(33, [TIDE_PLAN, 1, 1, 1])
             for i in 0..8u32 { p.extra(33, [TIDE_STAGE + i, work, work, 1]) }
+            p.extra(33, [TIDE_FOAM, groups, groups, 1])
         }
     }
     p.extra(33, [TIDE_DRAW, groups, groups, 1])

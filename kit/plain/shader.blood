@@ -1595,6 +1595,14 @@ fn on_screen(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4))
 }
 "#
 
+pub const FOAM_WGSL: str = r#"// The common foam interface. A plain cover for a painter without lace.
+struct Foam { cover: f32, colour: vec3f, lean: vec2f, rough: f32, air: f32 }
+fn foam_at(p: vec2f, flow: vec2f, fresh: f32, old: f32, far: f32, dx: vec2f, dy: vec2f) -> Foam {
+  return Foam(saturate(fresh),vec3f(1.0),vec2f(0.0),0.5,0.0);
+}
+fn milky(scatter: vec3f, air: f32) -> vec3f { return scatter; }
+"#
+
 pub const FOG_WGSL: str = r#"// A stack of sheets, one per depth slice. More close to the eye than far
 // away. All passes use these same boundaries, including the one at zero.
 struct Fog {
@@ -3834,7 +3842,9 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let sill = smoothstep(0.53, 0.08, r.lies.w - 0.54 * eddy) * smoothstep(0.32, 1.32, speed);
   let jet = smoothstep(0.04, 0.62, supply + eddy * min(1.0, supply * 5.0)) * fast;
   let churn = max(max(head * 0.70, jet * 0.66), 0.60 * sill + 0.17 * r.trail * current);
-  let white = max(saturate(churn * (0.91 + 0.42 * bar.x + 0.56 * eddy) * water.banks.z), wake_foam(ring.w));
+  let world = r.place.xz + sun.eye.xz;
+  let froth = foam_at(world,local.flow,local.foam,local.old,far,dpdx(world),dpdy(world));
+  let white = max(local.share * water.banks.z * froth.cover, max(saturate(churn * (0.91 + 0.42 * bar.x + 0.56 * eddy) * water.banks.z), wake_foam(ring.w)));
   let seams = mix(0.48 * m.w + 0.26 * bubbles.r + 0.13 * fine.w + 0.13 * bubbles.b,
                   0.18 * m.w + 0.47 * bubbles.r + 0.14 * fine.w + 0.21 * bubbles.b, head);
   let web = saturate(mix(0.39 + 1.87 * (seams - 0.51) + 0.068 * head, 0.43, smoothstep(0.068, 0.38, along)));
@@ -6178,6 +6188,8 @@ pub const TIDE_DRAW_WGSL: str = r#"@group(0) @binding(1) var<storage,read> state
 @group(0) @binding(3) var<storage,read> last: array<vec4f>;
 @group(0) @binding(4) var<storage,read> floor_: array<Floor>;
 @group(0) @binding(5) var<storage,read_write> drawn: LiveMap;
+@group(0) @binding(6) var<storage,read> trail: array<u32>;
+@group(0) @binding(7) var<storage,read_write> clock_: TideClock;
 
 // The field is a correction to what the rules say. Give the thin
 // sheet washing up the beach room to run. Keep deeper water within
@@ -6203,7 +6215,22 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let y = vec2i(0,1);
   let slope = vec2f(rise(within(p+x))-rise(within(p-x)),rise(within(p+y))-rise(within(p-y)))/(2.0*grid.cell);
   let flow = mix(last[j].yz,state[j].yz/max(0.004,state[j].x),grid.blend);
-  drawn.field[p.y*grid.side+p.x] = vec4u(bitcast<u32>(rise(j)),pack2x16float(slope),pack2x16float(flow),bitcast<u32>(floor_[j].known));
+  // A camera can move between two steps. Do not show the column
+  // that used this address at the opposite edge in the meantime.
+  let known = floor_[j].known * (1.0-floor_[j].fresh);
+  drawn.field[p.y*grid.side+p.x] = vec4u(bitcast<u32>(rise(j)),pack2x16float(slope),pack2x16float(flow),bitcast<u32>(known));
+  // Put the interpolated tracer beside the heights. One binding for
+  // both, including on devices with few vertex storage slots.
+  let span = 4u*u32(grid.side*grid.side);
+  let layer = span*clock_.layer;
+  var white: vec4u;
+  for (var k = 0u; k < 4u; k++) {
+    let now = froth(trail[4u*j + k + layer]);
+    let then = froth(trail[4u*j + k + span-layer]);
+    let amount = select(mix(then,now,grid.blend),now,clock_.tick == 1u && new_ground(p));
+    white[k] = pack4x8unorm(vec4f(amount/1.5,0.0));
+  }
+  drawn.field[(grid.side+p.y)*grid.side+p.x] = white;
 }
 "#
 
@@ -6240,6 +6267,76 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
 }
 "#
 
+pub const TIDE_FOAM_WGSL: str = r#"// Each solved column carries four samples of froth. The outer ring
+// refreshes from clear water, so a cut cannot bring an old wake back.
+@group(0) @binding(1) var<storage,read> state: array<vec4f>;
+@group(0) @binding(2) var<storage,read_write> clock_: TideClock;
+@group(0) @binding(3) var<storage,read_write> trail: array<u32>;
+
+fn velocity(p: vec2i, fallback: vec2f) -> vec2f {
+  let q = state[within(p)];
+  return select(fallback,q.yz/max(q.x,0.01),q.x > 0.01);
+}
+
+fn previous(p: vec2i, layer: u32, first: bool) -> vec3f {
+  if (any(p < vec2i(0)) || any(p >= vec2i(2*grid.side))) { return vec3f(0.0); }
+  let c = p/2;
+  if (first && new_ground(c)) { return vec3f(0.0); }
+  let offset = u32((p.x&1) + 2*(p.y&1));
+  return froth(trail[4u*home(c)+offset+layer]);
+}
+
+fn carried(foot: vec2f, layer: u32, first: bool) -> vec3f {
+  let p = vec2i(floor(foot));
+  let f = fract(foot);
+  let a = mix(previous(p,layer,first),previous(p+vec2i(1,0),layer,first),f.x);
+  let b = mix(previous(p+vec2i(0,1),layer,first),previous(p+vec2i(1),layer,first),f.x);
+  return mix(a,b,f.y);
+}
+
+@compute @workgroup_size(8,8)
+fn cs(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2i(id.xy);
+  let j = home(p);
+  let span = 4u*u32(grid.side*grid.side);
+  let layer = span*clock_.layer;
+  let q = state[j];
+  if (q.x < 0.006) {
+    for (var k = 0u; k < 4u; k++) { trail[layer+4u*j+k] = 0u; }
+    return;
+  }
+  let u = q.yz/q.x;
+  let x = vec2i(1,0);
+  let z = vec2i(0,1);
+  let dx = (velocity(p+x,u)-velocity(p-x,u))*(0.5/grid.cell);
+  let dz = (velocity(p+z,u)-velocity(p-z,u))*(0.5/grid.cell);
+  let speed = length(u);
+  let froude = speed*inverseSqrt(9.81*q.x);
+  let press = max(0.0,-dx.x-dz.y-1.1);
+  let jump = press*min(2.0,0.9*speed)*saturate((froude-0.45)*2.0);
+  let fall = saturate((froude-1.7)*0.9)*saturate((speed-1.6)*0.7);
+  let shear = max(abs(dz.x+dx.y)-4.0,0.0)*min(2.0,speed);
+  let source = min(5.0,0.85*jump + 0.9*fall + 0.05*shear);
+  let first = clock_.tick == 1u;
+  let curl = clamp(dx.y-dz.x,-4.0,4.0);
+  for (var k = 0u; k < 4u; k++) {
+    let sub = vec2f(f32(k&1u),f32(k>>1u));
+    let arm = (sub-0.5)*(grid.cell*0.5);
+    let drift = u + (arm.x*dx + arm.y*dz)*0.7 + vec2f(-arm.y,arm.x)*(0.17*curl);
+    let foot = vec2f(2*p) + sub - drift/(30.0*grid.cell);
+    let was = carried(foot,span-layer,first);
+    // Fresh foam opens up into lace. Entrained air clears sooner.
+    let born = source*(1.5-was.x);
+    let fresh = was.x + (born-was.x*1.1)/60.0;
+    let old = was.y + (was.x*0.79-was.y*0.42)/60.0;
+    let air = was.z + (source*0.9*(1.5-was.z)-was.z/1.5)/60.0;
+    let scale = vec3f(2047.0,2047.0,1023.0);
+    let amount = vec3u(saturate(vec3f(fresh,old,air)/1.5)*scale);
+    trail[layer+4u*j+k] = amount.x | (amount.y<<11u) | (amount.z<<22u);
+  }
+}
+"#
+
 pub const TIDE_FORCE_WGSL: str = r#"// The waves in the drawing are at the requested instant. Wind the
 // same phases back to each fixed step, including during a cold start.
 @group(0) @binding(2) var<storage,read_write> floor_: array<Floor>;
@@ -6247,7 +6344,7 @@ pub const TIDE_FORCE_WGSL: str = r#"// The waves in the drawing are at the reque
 @group(0) @binding(4) var<storage,read_write> rim: array<vec4f>;
 @group(0) @binding(5) var<storage,read_write> clock_: TideClock;
 @group(0) @binding(6) var<storage,read_write> last: array<vec4f>;
-struct Push { at: vec4f, by: vec4f }
+struct Push { at: vec4f, by: vec4f, hull: vec4f }
 @group(0) @binding(7) var<storage,read> pushes: array<Push>;
 const DRY = 0.004;
 
@@ -6297,6 +6394,22 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
     for (var i = 0u; i < grid.bodies; i++) {
       let body = pushes[i];
       let age = now - body.at.z;
+      if (body.hull.w > 0.0) {
+        let dir = body.hull.xy;
+        let delta = world - body.at.xy - age*body.by.xy;
+        let along = dot(dir,delta);
+        let across = delta-dir*along;
+        let width = max(grid.cell,body.at.w*0.5);
+        let half_ = max(grid.cell,body.hull.z*0.5);
+        let normal = across/(width*width) + dir*(along/(half_*half_));
+        let inside = saturate(1.0-dot(normal,delta));
+        let relative = body.by.xy - q.yz/q.x;
+        let push = max(0.0,dot(relative,normal))/max(0.01,dot(normal,normal));
+        // Accelerate water at the bow and drag a slower layer aft.
+        let carried = relative*0.065 + normal*(push*0.31);
+        q = vec4f(q.x,q.yz + carried*(inside*min(q.x,width)),q.w);
+        continue;
+      }
       if (age < -0.0001 || age > 0.225) { continue; }
       let radius = max(grid.cell,body.at.w*0.5);
       let d = (world-body.at.xy-body.by.xy*age)/radius;
@@ -6316,6 +6429,13 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index)
   atomicMax(&quickest,bitcast<u32>(speed));
   workgroupBarrier();
   if (lane == 0u) { atomicMax(&clock_.fastest,atomicLoad(&quickest)); }
+}
+"#
+
+pub const TIDE_FROTH_WGSL: str = r#"// Two eleven-bit surface amounts and ten bits of entrained air.
+// Truncate on decay so even a last isolated bubble disappears.
+fn froth(word: u32) -> vec3f {
+  return vec3f(vec3u(word&2047u,(word>>11u)&2047u,word>>22u)) * (1.5/vec3f(2047.0,2047.0,1023.0));
 }
 "#
 
@@ -6384,13 +6504,16 @@ struct Solid {
   return Solid(overhead(vec2f(dot(p,x),dot(p,z))), dot(p,y)-grid.sea);
 }
 struct Bed { @builtin(frag_depth) depth: f32, @location(0) height: f32 }
-@fragment fn fs(s: Solid) -> Bed {
+@fragment fn fs(s: Solid, @builtin(front_facing) top: bool) -> Bed {
   let p = vec2i(s.at.xy);
   if (!new_ground(p)) { discard; }
   let level = textureLoad(channel,p,0).x;
   let rise = s.height - level;
   if (rise > 0.4 || rise < -3.0) { discard; }
-  return Bed(0.5 + rise*0.125, s.height);
+  // When the uppermost remaining face is the inside of a closed
+  // solid, the cut passed through it. A pier with its top above
+  // water must still obstruct flow. Keep the real height for sorting.
+  return Bed(0.5 + rise*0.125, select(level+0.4,s.height,top));
 }
 "#
 
@@ -6677,6 +6800,8 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   lean += ring.xy;
   let local = live_at(s.place.xz + sun.eye.xz);
   lean += local.lean * local.share;
+  let froth = foam_at(world,local.flow,local.foam,local.old,far,dpdx(world),dpdy(world));
+  white = max(white,local.share * water.banks.y * froth.cover);
   white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough
@@ -7223,6 +7348,20 @@ fn live_row(i: i32, f: f32) -> Live {
   return Live(h.x,slope,flow,0.0,0.0,0.0,h.y);
 }
 
+fn live_white(p: vec2i) -> vec3f {
+  let q = clamp(p,vec2i(0),vec2i(live.n*2-1));
+  let i = (live.n+q.y/2)*live.n + q.x/2;
+  return unpack4x8unorm(live.field[i][(q.x&1) + 2*(q.y&1)]).xyz*1.5;
+}
+
+fn live_trail(p: vec2f) -> vec3f {
+  let q = 2.0*p + 0.5;
+  let c = vec2i(floor(q));
+  let f = fract(q);
+  return mix(mix(live_white(c),live_white(c+vec2i(1,0)),f.x),
+             mix(live_white(c+vec2i(0,1)),live_white(c+vec2i(1)),f.x),f.y);
+}
+
 fn live_at(world: vec2f) -> Live {
   let p = (world-live.start)/live.cell;
   let edge = min(p,vec2f(f32(live.n-1))-p);
@@ -7233,7 +7372,8 @@ fn live_at(world: vec2f) -> Live {
   let a = live_row(i,f.x);
   let b = live_row(i+live.n,f.x);
   let share = smoothstep(0.0,4.0,left)*mix(a.share,b.share,f.y);
-  return Live(mix(a.rise,b.rise,f.y),mix(a.lean,b.lean,f.y),mix(a.flow,b.flow,f.y),0.0,0.0,0.0,share);
+  let stuff = live_trail(p);
+  return Live(mix(a.rise,b.rise,f.y),mix(a.lean,b.lean,f.y),mix(a.flow,b.flow,f.y),stuff.x,stuff.y,stuff.z,share);
 }
 "#
 

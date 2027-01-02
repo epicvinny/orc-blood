@@ -96,7 +96,12 @@ fn Painter.tide_bed(mut p: Painter, q: kit.Picture, at: TideMove, level: f32, ba
     }
     p.out.end_pass()
     let things: Vec<TideRock> = []
-    for t in q.things { p.tide_rocks(t, mut things) }
+    for t in q.things {
+        // Hulls enter the momentum equation. A fixed copy in the bed
+        // would strand a second boat where the first one has been.
+        if (q.hollows.any { h => t.at.minus(h.at).length() < h.wide }) { continue }
+        p.tide_rocks(t, mut things)
+    }
     let groups: Vec<Vec<kit.Thing>> = Vec.filled(p.counts.len(), [])
     let rows = 0u64
     for list in [p.water.tide.rocks.view_of(), things.view_of()] {

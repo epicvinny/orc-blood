@@ -131,6 +131,8 @@ fn crossing(s: Sheet, view: vec3f) -> f32 { return max(view.y, 0.0); }
   lean += ring.xy;
   let local = live_at(s.place.xz + sun.eye.xz);
   lean += local.lean * local.share;
+  let froth = foam_at(world,local.flow,local.foam,local.old,far,dpdx(world),dpdy(world));
+  white = max(white,local.share * water.banks.y * froth.cover);
   white = max(white, wake_foam(ring.w));
 
   // what is finer than a pixel makes it rough

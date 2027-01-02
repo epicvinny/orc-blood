@@ -144,7 +144,9 @@ fn crossing(r: Ribbon, view: vec3f) -> f32 {
   let sill = smoothstep(0.53, 0.08, r.lies.w - 0.54 * eddy) * smoothstep(0.32, 1.32, speed);
   let jet = smoothstep(0.04, 0.62, supply + eddy * min(1.0, supply * 5.0)) * fast;
   let churn = max(max(head * 0.70, jet * 0.66), 0.60 * sill + 0.17 * r.trail * current);
-  let white = max(saturate(churn * (0.91 + 0.42 * bar.x + 0.56 * eddy) * water.banks.z), wake_foam(ring.w));
+  let world = r.place.xz + sun.eye.xz;
+  let froth = foam_at(world,local.flow,local.foam,local.old,far,dpdx(world),dpdy(world));
+  let white = max(local.share * water.banks.z * froth.cover, max(saturate(churn * (0.91 + 0.42 * bar.x + 0.56 * eddy) * water.banks.z), wake_foam(ring.w)));
   let seams = mix(0.48 * m.w + 0.26 * bubbles.r + 0.13 * fine.w + 0.13 * bubbles.b,
                   0.18 * m.w + 0.47 * bubbles.r + 0.14 * fine.w + 0.21 * bubbles.b, head);
   let web = saturate(mix(0.39 + 1.87 * (seams - 0.51) + 0.068 * head, 0.43, smoothstep(0.068, 0.38, along)));

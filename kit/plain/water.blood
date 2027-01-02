@@ -179,7 +179,7 @@ fn Painter.prepare_water(mut p: Painter, move basin: kit.Basin, level: f32) {
     let slots: Vec<render.Binding> = [.Uniform, .DepthTexture, .Texture, .TextureArray, .TextureArray, .Texture, .Texture, .Sampler, .Sampler, .Texture, .Texture, .TextureArray, .Uniform]
     if p.water.tide.side > 0 { p.prepare_tide() ; slots.push(.Storage) }
     p.out.layout(WATER_LAYOUT, slots)
-    p.shader(WATER_SHADERS + 5, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$WATER_LIGHT_WGSL$WATER_WGSL")
+    p.shader(WATER_SHADERS + 5, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$WATER_WGSL")
     p.out.pipeline(WATER_SHEET, render.Pipeline { shader: WATER_SHADERS + 5, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0, blend: 1 })
     if p.shared.want.motion { p.water_travels(SHEET_TRAVEL, WATER_WGSL, "Sheet", []) }
     p.out.shader(WATER_SHADERS + 6, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL$WATER_WET_WGSL")
@@ -523,7 +523,7 @@ fn paint_water<G: kit.Game>(mut p: Painter, picture: kit.Picture, w: kit.Water, 
 /// The same corners once more, for where their water was in the last picture: `text` with a `fs` that says that, `shape` what it gets from its corners.
 fn Painter.water_travels(mut p: Painter, pipeline: u32, text: str, shape: str, move slots: Vec<render.VertexSlot>) {
     let (sheet, says) = (text.replace("fn fs(", "fn lit("), WATER_TRAVEL_WGSL.replace("SHAPE", shape))
-    p.out.shader(pipeline + 1, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$WATER_LIGHT_WGSL$sheet$says")
+    p.out.shader(pipeline + 1, "$FRAME_WGSL${sun.WGSL}$AIR_WGSL$WAVES_WGSL${p.water.tide.shader()}$FOAM_WGSL$WATER_LIGHT_WGSL$sheet$says")
     p.out.pipeline(pipeline, render.Pipeline { shader: pipeline + 1, layouts: [FRAME_LAYOUT, p.light.layout(), WATER_LAYOUT], slots, targets: [.Rgba16Float], depth: .Some(.Greater), depth_write: false, cull: 0 })
 }
 /// Metres across the two maps of what stirs the water.

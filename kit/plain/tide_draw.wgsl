@@ -3,6 +3,8 @@
 @group(0) @binding(3) var<storage,read> last: array<vec4f>;
 @group(0) @binding(4) var<storage,read> floor_: array<Floor>;
 @group(0) @binding(5) var<storage,read_write> drawn: LiveMap;
+@group(0) @binding(6) var<storage,read> trail: array<u32>;
+@group(0) @binding(7) var<storage,read_write> clock_: TideClock;
 
 // The field is a correction to what the rules say. Give the thin
 // sheet washing up the beach room to run. Keep deeper water within
@@ -28,5 +30,20 @@ fn cs(@builtin(global_invocation_id) id: vec3u) {
   let y = vec2i(0,1);
   let slope = vec2f(rise(within(p+x))-rise(within(p-x)),rise(within(p+y))-rise(within(p-y)))/(2.0*grid.cell);
   let flow = mix(last[j].yz,state[j].yz/max(0.004,state[j].x),grid.blend);
-  drawn.field[p.y*grid.side+p.x] = vec4u(bitcast<u32>(rise(j)),pack2x16float(slope),pack2x16float(flow),bitcast<u32>(floor_[j].known));
+  // A camera can move between two steps. Do not show the column
+  // that used this address at the opposite edge in the meantime.
+  let known = floor_[j].known * (1.0-floor_[j].fresh);
+  drawn.field[p.y*grid.side+p.x] = vec4u(bitcast<u32>(rise(j)),pack2x16float(slope),pack2x16float(flow),bitcast<u32>(known));
+  // Put the interpolated tracer beside the heights. One binding for
+  // both, including on devices with few vertex storage slots.
+  let span = 4u*u32(grid.side*grid.side);
+  let layer = span*clock_.layer;
+  var white: vec4u;
+  for (var k = 0u; k < 4u; k++) {
+    let now = froth(trail[4u*j + k + layer]);
+    let then = froth(trail[4u*j + k + span-layer]);
+    let amount = select(mix(then,now,grid.blend),now,clock_.tick == 1u && new_ground(p));
+    white[k] = pack4x8unorm(vec4f(amount/1.5,0.0));
+  }
+  drawn.field[(grid.side+p.y)*grid.side+p.x] = white;
 }
