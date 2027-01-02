@@ -1,0 +1,226 @@
+/// The feet of somebody who is led by his recordings. They are where the clips have them; but one that stands stays at its place, however the body goes on, and each has the
+/// height of the ground under it. Arithmetic for one picture, and nothing is kept.
+namespace figure
+
+/// A foot. `at`: the place of the joint at its ball, in the world, as far as it `holds`, 0 to 1; its height doesn't count. Else it is `off` from where the clips have it. `turn`: so far it is
+/// turned to the left from that, radians. `rise`: so many metres the ground under it is higher than under the figure, `up` the way out of it.
+@derive(Copy)
+pub struct Hold { pub at: model.Vec3, pub holds: f32, pub off: model.Vec3, pub turn: f32 = 0.0, pub rise: f32 = 0.0, pub up: model.Vec3 = model.Vec3 { y: 1.0 } }
+/// Both, how far all above the legs is tipped ahead, radians, and how many metres the hips are lower for a foot that stands. `steps`: how much each of the cues counts for where the
+/// feet are, all together 1; a new clip says sooner where he sets them than it has the rest of him. None: as much as for the rest.
+pub struct Lead { pub left: Hold, pub right: Hold, pub tip: f32 = 0.0, pub low: f32 = 0.0, pub steps: Vec<f32> = [] }
+
+/// So far at most a heel comes up because a leg is too short for a foot that stands, radians. Then the foot is drawn along.
+priv const HEEL_UP: f32 = 0.35
+/// Further out than this part of itself a leg doesn't go for a foot that stands, unless the clip has it there.
+priv const NEVER_STRAIGHT: f32 = 0.985
+
+/// From this part of its reach on it goes softly.
+priv const SOFT_FROM: f32 = 0.955
+/// A bent leg isn't shorter than this part of a straight one.
+priv const BENDS: f32 = 0.36
+/// A foot as the clips have it.
+priv struct Shape { ankle: model.Affine, tail: Vec<model.Affine> }
+/// Where an ankle has to be, and how the foot is turned from how the clip has it.
+@derive(Copy)
+priv struct Held { ankle: model.Vec3, ball: model.Vec3, turn: model.Quat, near: f32, aside: model.Vec3 }
+
+/// As `act`, with the feet where `l` says.
+pub fn Figure.led(mut f: Figure, b: Body, a: Act, feet: Feet, w: Walks, l: Lead) {
+    if f.mark != b.mark || feet.mark != b.mark { return }
+    let size = f.sized()
+    if !(size > 0.000001) { f.clips_of(b, a, true) ; return }
+    let steps = if l.steps.len() == a.cues.len() { l.steps.clone() } else { [part(q.share) for q in a.cues] }
+    let (left, right) = f.blends(b, a, steps, feet, w)
+    if l.tip.abs() > 0.0002 || l.low > 0.0 {
+        // about his hips, and his feet stay where they are
+        let hips = spot_of(f.places[feet.legs[w.left.leg].hip]).lerp(spot_of(f.places[feet.legs[w.right.leg].hip]), 0.5)
+        let by = about_place(about(UPRIGHT.cross(f.fronts()), l.tip), hips, hips.minus(UPRIGHT.times(l.low / size)))
+        for i in 0..f.places.len() { f.places[i] = by.times(f.places[i]) }
+    }
+    f.tell("tipped about the hips, and down for a short leg")
+    f.say("degrees", l.tip * 180.0 / std.f32.PI)
+    f.say("down", l.low)
+    let (one, two) = (f.held(feet, w.left, left, l.left, size), f.held(feet, w.right, right, l.right, size))
+    f.holds_foot(b, feet, w.left, left, one)
+    f.tell("left foot")
+    f.say("holds", l.left.holds)
+    f.holds_foot(b, feet, w.right, right, two)
+    f.tell("right foot")
+    f.say("holds", l.right.holds)
+    f.gazing(b, a.gazes)
+    if !a.gazes.is_empty() { f.tell("looks") }
+    f.reaching(b, a.reaches)
+    if !a.reaches.is_empty() { f.tell("hands reach") }
+}
+/// Poses him, and says where his feet are. Poses that lie far apart, such as a run and the turn out of it, are mixed by the nearest way between their turns and not by what each differs
+/// from rest; and a foot goes in a straight line from where the one has it to where the other does, so it is never below the ground between two that stand on it.
+priv fn Figure.blends(mut f: Figure, b: Body, a: Act, steps: [f32], feet: Feet, w: Walks) -> (Shape, Shape) {
+    let (one, two) = (feet.legs[w.left.leg].ankle, feet.legs[w.right.leg].ankle)
+    if a.cues.len() < 2 || !a.cuts.is_empty() {
+        f.clips_of(b, a, true)
+        return (f.shape_of(one, w.left.tail), f.shape_of(two, w.right.tail))
+    }
+    let (all, pose, first): (model.Pose, model.Pose, bool) = (b.model.rest_pose(), b.model.rest_pose(), true)
+    let (left, right): (Vec<(model.Affine, f32)>, Vec<(model.Affine, f32)>) = ([], [])
+    let (lefts, rights): (Vec<Vec<(model.Affine, f32)>>, Vec<Vec<(model.Affine, f32)>>) = ([[] for _ in w.left.tail], [[] for _ in w.right.tail])
+    let sum = 0.0f32
+    for q in a.cues { sum += part(q.share) }
+    for i in 0..a.cues.len() {
+        let much = part(a.cues[i].share) / std.f32.max(sum, 0.000001)
+        if !(much > 0.0 || steps[i] > 0.0) { continue }
+        f.mix.clear(b.model)
+        f.cue(b, a.cues[i], 1.0)
+        if f.mix.count() == 0 { continue }
+        f.mix.apply(b.model, .Sum, mut pose)
+        if much > 0.0 {
+            for k in 0..pose.local.len() {
+                let p = pose.local[k]
+                if first { all.local[k] = model.Trs { move_by: p.move_by.times(much), turn: weighed(p.turn, much), scale: p.scale.times(much) } ; continue }
+                let o = all.local[k]
+                all.local[k] = model.Trs { move_by: o.move_by.plus(p.move_by.times(much)), turn: added(o.turn, p.turn, much), scale: o.scale.plus(p.scale.times(much)) }
+            }
+            first = false
+        }
+        if steps[i] > 0.0 {
+            left.push((b.place_in(pose, one), steps[i]))
+            right.push((b.place_in(pose, two), steps[i]))
+            for k in 0..w.left.tail.len() { lefts[k].push((b.place_in(pose, w.left.tail[k]), steps[i])) }
+            for k in 0..w.right.tail.len() { rights[k].push((b.place_in(pose, w.right.tail[k]), steps[i])) }
+        }
+    }
+    for k in 0..all.local.len() { all.local[k].turn = all.local[k].turn.normalized() }
+    f.clips_of(b, Act { cues: [], morphs: a.morphs.clone() }, true)
+    f.pose.local = move all.local
+    f.tell_pose(b, "clips")
+    f.lays_over(b, a.over)
+    f.lay_out(b, true)
+    (Shape { ankle: middle(left), tail: [middle(x) for x in lefts] }, Shape { ankle: middle(right), tail: [middle(x) for x in rights] })
+}
+/// Limbs over the pose that is there, those that hang further out later.
+priv fn Figure.lays_over(mut f: Figure, b: Body, over: [Over]) {
+    let order: Vec<(u64, u64)> = []
+    for i in 0..over.len() { if b.model.find_node(over[i].from) is .Some(j) { order.push((j, i)) } }
+    order.sort_by_key { p => p }
+    let pose = b.model.rest_pose()
+    for (j, i) in order {
+        let (parts, shows) = over[i].seen(b)
+        f.mix.clear(b.model)
+        for k in 0..parts.len() { if parts[k] > 0.0 { f.cue(b, over[i].cues[k], parts[k]) } }
+        if f.mix.count() == 0 || !(shows > 0.0) { continue }
+        let (inside, outside): (Vec<bool>, Vec<u64>) = (b.model.branch(j), [])
+        for k in 0..inside.len() { if !inside[k] { outside.push(k) } }
+        for k in 0..f.mix.count() { f.mix.set(k, outside, 0.0) }
+        f.mix.apply(b.model, .Sum, mut pose)
+        for k in j..inside.len() {
+            if !inside[k] { continue }
+            let (o, p) = (f.pose.local[k], pose.local[k])
+            f.pose.local[k] = if shows >= 1.0 { p } else { model.Trs { move_by: o.move_by.lerp(p.move_by, shows), turn: o.turn.slerp(p.turn, shows), scale: o.scale.lerp(p.scale, shows) } }
+        }
+    }
+    if !over.is_empty() { f.tell_pose(b, "limbs over it") }
+}
+/// A foot as the figure stands.
+priv fn Figure.shape_of(f: Figure, ankle: u64, tail: [u64]) -> Shape { Shape { ankle: f.places[ankle], tail: [f.places[j] for j in tail] } }
+priv fn weighed(q: model.Quat, much: f32) -> model.Quat { model.Quat { x: q.x * much, y: q.y * much, z: q.z * much, w: q.w * much } }
+/// A quaternion and its negative are the same turn: the one that is nearer.
+priv fn added(a: model.Quat, q: model.Quat, much: f32) -> model.Quat {
+    let m = if a.dot(q) < 0.0 { -much } else { much }
+    model.Quat { x: a.x + q.x * m, y: a.y + q.y * m, z: a.z + q.z * m, w: a.w + q.w * m }
+}
+/// Between places of the same joint: the places in straight lines, the turns by the nearest way.
+priv fn middle(all: [(model.Affine, f32)]) -> model.Affine {
+    if all.is_empty() { return model.Affine.identity() }
+    let (first, _) = all[0]
+    let (sum, at, turn): (f32, model.Vec3, model.Quat) = (0.0, model.Vec3 {}, model.Quat { x: 0.0, y: 0.0, z: 0.0, w: 0.0 })
+    for (a, much) in all {
+        at = at.plus(spot_of(a).times(much))
+        turn = added(turn, turning(a), much)
+        sum += much
+    }
+    if !(sum > 0.0) { return first }
+    about_place(turn.normalized().times(turning(first).inverse()).normalized(), spot_of(first), at.over(sum)).times(first)
+}
+/// Where a joint is in a pose, by way of all that it hangs on.
+priv fn Body.place_in(b: Body, p: model.Pose, joint: u64) -> model.Affine {
+    let m = p.local[joint].to_affine()
+    let at = b.model.nodes[joint].parent
+    while at is .Some(up) {
+        m = p.local[up].to_affine().times(m)
+        at = b.model.nodes[up].parent
+    }
+    m
+}
+priv fn Sole.toes_in(s: Sole, x: Shape) -> model.Affine { for i in 0..s.tail.len() { if s.tail[i] == s.toes { return x.tail[i] } } ; x.ankle }
+priv fn Figure.held(f: Figure, feet: Feet, s: Sole, x: Shape, h: Hold, size: f32) -> Held {
+    let back = f.turned().inverse()
+    let toes = s.toes_in(x)
+    let (ankle, ball) = (spot_of(x.ankle), spot_of(toes))
+    let free = ball.plus(back.turned(h.off).over(size))
+    let fixed = back.turned(h.at.minus(f.stood())).over(size)
+    fixed.y = free.y
+    let to = free.lerp(fixed, part(h.holds))
+    // on a slope the sole lies on it, and in the air it doesn't matter
+    let over = std.f32.max(free.y - feet.low, 0.0)
+    let high = over / std.f32.max(feet.tall, 0.000001)
+    let near = 1.0 - soft(0.03, 0.09, high)
+    // Downhill the ground behind him is higher. A heel that he throws up there is high enough over it as it is, and one that hangs under him goes with his hips.
+    let rise = h.rise / size
+    let bent = ankle.minus(spot_of(f.places[feet.legs[s.leg].hip])).length() / std.f32.max(f.most_of(feet, s), 0.000001)
+    to.y = std.f32.max(free.y + rise * std.f32.max(soft(0.40, 0.80, bent), 1.0 - soft(0.03, 0.10, high)), feet.low + rise + std.f32.min(over, 0.03 * feet.tall))
+    let tilt = model.Quat {}.slerp(within(model.arc(UPRIGHT, back.turned(h.up)), 0.7), near)
+    let turn = tilt.times(about(UPRIGHT, h.turn)).normalized()
+    // the way that the foot points, and across it the axis about which a heel comes up
+    let sole = toes.point(s.ball).minus(x.ankle.point(s.heel))
+    sole.y = 0.0
+    let ahead = if is_way(sole) { sole.normalized() } else { f.fronts() }
+    Held { ankle: to.plus(turn.turned(ankle.minus(ball))), ball: to, turn, near: near * part(h.holds), aside: turn.turned(UPRIGHT.cross(ahead)) }
+}
+/// How long this leg may be from the hip to the ankle.
+priv fn Figure.most_of(f: Figure, feet: Feet, s: Sole) -> f32 {
+    let l = feet.legs[s.leg]
+    let .Some(k) = l.knee else { return std.f32.MAX }
+    let (hip, knee, ankle) = (spot_of(f.places[l.hip]), spot_of(f.places[k]), spot_of(f.places[l.ankle]))
+    std.f32.max(ankle.minus(hip).length(), NEVER_STRAIGHT * (hip.minus(knee).length() + ankle.minus(knee).length()))
+}
+/// Bends the leg for it, with the knee where the clip has it point.
+priv fn Figure.holds_foot(mut f: Figure, b: Body, feet: Feet, s: Sole, shape: Shape, g: Held) {
+    let l = feet.legs[s.leg]
+    let .Some(k) = l.knee else { return }
+    let (hip, knee, ankle) = (spot_of(f.places[l.hip]), spot_of(f.places[k]), spot_of(f.places[l.ankle]))
+    // where the clip has it anyway, nothing is bent
+    if g.turn.w.abs() > 0.9999999 && ankle.minus(g.ankle).length() < 0.00002 * feet.tall && spot_of(shape.ankle).minus(ankle).length() < 0.00002 * feet.tall { return }
+    let reach = f.most_of(feet, s)
+    let to = g.ankle
+    // what the hips don't give the heel does when the foot is behind him, and at last it is drawn along
+    let (d, lifts) = (to.minus(hip), 0.0f32)
+    if d.length() > reach {
+        let much = g.near * soft(-0.04, 0.10, -d.dot(f.fronts()) / std.f32.max(feet.tall, 0.000001))
+        if much > 0.0 {
+            let (angle, _) = heel_up(hip, Goal { ankle: to, turn: g.turn, ball: g.ball, aside: g.aside, bears: 1.0, front: f.fronts(), out: 0.0 }, reach)
+            lifts = std.f32.min(angle, HEEL_UP) * much
+            to = g.ball.plus(about(g.aside, lifts).turned(to.minus(g.ball)))
+        }
+    }
+    // a leg that is pulled long gives its last softly, for near its end a knee goes through thirty degrees in three centimetres
+    let (long, from) = (to.minus(hip), std.f32.max(ankle.minus(hip).length(), SOFT_FROM * reach))
+    if long.length() > from {
+        let rest = reach - from
+        to = hip.plus(long.normalized().times(if rest > 0.0001 * reach { from + rest * (1.0 - (-(long.length() - from) / rest).exp()) } else { reach }))
+    }
+    // nor nearer to the hip than the clip has it, or than a knee can bend
+    let (e, least) = (to.minus(hip), std.f32.min(ankle.minus(hip).length(), BENDS * reach))
+    if e.length() < least { to = hip.plus((if is_way(e) { e.normalized() } else { ankle.minus(hip).normalized() }).times(least)) }
+    let way = to.minus(hip)
+    let pole = step_pole(ankle.minus(hip), knee.minus(hip), way, f.fronts(), 0.0)
+    if bend_leg(hip, knee, ankle, to, f.fronts(), .Some(pole)) is .Some(x) {
+        f.fold(b, l.hip, k, x, 1.0)
+        let set = about_place(about(g.aside, lifts).times(g.turn), spot_of(shape.ankle), x.tip)
+        // its toes stay on the ground when the heel comes up
+        f.places[l.ankle] = set.times(shape.ankle)
+        for i in 0..s.tail.len() {
+            let from = spot_of(shape.tail[i])
+            f.places[s.tail[i]] = if lifts > 0.0 && b.model.branch(s.toes)[s.tail[i]] && s.toes != l.ankle { about_place(g.turn, from, set.point(from)).times(shape.tail[i]) } else { set.times(shape.tail[i]) }
+        }
+    }
+}

@@ -1,0 +1,36 @@
+/// Going over from one pose to another that stands elsewhere and comes from other sources: every joint goes from where the one has it against its parent to where the other does,
+/// and the first one through the world. So nothing jumps when what moves a figure is another thing from one step to the next.
+namespace figure
+
+/// How a figure stood.
+pub struct Former { priv own: Vec<model.Affine>, priv mark: u64 }
+
+/// An affine as one sees it from another. None for one that is squeezed flat.
+priv fn seen_out_of(above: model.Affine, a: model.Affine) -> Option<model.Affine> {
+    let .Some(back) = turned_back(above) else { return .None }
+    let near = a
+    near.m[3] -= above.m[3]
+    near.m[7] -= above.m[7]
+    near.m[11] -= above.m[11]
+    .Some(back.times(near))
+}
+pub fn Figure.former(f: Figure, b: Body) -> Former {
+    let (own, here): (Vec<model.Affine>, model.Affine) = ([], f.stands())
+    for i in 0..f.places.len() {
+        own.push(if b.model.nodes[i].parent is .Some(p) { seen_out_of(f.places[p], f.places[i]) ?? model.Affine.identity() } else { here.times(f.places[i]) })
+    }
+    Former { own: move own, mark: f.mark }
+}
+/// Stands between the two, `left` of the first, 0 to 1: what `former` said of them, when it stood as the one and as the other.
+pub fn Figure.goes_over(mut f: Figure, b: Body, from: Former, to: Former, left: f32) {
+    let n = b.model.nodes.len()
+    if from.mark != f.mark || to.mark != f.mark || from.own.len() != n || to.own.len() != n { return }
+    let (here, k) = (f.stands(), part(left))
+    f.places.clear()
+    for i in 0..n {
+        let own = between(to.own[i], from.own[i], k)
+        f.places.push(if b.model.nodes[i].parent is .Some(p) { f.places[p].times(own) } else { seen_out_of(here, own) ?? model.Affine.identity() })
+    }
+    f.tell("what he did before goes")
+    f.say("left", k)
+}
