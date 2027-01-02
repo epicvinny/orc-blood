@@ -17,7 +17,7 @@ function reader(bytes) {
     pairs: () => Object.fromEntries(r.many(() => [r.word(), r.number()])),
   };
   r.version = r.count();
-  if (r.version < 1 || r.version > 2) throw Error('the game and this orc are of different versions: the making of a figure can\'t be read');
+  if (r.version < 1 || r.version > 2) throw Object.assign(Error('this game tells how its figures are made in a newer way than this orc reads'), { name: 'Stopped', fix: 'Use the orc of the game\'s own engine, or run orc upgrade in the game\'s folder with the newer one.' });
   return r;
 }
 /** What `orc_inspect(REASONS)` wrote: [{ file, at, what, ago, ways: [{ name, sum, parts }] }], the first of the ways is the one that was taken. */

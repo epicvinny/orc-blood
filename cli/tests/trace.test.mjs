@@ -26,7 +26,7 @@ test('the making is read as it was written, and nothing while a file is missing'
   assert.ok(Math.abs(m.clips[0].second - 0.4) < 1e-6 && Math.abs(m.why['the push'] - 0.15) < 1e-6 && Math.abs(m.stages[2].says.down - 0.17) < 1e-6);
   assert.equal(m.stages[3].places.length, 36);
   assert.equal(readMaking(new Uint8Array(0)), null);
-  assert.throws(() => readMaking(new Uint8Array(Buffer.from(Uint32Array.of(9).buffer))), /different versions/);
+  assert.throws(() => readMaking(new Uint8Array(Buffer.from(Uint32Array.of(9).buffer))), /newer way than this orc reads/);
 });
 
 test('each part is charged with what it did to the hips, over the ground that he stands on', () => {

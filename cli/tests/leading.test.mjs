@@ -78,7 +78,7 @@ test('the numbers are read as the game writes them, and an engine from before st
     feet: [{ stands: true, at: [7, 8, 9], up: [0, 1, 0], holds: 1, off: f(0.02), turn: f(0.1), by: 0, why: 'lifted' }, { stands: false, at: [1, 2, 3], up: [0, 1, 0], holds: 0, off: f(0.36), turn: 0, by: f(0.36), why: 'far' }] });
   assert.deepEqual([m.stages.length, m.stages[0].name], [1, 'at last']);
   for (const other of [pack(2, false), pack(1)]) { const n = readMaking(other); assert.deepEqual([n.lead, n.stages[0].name], [null, 'at last']); }
-  assert.throws(() => readMaking(pack(3, false)), /different versions/);
+  assert.throws(() => readMaking(pack(3, false)), (e) => e.name === 'Stopped' && /newer way than this orc reads/.test(e.message) && /orc upgrade/.test(e.fix));
   // how a planned foot is told, so that the rings and the lanes of the feet need to know nothing of it
   const legs = legsOfLed(m.lead);
   assert.deepEqual([legs.left, legs.right], [[7, 8, 9, 0, 1, 0, 0.5, 1, 0], [1, 2, 3, 0, 1, 0, 1.5, 1, 0]]);
