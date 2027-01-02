@@ -8,6 +8,8 @@ For those who change the engine: whoever changes something that a game notices w
 
 ## Unreleased
 
+- **Breaks**. Wind seas have a new directional spectrum. Waves from 0.38 m lift bodies, with four shorter bands drawn by compute. Recheck boats and swimming in saved plays. No change to game code is needed.
+
 - Cinema waits until a packed picture needs more than 2048 pixels across before loading its largest level, saving up to 16 MiB per map.
 - `Mesh.tube` makes a round length with flat ends along a line, sharing the corners at each bend.
 

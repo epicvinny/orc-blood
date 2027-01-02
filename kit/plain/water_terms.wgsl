@@ -2,7 +2,7 @@
 // would do it again. Places are relative to the camera. After a change: node kit/plain/make-shader.mjs
 
 struct Term {
-  // turns a metre along x and z, where in its turn it is under the camera, how much it pushes the water together
+  // turns a metre along x and z, turn under the camera, compression times wavelength squared
   at: vec4f,
   // how steep it is along x and z; the cosine and sine of its turn from one moment to the one before it
   lean: vec4f,

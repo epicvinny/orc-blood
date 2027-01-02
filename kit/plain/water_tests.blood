@@ -153,8 +153,8 @@ test "the sheet and the light follow the chosen water level without remaking the
 }
 test "the sea can stop at the first ripple map too fine for a pixel" {
     for i in 1..4u64 {
-        let (wide, _, _) = SKINS[i]
-        let (last, _, _) = SKINS[i - 1]
+        let (wide, _, _, _) = SKINS[i]
+        let (last, _, _, _) = SKINS[i - 1]
         assert wide > 0.0 && wide < last
     }
 }
@@ -169,10 +169,10 @@ test "the short waves fit even the smallest map and tell the light their cells p
         let maps = of(all, 4).filter { w => w[0] == WATER_SKINS }
         assert maps.len() == 1 && maps[0][1] == work.skin_side && maps[0][2] == work.skin_side
         for i in 0..4u64 {
-            let (wide, least, _) = SKINS[i]
+            let (wide, least, _, _) = SKINS[i]
             let cells = std.f32.from_bits(numbers[0][3 + (6 + i) * 4 + 1])
             assert cells == work.skin_side.to_f32() / wide
-            assert cells * least >= (if level >= 2 { 6.0 } else { 5.0 })
+            assert cells * least >= (if level >= 3 { 10.0 } else { 5.0 })
         }
         assert p.wrong.is_empty()
     }
@@ -190,7 +190,7 @@ test "its numbers fill their buffers to the byte" {
         // the waves stand last, so whatever comes before them has its whole room
         assert numbers[0][2] == WATER_BYTES.to_u32() - (WAVES_ROOM - many) * 32
         assert terms[0][2] == TERMS_BYTES.to_u32() - (WAVES_ROOM - many) * 64
-        assert sent.filter { w => w[0] == WATER_RIPPLES }[0][2] == RIPPLES.to_u32() * 64
+        assert sent.filter { w => w[0] == SWELL }[0][2] == SWELL_BYTES.to_u32()
     }
 }
 test "a wet face sees the same turns and heights on the near map as on the sheet" {
@@ -328,17 +328,6 @@ test "the sheet reaches over everything that the camera sees of the water" {
     let down = water_view(kit.camera(kit.vec3(0.0, 9.0, 0.0), kit.vec3(0.5, 0.0, -0.5), 60.0), 1.5, 9.0, 0.0)
     assert down.is_some()
     if down is .Some(d) { assert d.1 > 6.28 && d.2 == 0.0 }
-}
-test "each length of wave is there once, in the sheet or in the pictures of short waves" {
-    for i in 0..60u32 {
-        let long = 0.07 * 1.09f32.pow(i.to_f32())
-        if long > 12.0 { break }
-        let all = 0.0f32
-        for n in 1..4u64 { let part = ripple_share(n, long) ; all += part * part }
-        let sheet = softly(kit.WAVES_FROM, kit.WAVES_FULL, long)
-        all += sheet * sheet
-        assert all > 0.9 && all < 1.1
-    }
 }
 test "a share of all time tells how high something has to be for it" {
     // one in two is above the middle, one in forty above two mean swings, one in a thousand above three

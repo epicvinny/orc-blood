@@ -14,7 +14,7 @@ Blood drops the `@export`s of a fetched package, so they stand in a small entry 
 
 ## Optional compute and indirect drawing
 
-Games with `Game.clusters()` can also send these little-endian word commands using the same lengths and object numbers as `render.Commands`.
+Games with `Game.clusters()` or `Game.waters()` can also send these little-endian word commands using the same lengths and object numbers as `render.Commands`.
 
 | Code | Words after the length | Where |
 |---|---|---|

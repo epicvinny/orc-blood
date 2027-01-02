@@ -35,6 +35,7 @@ fn wake_foam(sum: f32) -> f32 {
 
 // the frame of the last picture; its places are from where the camera was then
 @group(2) @binding(12) var<uniform> before: Frame;
+@group(2) @binding(13) var shifts: texture_2d_array<f32>;
 fn then_at(place: vec3f) -> vec4f { return before.matrix * vec4f(place + water.past.xyz, 1.0); }
 
 // The mean square slope of all waves shorter than so many metres.
@@ -215,7 +216,8 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let shelf = mix(1.0 - smoothstep(0.30, 0.66, depth), 1.0 - smoothstep(0.48, 1.48, depth), fresh);
   let sun_path = inverseSqrt(0.4375 + 0.5625 * risen * risen);
   let eye_path = inverseSqrt(0.4375 + 0.5625 * down * down);
-  let travel = mix(path * (1.0 + max(view.y, 0.15) * 0.9), depth * (sun_path + eye_path), shelf);
+  let refracted = depth * (sun_path + eye_path);
+  let travel = mix(path * (1.0 + max(view.y, 0.15) * 0.9), refracted, select(shelf, 1.0, p.web.w < 0.0));
   let kept = exp(-water.absorbs.rgb * travel);
   var ground = vec3f(0.0);
   if (max(kept.r, max(kept.g, kept.b)) > 0.003) {
@@ -227,17 +229,26 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     let sun_part = sunny.g / PI * risen / max(day.g, 0.0001);
     ground *= mix(1.0, net_of_light((p.place + look * path).xz + sun.eye.xz, path * max(-look.y, 0.0), (far + path) * length(frame.up.xyz) * 2.0 * frame.size.w), sun_part);
   }
-  let body = water.deep.rgb * day * (1.0 - kept) * mix(vec3f(1.0), vec3f(0.96, 1.13, 0.83), fresh);
+  // Red light is lost first. Keep the brightness of a low sun in the
+  // scattered light without turning a green water column yellow.
+  let sea_water = p.web.w < 0.0;
+  let noon = smoothstep(0.08, 0.67, sunny.b / max(0.0001, sunny.r));
+  let luminance = dot(day, vec3f(0.213, 0.715, 0.072));
+  let cold = mix(luminance * vec3f(0.64, 0.84, 1.14), day, noon);
+  let scatter = select(day, cold, sea_water);
+  let body = water.deep.rgb * scatter * (1.0 - kept) * mix(vec3f(1.0), vec3f(0.96, 1.13, 0.83), fresh);
   // the low sun shines through the crests
   let lit_through = pow(saturate(dot(look.xz, normalize(sun.to_sun.xz + vec2f(0.0001, 0.0)))), 3.0) * p.crest * water.deep.w;
-  let glow = water.deep.rgb * vec3f(0.9, 1.6, 1.25) * sunny / PI * lit_through * (1.0 - risen * 0.6);
+  let light = select(sunny, mix(vec3f(0.0, sunny.g * 0.46, sunny.b * 0.72), sunny, noon), sea_water);
+  let glow = water.deep.rgb * vec3f(0.74, 1.55, 1.32) * light / PI * lit_through * (1.0 - risen * 0.6);
   // where it has just broken it is full of air, and lighter
   let airy = water.paint.rgb * exp(-water.absorbs.rgb * 1.6) * day * much * much * mix(0.35, 0.054 + 0.068 * p.web.y, fresh);
   let wash_light = fresh * smoothstep(0.41, 0.015, p.wild) * smoothstep(0.17, 0.60, depth) * (1.0 - smoothstep(0.64, 1.24, depth));
   let inside = (ground * kept + body) * mix(vec3f(1.0), vec3f(0.94, 1.08, 1.02), wash_light) + glow + airy;
 
   // what it mirrors, less where it is rough (Bruneton, Neyret and Holzschuch, "Real-time Realistic Ocean Lighting", 2010)
-  let rough = clamp(sqrt(0.0012 + p.lost + water.more.y * 0.012), 0.03, 0.75);
+  let floor2 = select(0.0012, 0.00016, sea_water) + water.more.y * 0.012;
+  let rough = clamp(sqrt(floor2 + p.lost), 0.012, 0.75);
   var r = reflect(look, n);
   r.y = max(r.y, 0.012 + 0.25 * max(-r.y, 0.0));
   r = normalize(r);
@@ -268,7 +279,9 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
     sky *= 1.0 - 0.52 * distant * saturate((rough - 0.035) * 15.0);
   }
   let facing = saturate(dot(n, view));
-  let uneven = sqrt(p.lost * 0.5);
+  let along = select(p.lost, max(0.0, -p.web.w - 1.0), sea_water);
+  let across = max(0.0, 2.0 * p.lost - along);
+  let uneven = sqrt(0.5 * along);
   let margin = smoothstep(1.2, 14.0, p.bed);
   let sea = mix(water.paint.w * 0.82, 1.0 - pow(1.0 - water.paint.w, 1.54), margin);
   let strength = mix(sea, 1.0 - pow(1.0 - water.paint.w, 3.7), fresh);
@@ -281,7 +294,13 @@ fn water_light(p: Point, pixel: vec2f, down: f32, sunny: vec3f) -> vec4f {
   let nl = saturate(dot(n, sun.to_sun.xyz));
   let spread = nh * nh * (a2 - 1.0) + 1.0;
   let vis = 0.5 / max(nl * sqrt(facing * facing * (1.0 - a2) + a2) + facing * sqrt(nl * nl * (1.0 - a2) + a2), 0.001);
-  let glint = sunny * min(a2 / (PI * spread * spread) * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
+  // Stretch the sun path by the unresolved slopes along the view.
+  let tangent = normalize(cross(n, view) + vec3f(0.00001, 0.0, 0.0));
+  let axes = clamp(vec2f(across, along) + floor2, vec2f(0.00015), vec2f(0.5625));
+  let h = vec2f(dot(half_way, tangent), dot(half_way, cross(n, tangent)));
+  let norm = nh * nh + dot(h * h, 1.0 / axes);
+  let lobe = select(a2 / (spread * spread), 1.0 / max(0.00001, sqrt(axes.x * axes.y) * norm * norm), sea_water);
+  let glint = sunny * min(lobe / PI * vis * nl * (0.02 + 0.98 * pow(1.0 - saturate(dot(view, half_way)), 5.0)), 400.0);
   // In the shallows a dark bank takes the place of part of the sky. Keep the direct sun and white caps.
   let bank = (1.0 - smoothstep(0.20, 1.35, p.bed)) * water.banks.x;
   let shaded = mix(vec3f(1.0), stones, bank);

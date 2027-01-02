@@ -17,7 +17,7 @@ priv fn height_of(w: Water) -> f32 {
 }
 
 test "the waves are as high as such a wind makes them" {
-    // what the spectrum itself says for these winds: 0.17, 0.51, 1.54 and 3.76 m, and the waves below 2 m are not in it
+    // what the spectrum itself says for these winds: 0.17, 0.51, 1.54 and 3.76 m, before the short waves pass to the picture
     let calm = height_of(Water.calm())
     let breeze = height_of(Water.breeze())
     let fresh = height_of(Water.fresh())
