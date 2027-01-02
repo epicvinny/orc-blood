@@ -193,6 +193,8 @@ pub struct Handover {
     pub turn: Turn
     pub part: f32
     pub via: Vec3 = Vec3 {}
+    /// It was worn there: see `Held.along`.
+    pub along: str = ""
 }
 
 /// Something that a figure holds, in the hand or on the head.
@@ -205,6 +207,9 @@ pub struct Held {
     /// It hangs down from the joint and doesn't turn with it.
     pub hangs: bool = false
     pub from: Option<Handover> = .None
+    /// A second joint, for what is worn: the line from the one to the other stays where it was in the thing at rest, and about that line it turns with the first. Empty: it only
+    /// turns with its own joint.
+    pub along: str = ""
 }
 
 /// A lamp that goes with a figure's joint. Its place is by the figure's axes, upright, as for what hangs. With `hangs: false` it turns with
@@ -471,6 +476,9 @@ pub fn Picture.actor(mut p: Picture, a: Actor) { p.actors.push(a.clone()) }
 /// It turns as the hand does: for a sword or a hat. A lantern or a bucket hangs: `p.hangs`.
 /// With `from` it passes between joints of the same figure, still a single thing.
 pub fn Picture.held(mut p: Picture, by: Actor, joint: str, thing: Thing, from: Option<Handover> = .None) { p.held.push(Held { by: by.clone(), joint: joint.clone(), thing, from: from.clone() }) }
+/// What somebody wears on his back: a shield, a pack, a quiver. It is strapped to one joint and lies along the line to a second one: `p.worn(g.man, "chest", "hips", shield)`.
+/// A back bends at more than one place. Held by the chest alone a shield would stand off it as soon as he leans, and so it stays where his back is.
+pub fn Picture.worn(mut p: Picture, by: Actor, joint: str, along: str, thing: Thing) { p.held.push(Held { by: by.clone(), joint: joint.clone(), thing, along: along.clone() }) }
 /// The same for a lantern or a bucket: it stays upright below the hand, however the arm swings, and turns only as the figure does. `p.held` is for a sword or a hat.
 pub fn Picture.hangs(mut p: Picture, by: Actor, joint: str, thing: Thing) { p.held.push(Held { by: by.clone(), joint: joint.clone(), thing, hangs: true }) }
 /// The light of a lantern in a hand, which only the picture knows the place of: `p.lamp_on(g.man, "hand.L", kit.Lamp { at: kit.vec3(0.0, -0.2, 0.0),

@@ -21,8 +21,9 @@ namespace kit
 /// the walker, 0 while he sets off, turns round or stops and 1 in an even run.
 @derive(Copy, Eq)
 pub struct MotionMark { pub left: f32, pub right: f32, pub even: f32 }
-/// The way of a recording: 30 moments a second, how fast its root goes at each, and what is known of it then.
-struct Course { clip: u64, name: str, looped: bool, frames: Vec<MotionFrame>, fast: Vec<f32>, marks: Vec<MotionMark>, leg: f32 }
+/// The way of a recording: 30 moments a second, how fast its root goes at each, and what is known of it then. `rounds`: how many his feet have gone, a whole number as the left
+/// one comes down and a half more as the right one does; none if he makes no step.
+struct Course { clip: u64, name: str, looped: bool, frames: Vec<MotionFrame>, fast: Vec<f32>, marks: Vec<MotionMark>, rounds: Vec<f32>, leg: f32 }
 /// One moment of it, seen from its root and the way that this faces.
 @derive(Copy)
 struct Instant { left: Vec3, right: Vec3, hips: Vec3, fast: f32, mark: MotionMark }
@@ -40,7 +41,7 @@ pub fn MotionSet.leads(mut s: MotionSet, clip: u64, name: str, frames: [MotionFr
         if !(f.root.is_finite() && f.yaw.is_finite() && f.left.is_finite() && f.right.is_finite() && f.hips.is_finite()) { return false }
     }
     for m in marks { if !(m.left.is_finite() && m.right.is_finite() && m.even.is_finite()) { return false } }
-    let c = Course { clip, name: name.clone(), looped, frames: frames.to_vec(), fast: [], marks: marks.to_vec(), leg: 0.0 }
+    let c = Course { clip, name: name.clone(), looped, frames: frames.to_vec(), fast: [], marks: marks.to_vec(), rounds: [], leg: 0.0 }
     let (low_left, low_right, many) = (std.f32.MAX, std.f32.MAX, frames.len().to_i64())
     for f in frames {
         low_left = low_left.min(f.left.y)
@@ -59,8 +60,49 @@ pub fn MotionSet.leads(mut s: MotionSet, clip: u64, name: str, frames: [MotionFr
             c.marks.push(MotionMark { left, right, even: if looped { 1.0 } else if end > 0.3 { soft(0.6, 0.95, fast / end) } else { 0.0 } })
         }
     }
+    c.counts()
     s.courses.push(move c)
     true
+}
+/// Counts the rounds of his feet, from where each comes down.
+priv fn Course.counts(mut c: Course) {
+    let (n, falls): (u64, Vec<(f32, f32)>) = (c.marks.len() - 1, [])
+    let value = -0.5f32
+    for i in (if c.looped { 0u64 } else { 1 })..n + 1 {
+        if c.looped && i == n { break }
+        let (was, now) = (c.marks[if i == 0 { n - 1 } else { i - 1 }], c.marks[i])
+        for (left, came) in [(true, was.left < 0.5 && now.left >= 0.5), (false, was.right < 0.5 && now.right >= 0.5)] {
+            if !came { continue }
+            // the next whole number for a left foot, and the next half one for a right
+            let next = if left { (value + 0.01).floor() + 1.0 } else { (value + 0.51).floor() + 0.5 }
+            value = if falls.is_empty() { if left { 0.0 } else { 0.5 } } else { next }
+            falls.push((i.to_f32(), value))
+        }
+    }
+    if falls.len() < 2 { return }
+    let (first, last, all) = (falls[0], falls[falls.len() - 1], falls.len())
+    let whole = (last.1 - first.1 + 0.5).ceil().max(1.0)
+    let (early, late) = if c.looped { ((last.0 - n.to_f32(), last.1 - whole), (first.0 + n.to_f32(), first.1 + whole)) }
+        else { let pace = (falls[1].1 - first.1) / (falls[1].0 - first.0).max(1.0) ; ((first.0 - 100.0, first.1 - 100.0 * pace), (last.0 + 100.0, last.1 + 100.0 * (last.1 - falls[all - 2].1) / (last.0 - falls[all - 2].0).max(1.0))) }
+    let k = 0u64
+    for i in 0..n + 1 {
+        let t = i.to_f32()
+        while k < all && falls[k].0 <= t { k += 1 }
+        let (a, b) = (if k == 0 { early } else { falls[k - 1] }, if k == all { late } else { falls[k] })
+        c.rounds.push(a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0).max(0.001))
+    }
+}
+/// How many rounds his feet have gone at a second of it.
+priv fn Course.round_at(c: Course, seconds: f64) -> f32 { let (i, k) = c.between(seconds) ; mid(c.rounds[i], c.rounds[i + 1], k) }
+/// So many seconds, two at most, a foot stays down from a second of it.
+priv fn Course.stays_down(c: Course, from: f64, left: bool) -> f32 {
+    let (at, last, n) = (c.between(from).0, c.marks.len() - 1, 0u64)
+    while n < 60 {
+        let m = c.marks[if c.looped { (at + n) % last } else { std.num.min(at + n, last) }]
+        if n > 1 && (if left { m.left } else { m.right }) < 0.5 { break }
+        n += 1
+    }
+    n.to_f32() / 30.0
 }
 fn MotionSet.course(s: MotionSet, clip: u64) -> Option<u64> {
     // most games count them from 0
@@ -167,8 +209,11 @@ struct LedFoot {
     lift: f32 = 0.0, was_lift: f32 = 0.0
     /// Where the recordings have it in the world, and where it was seen in the step before.
     shown: Vec3 = Vec3 {}, seen: Vec3 = Vec3 {}, goes: Vec3 = Vec3 {}
-    /// It let go because he had gone too far from it, and doesn't stand again until the recordings have it nearly there.
+    /// It let go because he had gone too far from it, and doesn't stand again until the recordings have it nearly there: within so many metres.
     torn: bool = false
+    within: f32 = 0.0
+    /// So many seconds it has stood, of those that the recording will have it down.
+    stood: f32 = 0.0, lasts: f32 = 1.0
 }
 /// What an actor keeps who is led.
 @derive(Eq)
@@ -196,6 +241,10 @@ struct Led {
     fell: Vec<Footfall> = []
     /// Steps since he looked for another recording, where, and what he wanted then.
     looked: u32 = 99, groups: Vec<u32> = [], wanted: Vec3 = Vec3 {}
+    /// He has been at rest for so many steps.
+    rests: u32 = 0
+    /// How many rounds his feet have gone.
+    round: f64 = 0.0, was_round: f64 = 0.0
     /// The price of what was taken last, and how often something was taken.
     price: f32 = 0.0, taken: u32 = 0
 }
@@ -222,6 +271,8 @@ priv const LOOKS_BACK: u64 = 13
 /// How soon a foot that let go is where the recordings have it, and how soon it is turned so.
 priv const GOES_BACK: f32 = 15.8
 priv const TURNS_BACK: f32 = 21.0
+/// After so many steps at rest he sets his feet right.
+priv const SETS_RIGHT: u32 = 14
 /// For each metre that it still has to go it is lifted so many.
 priv const LIFTS: f32 = 0.30
 /// It is held, and let go, in so many seconds.
@@ -386,7 +437,9 @@ priv fn Actor.led_near<G: Ground>(mut a: Actor, set: MotionSet, w: Walker, want:
     l.past[0] = Going { at: w.at.level(), speed: w.steer.velocity.level(), yaw: a.yaw }
     l.takes(mut a, set, w, wish, to, groups, how)
     l.tip += (how.tip - l.tip) * (1.0 - (-TIPS * STEP).exp())
+    l.rests = if how.moves || l.speed.length() > 0.12 { 0 } else { std.num.min(l.rests + 1, 999) }
     l.stands(a, set, size, begins || put, had, solids, land)
+    l.counts(set, begins || put)
     l.walker = w.at
     if a.yaw.abs() > std.f32.TAU {
         let whole = std.f32.TAU * (a.yaw / std.f32.TAU).trunc()
@@ -580,8 +633,10 @@ priv fn Led.hurries(mut l: Led, set: MotionSet, q: Question, how: Leading) {
 priv fn Led.stands<G: Ground>(mut l: Led, a: Actor, set: MotionSet, size: f32, anew: bool, had: Option<[Vec3; 2]>, solids: [Solid], land: G) {
     let places: [Vec3; 3] = [Vec3 {}, Vec3 {}, Vec3 {}]
     let down: [f32; 2] = [0.0, 0.0]
-    let (leg, low) = (0.0f32, 0.0f32)
-    for r in l.leads {
+    let (leg, low, most) = (0.0f32, 0.0f32, 0u64)
+    for n in 0..l.leads.len() {
+        let r = l.leads[n].clone()
+        if r.steps > l.leads[most].steps { most = n }
         let .Some(k) = set.course(r.clip) else { continue }
         let m = set.courses[k].at(r.at)
         leg = leg.max(set.courses[k].leg)
@@ -609,15 +664,20 @@ priv fn Led.stands<G: Ground>(mut l: Led, a: Actor, set: MotionSet, size: f32, a
             let lacks = hips.y - f.shown.y - (most * most - d * d).max(0.0).sqrt()
             // for one that he sets down before him he sinks, and one that is behind him goes
             let before = part_of(f.at.minus(hips).dot(way_of(a.yaw, 0.0)), 0.0, 0.25 * size)
-            let gone = off.length() > LETS_GO_AT * size || f.turn.abs() > LETS_GO_TURNED || lacks > mid(LOW_FOR_IT, LOW_BEFORE, before) * size
-            if gone { f.torn = true } else if down[i] >= 0.35 { low = low.max((lacks + a.at.y - f.ground).min(DOWNHILL * size)) }
+            // At rest he sets a foot right that stands beside its place, one after the other.
+            let other = l.feet[1 - i]
+            let sets_right = l.rests > SETS_RIGHT && off.length() > 0.05 * size && other.stands && down[1 - i] > 0.6
+            let gone = sets_right || off.length() > LETS_GO_AT * size || f.turn.abs() > LETS_GO_TURNED || lacks > mid(LOW_FOR_IT, LOW_BEFORE, before) * size
+            if gone { f.torn = true ; f.within = if sets_right { 0.01 * size } else { AGAIN_AT * LETS_GO_AT * size } } else if down[i] >= 0.35 { low = low.max((lacks + a.at.y - f.ground).min(DOWNHILL * size)) }
             if gone || down[i] < 0.35 { f.stands = false ; f.drifts = Vec3 {} ; f.turns = 0.0 }
-            else { f.off = off }
+            else { f.off = off ; f.stood += STEP }
         } else if down[i] > 0.6 {
-            if f.torn && f.off.length() < AGAIN_AT * LETS_GO_AT * size { f.torn = false }
+            if f.torn && f.off.length() < f.within { f.torn = false }
             if !f.torn {
                 f.stands = true
                 f.at = f.shown.plus(f.off)
+                f.stood = 0.0
+                f.lasts = if most < l.leads.len() && set.course(l.leads[most].clip) is .Some(k) { set.courses[k].stays_down(l.leads[most].at, i == 0).max(STEP) } else { 1.0 }
                 if !anew { l.fell.push(Footfall { at: vec3(f.at.x, f.ground, f.at.z), left: i == 0, hard: 0.3 + 0.7 * (l.speed.length() / 4.0).min(1.4) }) }
             }
         } else { f.torn = false }
@@ -659,6 +719,32 @@ priv fn Led.stands<G: Ground>(mut l: Led, a: Actor, set: MotionSet, size: f32, a
     l.sinks = v
 }
 
+/// What his feet go on by, all recordings together that have a part of them.
+priv fn Led.counts(mut l: Led, set: MotionSet, anew: bool) {
+    let (on, x, y, much) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for r in l.leads {
+        let .Some(k) = set.course(r.clip) else { continue }
+        if set.courses[k].rounds.is_empty() { continue }
+        let now = set.courses[k].round_at(r.at)
+        let gone = now - set.courses[k].round_at(r.was_at)
+        // over the seam of a looped one
+        on += r.steps * (if gone < -0.25 { gone + set.courses[k].rounds[set.courses[k].rounds.len() - 1] - set.courses[k].rounds[0] } else { gone })
+        x += r.steps * (now * std.f32.TAU).cos()
+        y += r.steps * (now * std.f32.TAU).sin()
+        much += r.steps
+    }
+    l.was_round = l.round
+    if !(much > 0.0) { return }
+    l.round += on.to_f64()
+    let off = std.f32.atan2(y, x) / std.f32.TAU - (l.round - l.round.floor()).to_f32()
+    off -= (off + 0.5).floor()
+    l.round += (off * (if anew { 1.0f32 } else { 0.2 * much })).to_f64()
+    if anew { l.was_round = l.round }
+}
+/// Plays a clip that repeats on a joint and all that hangs on it, in time with the feet of somebody who is led: arms that hold something and swing as he runs. `long`: so many seconds
+/// one round of it takes, `land`: the second in it at which the left foot comes down. Call it in every step. For who isn't led it goes by itself. `stop_on` ends it.
+pub fn Actor.stride_on(mut a: Actor, joint: str, clip: str, long: f32, land: f32 = 0.0) { a.lay_stride(joint, clip, if long > 0.0 && long.is_finite() { long } else { 1.0 }, if land.is_finite() { land } else { 0.0 }) }
+
 /// He isn't led any more, and has no legs of his own.
 fn Actor.was_led(mut a: Actor) {
     if a.lead.is_some() && !a.fresh { a.goes_over() }
@@ -697,14 +783,15 @@ fn Actor.leaves_lead(mut a: Actor, mut s: Strider) {
 // --- for whoever paints it ---
 
 /// A foot of somebody who is led, at one moment. `at`: where its ball stands, as far as it `holds`. `off`: how far it is from where the recordings have it otherwise, and `turn` how far
-/// it is turned from that. `rise`: how much higher the ground is there than under him, and `up` the way out of it.
+/// it is turned from that. `rise`: how much higher the ground is there than under him, and `up` the way out of it. `beat`: 0 as it comes down and 1 as it leaves the ground, and
+/// above 1 in the air.
 @derive(Copy)
-pub struct SeenHold { pub at: Vec3, pub holds: f32, pub off: Vec3, pub turn: f32, pub rise: f32, pub up: Vec3 }
+pub struct SeenHold { pub at: Vec3, pub holds: f32, pub off: Vec3, pub turn: f32, pub rise: f32, pub up: Vec3, pub beat: f32 }
 /// `tip`: so far the whole of him is tipped ahead about his soles, radians. `low`: so many metres his hips are lower for a foot that stands. `steps`: how much each of his clips counts for
 /// where his feet are.
 pub struct SeenLead { pub left: SeenHold, pub right: SeenHold, pub tip: f32, pub low: f32, pub steps: Vec<f32> }
 priv fn LedFoot.seen(f: LedFoot, k: f32, floor: f32) -> SeenHold {
-    SeenHold { at: f.was_at.mix(f.at, k), holds: mid(f.was_holds, f.holds, k), off: f.was_off.mix(f.off, k), turn: mid(f.was_turn, f.turn, k), rise: mid(f.was_ground + f.was_lift, f.ground + f.lift, k) - floor, up: f.was_up.mix(f.up, k).unit_or(UP) }
+    SeenHold { at: f.was_at.mix(f.at, k), holds: mid(f.was_holds, f.holds, k), off: f.was_off.mix(f.off, k), turn: mid(f.was_turn, f.turn, k), rise: mid(f.was_ground + f.was_lift, f.ground + f.lift, k) - floor, up: f.was_up.mix(f.up, k).unit_or(UP), beat: if f.stands { (f.stood / f.lasts).min(0.99) } else { 1.5 } }
 }
 fn Led.seen(l: Led, k: f32, floor: f32) -> SeenLead { SeenLead { left: l.feet[0].seen(k, floor), right: l.feet[1].seen(k, floor), tip: mid(l.was_tip, l.tip, k), low: mid(l.was_low, l.low, k), steps: [mid(r.was_steps, r.steps, k) for r in l.leads if r.shows(k)] } }
 priv fn Leads.shows(r: Leads, k: f32) -> bool { mid(r.was_share, r.share, k) > 0.0 || mid(r.was_steps, r.steps, k) > 0.0 }

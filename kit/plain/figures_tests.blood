@@ -234,6 +234,38 @@ test "one thing passes between two joints of one pose, around the shoulder" {
     assert close_to(q.things[3].at, start.at.mix(end.at, 0.5).plus(kit.RIGHT.times(0.4)))
     assert close_to(q.things[3].turn.apply(kit.AHEAD), start.turn.mix(end.turn, 0.5).apply(kit.AHEAD))
 }
+test "what somebody wears lies along the line to a second joint, and turns about it with its own" {
+    let s = a_stage(0)
+    let a = post(2.0, kit.Vec3 {})
+    a.step(kit.Vec3 {}, kit.RIGHT)
+    let pack = kit.Thing { shape: .Box, at: kit.vec3(0.1, 0.3, 0.2), turn: kit.turn_about(kit.UP, 0.4) }
+    let line = kit.Vec3 {}
+    for raised in [false, true] {
+        if raised { for _ in 0..90u32 { a.play_once("Raise") ; a.step(kit.Vec3 {}, kit.RIGHT) } }
+        let q = kit.Picture.new()
+        q.actor(a)
+        q.held(a, "root", pack)
+        q.worn(a, "root", "hand", pack)
+        s.cast.pose(mut q, mut s.p)
+        assert s.p.wrong.is_empty() && s.cast.poses == 1
+        let (held, worn, to) = (q.things[0], q.things[1], s.spot(0, "hand", model.Vec3 {}).minus(s.spot(0, "root", model.Vec3 {})).unit())
+        if !raised {
+            // as he stands in the file it is the same as in a hand
+            assert close_to(held.at, worn.at) && close_to(held.turn.apply(kit.AHEAD), worn.turn.apply(kit.AHEAD))
+            line = held.turn.back().apply(to)
+        } else {
+            // the root hasn't turned, and the hand is above it now and not beside it
+            assert held.turn.apply(line).minus(to).length() > 0.4
+            assert close_to(worn.turn.apply(line), to)
+            let root = s.spot(0, "root", model.Vec3 {})
+            assert (worn.at.minus(root).length() - held.at.minus(root).length()).abs() < 0.0005
+        }
+    }
+    let q = kit.Picture.new()
+    q.worn(a, "root", "hands", pack)
+    s.cast.pose(mut q, mut s.p)
+    assert s.p.wrong.contains("\"hands\"")
+}
 test "a look aims the front that the file has, whichever that is" {
     for front in [kit.vec3(0.0, 0.0, 1.0), kit.vec3(0.0, 0.0, -1.0), kit.vec3(1.0, 0.0, 0.0), kit.vec3(-3.0, 0.5, 2.0)] {
         for (to, turned) in [(kit.vec3(0.0, 2.1, -50.0), kit.AHEAD), (kit.vec3(50.0, 2.1, -50.0), kit.vec3(0.7071, 0.0, -0.7071))] {
