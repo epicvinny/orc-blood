@@ -137,7 +137,7 @@ For many copies of one walking figure, declare `fn crowds() -> Vec<(str, str)> {
 
 The ten cameras of `orc see PLAY --around` leave out the writing. Add `--words` to see words, bars and signs in the scene.
 
-The score ranks the time and excess of each fault by the height of the actor on screen. It cannot see an obstruction. Check `.orc/check/bones.json` for the complete list behind the ten faults in `orc check`. Any rise over the play's count in `plays/bones-kept.json` fails the check. A play starts at zero. Only on purpose after review, `orc check --accept-bones` replaces the counts.
+The score ranks the time and excess of each fault by the height of the actor on screen. It cannot see an obstruction. `orc check` lists up to ten new or worse faults with the commands to see them. See `.orc/check/bones.json` for all of them. After review, `orc check --accept-bones` keeps each stretch of steps in `plays/bones-kept.json`. A change of play, actor, file, joint, rule or direction, an extra step or a larger excess fails the check. With only old counts every fault is new.
 
 Run `orc bones --play NAME --json` to find the step and the joint. A full `orc check` repeats this on kept plays. Inspect the worst step with its neighbours. Only for a deliberate move, copy `play`, `actor`, `file`, `joint`, `rule` and `side` from the finding into a row of the array in `plays/bones.json`, with a numeric `limit` in the same units and a specific `reason`.
 

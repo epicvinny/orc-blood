@@ -18,6 +18,7 @@ For those who change the engine: whoever changes something that a game notices w
 - A copy with `crown` may be its picture from the start, if it throws no shadow. When planted copies ask for too much room, the message says how much.
 - `Mesh.leaf(corner, open, thin)` tells how much of the sky a leaf sees past its own plant and how much light goes through it. The depth of such a plant mirrors less sky, its leaves are read a little sharper, and the rim of a round twig no longer counts as the back of a leaf.
 - The play judge knows the ground under both feet of an actor whom his recordings lead. It took the level of his body for it, and on a slope found feet in the ground that stood on it.
+- `orc bones --play` compares a led walk with its own recording, allows for blends and slopes, and checks for a loose landing, too long a flight or two quick changes of step. Loose cloth and fingers closing on a grip no longer count as bad turns.
 - Somebody whom his recordings lead and who has come to rest sets a foot right that stands beside its place, one after the other.
 - On a descent the swinging foot follows the ground as soon as it clears the edge. The share of bend in `Legs.give` applies to slopes as well.
 - On a slope a foot that has just landed bears the runner before it lifts again. With little `Legs.give` its leg counted as stretched at once, and he floated for a few steps.
@@ -27,6 +28,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc bones FILE.glb --play PLAY --posture MEASURES.json` checks the final pose of a runner after each step, including the planted feet and, when given, the swing of the arms against the legs.
 ### Breaks
 
+- `orc check` compares movement faults by actor, joint, rule, direction and stretch of steps. The old counts in `plays/bones-kept.json` leave every fault new. Review the pictures and run `orc check --accept-bones` to keep the stretches. The check lists up to ten new or worse faults with the command to see each one.
 - A full `orc check` used to let a kept play pass with bad final poses. It now runs the play judge at every step. Run `orc bones --play NAME` to find the worst step. Fix the movement, or name an intentional exception with its reason in `plays/bones.json`. Games with figures need the current `orc_inspect` export.
 
 ### New

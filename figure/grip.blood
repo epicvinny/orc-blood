@@ -34,6 +34,10 @@ fn Body.fingers(b: Body, who: Person, corners: [model.Vec3], hold: [u64], extra:
 
 fn Fingers.covered(f: Fingers, b: Body, s: Sample, n: u64) -> bool {
     for root in s.over { if b.hangs_on(n, root) { return true } }
+    f.gripping(s, n)
+}
+
+fn Fingers.gripping(f: Fingers, s: Sample, n: u64) -> bool {
     if f.hands.is_empty() || f.hands[n] == NOWHERE { return false }
     for h in s.loads { if !h.passing && h.on == f.hands[n] { return true } }
     false
@@ -115,6 +119,7 @@ fn Fingers.inspect(f: Fingers, b: Body, s: Sample, shapes: [CarriedShape], mut r
         let z = along(h.at, model.Vec3 { z: 1.0 })
         let least = x.dot(x).min(y.dot(y)).min(z.dot(z))
         let mirrored = x.cross(y).dot(z) < 0.0
+        let (near, pads, joint) = (1.0e9f32, 0u64, h.on)
         for tip in f.tips {
             if tip.hand != h.on { continue }
             let name = b.model.nodes[tip.node].name
@@ -129,7 +134,15 @@ fn Fingers.inspect(f: Fingers, b: Body, s: Sample, shapes: [CarriedShape], mut r
                 if !r.missing.contains(lack) { r.missing.push(lack) }
                 continue
             }
-            r.limit(s.step, name, "grip on ${shape.file}", gap * 1000.0, -3.0, 5.0, "mm", if gap < 0.0 { "goes inside ${shape.file}" } else { "does not reach ${shape.file}" }, 0, true)
+            pads += 1
+            if gap < near { near = gap ; joint = tip.node }
+        }
+        if pads == 0 { continue }
+        // Several fingers wrap around a grip. The hand is clear of it only when even the nearest pad is clear.
+        if pads > 1 {
+            r.limit(s.step, b.model.nodes[h.on].name, "grip on ${shape.file}", near * 1000.0, -1.0e9, 5.0, "mm", "loses its grip on ${shape.file}", 0, true)
+        } else {
+            r.limit(s.step, b.model.nodes[joint].name, "grip on ${shape.file}", near * 1000.0, -3.0, 5.0, "mm", if near < 0.0 { "goes inside ${shape.file}" } else { "does not reach ${shape.file}" }, 0, true)
         }
     }
 }

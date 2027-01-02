@@ -9,7 +9,7 @@ function pack(track, actor, step) {
   if (!clips.includes(actor.clip)) clips.push(actor.clip);
   const held = actor.held.filter((h) => h.file);
   track.unshaped += actor.held.length - held.length;
-  const row = new Float32Array(45 + (actor.over?.length ?? 0) + (legs ? 14 : 0) + 24 * joints.length + held.length * 13);
+  const row = new Float32Array(46 + (actor.over?.length ?? 0) + (legs ? 16 : 0) + 24 * joints.length + held.length * 13);
   row.set([step, ...place, ...world, size, yaw, clips.indexOf(actor.clip), second, length, +still, legs?.much ?? 0, legs?.aloft ?? 0, legs ? 2 : 0]);
   // Earlier games do not send a camera weight. Keep the time and the excess in their ranking.
   if (actor.screen === undefined) track.noCamera = true;
@@ -20,10 +20,16 @@ function pack(track, actor, step) {
   else track.noTiming = true;
   if (!actor.over) track.noLayers = true;
   const over = actor.over ?? [];
-  row[43] = over.length;
-  row.set(over, 44);
-  let k = 44 + over.length;
-  if (legs) for (const foot of [legs.left, legs.right]) { row.set(foot.slice(0, 7), k); k += 7; }
+  // A cut carries the old pose across even when the next cue comes in at full weight.
+  // Allow a quarter second for that handover. Speeds still see every step of it.
+  const share = actor.share ?? 1;
+  if (track.rows.length && actor.clip !== track.cues.at(-1) && share >= 0.99) track.cut = step;
+  const since = step - (track.cut ?? -15);
+  row[43] = Math.min(share, 0.5 + since / 30);
+  row[44] = over.length;
+  row.set(over, 45);
+  let k = 45 + over.length;
+  if (legs) for (const foot of [legs.left, legs.right]) { row.set(foot.slice(0, 8), k); k += 8; }
   for (const j of joints) { row.set(j.pose, k); row.set(j.raw, k + 12); k += 24; }
   row[k++] = held.length;
   for (const h of held) {
@@ -57,7 +63,10 @@ export function review(module, track, read) {
   const r = JSON.parse(i.text('orc_review', ...args));
   if (r.what) throw new GameError(r.what, r.fix);
   if (r.person && r.steps !== rows.length) throw new GameError('the viewer lost a pose', 'Check the track length.');
-  for (const f of r.faults) f.clip = cues[f.step - first];
+  for (const f of r.faults) {
+    f.clip = cues[f.step - first];
+    for (const v of f.readings) v.clip = cues[v.step - first];
+  }
   return { actor, file, first, last, unshaped, ...(track.noCamera && { noCamera: true }), ...(track.noSupport && { noSupport: true }), ...(track.noTiming && { noTiming: true }), ...(track.noLayers && { noLayers: true }), ...r };
 }
 

@@ -20,6 +20,7 @@ pub struct Judged { pub person: bool, pub jerks: Vec<Jerk> = [], pub tall: f32, 
 /// From where on something is said. As shares of its height: `INTO` a weapon or a shield goes into it, `PRESSED` a hand or a shin, for flesh gives way; `FALLS` its weight is beside its feet.
 priv const INTO: f32 = 0.010
 priv const PRESSED: f32 = 0.016
+const SKIN_STEP: f32 = 0.008
 /// Two things in two hands are in one place from so near on: about as far as the dots on them lie from each other.
 priv const CLASHES: f32 = 0.010
 priv const FALLS: f32 = 0.040
@@ -95,7 +96,7 @@ fn Body.judge(b: Body, loads: [Load], metres: f32, grips: bool = false) -> Optio
         }
     }
     let of: Vec<u64> = [if h == NOWHERE { NOWHERE } else { who.of[h] } for h in hold]
-    let fine = tall * 0.008
+    let fine = tall * SKIN_STEP
     let all: Vec<Dot> = []
     for n in b.model.nodes {
         let .Some(which) = n.mesh else { continue }
@@ -547,16 +548,26 @@ priv fn Judge.told(j: Judge, b: Body, loads: [Load], clip: str, f: Found, second
 
 /// A play supplies its loads in world space, including the journey from one hand to another.
 /// Keep the same joint limits and fitted skin as a clip.
-fn Judge.check_pose(j: Judge, b: Body, places: [model.Affine], now: [Now], step: u64, scale: f32, mut out: Review) {
-    for f in j.look(b, places, now, []) {
+fn Judge.check_pose(j: Judge, b: Body, s: Sample, now: [Now], recorded: [Now], mut out: Review) {
+    for f in j.look(b, s.final_pose, now, []) {
         let joint = b.model.nodes[j.who.pieces[f.of].node].name
         if f.rule is .Joint(way) {
             let p = j.who.pieces[f.of]
             let rule = match way { .Aside => "side bend", .Bend => "bend", .Twist => "twist", .Lift => "lift" }
-            out.limit(step, joint, rule, f.much, f.least, f.most, "degrees", "${called_joint(p)} ${wrong_way(p.limb, way, f.much > f.most)}")
+            let (lo, hi) = (f.least, f.most)
+            if !recorded.is_empty() {
+                let tilt = if p.limb == .Foot { 57.29578 * s.slope(p.side) } else { 0.0f32 }
+                let slack = SPARE + tilt + 180.0 * s.blend()
+                for a in bends(p, recorded[f.of].axes, recorded[p.up].axes, recorded[j.who.pieces[p.up].up].axes, j.leans[f.of]) {
+                    if a.way == way { lo = lo.min(a.much - slack) ; hi = hi.max(a.much + slack) }
+                }
+            }
+            out.limit(s.step, joint, rule, f.much, lo, hi, "degrees", "${called_joint(p)} ${wrong_way(p.limb, way, f.much > hi)}")
         } else if f.rule == .Pressed {
+            // Two sampled surfaces can disagree by one sample spacing at a grazing contact.
             let other = called_piece(j.who.pieces[f.other])
-            out.limit(step, joint, "into $other", f.much * scale, 0.0, f.most * scale, "m", "goes into $other")
+            let deep = if recorded.is_empty() { f.most } else { (f.most + SKIN_STEP * j.tall).max(j.deepest(recorded, f.of, f.other).0 + 0.01 * j.tall) }
+            out.limit(s.step, joint, "into $other", f.much * s.size, 0.0, deep * s.size, "m", "goes into $other")
         }
     }
 }

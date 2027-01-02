@@ -108,6 +108,78 @@ test "a partial stride, a change of gait, exactly half the support, and a jump a
     assert r.faults.is_empty()
 }
 
+test "a led stance ends with its mark, a lost one ends early, flight follows the recording" {
+    let (r, b) = (Review {}, Bearing {})
+    let t = StepTiming { gait: 1000001, left: 0.2, flight: 3.0 / 60.0 }
+    for i in 1..=11u64 {
+        let down = i == 2 || i == 4 || i == 5
+        let end = i == 3 || i > 6
+        b.follows(i, StepTiming { left: if end { 0.0 } else { t.left }, on_left: down, on_right: i < 4 || i == 6, ..t }, 0.0, "left", "right", mut r)
+    }
+    assert r.faults.len() == 2
+    assert r.faults[0].rule == "short landing" && r.faults[0].step == 6 && r.faults[0].planted == 4 && r.faults[0].count == 1
+    assert r.faults[1].rule == "long flight" && r.faults[1].step == 11 && r.faults[1].most == 3.0 && r.faults[1].count == 2
+}
+
+test "two quick changes of stride count once, a later change and a jump break the pair" {
+    let (r, b) = (Review {}, Bearing {})
+    for i in 1..=40u64 {
+        let gait = if i < 3 || i >= 17 && i < 32 || i >= 36 { 1000001u64 } else { 1000002u64 }
+        b.follows(i, StepTiming { gait, on_left: true }, if i == 34 { 1.0 } else { 0.0 }, "l", "r", mut r, i)
+    }
+    assert r.faults.len() == 1 && r.faults[0].rule == "gait changes"
+    assert r.faults[0].step == 17 && r.faults[0].count == 1 && r.faults[0].much == 14.0
+    let plan = Bearing {}
+    for cue in [1u64, 2, 3] { plan.follows(cue, StepTiming { gait: 2, on_right: true }, 0.0, "l", "r", mut r, cue) }
+    assert r.faults[0].count == 2
+}
+
+test "the same low and wide recording is sound, cloth is free, a real departure still counts" {
+    let b = of(doll(OURS, []))?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let s = Sample { step: 1, root: model.Vec3 {}, world: model.Trs {}.to_affine(), size: 1.0, yaw: 0.0, cue: 1, second: 0.0, length: 1.0, still: false, feet: [], plant: 0.0, air: 0.0, final_pose: rest.clone(), recording: rest.clone(), loads: [], timing: StepTiming { gait: 1000000, on_left: true } }
+    s.recording[0].m[7] -= 0.26
+    s.recording[1].m[11] += 0.6
+    s.recording[4].m[3] += 0.3
+    s.recording[7] = rest[7].times(model.Trs { turn: tip(50.0) }.to_affine())
+    s.final_pose = s.recording.clone()
+    s.final_pose[15] = rest[15].times(model.Trs { turn: round(120.0) }.to_affine())
+    let next = s.clone()
+    next.step = 2 ; next.second = 1.0 / 60.0 ; next.root.z = 0.08
+    let ok = b.review([s.clone(), next.clone()], [])?
+    assert !(ok.faults.any { f => f.rule == "lean" || f.rule == "spread" || f.rule == "side bend" || f.rule == "start height" || f.rule == "off clip" })
+    next.final_pose[0].m[7] += 0.21
+    next.final_pose[2] = rest[2].times(model.Trs { turn: tip(85.0) }.to_affine())
+    let wrong = b.review([s.clone(), next.clone()], [])?
+    assert wrong.faults.any { f => f.rule == "off clip height" }
+    assert wrong.faults.any { f => f.rule == "off clip" && f.joint == "head" }
+    assert wrong.faults.any { f => f.rule == "speed" && f.joint == "head" }
+    next.share = 0.5
+    let blend = b.review([s, next], [])?
+    assert !(blend.faults.any { f => f.rule == "off clip height" || f.rule == "off clip" })
+    assert blend.faults.any { f => f.rule == "speed" && f.joint == "head" }
+}
+
+test "feet use their own ground and the support has to be under the shoe" {
+    let b = of(doll(OURS, []))?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let pad = Support { at: p3(0.1, 0.0, 0.0), up: p3(0.0, 1.0, 0.0), beat: 0.0 }
+    let s = Sample { step: 1, root: model.Vec3 {}, world: model.Trs {}.to_affine(), size: 1.0, yaw: 0.0, cue: 1, second: 0.0, length: 1.0, still: false, feet: [pad, pad], plant: 1.0, air: 0.0, final_pose: rest.clone(), recording: rest.clone(), loads: [], timing: StepTiming { gait: 1000001, on_left: true, on_right: true } }
+    s.feet[0].at = p3(1.0, 0.3, 0.0)
+    let far = b.review([s.clone()], [])?
+    assert !(far.faults.any { f => f.rule == "sole" || f.rule == "toes" })
+    s.feet[0].at = p3(0.1, 0.02, 0.0)
+    s.feet[0].up = p3(0.35, 0.937, 0.0)
+    let slope = b.review([s.clone()], [])?
+    assert !(slope.faults.any { f => f.rule == "sole" })
+    s.feet[0].at.y = 0.15
+    let sunk = b.review([s], [])?
+    assert sunk.faults.any { f => f.rule == "sole" && f.joint == "leg.L.foot" }
+    assert !(sunk.faults.any { f => f.rule == "sole" && f.joint == "leg.R.foot" })
+}
+
 test "a slide reports the mark of its worst example and counts the whole track" {
     let r = Review {}
     for (step, distance, planted) in [(3u64, 0.12f32, 1u64), (8, 0.23, 6), (11, 0.08, 10)] {
@@ -115,6 +187,7 @@ test "a slide reports the mark of its worst example and counts the whole track" 
     }
     assert r.faults.len() == 1
     assert r.faults[0].count == 3 && r.faults[0].step == 8 && r.faults[0].planted == 6
+    assert r.faults[0].readings.len() == 3 && r.faults[0].readings[2].step == 11 && r.faults[0].readings[0].planted == 1
 }
 
 test "a change of recording or a raised foot releases the mark even under a held support target" {
@@ -204,6 +277,33 @@ test "in a play the planted hips and the recording can be far apart even when bo
     assert (try b.review(all, [])) is .Err(_)
 }
 
+test "a fast turn in the take is allowed in that direction but not in reverse" {
+    let b = of(doll(OURS, []))?
+    let rest: Vec<model.Affine> = []
+    b.model.places(b.model.rest_pose(), mut rest)
+    let track: Vec<Sample> = []
+    for i in 0..5u64 {
+        let take = rest.clone()
+        if i == 3 { take[2] = model.Trs { move_by: stand_of(2), turn: round(40.0) }.to_affine() }
+        track.push(Sample { step: i + 1, root: model.Vec3 {}, world: model.Trs {}.to_affine(), size: 1.0, yaw: 0.0,
+            cue: 2, second: i.to_f32() / 60.0, length: 1.0, still: false, feet: [], plant: 0.0, air: 0.0, final_pose: take.clone(), recording: take, loads: [] })
+    }
+    // A pitch of the hips is still the same pitch when seen from the side.
+    for s in mut track {
+        s.world = model.Trs { turn: round(90.0) }.to_affine()
+        s.yaw = 1.5707963
+        if s.step == 4 {
+            s.recording[0] = model.Trs { move_by: stand_of(0), turn: bow(25.0) }.to_affine()
+            s.final_pose[0] = s.recording[0]
+        }
+    }
+    let following = b.review(track, [])?
+    assert !(following.faults.any { f => f.rule == "speed" || f.rule == "jerk" })
+    track[3].final_pose[2] = model.Trs { move_by: stand_of(2), turn: round(-40.0) }.to_affine()
+    let reversed = b.review(track, [])?
+    assert reversed.faults.any { f => f.joint == "head" && f.rule == "speed" }
+}
+
 test "mirrored fingers close together, an extension on either hand and a curled toe are named" {
     let m = doll(OURS, [])
     for (name, parent) in [("LeftIndex1", 5u64), ("RightIndex1", 8u64), ("LeftToe", 11u64)] {
@@ -244,6 +344,15 @@ test "mirrored fingers close together, an extension on either hand and a curled 
     assert contact.faults.len() == 2
     assert contact.faults[0].much == 5.0 && contact.faults[1].much == -4.0
     assert contact.faults[0].count == 1 && contact.faults[1].count == 1
+    let both = Fingers { tips: [Fingertip { node: 17, hand: 8, pad: [model.Vec3 {}] }, Fingertip { node: 18, hand: 8, pad: [model.Vec3 {}] }] }
+    let holding = Review {}
+    for z in [-0.009f32, 0.02] {
+        let here = s.clone()
+        here.final_pose[17] = model.Trs { move_by: p3(0.0, 0.0, z) }.to_affine()
+        here.final_pose[18] = model.Trs { move_by: p3(0.0, 0.0, 0.03) }.to_affine()
+        both.inspect(b, here, [shape.clone()], mut holding)
+    }
+    assert holding.faults.len() == 1 && holding.faults[0].joint == "arm.R.hand" && holding.faults[0].much == 20.0
     s.loads[0].passing = true
     let free = b.review([s], [shape])?
     assert free.faults.any { f => f.rule == "off clip" && f.joint == "RightIndex1" }
