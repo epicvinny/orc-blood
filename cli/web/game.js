@@ -8,7 +8,7 @@ import { Talks, VOICES } from './voice.js';
 export const ABI = 1;
 export const STEPS = 60;      // steps in a second of game time
 export const MUST = ['orc_abi', 'orc_about', 'orc_new', 'orc_step', 'orc_draw', 'orc_commands', 'orc_clear', 'orc_numbers', 'orc_camera', 'orc_problem', 'orc_free'];
-export const MAY = ['orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_first_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
+export const MAY = ['orc_batch', 'orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_first_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
 const PAIRS = [['orc_want', 'orc_file'], ['orc_job', 'orc_run_job'], ['orc_run_job', 'orc_job_done'], ['orc_job_done', 'orc_job'], ['orc_file', 'orc_want'], ['orc_sounds', 'orc_sound'], ['orc_sound', 'orc_heard'], ['orc_heard', 'orc_sounds'], ['orc_save', 'orc_load'], ['orc_load', 'orc_save'], ['orc_tell', 'orc_asks'], ['orc_asks', 'orc_tell'], ['orc_wire', 'orc_receive'], ['orc_receive', 'orc_send'], ['orc_send', 'orc_wire']];
 /** So many bytes a message between a game and its server may have, as in kit/game.blood. */
 export const MOST_MESSAGE = 1100;
@@ -127,7 +127,9 @@ export class Instance {
       if (n <= this.room) return this.bytes(this.out, n);
       this.call('blood_free', this.out, this.room);
       this.room = 0;
-      const more = Math.ceil(n * 1.5 / 16) * 16;
+      // The large block of first uploads is not the size of a normal picture.
+      const once = name === 'orc_commands' && n >= WAITING && this.has('orc_batch');
+      const more = Math.ceil(n * (once ? 1 : 1.5) / 16) * 16;
       this.out = this.alloc(more);
       this.room = more;
     }
@@ -691,19 +693,37 @@ export class Game {
   // The shapes of models and decoded pictures wait among the commands for the next picture. Many large ones would outgrow the memory
   // a game can have, so whoever has a card (`flush`) takes them on the way, and whoever has none and looks at no picture lets them go (`drops`).
   handOver() {
-    if (!(this.flush || this.drops) || this.waits() < WAITING) return;
-    const stream = this.drops ? null : this.taken();
+    if (!(this.flush || this.drops)) return;
+    // Leave little waiting beside the first picture's own uploads.
+    const limit = this.steps === 0 && this.i.has?.('orc_batch') ? 1048576 : WAITING;
+    if (this.waits() < limit) return;
+    const streams = this.drops ? [] : this.batches();
     this.clear();
     // whoever takes it may need a moment for it, and `settle` waits for that
-    if (stream) this.flushing = this.flush(stream);
+    let work;
+    for (const stream of streams) work = work?.then ? work.then(() => this.flush(stream)) : this.flush(stream);
+    this.flushing = work;
+  }
+  /** Complete streams in their original order. No second copy of the whole scene in the game. */
+  batches() {
+    if (!this.i.has?.('orc_batch')) return [this.taken()];
+    const streams = [];
+    for (let left = this.long(), index = 0; left || !index; index++) {
+      const n = this.i.call('orc_batch', this.h, index, 16, 0) >>> 0;
+      if ((!n && left) || n > left || index >= 4096) throw new GameError('the batches do not fit the drawing commands', 'orc_batch must give orc_commands in order, in at most 4096 complete streams.');
+      streams.push(this.taken(n, index));
+      left -= n;
+    }
+    return streams;
   }
   /** The commands as a copy. The room for them in the game is as large as they are and is free again at once: `receive` would keep half as much again. */
-  taken() {
-    const n = this.long(), size = Math.max(1, n), at = this.i.alloc(size);
-    if (this.i.call('orc_commands', this.h, at, n) >>> 0 > n) throw new GameError('the drawing commands get longer each time they are asked for', 'orc_commands has to give the same until orc_clear: write commands only in orc_draw, orc_file and orc_job_done.');
-    const stream = copyBytes(this.i.bytes(at, n), this.i, 'drawing commands');
-    this.i.call('blood_free', at, size);
-    return stream;
+  taken(n = this.long(), index) {
+    const size = Math.max(1, n), at = this.i.alloc(size);
+    try {
+      const got = index === undefined ? this.i.call('orc_commands', this.h, at, n) : this.i.call('orc_batch', this.h, index, at, n);
+      if ((got >>> 0) !== n) throw new GameError(`the drawing commands get ${(got >>> 0) > n ? 'longer' : 'shorter'} each time they are asked for`, 'orc_commands and orc_batch have to give the same until orc_clear: write commands only in orc_draw, orc_file and orc_job_done.');
+      return copyBytes(this.i.bytes(at, n), this.i, 'drawing commands');
+    } finally { this.i.call('blood_free', at, size); }
   }
   /** The tools' way with files and jobs: everything that is wanted is there before the next step. `read(path)` gives
    *  bytes or null, at once or as a promise. True when there was anything to do. */

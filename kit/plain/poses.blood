@@ -33,7 +33,7 @@ priv fn pose_numbers(mut out: std.bytes.Bytes, numbers: [f32]) {
 
 fn Stage.poses<G: kit.Game>(mut s: Stage<G>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
-    out.push_u32_le(2)
+    out.push_u32_le(3)
     if G.figures().is_empty() { out.push_u32_le(0) ; out.push_u32_le(0) ; return out }
     let p = s.run.picture(1.0, s.measured())
     s.order.shows(places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps))
@@ -153,6 +153,9 @@ fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.B
         out.push_u32_le(g.body.model.nodes.len().to_u32())
         let share = screen_share(p.camera, s.at, g.tall * g.figure.size, aspect)
         pose_numbers(mut out, [s.at.x, s.at.y, s.at.z, s.yaw, g.figure.size, g.low, g.tall, share])
+        let f = a.support_frame()
+        out.push_u32_le(f.index)
+        pose_numbers(mut out, [f.at.x, f.at.y, f.at.z, f.turn.x, f.turn.y, f.turn.z, f.turn.w, f.rides.x, f.rides.y, f.rides.z])
         pose_numbers(mut out, g.figure.stands().m)
         if s.legs is .Some(l) {
             out.push_u32_le(1)

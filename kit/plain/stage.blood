@@ -48,8 +48,7 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
         painter.clusters.motion = painter.shared.want.motion
         painter.clusters.fixed = G.cluster_depth()
     }
-    let roots: Vec<kit.Cluster> = if G.clusters() { run.game.planted() } else { [] }
-    if G.clusters() && (painter.clusters.fixed || (roots.any { c => c.occlusion })) { painter.require_frame(kit.FrameTargets { pyramid: true }) }
+    if G.clusters() && painter.clusters.fixed { painter.require_frame(kit.FrameTargets { pyramid: true }) }
     // A monitor writes depth in the light pass. Only read the main depth when it is final.
     if !G.monitors() && (G.shadows(level) == .Cinema || G.shadows(level) == .High) && painter.has_form() {
         painter.contact = SHADOW_CONTACT_WGSL.clone()
@@ -61,13 +60,17 @@ fn open<G: kit.Game>(seed: u64, level: u32) -> Stage<G> {
     let about = G.about()
     let coats = G.surface_layers()
     if !coats.is_empty() { painter.coatings(move coats, about.models(), G.figures()) }
-    if G.mapped_meshes() {
-        let shapes = G.meshes(l)
-        painter.map_shapes(shapes, about.models().len())
-        painter.prepare(shapes)
-    } else { painter.prepare(G.meshes(l)) }
+    let shapes = G.meshes(l)
+    if G.mapped_meshes() { painter.map_shapes(shapes, about.models().len()) }
+    painter.first_meshes(move shapes)
+    // The mesh lists and their planted copies need not live together.
     if G.clusters() {
         painter.clusters.built = run.game.assemblies()
+        let roots = run.game.planted()
+        if !painter.shared.want.pyramid && (roots.any { c => c.occlusion }) {
+            painter.require_frame(kit.FrameTargets { pyramid: true })
+            painter.range_pipelines()
+        }
         painter.roots(mut roots, about.models().len())
     }
     if G.mapped_meshes() { painter.map_pipelines() }
@@ -395,9 +398,17 @@ pub fn commands<G: kit.Game + std.Storable>(h: u64, mut out: [u8]) -> u32 {
     std.hot.box_put(h, move s)
     n
 }
+/// The same commands in complete batches, for hosts with little space.
+pub fn batch<G: kit.Game + std.Storable>(h: u64, index: u32, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Stage<G>>(h)
+    let n = s.painter.batch(index.to_u64(), mut out, kit.Game.clusters<G>())
+    std.hot.box_put(h, move s)
+    n
+}
 pub fn clear<G: kit.Game + std.Storable>(h: u64) {
     let s = std.hot.box_take<Stage<G>>(h)
     s.painter.out.clear()
+    if !s.painter.opening.is_empty() { s.painter.opening.clear() }
     if !s.painter.sheets.is_empty() { s.painter.requests.clear() }
     if kit.Game.clusters<G>() { s.painter.clusters.clear() }
     std.hot.box_put(h, move s)

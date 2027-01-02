@@ -14,6 +14,7 @@ For those who change the engine: whoever changes something that a game notices w
 - A copy with `crown` may be its picture from the start, if it throws no shadow. When planted copies ask for too much room, the message says how much.
 - `Mesh.leaf(corner, open, thin)` tells how much of the sky a leaf sees past its own plant and how much light goes through it. The depth of such a plant mirrors less sky, its leaves are read a little sharper, and the rim of a round twig no longer counts as the back of a leaf.
 - On a descent the swinging foot follows the ground as soon as it clears the edge. The share of bend in `Legs.give` applies to slopes as well.
+- On a slope a foot that has just landed bears the runner before it lifts again. With little `Legs.give` its leg counted as stretched at once, and he floated for a few steps.
 - During a pivot a swinging heel gives the standing shin room to pass. The foot carrying the weight stays put.
 - A reaching arm swings into place without a change of roll throwing the elbow across the body. A swinging heel stays clear of the hip and the knee returns to its recorded bend as a step ends.
 
@@ -29,6 +30,7 @@ For those who change the engine: whoever changes something that a game notices w
 - `orc check` shows ten movement faults and keeps the full list in `.orc/check/bones.json`. After review, `orc check --accept-bones` sets the count each play may have. Without a kept count it may have none.
 - `orc speed --start` opens the live page twice. It times the first picture and first smooth second. Use `--json` for individual files, memory, worker and pipeline times.
 - The live page prepares its first render pipelines in parallel while files arrive. It still takes every file in order before play.
+- Large scenes release meshes as they load. With the optional `orc_batch` export the page can take these commands in smaller parts. See the kit guide.
 
 - `orc see PLAY --around --near JOINT` marks close views blocked by something nearer. The cameras keep their places in a film.
 
@@ -227,6 +229,9 @@ For those who change the engine: whoever changes something that a game notices w
 - `.High(much)` in a `.GoWith` of `orc make` says how high the feet go: 1 as they do by themselves, 2 for a runner who throws his heels up to his seat, 0.6 for somebody who shuffles. No knee folds further than people's do, however high.
 
 ### Mended
+
+- The play judge measures a foot against the solid beneath it, including a turn of that solid. With no matching solid it uses the distance the walker was carried. Use `Actor.supported_by` after a manual step. Actors following a walker already keep the support.
+- Shallow rivers show the colours of the stones. Absorption follows the bent light path to the visible bed and back through the surface.
 
 - The play judge releases a foot when the recorded sole lifts, the heel rises, a new step starts or the clip changes. A long action can no longer drag an old footprint through the next one.
 - Rivets, edges and other curves smaller than a pixel sparkled in the sun. They now get as dull as all their sides together would look.

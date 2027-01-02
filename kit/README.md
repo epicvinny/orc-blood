@@ -95,6 +95,17 @@ let seen = eyes.sees(at, yaw, kit.Prey { at: hero.at, seen_scale: scale }, level
 `Prey.seen_scale` multiplies both sight distances. It defaults to 1, stops at 2 and hides the target for zero, negative or non-finite values.
 
 ## A game
+
+For a game with many large meshes the page can take the first uploads in
+parts, using less temporary memory. Keep the ordinary `orc_commands` export
+and add this one in the game package (with the name of your game type).
+
+```blood
+@export("orc_batch")
+pub fn orc_batch(h: u64, index: u32, mut out: [u8]) -> u32 {
+    plain.batch<Play>(h, index, mut out)
+}
+```
 A struct called `Play` that implements `kit.Game`: `about`, `meshes`, `start`, `step`, `draw`, `state`, `numbers`, `auto`. A whole one, with a lift, a turning wheel and a player of its own that wins: [`example/game/game.blood`](example/game/game.blood). `web.blood` beside it holds the host exports ([cli/CONTRACT.md](../cli/CONTRACT.md)) used by the built-in browser runner, `orc`, or any other host; copy it as it is.
 
 - **Move the solids first, then the walker, then the camera.** Keep the order of the list from step to step: the walker remembers by number what it stands on, and goes along with it. If you make the list anew, as with only what is near on a large map, tell the walker right after it: `hero.relists(old, new)`.
@@ -938,7 +949,7 @@ The ten views normally leave out words, signs and bars. Give `--words` to keep t
 
 The text gives the worst example in each direction per joint, rule and continuous track, with a count. `--json` gives the whole list in `faults`. Each track has peak deviations in degrees for every joint, height differences and the measured strides. Tracks follow the actor number and file in the picture. An absence, a file change or a jump of more than a body length starts a new one. Keep the order of actors stable. The main cue is sampled alone at its own time, before the other layers, aiming and foot placement. A large change can be quite deliberate.
 
-Judge the gait on level ground first. Foot targets and their normals give local contact planes. Without targets the origin gives a flat floor. The tool measures motion of the planted sole in world space. A moving platform needs a look in the picture. A mesh fitted to a body part includes its armour. Samples on the carried meshes can miss narrow contacts. The recorded height, bend and gait ranges are guides for ordinary walking and running, including 94 to 99 percent of standing height over a stride and about 30 percent flight in a run. The two fastest rows, at 5 and 6 m/s, are estimates. See `figure/gait.blood` for the table and tolerances. Figures need names identifying two hands, two feet and a head. Missing links and groups without individual skeletons are reported as unchecked.
+Judge the gait on level ground first. Foot targets and their normals give local contact planes. Without targets the origin gives a flat floor. The tool measures a planted sole relative to the solid under the walker, including its turn. Use the full list in the same order in `treads` or `treads_on`. For a body moved by `step`, call `man.supported_by(walker, solids)` after it. With no matching solid only the movement in `walker.rides` is taken out. The footprint ends at a change of support, recording or stance, a lifted sole in either pose or a heel over 10 cm above its resting height. A mesh fitted to a body part includes its armour. Samples on the carried meshes can miss narrow contacts. The recorded height, bend and gait ranges are guides for ordinary walking and running, including 94 to 99 percent of standing height over a stride and about 30 percent flight in a run. The two fastest rows, at 5 and 6 m/s, are estimates. See `figure/gait.blood` for the table and tolerances. Figures need names identifying two hands, two feet and a head. Missing links and groups without individual skeletons are reported as unchecked.
 
 The score adds up the relative excess at each bad step times the standing height as a fraction of the screen, divided by 60 for seconds. A figure outside the view adds nothing. This estimates visibility without testing what hides it. The worst measurement keeps its own step. Earlier games give every figure full weight until `orc upgrade`.
 
