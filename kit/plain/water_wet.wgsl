@@ -7,6 +7,7 @@
 @group(2) @binding(7) var soft_: sampler;
 @group(2) @binding(8) var repeated: sampler;
 @group(2) @binding(9) var bed: texture_2d<f32>;
+@group(2) @binding(10) var stream: texture_2d<f32>;
 
 struct Film {
   @builtin(position) at: vec4f,

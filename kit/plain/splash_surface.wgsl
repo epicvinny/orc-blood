@@ -20,8 +20,6 @@ fn surface(i: i32, side: i32, cell: f32) -> vec4f {
   let p = vec2i(pixel.xy) - 256;
   let d = max(abs(p.x), abs(p.y));
   let at = info[0].zw + (vec2f(p) + 0.5) * 0.025;
-  let dx = dpdx(at);
-  let dy = dpdy(at);
   if (d >= 250) { return vec4f(0.0); }
   var v = surface(256 * 512 + 256 + p.x + p.y * 512, 512, 0.025);
   if (d < 63) {
@@ -33,6 +31,7 @@ fn surface(i: i32, side: i32, cell: f32) -> vec4f {
   let q = floor(at * 34.0);
   let seed = fract(vec3f(q.xyx) * vec3f(0.1031, 0.11369, 0.13787));
   let grain = fract(dot(seed, seed.yzx + 19.19));
-  let white = foam_at(at, info[1].xy, v.w * (0.44 + 1.25 * grain), 0.0, info[1].z, dx, dy);
-  return vec4f(v.xy + white.lean, v.z, white.cover * 2.2) * (1.0 - smoothstep(224.0, 250.0, f32(d)));
+  // Only how much there is. The sheet that reads it knows what foam looks like.
+  let white = saturate(v.w * (0.44 + 1.25 * grain));
+  return vec4f(v.xy, v.z, white * 2.2) * (1.0 - smoothstep(224.0, 250.0, f32(d)));
 }

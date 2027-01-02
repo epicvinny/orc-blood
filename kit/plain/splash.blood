@@ -18,7 +18,7 @@ priv fn Painter.prepare_ripples(mut p: Painter) {
         p.out.buffer(b + 2 + i, 16 + (512 * 512 + 256 * 256) * 16, render.STORAGE)
     }
     p.out.layout(b + 6, [.Storage, .Storage])
-    p.out.shader(b + 7, "$FOAM_WGSL$SPLASH_SURFACE_WGSL")
+    p.out.shader(b + 7, SPLASH_SURFACE_WGSL)
     p.out.pipeline(b + 8, render.Pipeline { shader: b + 7, layouts: [b + 6], targets: [.Rgba16Float], cull: 0, blend: 2 })
     for i in 0..2u32 {
         p.extra(32, [b + 4 + i, b + 1, b, b + 2 + i, b + 3 - i])
