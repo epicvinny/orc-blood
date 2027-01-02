@@ -795,6 +795,29 @@ pub fn Actor.footfalls(a: Actor) -> Vec<Footfall> { if a.strider is .Some(s) { s
 /// Where his body is: a little behind the walker, and over a stair on an even line. For a camera that goes along with him.
 pub fn Actor.place(a: Actor) -> Vec3 { a.at }
 
+/// The times a gait allows in seconds, and which feet really bear weight this step.
+/// A zero gait means there is no reference, for instance in a jump.
+@derive(Copy, Eq)
+pub struct StepTiming {
+    pub gait: u32 = 0
+    pub left: f32 = 0.0, pub right: f32 = 0.0, pub flight: f32 = 0.0
+    pub on_left: bool = false, pub on_right: bool = false
+}
+/// Called only for inspection. The two feet are half a round apart. At walking
+/// speed the times they stand overlap. At a run there is a gap instead.
+pub fn Actor.step_timing(a: Actor, seen: Seen) -> StepTiming {
+    let .Some(s) = a.strider else { return StepTiming {} }
+    let .Some(l) = seen.legs else { return StepTiming {} }
+    if s.aloft || !s.goes || l.much < 0.5 || s.pace < 0.3 || s.legs.gaits.is_empty() { return StepTiming {} }
+    let shares = s.legs.shares(s.pace)
+    let k = 0u64
+    for i in 1..shares.len() { if shares[i] > shares[k] { k = i } }
+    let g = s.legs.paces(s.pace, if a.tall > 0.0 { a.tall / 1.8 } else { 1.0 })
+    let time = 1.0 / (g.rounds * (1.0 + (HURRIES * s.brakes).min(0.6)))
+    StepTiming { gait: k.to_u32() + 1, left: g.down * time, right: g.down * time, flight: (0.5 - g.down).max(0.0) * time,
+        on_left: s.feet[0].beat < 1.0, on_right: s.feet[1].beat < 1.0 }
+}
+
 /// The frame in which to look for a foot slipping. The solid's index plus one, or zero for the world.
 /// When the solid isn't known, rides is how far the walker was carried in the last step.
 @derive(Copy, Eq)

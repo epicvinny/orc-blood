@@ -9,14 +9,16 @@ function pack(track, actor, step) {
   if (!clips.includes(actor.clip)) clips.push(actor.clip);
   const held = actor.held.filter((h) => h.file);
   track.unshaped += actor.held.length - held.length;
-  const row = new Float32Array(38 + (legs ? 14 : 0) + 24 * joints.length + held.length * 12);
+  const row = new Float32Array(44 + (legs ? 14 : 0) + 24 * joints.length + held.length * 12);
   row.set([step, ...place, ...world, size, yaw, clips.indexOf(actor.clip), second, length, +still, legs?.much ?? 0, legs?.aloft ?? 0, legs ? 2 : 0]);
   // Earlier games do not send a camera weight. Keep the time and the excess in their ranking.
   if (actor.screen === undefined) track.noCamera = true;
   row[25] = actor.screen ?? 1;
   if (actor.support) row.set(actor.support, 26);
   else track.noSupport = true;
-  let k = 37;
+  if (actor.timing) row.set(actor.timing, 37);
+  else track.noTiming = true;
+  let k = 43;
   if (legs) for (const foot of [legs.left, legs.right]) { row.set(foot.slice(0, 7), k); k += 7; }
   for (const j of joints) { row.set(j.pose, k); row.set(j.raw, k + 12); k += 24; }
   row[k++] = held.length;
@@ -52,7 +54,7 @@ export function review(module, track, read) {
   if (r.what) throw new GameError(r.what, r.fix);
   if (r.person && r.steps !== rows.length) throw new GameError('the viewer lost a pose', 'Check the track length.');
   for (const f of r.faults) f.clip = cues[f.step - first];
-  return { actor, file, first, last, unshaped, ...(track.noCamera && { noCamera: true }), ...(track.noSupport && { noSupport: true }), ...r };
+  return { actor, file, first, last, unshaped, ...(track.noCamera && { noCamera: true }), ...(track.noSupport && { noSupport: true }), ...(track.noTiming && { noTiming: true }), ...r };
 }
 
 export class Tracks {

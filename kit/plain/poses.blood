@@ -33,7 +33,7 @@ priv fn pose_numbers(mut out: std.bytes.Bytes, numbers: [f32]) {
 
 fn Stage.poses<G: kit.Game>(mut s: Stage<G>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
-    out.push_u32_le(3)
+    out.push_u32_le(4)
     if G.figures().is_empty() { out.push_u32_le(0) ; out.push_u32_le(0) ; return out }
     let p = s.run.picture(1.0, s.measured())
     s.order.shows(places_in(p, s.files.len(), G.figures(), G.crowds(), s.painter.maps))
@@ -156,6 +156,9 @@ fn Cast.poses_of(mut c: Cast, p: kit.Picture, files: [str], mut out: std.bytes.B
         let f = a.support_frame()
         out.push_u32_le(f.index)
         pose_numbers(mut out, [f.at.x, f.at.y, f.at.z, f.turn.x, f.turn.y, f.turn.z, f.turn.w, f.rides.x, f.rides.y, f.rides.z])
+        let t = a.step_timing(s)
+        out.push_u32_le(t.gait)
+        pose_numbers(mut out, [t.left, t.right, t.flight, if t.on_left { 1.0 } else { 0.0 }, if t.on_right { 1.0 } else { 0.0 }])
         pose_numbers(mut out, g.figure.stands().m)
         if s.legs is .Some(l) {
             out.push_u32_le(1)

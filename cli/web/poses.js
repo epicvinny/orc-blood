@@ -18,13 +18,15 @@ export function readPoses(bytes) {
     return numbers;
   };
   const version = count();
-  if (version < 1 || version > 3) bad();
+  if (version < 1 || version > 4) bad();
   const crowds = count(), actors = [], many = count();
   for (let index = 0; index < many; index++) {
     const file = text(), n = count();
     if (!n) throw new GameError(`figure ${index} (${file}) has no pose`, 'Check that the file is a figure and has arrived.');
     const place = floats(3), [yaw, size, low, tall, screen] = floats(version >= 2 ? 5 : 4);
     const support = version >= 3 ? [count(), ...floats(10)] : undefined;
+    const timing = version >= 4 ? [count(), ...floats(5)] : undefined;
+    if (timing && (timing.some((v) => v < 0) || timing.slice(4).some((v) => v !== 0 && v !== 1))) bad();
     const world = floats(12);
     if (screen < 0 || screen > 1) bad();
     const legs = count() ? { ...Object.fromEntries(['shows', 'much', 'aloft'].map((k) => [k, floats(1)[0]])), left: floats(9), right: floats(9) } : null;
@@ -35,7 +37,7 @@ export function readPoses(bytes) {
       joints.push({ name, parent, pose: floats(12), raw: floats(12) });
     }
     while (count()) held.push({ joint: text(), file: text(), at: floats(3), turn: floats(4), size: floats(3) });
-    actors.push({ index, file, place, yaw, size, low, tall, screen, support, world, legs, clip, second, length, share, still, joints, held });
+    actors.push({ index, file, place, yaw, size, low, tall, screen, support, timing, world, legs, clip, second, length, share, still, joints, held });
   }
   if (at !== bytes.length) bad();
   return { actors, crowds };
