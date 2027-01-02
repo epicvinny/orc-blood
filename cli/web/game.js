@@ -8,7 +8,7 @@ import { Talks, VOICES } from './voice.js';
 export const ABI = 1;
 export const STEPS = 60;      // steps in a second of game time
 export const MUST = ['orc_abi', 'orc_about', 'orc_new', 'orc_step', 'orc_draw', 'orc_commands', 'orc_clear', 'orc_numbers', 'orc_camera', 'orc_problem', 'orc_free'];
-export const MAY = ['orc_batch', 'orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_first_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
+export const MAY = ['orc_batch', 'orc_command_slice', 'orc_auto', 'orc_scene', 'orc_free_camera', 'orc_took', 'orc_calm', 'orc_words', 'orc_first_words', 'orc_draw_stats', 'orc_inspect', 'orc_want', 'orc_file', 'orc_spare', 'orc_waits', 'orc_job', 'orc_run_job', 'orc_job_done', 'orc_sounds', 'orc_sound', 'orc_heard', 'orc_save', 'orc_load', 'orc_tell', 'orc_asks', 'orc_senses', 'orc_wire', 'orc_receive', 'orc_send'];
 const PAIRS = [['orc_want', 'orc_file'], ['orc_job', 'orc_run_job'], ['orc_run_job', 'orc_job_done'], ['orc_job_done', 'orc_job'], ['orc_file', 'orc_want'], ['orc_sounds', 'orc_sound'], ['orc_sound', 'orc_heard'], ['orc_heard', 'orc_sounds'], ['orc_save', 'orc_load'], ['orc_load', 'orc_save'], ['orc_tell', 'orc_asks'], ['orc_asks', 'orc_tell'], ['orc_wire', 'orc_receive'], ['orc_receive', 'orc_send'], ['orc_send', 'orc_wire']];
 /** So many bytes a message between a game and its server may have, as in kit/game.blood. */
 export const MOST_MESSAGE = 1100;
@@ -479,9 +479,31 @@ export class Game {
   /** The commands for one picture, as a copy. */
   draw(width, height, between = 1) {
     this.i.call('orc_draw', this.h, width, height, between);
-    const stream = copyBytes(this.i.receive('orc_commands', this.h), this.i, 'drawing commands');
+    const n = (!this.drewOnce || this.steps === 0) && this.i.has?.('orc_command_slice') ? this.long() : 0;
+    this.drewOnce = true;
+    const stream = n >= WAITING ? this.slices(n) : copyBytes(this.i.receive('orc_commands', this.h), this.i, 'drawing commands');
     this.clear();
     return stream;
+  }
+  /** A large first picture may be a single upload. Only the host needs
+   *  a second copy. Keep the temporary room in the game small. */
+  slices(n) {
+    if (n > this.i.memoryBytes()) throw new GameError('the first picture is larger than the game', 'Check the length from orc_commands.');
+    const size = Math.min(n, 4 << 20), at = this.i.alloc(size);
+    try {
+      let out;
+      try { out = new Uint8Array(n); } catch (e) {
+        if (e instanceof RangeError) throw new GameError('not enough memory for the first picture', memoryFix('trap'), 'trap', { memory: true, wasmBytes: this.i.memoryBytes() });
+        throw e;
+      }
+      for (let offset = 0; offset < n; offset += size) {
+        const count = Math.min(size, n - offset);
+        const got = this.i.call('orc_command_slice', this.h, offset, at, count) >>> 0;
+        if (got !== count) throw new GameError('a slice of the first picture has the wrong size', 'Give exactly the requested bytes of orc_commands until orc_clear.');
+        out.set(this.i.bytes(at, count), offset);
+      }
+      return out;
+    } finally { this.i.call('blood_free', at, size); }
   }
   numbersText() { return this.i.text('orc_numbers', this.h); }
   numbers() { return Object.fromEntries(readNumbers(this.numbersText())); }

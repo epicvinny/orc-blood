@@ -106,6 +106,16 @@ pub fn orc_batch(h: u64, index: u32, mut out: [u8]) -> u32 {
     plain.batch<Play>(h, index, mut out)
 }
 ```
+
+For a large first picture, even one write can be many megabytes. Let the page take its bytes a few megabytes at a time. Keep `orc_commands` for small pictures and older hosts.
+
+```blood
+@export("orc_command_slice")
+pub fn orc_command_slice(h: u64, offset: u32, mut out: [u8]) -> u32 {
+    plain.command_slice<Play>(h, offset, mut out)
+}
+```
+
 A struct called `Play` that implements `kit.Game`: `about`, `meshes`, `start`, `step`, `draw`, `state`, `numbers`, `auto`. A whole one, with a lift, a turning wheel and a player of its own that wins: [`example/game/game.blood`](example/game/game.blood). `web.blood` beside it holds the host exports ([cli/CONTRACT.md](../cli/CONTRACT.md)) used by the built-in browser runner, `orc`, or any other host; copy it as it is.
 
 - **Move the solids first, then the walker, then the camera.** Keep the order of the list from step to step: the walker remembers by number what it stands on, and goes along with it. If you make the list anew, as with only what is near on a large map, tell the walker right after it: `hero.relists(old, new)`.

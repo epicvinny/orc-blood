@@ -111,6 +111,7 @@ The tools look whether they are there.
 | `orc_run_job(job: [u8], out: [u8]) -> u32` | Does it. Called in an instance that knows nothing of the game |
 | `orc_job_done(h, result: [u8])` | Its result. In the tools: at once, in order, before the next step |
 | `orc_batch(h, index: u32, out: [u8]) -> u32` | Optional. While loading, the host may take large uploads as complete streams. Starting at index 0, their bytes in order must equal `orc_commands` exactly. No pass may cross a boundary. Give the length even if the room is too small, and zero after the last batch. Up to 4096 nonempty batches. All stay unchanged until the one `orc_clear` for the whole set. |
+| `orc_command_slice(h, offset: u32, out: [u8]) -> u32` | Optional. Starting at byte `offset` of `orc_commands`, copy as much as fits and return the number **copied**. Give zero at or past the end. Until `orc_clear` the bytes stay the same. A slice may end inside a command. Join the slices before reading the stream. |
 | `orc_sounds(out: [u8]) -> u32` | The sounds there are, see below. Needs no running game |
 | `orc_sound(i: u32, out: [f32]) -> u32` | The samples of the `i`-th one, a minute at most. Needs no running game: the page calls it in a worker of its own |
 | `orc_heard(h, out: [u8]) -> u32` | What the last step asked to be heard. It stays until the next step, and reading it changes nothing |

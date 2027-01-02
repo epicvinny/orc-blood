@@ -411,6 +411,14 @@ pub fn batch<G: kit.Game + std.Storable>(h: u64, index: u32, mut out: [u8]) -> u
     std.hot.box_put(h, move s)
     n
 }
+/// Copy up to out.len() bytes of orc_commands at a byte offset. The caller
+/// puts them back together before reading any commands.
+pub fn command_slice<G: kit.Game + std.Storable>(h: u64, offset: u32, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Stage<G>>(h)
+    let n = s.painter.command_slice(offset.to_u64(), mut out, kit.Game.clusters<G>())
+    std.hot.box_put(h, move s)
+    n
+}
 pub fn clear<G: kit.Game + std.Storable>(h: u64) {
     let s = std.hot.box_take<Stage<G>>(h)
     s.painter.out.clear()
