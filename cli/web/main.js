@@ -382,6 +382,22 @@ function curtain(name) {
   track.style.cssText = 'width:min(240px,60vw);height:2px;background:#ffffff1c';
   line.style.cssText = 'height:100%;width:0;background:#c9ced8';
   stopped.before(page);      // whatever stops the game has to be seen over it
+  // This is a still, with no buttons. Never wait for it and keep the
+  // game's name if the picture can't be read.
+  if (coming.sizes?.['assets/orc-title.jpg']) {
+    const image = new Image();
+    image.alt = '';
+    image.setAttribute('elementtiming', 'orc-title');
+    image.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none';
+    image.onload = () => {
+      if (!page.isConnected) return;
+      page.prepend(image);
+      title.style.position = 'absolute';
+      title.style.clipPath = 'inset(100%)';
+      track.style.cssText += ';position:absolute;bottom:max(6%,env(safe-area-inset-bottom));height:3px;background:#0008;box-shadow:0 1px 3px #0008';
+    };
+    Promise.resolve(imageUrl('orc-title.jpg')).then((url) => { if (url && page.isConnected) image.src = url; });
+  }
   return { name: (text) => { title.textContent = text; }, show: (part) => { line.style.width = `${Math.round(part * 100)}%`; }, end: () => page.remove() };
 }
 /** The same, and its line moves with what has come. */
